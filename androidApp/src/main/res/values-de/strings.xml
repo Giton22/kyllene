@@ -179,4 +179,9 @@
     <string name="notification_live_waiting">Braucht dich</string>
     <string name="notification_live_open">Öffnen</string>
     <string name="notification_live_review">Im Chat prüfen</string>
+
+    <!-- The home screen widget -->
+    <string name="widget_description">Neuer Chat, Diktieren und Hermes anrufen, dazu deine Gateways zum Wechseln</string>
+    <string name="widget_gateway_in_use">%1$s, in Verwendung</string>
+    <string name="widget_gateway_switch">Zu %1$s wechseln</string>
 </resources>
