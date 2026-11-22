@@ -69,6 +69,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.mutableIntStateOf
@@ -2483,6 +2484,7 @@ private fun Messages(
                             }.takeIf { editing != message.key },
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
+                            unfold = message.key == found,
                         )
                         is ChatMessage.Assistant -> {
                             val reply = @Composable {
@@ -2919,8 +2921,17 @@ internal fun UserBubble(
     onBranch: (() -> Unit)?,
     /** It's in the composer being edited. */
     editing: Boolean,
+    /** Find in chat shows this prompt: a long one opens in full, so the words found are on screen. */
+    unfold: Boolean = false,
 ) {
     val shape = userBubbleShape()
+    // A long prompt (a reading pasted in, say) shows its first lines, with Show all to open it.
+    var unfolded by rememberSaveable(message.key) { mutableStateOf(false) }
+    var long by remember(message.text) { mutableStateOf(false) }
+    LaunchedEffect(unfold) { if (unfold) unfolded = true }
+    val promptLines = if (unfolded) Int.MAX_VALUE else PROMPT_FOLD_LINES
+    // Folded, whether lines were cut; opened, whether there are more than the fold shows (a turn of the phone can change it).
+    val measured: (TextLayoutResult) -> Unit = { long = if (unfolded) it.lineCount > PROMPT_FOLD_LINES else it.hasVisualOverflow }
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -3034,10 +3045,35 @@ internal fun UserBubble(
                                             AnnotatedString(message.text).withHighlights(LocalTextHighlights.current, onBubble.copy(alpha = 0.24f)),
                                             style = Theme[typography][body],
                                             color = onBubble,
+                                            maxLines = promptLines,
+                                            overflow = TextOverflow.Ellipsis,
+                                            onTextLayout = measured,
                                         )
                                     }
                                 }
-                                message.text.isNotEmpty() -> Text(message.text, style = Theme[typography][body], color = onBubble)
+                                message.text.isNotEmpty() -> Text(
+                                    message.text,
+                                    style = Theme[typography][body],
+                                    color = onBubble,
+                                    maxLines = promptLines,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = measured,
+                                )
+                            }
+                            if (long && review == null) {
+                                // A finger's worth to aim at, so a near miss doesn't land on the bubble.
+                                Box(
+                                    Modifier
+                                        .defaultMinSize(minWidth = MinTouchTarget, minHeight = MinTouchTarget)
+                                        .clickable(role = Role.Button) { unfolded = !unfolded },
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        stringResource(if (unfolded) Res.string.chat_show_less else Res.string.chat_show_all),
+                                        style = Theme[typography][caption],
+                                        color = onBubble.copy(alpha = 0.8f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -3090,6 +3126,9 @@ internal fun userBubbleShape(): RoundedCornerShape {
 
 /** How much of the row a prompt's bubble may take. */
 private const val USER_BUBBLE_WIDTH = 0.84f
+
+/** How many lines of a long prompt show before its Show all. */
+internal const val PROMPT_FOLD_LINES = 12
 
 /** The design's glow: a soft shadow in the color of what casts it, a little below it. */
 internal fun bubbleGlow(color: Color) = Shadow(radius = 18.dp, color = color.copy(alpha = 0.4f), offset = DpOffset(0.dp, 6.dp))
