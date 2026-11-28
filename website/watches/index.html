@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes Agent on Wear OS and Pebble watches · Kyllene</title>
+<meta name="description" content="Use Hermes Agent from your wrist with Kyllene's companion apps for Wear OS and Pebble watches. Talk to your agent, pick a chat, and get approval alerts.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/watches/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:url" content="https://kyllene.app/watches/">
+<meta property="og:title" content="Hermes Agent on Wear OS and Pebble watches · Kyllene">
+<meta property="og:description" content="Talk to Hermes Agent from a Wear OS or Pebble watch, routed securely through Kyllene on your Android phone.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Kyllene", "item": "https://kyllene.app/" },
+    { "@type": "ListItem", "position": 2, "name": "Wear OS and Pebble watches", "item": "https://kyllene.app/watches/" }
+  ]
+}
+</script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/favicon.svg" alt="">Kyllene</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/connect/">Connect</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/" aria-current="page">Watches</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/connect/">Connect guide</a>
+        <a href="/push/">Encrypted push</a>
+        <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="/#install">Download</a>
+  </div>
+</header>
+
+<main>
+<section class="article-hero band">
+  <div class="wrap">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Kyllene</a>
+      <span aria-hidden="true">/</span>
+      <span>Wear OS &amp; Pebble</span>
+    </nav>
+    <span class="eyebrow">Watches</span>
+    <h1>Talk to Hermes Agent from Wear OS and Pebble</h1>
+    <p class="lede">Kyllene ships native watch companions for both Wear OS and Pebble. Your Android phone holds the gateway connection and sign-in, and relays requests straight from your wrist.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap prose">
+    <h2>Wear OS companion</h2>
+    <p>Install the Wear OS APK from the <a href="https://github.com/Giton22/kyllene/releases/latest">latest GitHub release</a> alongside Kyllene on your Android phone. No separate gateway sign-in is needed on the watch.</p>
+    <ul>
+      <li><strong>Voice and chats:</strong> dictate a prompt, follow streaming replies, or switch between recent chats from your wrist.</li>
+      <li><strong>Live voice calls and ringing:</strong> ring along with your phone when Hermes needs your attention, or start a live voice call directly from Wear OS.</li>
+      <li><strong>Tile and complication:</strong> launch straight into a Hermes prompt from your watch face.</li>
+    </ul>
+
+    <h2>Pebble watchapp</h2>
+    <p>Kyllene includes a native C watchapp (<code>kyllene-pebble-&lt;version&gt;.pbw</code>) built on PebbleKit Android 2. Download the <code>.pbw</code> file from the <a href="https://github.com/Giton22/kyllene/releases/latest">latest release</a> and open it on your phone so the Pebble app installs it on your watch.</p>
+    <ul>
+      <li><strong>Supported models:</strong> every Pebble with a microphone — Pebble Time, Time Round, Pebble 2, Pebble 2 Duo, Time 2, and Round 2.</li>
+      <li><strong>Zero extra setup:</strong> talks through Kyllene on your phone automatically once Kyllene is signed in to your gateway.</li>
+      <li><strong>Approvals and alerts:</strong> rings along with your phone when Hermes needs you, and mirrored Android notifications let you approve or reply from your watch.</li>
+    </ul>
+
+    <div class="callout">
+      <p>Architecture notes and Pebble SDK details are in <a href="https://github.com/Giton22/kyllene/blob/master/docs/pebble.md">docs/pebble.md</a> on GitHub.</p>
+    </div>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="https://github.com/Giton22/kyllene/releases/latest">Get the latest release</a>
+      <a class="btn btn-ghost" href="/">Back to kyllene.app</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="/"><img src="/favicon.svg" alt="">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll(".menu nav a").forEach((a) => {
+    a.addEventListener("click", () => { a.closest("details").open = false; });
+  });
+</script>
+</body>
+</html>

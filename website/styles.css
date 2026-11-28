@@ -217,6 +217,51 @@ h1, h2 { text-wrap: balance; }
 .site-footer nav { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
 .site-footer nav a { color: var(--text-2); }
 
+/* Guide cards & subpages */
+.guides-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; margin-top: 48px; }
+.guide-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 24px;
+  border-radius: 16px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text); text-decoration: none;
+  transition: background-color 150ms var(--ease), transform 150ms var(--ease);
+}
+.guide-card:hover { background: var(--raised); color: var(--text); transform: translateY(-2px); }
+.guide-card h3 { font-size: 18px; line-height: 26px; }
+.guide-card p { margin: 0; font-size: 15px; line-height: 22px; color: var(--text-2); }
+.guide-card .more { margin-top: auto; padding-top: 8px; font-size: 14px; color: var(--link); }
+
+.breadcrumb { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-3); margin-bottom: 24px; }
+.breadcrumb a { color: var(--text-2); text-decoration: none; }
+.breadcrumb a:hover { color: var(--text); }
+
+.article-hero { padding: 72px 0 56px; border-bottom: 1px solid var(--line); }
+.article-hero h1 { margin: 12px 0 16px; font-weight: 500; font-size: 44px; line-height: 1.08; letter-spacing: -0.025em; max-width: 780px; }
+.article-hero .lede { max-width: 680px; }
+
+.prose { max-width: 740px; }
+.prose h2 { font-size: 28px; line-height: 1.2; margin: 48px 0 16px; }
+.prose h2:first-child { margin-top: 0; }
+.prose h3 { font-size: 18px; line-height: 26px; margin: 28px 0 8px; }
+.prose p { margin: 0 0 16px; color: var(--text-2); font-size: 16px; line-height: 26px; }
+.prose ul, .prose ol { margin: 0 0 20px; padding-left: 20px; color: var(--text-2); }
+.prose li { margin: 8px 0; line-height: 24px; }
+.prose strong { color: var(--text); font-weight: 500; }
+.prose code {
+  padding: 2px 6px; border-radius: 6px; background: var(--raised);
+  font-size: 14px; color: var(--text);
+}
+.prose pre {
+  margin: 16px 0 24px; padding: 16px 20px; border-radius: 12px;
+  background: var(--card); box-shadow: inset 0 0 0 1px var(--line);
+  overflow-x: auto;
+}
+.prose pre code { padding: 0; background: none; font-size: 14px; line-height: 22px; }
+.callout {
+  margin: 24px 0; padding: 20px 24px; border-radius: 14px;
+  background: var(--card); box-shadow: inset 0 0 0 1px var(--line);
+}
+.callout p:last-child { margin-bottom: 0; }
+
 /* Two columns but narrow: keep the notification out of the text column */
 @media (min-width: 1041px) and (max-width: 1279px) {
   .notif { left: -96px; }
@@ -225,7 +270,7 @@ h1, h2 { text-wrap: balance; }
 @media (max-width: 1040px) {
   .nav { display: none; }
   .menu { display: block; margin-left: auto; }
-  .hero .wrap, .split, .features, .install { grid-template-columns: minmax(0, 1fr); }
+  .hero .wrap, .split, .features, .install, .guides-grid { grid-template-columns: minmax(0, 1fr); }
   .hero-copy { padding-bottom: 24px; }
   .stage { height: 520px; }
   .notif { left: -120px; }
@@ -237,6 +282,8 @@ h1, h2 { text-wrap: balance; }
   .site-header .btn-small { display: none; }
   .hero .wrap { padding-top: 56px; gap: 32px; }
   .hero h1 { font-size: 40px; }
+  .article-hero { padding: 48px 0 40px; }
+  .article-hero h1 { font-size: 32px; }
   .lede { font-size: 17px; line-height: 26px; }
   .actions { flex-direction: column; align-items: stretch; }
   .actions .btn { justify-content: center; }
