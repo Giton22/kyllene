@@ -1,38 +1,21 @@
-Kyllene is a free, open-source Android app for Hermes Agent. Connect straight to the Hermes dashboard you already run on a server, homelab, VPS, or Tailnet — with no Kyllene server, no Kyllene account, no analytics, and no tracking.
+Kyllene is a free, open-source Android app for Hermes Agent. Connect straight to the Hermes dashboard running on your own server, homelab, VPS, or Tailnet, so you can chat with your agent, approve what it wants to do, and follow its work from your phone.
 
-Note: Kyllene is an independent, MIT-licensed project and is not made or endorsed by Nous Research.
+What you can do:
+• Stream replies with Markdown, syntax-highlighted code, TeX math, reasoning, and live tool activity
+• Steer a running reply, queue your next prompt, or stop and send while the agent works
+• Answer command approvals, questions, sudo, secret, and password-manager prompts — also from notifications over your direct gateway connection
+• Watch, stop, and restore subagents, background processes, and checkpoints
+• Pick model, thinking level, fast mode, and profile per chat, with starred and recent models
+• Attach photos, files, and PDFs; use dictation, hands-free voice chat, and live voice calls
+• Search, pin, and organize sessions by project with Running and Needs you filters, plus bots, rooms, and scheduled jobs
+• Toggle skills, toolsets, and MCP servers, edit gateway config, and view 30-day usage and cost insights
+• Keep recent chats readable offline, save multiple gateways, and lock the app with fingerprint, face, or screen lock
+• Talk to Hermes from your wrist with companion apps for Wear OS and Pebble watches
 
-<b>Chat</b>
-<ul>
-<li>Streaming replies with Markdown, syntax-highlighted code, TeX math, reasoning, and tool activity</li>
-<li>Live status line showing the current plan and running tool</li>
-<li>Send while the agent works: steer the running reply, queue the next prompt, or stop and send</li>
-<li>Select part of a reply to explain, comment on, or ask about on the side; copy, edit, regenerate, or branch from any message</li>
-<li>Model, thinking level, fast mode, and profile per chat, with starred and recent models</li>
-<li>Photos, camera, files, and PDFs; dictation, hands-free voice chat, and live voice calls</li>
-</ul>
+It works over local Wi-Fi, Tailscale, or HTTPS, including gateways behind Cloudflare Access (with a service token) and browser SSO/OIDC sign-in. There is no Kyllene server, no account, and no analytics or tracking; saved credentials and offline chats are encrypted with a key in the Android Keystore. Optional off-network push notifications (gateway to phone) run end-to-end encrypted over ntfy without Google services, and optional phone tools stay off until you switch each one on.
 
-<b>Control and organize</b>
-<ul>
-<li>Approve commands, answer questions, and handle sudo, secret, and password-manager prompts — also from a notification over your direct gateway connection</li>
-<li>Watch, stop, and restore subagents, background processes, and checkpoints</li>
-<li>Inspect per-chat cost, token use, and context window breakdown, plus 30-day Insights</li>
-<li>Sessions sidebar with search, pins, projects, archive, export, and Running / Needs you filters</li>
-<li>Bots and rooms, scheduled jobs, skills, toolsets, MCP servers, and gateway config</li>
-</ul>
+You need Hermes Agent (0.22.0 or newer) with its dashboard running (hermes dashboard) on a machine reachable from your phone.
+Setup guide: https://kyllene.app/connect/
 
-<b>Connect and stay private</b>
-<ul>
-<li>Connect over local Wi-Fi, Tailscale, HTTPS, or Cloudflare Access (with a service token); supports dashboard credentials and browser SSO/OIDC sign-in</li>
-<li>Built-in Check connection diagnostics to verify server, sign-in, and live stream</li>
-<li>Multiple saved gateways, encrypted offline copy of recent chats, and biometric or screen app lock</li>
-<li>Optional end-to-end encrypted off-network push notifications (gateway to phone) through ntfy without Google services</li>
-<li>Sign-in and offline cache encrypted with a key in the Android Keystore; optional phone tools stay off until you switch each one on</li>
-<li>Companion apps for Wear OS and Pebble watches</li>
-</ul>
-
-<b>Requirements</b>
-<ul>
-<li>Hermes Agent 0.22.0 or newer running hermes dashboard on a machine reachable from your phone</li>
-<li>Android 8.0 or newer</li>
-</ul>
+Kyllene is an independent, MIT-licensed project and is not made or endorsed by Nous Research.
+Support Kyllene on Ko-fi (https://ko-fi.com/giton) or GitHub Sponsors (https://github.com/sponsors/Giton22).
