@@ -1,1 +1,1 @@
-Open-source Android app for Hermes Agent: chat, approve commands, follow work.
+Chat with your Hermes AI agent and approve its work from your phone
