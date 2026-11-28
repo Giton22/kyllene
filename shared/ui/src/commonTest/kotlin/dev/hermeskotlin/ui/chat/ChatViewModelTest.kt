@@ -25,6 +25,7 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.sessions.CaughtUp
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
@@ -49,17 +50,20 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -104,18 +108,41 @@ class ChatViewModelTest {
         override suspend fun play(audio: SpokenAudio) = Unit
     }
 
-    /** A gateway socket that says it's ready and answers every call with an empty result. */
-    private class ReadyGateway(private val sent: MutableList<String>) : RpcTransport {
+    /**
+     * A gateway socket that says it's ready and answers every call with an empty result, or with the result [answer]
+     * gives for its method; on the session [authority] when asked.
+     */
+    private class ReadyGateway(
+        private val sent: MutableList<String>,
+        authority: Boolean = false,
+        private val answer: (String) -> String? = { null },
+    ) : RpcTransport {
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
-            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
+            val ready = if (authority) """{"session_authority":true}""" else "{}"
+            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":$ready}}""")
+        }
+
+        /** A frame from the gateway. */
+        fun push(frame: String) {
+            inbound.trySend(frame)
         }
 
         override val incoming: Flow<String> = inbound.receiveAsFlow()
 
         override suspend fun send(text: String) {
             sent += text
-            val id = Json.parseToJsonElement(text).jsonObject["id"] ?: return
-            inbound.send("""{"jsonrpc":"2.0","id":$id,"result":{}}""")
+            val call = Json.parseToJsonElement(text).jsonObject
+            val id = call["id"] ?: return
+            val method = call["method"]?.jsonPrimitive?.content.orEmpty()
+            val result = answer(method)
+            // Held: the test answers it later by its id, with [push].
+            if (result == HOLD) return
+            inbound.send("""{"jsonrpc":"2.0","id":$id,"result":${result ?: "{}"}}""")
+        }
+
+        companion object {
+            /** What [answer] gives for a call the gateway doesn't answer yet. */
+            const val HOLD = "hold"
         }
 
         override suspend fun close(code: Short, reason: String) {
@@ -126,12 +153,17 @@ class ChatViewModelTest {
     /** The connection of the last [viewModel]; [GatewayConnection.start] connects it to a [ReadyGateway]. */
     private lateinit var connection: GatewayConnection
 
+    /** The socket of the last [viewModel]'s connection. */
+    private var socket: ReadyGateway? = null
+
     /** Every frame the app sent on the gateway socket. */
     private val sent = mutableListOf<String>()
 
     private fun viewModel(drafts: DraftStore = DraftStore(InMemoryKeyValueStore()), fileReads: MutableList<Pair<String, String?>>? = null,
         seenStore: SeenStore? = null,
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
+        authority: Boolean = false,
+        answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
@@ -147,7 +179,7 @@ class ChatViewModelTest {
             else respond("{}", HttpStatusCode.OK, json)
         }
         val client = createHttpClient(MockEngine(engine), cookies)
-        connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> ReadyGateway(sent) }, scope)
+        connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> ReadyGateway(sent, authority, answer).also { socket = it } }, scope)
         val sessions = SessionsApi(client)
         val chatHost = ChatHost(connection, sessions, scope)
         val vm = ChatViewModel(
@@ -229,6 +261,48 @@ class ChatViewModelTest {
     private fun attachment(id: String) = OutgoingAttachment(id, "$id.txt", "text/plain", byteArrayOf(1))
 
     @Test
+    fun sendingDropsAReadThatFinishesInTheNextDraft() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        val pending = CompletableDeferred<OutgoingAttachment>()
+        vm.composer.setTextAndPlaceCursorAtEnd("Look at this")
+        vm.pasteImages(target) { listOf(withContext(NonCancellable) { pending.await() }) to null }
+        try {
+            vm.send()
+            vm.composer.setTextAndPlaceCursorAtEnd("Next draft")
+            vm.pasteImages(target) { listOf(attachment("new")) to null }
+        } finally {
+            pending.complete(attachment("old"))
+        }
+
+        runCurrent()
+        assertEquals(listOf("new"), vm.attachments.value.map { it.id })
+        assertNull(vm.attachmentError.value)
+    }
+
+    @Test
+    fun aTimedOutImagePasteShowsAnErrorAndIgnoresALateImage() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        val result = CompletableDeferred<List<OutgoingAttachment>>()
+        vm.pasteImages(target) { withContext(NonCancellable) { result.await() } to null }
+        try {
+            advanceTimeBy(29_999)
+            assertNull(vm.attachmentError.value)
+
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(ComposerNotice.ImagePasteTimedOut, vm.attachmentError.value)
+        } finally {
+            result.complete(listOf(OutgoingAttachment("image", "copied.jpg", "image/jpeg", byteArrayOf(1))))
+        }
+        runCurrent()
+        assertTrue(vm.attachments.value.isEmpty())
+    }
+
+    @Test
     fun aDraftFromOutsideFillsTheNewChatWithoutSending() = runTest(dispatcher) {
         val (vm, _) = viewModel()
         val draft = ComposeDraft(text = "look at this", attachments = listOf(attachment("a"), attachment("b")), notice = "Only some fit.")
@@ -297,6 +371,19 @@ class ChatViewModelTest {
         vm.send(null)
         val create = sent.map { Json.parseToJsonElement(it).jsonObject }.first { it["method"]?.toString() == "\"session.create\"" }
         assertEquals("\"/srv/site\"", create["params"]?.jsonObject?.get("cwd")?.toString())
+    }
+
+    @Test
+    fun anEmptyListItemLeftAtTheEndIsntSent() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, null, null, nonce = 1))
+        // What Enter after the last item leaves behind.
+        vm.composer.setTextAndPlaceCursorAtEnd("1. eggs\n2. bread\n3. ")
+        vm.send(null)
+        // The fake gateway can't start the chat, so what was sent comes back to the composer as it went out.
+        assertEquals("1. eggs\n2. bread", vm.composer.text.toString())
     }
 
     private val scribe = BotIdentity("scribe", "Scribe")
@@ -897,4 +984,159 @@ class ChatViewModelTest {
         assertEquals(again, vm.readPosition.value?.target)
     }
 
+    // --- Editing a prompt queued behind the running turn ---
+
+    /**
+     * Chat `s1` open on the session authority with a turn running and "second" queued behind it as `adm-2`, which the
+     * gateway offers to replace; `prompt.replace_queued` admits the edit as `adm-3`.
+     */
+    private suspend fun queuedChat(
+        replace: String = """{"admission_id":"adm-3","status":"queued","sequence":3,"outcome":null,"authority_epoch":1}""",
+    ): ChatViewModel {
+        val (vm, _) = viewModel(authority = true, answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":true,"revision":1,"execution_generation":2}"""
+                "prompt.submit" -> """{"status":"queued","admission_id":"adm-2","execution_generation":2}"""
+                "prompt.replace_queued" -> replace
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "s1" && it.running }
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        vm.send(RunningSend.Queue)
+        vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
+        socket!!.push(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","session_id":"s1","payload":{"pending":[""" +
+                """{"admission_id":"adm-2","status":"queued","text":"second","input_id":"x","controls":["steer","replace"]}]}}}""",
+        )
+        vm.state.first { "adm-2" in it.replaceableAdmissions }
+        return vm
+    }
+
+    private fun ChatViewModel.queuedKey() = state.value.messages.filterIsInstance<ChatMessage.User>().last().key
+
+    private fun sentMethods() = sent.mapNotNull { Json.parseToJsonElement(it).jsonObject["method"]?.jsonPrimitive?.content }
+
+    @Test
+    fun aQueuedPromptsEditChangesItWhereItWaits() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.composer.setTextAndPlaceCursorAtEnd("half-typed")
+        val key = vm.queuedKey()
+
+        vm.startQueuedEdit(key)
+        assertEquals(key, vm.editing.value)
+        assertTrue(vm.editingQueued.value)
+        assertEquals("second", vm.composer.text.toString())
+
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+        vm.send(null)
+        vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.text == "second, edited" } }
+
+        assertTrue("prompt.replace_queued" in sentMethods())
+        // Nothing else went out for it: no new prompt, no steer.
+        assertEquals(1, sentMethods().count { it == "prompt.submit" })
+        val prompt = vm.state.value.messages.filterIsInstance<ChatMessage.User>().last()
+        assertTrue(prompt.queued)
+        assertEquals("adm-3", prompt.admissionId)
+        assertNull(vm.editing.value)
+        assertEquals("half-typed", vm.composer.text.toString())
+    }
+
+    @Test
+    fun cancellingAQueuedPromptsEditLeavesItAsItWas() = runTest(dispatcher) {
+        val vm = queuedChat()
+        val key = vm.queuedKey()
+
+        vm.startQueuedEdit(key)
+        vm.composer.setTextAndPlaceCursorAtEnd("never mind")
+        vm.cancelEdit()
+
+        assertNull(vm.editing.value)
+        assertTrue(!vm.editingQueued.value)
+        assertEquals("", vm.composer.text.toString())
+        assertTrue("prompt.replace_queued" !in sentMethods())
+        assertEquals("second", (vm.state.value.messages.first { it.key == key } as ChatMessage.User).text)
+    }
+
+    @Test
+    fun aQueuedPromptWhoseTurnStartsMidEditKeepsTheEditInTheComposer() = runTest(dispatcher) {
+        val vm = queuedChat()
+        val key = vm.queuedKey()
+        vm.startQueuedEdit(key)
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+
+        // The running turn ends and the gateway starts the queued one, as it was.
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s1","payload":{"status":"complete"}}}""")
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","admission_id":"adm-2","payload":{}}}""")
+        vm.state.first { s -> s.messages.none { it is ChatMessage.User && it.queued } }
+        runCurrent()
+
+        assertNull(vm.editing.value)
+        assertEquals("second, edited", vm.composer.text.toString())
+        assertEquals(ComposerNotice.QueuedEditOvertaken, vm.attachmentError.value)
+        assertTrue("prompt.replace_queued" !in sentMethods())
+        assertEquals("second", (vm.state.value.messages.first { it.key == key } as ChatMessage.User).text)
+    }
+
+    @Test
+    fun aQueuedPromptTheGatewayDoesNotOfferIsNotEdited() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":true}"""
+                "prompt.submit" -> """{"status":"queued"}"""
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "s1" && it.running }
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        vm.send(RunningSend.Queue)
+        vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
+
+        vm.startQueuedEdit(vm.queuedKey())
+
+        assertNull(vm.editing.value)
+        assertEquals("", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aQueuedEditsLateRefusalAfterAChatSwitchLeavesTheNewChatAlone() = runTest(dispatcher) {
+        val vm = queuedChat(replace = ReadyGateway.HOLD)
+        val key = vm.queuedKey()
+        vm.startQueuedEdit(key)
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+        vm.send(null)
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "prompt.replace_queued" }
+
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        // Its turn took it first; the answer comes once another chat is open.
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"admission_started","data":{"reason":"admission_started"}}}""")
+        runCurrent()
+
+        assertNull(vm.editing.value)
+        assertTrue("second, edited" !in vm.composer.text.toString())
+    }
+
+    @Test
+    fun aStopWhileEditingAQueuedPromptDoesNotSayItsTurnStarted() = runTest(dispatcher) {
+        val vm = queuedChat()
+        val key = vm.queuedKey()
+        vm.startQueuedEdit(key)
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+
+        vm.interrupt()
+        vm.state.first { s -> s.messages.none { it.key == key } }
+        runCurrent()
+
+        assertNull(vm.editing.value)
+        assertTrue(vm.attachmentError.value != ComposerNotice.QueuedEditOvertaken)
+        // Nothing typed is lost: the edit stays, and the stop gives back the prompt it dropped.
+        assertTrue("second, edited" in vm.composer.text.toString())
+    }
 }

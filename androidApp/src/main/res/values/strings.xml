@@ -47,6 +47,8 @@
     <string name="notification_read_aloud_stop">Stop</string>
     <string name="notification_read_aloud_pause">Pause</string>
     <string name="notification_read_aloud_resume">Resume</string>
+    <string name="notification_sign_in_title">Finishing sign-in…</string>
+    <string name="notification_sign_in_text">Waiting for the browser to bring you back</string>
 
     <!-- Approvals, questions, passwords -->
     <string name="notification_approve_title">Approve this command?</string>
@@ -71,7 +73,6 @@
 
     <!-- Finished turns, bots, rooms, the Inbox -->
     <string name="notification_turn_failed_text">The turn failed.</string>
-    <string name="notification_done">Done.</string>
     <string name="notification_finished">Finished.</string>
     <string name="notification_message_hermes">Message Hermes</string>
     <string name="notification_turn_failed">Turn failed</string>
