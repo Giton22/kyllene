@@ -115,7 +115,10 @@ class ReplyGifTest {
                     LocalMediaLoader provides { gif },
                     LocalOpenImage provides { viewer = ViewerImage("GIF viewer", source = it.source) },
                 ) {
-                    ReplyMediaList(listOf(ReplyMedia("/fixture.gif", "GIF preview", isImage = true)))
+                    ReplyMediaList(
+                        listOf(ReplyMedia("/fixture.gif", "GIF preview", isImage = true)),
+                        messageKey = "gif-reply",
+                    )
                     viewer?.let { ImageViewer(it) { viewer = null } }
                 }
             }
