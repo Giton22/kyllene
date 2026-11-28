@@ -3,7 +3,7 @@ Kyllene is a free, open-source Android app for Hermes Agent. Connect straight to
 What you can do:
 • Stream replies with Markdown, syntax-highlighted code, TeX math, reasoning, and live tool activity
 • Steer a running reply, queue your next prompt, or stop and send while the agent works
-• Answer command approvals, questions, sudo, secret, and password-manager prompts — also from notifications over your direct gateway connection
+• Answer command approvals, questions, sudo, secret, and password-manager prompts, including from notifications over your direct gateway connection
 • Watch, stop, and restore subagents, background processes, and checkpoints
 • Pick model, thinking level, fast mode, and profile per chat, with starred and recent models
 • Attach photos, files, and PDFs; use dictation, hands-free voice chat, and live voice calls

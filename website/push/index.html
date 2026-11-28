@@ -70,7 +70,7 @@
     </nav>
     <span class="eyebrow">Notifications</span>
     <h1>Hermes Agent push notifications on Android, end-to-end encrypted</h1>
-    <p class="lede">When your phone is off Wi-Fi or your Tailnet, Kyllene can still notify you when Hermes finishes a turn or asks to run a command — with no Google services and no plaintext leaving your gateway.</p>
+    <p class="lede">When your phone is off Wi-Fi or your Tailnet, Kyllene can still notify you when Hermes finishes a turn or asks to run a command, with no Google services and no plaintext leaving your gateway.</p>
   </div>
 </section>
 
@@ -78,19 +78,19 @@
   <div class="wrap prose">
     <h2>How it works</h2>
     <p>When Kyllene can reach your gateway directly, notifications arrive straight over the live gateway connection. When you enable optional off-network push, Kyllene installs and registers the <code>herald-push</code> plugin on your Hermes gateway.</p>
-    <p>Both your gateway and your Android phone make outbound connections to an <strong>ntfy</strong> server — public <code>https://ntfy.sh</code> by default, or your own self-hosted ntfy instance. Neither side needs to open an inbound port.</p>
+    <p>Both your gateway and your Android phone make outbound connections to an <strong>ntfy</strong> server (public <code>https://ntfy.sh</code> by default, or your own self-hosted ntfy instance). Neither side needs to open an inbound port.</p>
 
     <h2>End-to-end encrypted and signed</h2>
     <ul>
       <li><strong>Per-device keys:</strong> during registration over your authenticated gateway session, your phone and gateway each generate P-256 key pairs for encryption (ECDH + AES-256-GCM) and signing (ECDSA P-256/SHA-256).</li>
       <li><strong>Android Keystore:</strong> your phone's private keys never leave the device and are wrapped by an Android Keystore key.</li>
-      <li><strong>Opaque relay:</strong> the ntfy server only sees encrypted, signed envelopes on random 128-bit topic names — never your prompts, commands, or replies.</li>
+      <li><strong>Opaque relay:</strong> the ntfy server only sees encrypted, signed envelopes on random 128-bit topic names, never your prompts, commands, or replies.</li>
       <li><strong>Pinned plugin commits:</strong> Kyllene installs the push plugin at a pinned commit so unreviewed code never lands on your gateway.</li>
     </ul>
 
     <h2>Notification actions and current scope</h2>
     <p>When your phone can reach your gateway directly (over Wi-Fi, Tailscale, or HTTPS), you can tap <strong>Approve</strong>, <strong>Deny</strong>, or <strong>Reply</strong> straight from the Android notification shade.</p>
-    <p>Off-network push currently runs one way — gateway to phone — delivering bot messages, approval alerts, scheduled job reports, and call rings when your gateway is out of reach. Sending approvals or replies back over push (<code>p2g</code>) is reserved in the protocol and not implemented yet, so acting on a notification still uses your direct gateway connection.</p>
+    <p>Off-network push currently runs one way (gateway to phone), delivering bot messages, approval alerts, scheduled job reports, and call rings when your gateway is out of reach. Sending approvals or replies back over push (<code>p2g</code>) is reserved in the protocol and not implemented yet, so acting on a notification still uses your direct gateway connection.</p>
 
     <div class="callout">
       <p>The full wire protocol specification is documented in <a href="https://github.com/Giton22/kyllene/blob/master/docs/push-protocol.md">docs/push-protocol.md</a> on GitHub.</p>
