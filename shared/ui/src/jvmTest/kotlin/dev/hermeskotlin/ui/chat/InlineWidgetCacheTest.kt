@@ -14,6 +14,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
 import dev.hermeskotlin.core.media.GatewayFile
@@ -22,6 +23,7 @@ import dev.hermeskotlin.ui.DesktopWeb
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlinx.serialization.json.JsonElement
 import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
@@ -57,6 +59,21 @@ class InlineWidgetCacheTest {
                     else onTitle("widget:tb||second|248,$established")
                     onDispose { disposed++ }
                 }
+            }
+
+            @Composable
+            override fun AgentCard(
+                draftKey: String,
+                revision: String,
+                screen: AgentScreen,
+                takesTaps: Boolean,
+                validateOnly: Boolean,
+                modifier: Modifier,
+                onRendered: (Set<String>) -> Unit,
+                onAnswer: (String, JsonElement) -> Unit,
+                onFailure: () -> Unit,
+            ) {
+                error("Unexpected agent card")
             }
 
             @Composable
