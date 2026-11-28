@@ -34,11 +34,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.unit.LayoutDirection
+import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.InputAnswers
+import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.inbox.InboxLinks
+import dev.hermeskotlin.core.inbox.InboxRun
+import dev.hermeskotlin.core.inbox.InboxStore
+import dev.hermeskotlin.core.push.NtfyClient
+import dev.hermeskotlin.core.push.PushApi
+import dev.hermeskotlin.core.push.PushKeys
+import dev.hermeskotlin.core.push.PushMessage
+import dev.hermeskotlin.core.phone.PhoneToolsBridge
+import dev.hermeskotlin.core.push.PushSetup
+import dev.hermeskotlin.core.push.linuxPushInbox
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.collectLatest
@@ -124,7 +142,10 @@ fun main(args: Array<String>) {
     // A second launch brings the running Herald forward, with its link, instead of opening another.
     val flatpak = inFlatpak
     val restartWait = if (flatpak && args.contentEquals(arrayOf("--restart"))) 30_000L else 0L
-    val instance = SingleInstance.claim(appDataDir, launchLink, restartWait) ?: exitProcess(if (restartWait > 0) 1 else 0)
+    val quietLaunch = backgroundInvocation(args, flatpak)
+    val instance = SingleInstance.claim(appDataDir, launchLink, restartWait, foreground = !quietLaunch) ?: exitProcess(if (restartWait > 0) 1 else 0)
+    // Asked after the hand-off: a launch that only reaches the running one needn't start AWT.
+    val startupCapable = flatpak && java.awt.SystemTray.isSupported()
     // Linux's light or dark preference, which Compose reads only once there: this follows it as it changes. Asked
     // for now, so the answer comes in while the storage and the settings are read.
     val colorScheme = if (System.getProperty("os.name") == "Linux") LinuxColorScheme({ SystemColorScheme.dark = it }) else null
@@ -144,6 +165,13 @@ fun main(args: Array<String>) {
     // Waited for briefly, so the first frame is in the right theme; a desktop that can't say leaves it to Compose.
     colorScheme?.awaitFirst(1_000)
     val links = koin.get<ChatLinks>()
+    koin.get<PushSetup>().start()
+    if (Jcef.available) koin.get<PhoneToolsBridge>().start()
+    val portal = BackgroundPortal()
+    // The choice the desktop last confirmed, from the app's own store: a portal still starting at login doesn't hold
+    // up the window or decide whether it shows.
+    val startup = if (startupCapable) runBlocking { BackgroundStartup.load(koin.get(), portal::request) } else null
+    val startHidden = startup != null && backgroundLaunch(args, startup.state.value.choice, startupCapable)
     val saved = WindowMemory.read(koin.get())
     // The same mark as docs/logo.svg, for the title bar, the taskbar and the tray.
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("herald.svg")!!.use { loadSvgPainter(it, Density(1f)) }
@@ -156,7 +184,14 @@ fun main(args: Array<String>) {
         val shortcuts = remember { ShortcutBus() }
         val back = remember { DesktopBack() }
         val settings = settingsStore.settings.collectAsState().value ?: AppSettings()
-        var windowShown by remember { mutableStateOf(true) }
+        var windowShown by remember { mutableStateOf(!startHidden) }
+        // Offered once the portal answers. At login it may still be starting, and a later launch only reaches this
+        // instance, so it's asked again for a while rather than leaving no way to turn startup off until Quit.
+        var startupControl by remember { mutableStateOf<BackgroundStartup?>(null) }
+        val startupState = startupControl?.state?.collectAsState()?.value
+        LaunchedEffect(Unit) {
+            if (startup != null && awaitPortal(portal::available)) startupControl = startup
+        }
         var frame by remember { mutableStateOf<Frame?>(null) }
         val focused = remember { MutableStateFlow(false) }
         var quickOpen by remember { mutableStateOf(false) }
@@ -217,6 +252,72 @@ fun main(args: Array<String>) {
         DisposableEffect(linuxNotices) { onDispose { linuxNotices?.close() } }
         LaunchedEffect(settings) { linuxNotices?.reconcile() }
         LaunchedEffect(Unit) { host.ownerVersion.collectLatest { linuxNotices?.reconcile() } }
+        LaunchedEffect(Unit) { koin.get<PushApi>().registrations.collectLatest { linuxNotices?.reconcile() } }
+
+        val connection = remember { koin.get<GatewayConnection>() }
+        val pushInbox = remember { linuxPushInbox(koin.get<PushKeys>()) }
+        LaunchedEffect(pushInbox) {
+            val inbox = pushInbox ?: return@LaunchedEffect
+            val gateways = koin.get<GatewayRepository>()
+            val api = koin.get<PushApi>()
+            val ntfy = koin.get<NtfyClient>()
+            val watches = combine(settingsStore.settings, gateways.list, host.ownerVersion, api.registrations) { prefs, saved, version, registration ->
+                saved.current?.takeIf { prefs?.pushAnywhere == true }?.let { PushWatch(it.gatewayUrl.value, version, registration) }
+            }.stateIn(this, SharingStarted.Eagerly, null)
+            val bots = koin.get<BotsApi>()
+            val hiddenBots = DesktopPushBots(koin.get())
+            launch {
+                combine(watches, connection.state) { watch, state ->
+                    watch?.takeIf { state is ConnectionState.Connected && connection.isConnectedTo(it.gatewayUrl) }?.gatewayUrl
+                }.distinctUntilChanged().collectLatest { url ->
+                    if (url != null) {
+                        val socket = connection.state.value
+                        hiddenBots.refresh(url, bots) { watches.value?.gatewayUrl == url && connection.isConnectedTo(url) && connection.state.value === socket }
+                    }
+                }
+            }
+            DesktopPush(watches, inbox, { sub, connected ->
+                ntfy.subscribe(sub.server, sub.topic, sub.sinceSeconds, connected)
+            }, { watch, sub, message, title ->
+                fun owned() = watches.value == watch && settingsStore.settings.value?.pushAnywhere == true &&
+                    gateways.list.value.current?.gatewayUrl?.value == watch.gatewayUrl &&
+                    host.ownerVersion.value == watch.ownerVersion && api.registrations.value == watch.registration
+                val isReply = message.type == PushMessage.BOT_MESSAGE
+                fun current() = owned() && (!isReply || settingsStore.settings.value?.notifyReplies == true)
+                fun foreground() = focused.value && connection.isConnectedTo(watch.gatewayUrl)
+                val hidden = if (isReply && !foreground() && current()) {
+                    val socket = connection.state.value
+                    if (connection.isConnectedTo(watch.gatewayUrl)) {
+                        hiddenBots.refresh(watch.gatewayUrl, bots) { current() && connection.isConnectedTo(watch.gatewayUrl) && connection.state.value === socket }
+                    }
+                    hiddenBots.names(watch.gatewayUrl)
+                } else null
+                val projected = desktopPushNotice(message, ::current, title, foreground(), hiddenBots = hidden)
+                    ?: return@DesktopPush
+                val owner = LinuxNoticeOwner(watch.gatewayUrl, projected.profile, ::current, open = {
+                    val source = host.session.value
+                    scope.launch {
+                        val trusted = withContext(Dispatchers.IO) { runCatching { inbox.current(sub) }.getOrDefault(false) }
+                        if (!trusted || !current()) return@launch
+                        val mapped = frame?.takeIf { windowShown && it.isShowing && it.extendedState and Frame.ICONIFIED == 0 }
+                        show()
+                        if (mapped != null) LinuxWindowActivation.request(mapped) else launcherRaiseGuard = ::current
+                        if (projected.destination != null) shortcuts.fire(Shortcut.RevealNotice(source, ::current) {
+                            if (current()) when (val destination = projected.destination) {
+                                is PushDestination.Bot -> links.openOwnedBot(destination.name, destination.label, destination.session, ::current)
+                                is PushDestination.Inbox -> koin.get<InboxLinks>().open(destination.key, ::current)
+                            }
+                        })
+                    }
+                }, usesReplyPreference = isReply, answer = {})
+                linuxNotices?.post(projected.notice, owner, fromPush = isReply)
+            }, persist = { url, message ->
+                InboxRun.from(message)?.let { run -> koin.get<InboxStore>().receive(url, run).nameOf(run) }
+            }, status = { detail ->
+                koin.get<PushSetup>().reportReceiver(detail)
+                linuxNotices?.reconcile()
+            }).start(this)
+        }
 
         fun linuxPost(notice: DesktopNotice, owned: () -> Boolean, open: (ChatSession, () -> Boolean) -> Unit) {
             val origin = notice.origin ?: return
@@ -277,7 +378,6 @@ fun main(args: Array<String>) {
             }
         }
         // Back from sleep (the clock jumped) or back at the window, a connection waiting out its backoff tries now.
-        val connection = remember { koin.get<GatewayConnection>() }
         LaunchedEffect(Unit) {
             var last = System.currentTimeMillis()
             while (true) {
@@ -360,6 +460,13 @@ fun main(args: Array<String>) {
                 }
                 Item(stringResource(Res.string.tray_quick_entry), onClick = { quickOpen = true; quickRaise++ })
                 Separator()
+                val control = startupControl
+                if (control != null && startupState != null) {
+                    CheckboxItem(stringResource(Res.string.startup_at_login), checked = startupState.choice != StartupChoice.Off,
+                        enabled = !startupState.busy, onCheckedChange = { on -> scope.launch { control.set(on) } })
+                    startupState.message?.let { Item(stringResource(it.text), enabled = false, onClick = {}) }
+                    Separator()
+                }
                 Item(stringResource(Res.string.tray_quit), onClick = ::exitApplication)
             },
         )

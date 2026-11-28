@@ -135,4 +135,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.ktor.client.mock)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.junit4)
+    testImplementation(libs.robolectric)
 }
+
+apply(from = rootProject.file("gradle/robolectric.gradle.kts"))

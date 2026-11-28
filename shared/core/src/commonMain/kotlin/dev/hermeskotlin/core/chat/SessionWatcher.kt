@@ -47,8 +47,8 @@ data class WatchedChat(
     internal val arrivals: Map<String, Long> = emptyMap(),
 )
 
-/** A watched chat's turn ended: its reply's [text], or [error] when it failed. */
-data class WatchedTurnEnd(val storedId: String, val title: String, val text: String, val outcome: TurnOutcome, val error: String?)
+/** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
+data class WatchedTurnEnd(val storedId: String, val title: String, val text: String?, val outcome: TurnOutcome, val error: String?)
 
 /**
  * Follows the chats running on the gateway that this phone doesn't have open, so their approvals,
@@ -148,15 +148,7 @@ class SessionWatcher(
             val delivery = found?.second?.delivery
             val method = found?.second?.let(InputRequest::respondMethod)
             if (delivery is InputRequestDelivery.PendingControl && method != null) {
-                client.request(
-                    method,
-                    buildJsonObject {
-                        put("session_id", found.first.runtimeId)
-                        delivery.executionGeneration?.let { put("execution_generation", it) }
-                        put("prompt_id", found.second.id)
-                        result.forEach { (k, v) -> put(k, v) }
-                    },
-                )
+                client.request(method, InputRequest.pendingControlParams(found.second, found.first.runtimeId, result))
             } else {
                 client.respond(requestId, result)
             }
@@ -233,8 +225,12 @@ class SessionWatcher(
             all + (storedId to (chat ?: WatchedChat(storedId, row.runtimeId, row.title)))
         }
         val result = try {
+            // The session authority has no `session.activate`. Its attach is `session.resume`, which subscribes this
+            // socket to the chat's events too, as Hermes Desktop's warm re-attach does
+            // (apps/desktop/src/api/canonical-protocol.ts). Its reply's replay fields stay here: an open chat reads
+            // its own resume.
             client.request(
-                "session.activate",
+                if (client.sessionAuthority) "session.resume" else "session.activate",
                 buildJsonObject {
                     put("session_id", row.runtimeId)
                     put("omit_messages", true)
@@ -273,7 +269,7 @@ class SessionWatcher(
         // The reply's text isn't at hand, so it's told without it.
         else if (row.status.running) {
             val title = _chats.value[storedId]?.title ?: row.title
-            _turnEnds.emit(WatchedTurnEnd(storedId, title, "", TurnOutcome.Complete, null))
+            _turnEnds.emit(WatchedTurnEnd(storedId, title, null, TurnOutcome.Complete, null))
         }
         return Attach.Done
     }

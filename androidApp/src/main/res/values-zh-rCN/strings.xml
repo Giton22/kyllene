@@ -42,6 +42,8 @@
     <string name="notification_read_aloud_stop">停止</string>
     <string name="notification_read_aloud_pause">暂停</string>
     <string name="notification_read_aloud_resume">继续</string>
+    <string name="notification_sign_in_title">正在完成登录…</string>
+    <string name="notification_sign_in_text">正在等待浏览器返回</string>
 
     <string name="notification_approve_title">允许此命令？</string>
     <string name="notification_question_title">Hermes 有个问题</string>
@@ -62,7 +64,6 @@
     <string name="notification_deny">拒绝</string>
 
     <string name="notification_turn_failed_text">这一轮失败了。</string>
-    <string name="notification_done">完成。</string>
     <string name="notification_finished">已结束。</string>
     <string name="notification_message_hermes">给 Hermes 发消息</string>
     <string name="notification_turn_failed">这一轮失败了</string>
