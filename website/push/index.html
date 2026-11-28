@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Encrypted push notifications for Hermes Agent on Android · Kyllene</title>
-<meta name="description" content="Get Hermes Agent notifications and approve commands from Android outside your network using end-to-end encrypted ntfy push, without Google Play Services.">
+<meta name="description" content="Get Hermes Agent notifications on Android outside your network using end-to-end encrypted ntfy push, without Google Play Services.">
 <meta name="theme-color" content="#0b0d14">
 <link rel="canonical" href="https://kyllene.app/push/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -13,7 +13,7 @@
 <meta property="og:site_name" content="Kyllene">
 <meta property="og:url" content="https://kyllene.app/push/">
 <meta property="og:title" content="Encrypted push notifications for Hermes Agent on Android · Kyllene">
-<meta property="og:description" content="End-to-end encrypted push notifications for Hermes Agent over ntfy, with inline approvals and no Google services.">
+<meta property="og:description" content="End-to-end encrypted push notifications for Hermes Agent over ntfy, without Google services.">
 <meta property="og:image" content="https://kyllene.app/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -88,8 +88,9 @@
       <li><strong>Pinned plugin commits:</strong> Kyllene installs the push plugin at a pinned commit so unreviewed code never lands on your gateway.</li>
     </ul>
 
-    <h2>Approve and reply from a notification</h2>
-    <p>When Hermes needs approval to run a command, asks a question, or finishes a long-running task, you can tap <strong>Approve</strong>, <strong>Deny</strong>, or <strong>Reply</strong> straight from the Android notification shade — and Kyllene sends the signed, encrypted answer back to your gateway.</p>
+    <h2>Notification actions and current scope</h2>
+    <p>When your phone can reach your gateway directly (over Wi-Fi, Tailscale, or HTTPS), you can tap <strong>Approve</strong>, <strong>Deny</strong>, or <strong>Reply</strong> straight from the Android notification shade.</p>
+    <p>Off-network push currently runs one way — gateway to phone — delivering bot messages, approval alerts, scheduled job reports, and call rings when your gateway is out of reach. Sending approvals or replies back over push (<code>p2g</code>) is reserved in the protocol and not implemented yet, so acting on a notification still uses your direct gateway connection.</p>
 
     <div class="callout">
       <p>The full wire protocol specification is documented in <a href="https://github.com/Giton22/kyllene/blob/master/docs/push-protocol.md">docs/push-protocol.md</a> on GitHub.</p>
