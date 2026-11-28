@@ -212,9 +212,27 @@ together, retaining the old device ID only for that gateway's later unregistrati
 A subsequent registration creates fresh material. Public gateway keys must be valid
 protocol-version-one P-256 points before they are pinned.
 
-This adds registration storage, not push reception or a background service. The
-desktop Notifications anywhere control remains hidden until receiving is supported.
-The existing authenticated registration coordinator and gateway protocol are reused.
+Notifications anywhere is off by default. On supported Linux storage, enabling it
+uses the existing gateway plugin installation consent and authenticated registration
+coordinator. While Kyllene is running, an outbound ntfy stream receives signed,
+encrypted bot replies, scheduled runs and test pings. Scheduled runs are saved in
+their source gateway's Inbox; only runs marked for notification produce a notice.
+Reply notifications follow the existing reply preference. Phone tools and incoming
+calls are not handled by this receiver. No remote images or message URLs are fetched.
+
+Replay IDs and the subscription cursor are saved encrypted before a message is handed
+to the app. Duplicates in the bounded recent-ID cache are dropped across reconnects
+and restarts; this is an at-most-once delivery attempt, not guaranteed delivery.
+Invalid, stale and future messages are rejected. Corrupt replay state is preserved
+and blocks receipt. Network failures reconnect with bounded backoff; Settings shows
+safe receiver guidance without exposing topic URLs. Turning the setting off, retiring
+its registration or changing gateway/profile invalidates queued actions. Open waits
+for sign-in and dialogs and rechecks ownership before opening its named bot session
+or Inbox run. It does not look up a missing bot session under a different owner.
+
+The receiver shares the app's lifetime, including the existing close-to-tray behavior
+where a tray is available. Explicit Quit stops it. This adds no daemon, autostart or
+cold-start notification actions; delivery while Kyllene is stopped is not promised.
 
 ### Gateway client certificates
 
@@ -434,7 +452,7 @@ Repeated actions are consumed once. Questions and other requests open the app.
 Open waits for an existing sign-in, modal, editor or plugin page to close,
 preserving its input, and rechecks ownership before revealing the chat.
 
-Notices expire when their source chat closes or is replaced. Separate chat windows
+Notices from live chats expire when their source chat closes or is replaced. Separate chat windows
 retain their own notices across main-window chat and profile changes, and go on
 notifying; sign-out and gateway changes close them and revoke their notices. A
 completed profile selection revokes the main window's previous notices.
@@ -444,3 +462,22 @@ Portal failures fall back to the existing tray notification where a tray is avai
 The desktop controls presentation and dismissal; the portal does not report whether
 a notice was shown or dismissed. Bringing its window forward remains subject to
 the compositor's focus policy.
+
+### Start at login
+
+On Linux Flatpak, a supported Background portal and working tray enable **Start at
+login** in the tray menu. It is off by default. Changing it asks the desktop to
+create or remove this app's login entry; a declined request retains the last
+confirmed choice. The desktop's own settings can subsequently override that choice.
+The entry runs `kyllene --background`. Kyllene hides its initial window only after
+both startup and background work were granted, with a tray available to reopen it.
+Partial consent starts visibly; unsupported environments keep ordinary window startup.
+A background second launch leaves the running instance alone. Normal launches and
+launcher actions still open it. Explicit **Quit Kyllene** stops the process and its
+receiver; startup does not create a daemon or restart it before the next login.
+Disabling startup does not change the existing close-to-tray preference.
+
+The portal wire tests require Linux and `dbus-daemon`; their private bus cannot
+activate desktop services. Other hosts explicitly skip those integration cases;
+portable consent and launch-routing contracts still run. Login-cycle acceptance
+requires a separate authorized session test; unit tests do not establish it.

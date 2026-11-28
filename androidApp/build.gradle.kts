@@ -133,4 +133,8 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(libs.robolectric)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.junit4)
+    testImplementation(libs.robolectric)
 }
+
+apply(from = rootProject.file("gradle/robolectric.gradle.kts"))

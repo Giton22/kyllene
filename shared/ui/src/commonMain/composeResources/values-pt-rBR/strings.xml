@@ -28,6 +28,9 @@
     <string name="common_download">Baixar</string>
     <string name="common_open_release">Abrir versão</string>
     <string name="settings_section_appearance">Aparência</string>
+    <string name="settings_section_accessibility">Acessibilidade</string>
+    <string name="settings_opaque_composer">Campo de mensagem opaco</string>
+    <string name="settings_opaque_composer_detail">Adiciona um fundo sólido atrás do campo de mensagem do chat para facilitar a leitura.</string>
     <string name="settings_section_chat">Conversa</string>
     <string name="settings_section_voice">Voz</string>
     <string name="settings_system_calling">Controles de chamadas do Android</string>
@@ -111,6 +114,8 @@
     <string name="settings_show_pet_detail">O pet do perfil fica sobre a caixa de texto e imita o que o agente está fazendo. Adote um com /pet.</string>
     <string name="settings_link_previews">Mostrar prévias de links</string>
     <string name="settings_link_previews_detail">Um cartão para cada link da web em uma resposta concluída. O Kyllene abre as páginas e as imagens por conta própria, sem os cookies do seu Gateway.</string>
+    <string name="settings_open_web_links_in_browser">Abrir links da web no navegador padrão</string>
+    <string name="settings_open_web_links_in_browser_detail">Abra links no seu navegador em vez de usar uma aba sobre o Kyllene.</string>
     <string name="settings_suggested_replies">Respostas sugeridas</string>
     <string name="settings_suggestions_what">Depois de uma resposta, a mensagem que você provavelmente mandaria em seguida, acima da caixa de texto: toque para editar e enviar. Ela vem do plugin Next Prompt do Gateway, que consulta um modelo uma vez por turno.</string>
     <string name="settings_suggestions_what_desktop">Depois de uma resposta, a mensagem que você provavelmente mandaria em seguida, acima da caixa de texto: clique para editar e enviar. Ela vem do plugin Next Prompt do Gateway, que consulta um modelo uma vez por turno.</string>
@@ -177,8 +182,29 @@
     <string name="settings_hermes_version">Hermes %1$s</string>
     <string name="settings_join_discord">Entrar no Discord</string>
     <string name="settings_join_discord_detail">Peça ajuda, relate bugs, sugira recursos e saiba das novas versões.</string>
+    <string name="settings_section_support">Apoie o Kyllene</string>
+    <string name="settings_support_star">Dê uma estrela no GitHub</string>
+    <string name="settings_support_star_detail">Uma estrela ajuda outras pessoas a encontrar o Kyllene.</string>
+    <string name="settings_support_kofi">Dê uma gorjeta no Ko-fi</string>
+    <string name="settings_support_kofi_detail">Uma única vez, com cartão ou PayPal.</string>
+    <string name="settings_support_sponsors">Patrocine no GitHub</string>
+    <string name="settings_support_sponsors_detail">Todo mês ou uma única vez, pelo GitHub.</string>
+    <string name="settings_credits">Colaboradores e apoiadores</string>
+    <string name="settings_credits_detail">As pessoas que criam o Kyllene e ajudam a pagar por ele.</string>
+    <string name="settings_credits_intro">O Kyllene é gratuito e de código aberto. Voluntários o criam, e as doações pagam as ferramentas e as taxas de desenvolvedor de que ele precisa. Obrigado a todos aqui.</string>
+    <string name="settings_credits_maintainers">Mantenedores</string>
+    <string name="settings_credits_supporters">Apoiadores</string>
+    <string name="settings_credits_contributors">Colaboradores</string>
+    <string name="settings_credits_more">Junte-se a eles</string>
+    <string name="settings_credits_join_detail">Diga na sua mensagem se quiser seu nome nesta página.</string>
+    <string name="settings_credits_all">Todos os colaboradores</string>
+    <string name="settings_credits_all_detail">Os commits de todos, no GitHub.</string>
+    <string name="support_card_title">Gostando do Kyllene?</string>
+    <string name="support_card_detail">Ele é gratuito e feito por voluntários. Uma estrela ou uma pequena gorjeta o mantém vivo.</string>
+    <string name="support_card_star">Estrela</string>
     <string name="update_available">A versão %1$s saiu</string>
     <string name="update_install_hint">Instale por cima desta; seu login e suas configurações ficam.</string>
+    <string name="update_release_history">Histórico de versões</string>
     <string name="settings_check_sheet_detail">Cada etapa é testada separadamente.</string>
     <string name="start_instruction_what">Cada nova conversa que você inicia no Kyllene diz isto primeiro ao agente. Isso fica fora da conversa, aqui e nos seus outros apps Hermes. Conversas já em andamento mantêm o que tinham no início. Deixe vazio para nenhuma.</string>
     <string name="start_instruction_placeholder">O que toda nova conversa deve saber?</string>
@@ -294,4 +320,6 @@
     <string name="voice_muted_by_android">Silenciado pelo Android</string>
     <string name="voice_muted_in_kyllene">Silenciado no Kyllene</string>
     <string name="voice_error_system_activation">O Android não conseguiu ativar a chamada. Tente novamente.</string>
+    <string name="plugin_notifications_what_desktop">Ele acompanha as conversas dos seus bots e envia cada nova resposta a este computador enquanto o Kyllene estiver em execução, com criptografia de ponta a ponta pelo ntfy.sh.</string>
+    <string name="settings_notifications_anywhere_desktop_detail">Receba notícias dos seus bots mesmo fora da rede do seu Gateway, com criptografia de ponta a ponta pelo ntfy.sh. Instala o plugin herald-push no Gateway. Recebe mensagens enquanto o Kyllene estiver em execução.</string>
 </resources>
