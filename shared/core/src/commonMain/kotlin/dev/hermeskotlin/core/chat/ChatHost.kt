@@ -3,6 +3,7 @@ package dev.hermeskotlin.core.chat
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.startInstruction
@@ -31,6 +32,7 @@ class ChatHost(
     private val cache: OfflineCache? = null,
     /** Where the instruction a new chat starts with comes from (see [startInstruction]). */
     private val settings: SettingsStore? = null,
+    private val active: ActiveSessions? = null,
 ) {
     /** What a new chat started on this device tells the agent first: the setting, read when the chat is created. */
     val startInstruction: () -> String? = { settings?.startInstruction() }
@@ -78,6 +80,9 @@ class ChatHost(
     /** Retain dismissed IDs separately so an empty chat can't evict one with a running card. */
     private val dismissedSideTasks = mutableMapOf<Triple<GatewayUrl, String?, String>, Set<String>>()
 
+    /** Start time (epoch ms) of each running chat left behind, so reopening it continues its elapsed clock. */
+    private val runningTurnStarts = mutableMapOf<Triple<GatewayUrl, String?, String>, Long>()
+
     /**
      * The session for [storedSessionId] on [gateway] and [profile]: the open one when it is already that
      * chat, else a fresh one replacing it. A null [storedSessionId] always starts a new chat, in [cwd] when
@@ -91,16 +96,19 @@ class ChatHost(
             return current
         }
         stashSideTasks()
+        pruneFinishedTurnStarts(gateway)
         closeOpen()
         val childScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         this.gateway = gateway
         this.profile = profile
         sessionScope = childScope
+        active?.watchProfiles(this, watchedProfilesFor(gateway, profile))
         val key = storedSessionId?.let { Triple(gateway, profile, it) }
         return ChatSession(
             gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
             sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
             dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(),
+            initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
         )
             .also { it.start() }
             .also { _session.value = it }
@@ -111,10 +119,12 @@ class ChatHost(
         invalidateOwner()
         sideTasks.clear()
         dismissedSideTasks.clear()
+        runningTurnStarts.clear()
+        active?.unwatchProfiles(this)
         closeOpen()
     }
 
-    /** Keeps the open chat's side-task cards for when it reopens; the oldest chat's go past [KEPT_CHATS]. */
+    /** Keeps the open chat's side-task cards and running turn clock for when it reopens; the oldest chat's go past [KEPT_CHATS]. */
     private fun stashSideTasks() {
         val openGateway = gateway ?: return
         val state = _session.value?.state?.value ?: return
@@ -131,6 +141,33 @@ class ChatHost(
             dismissedSideTasks[key] = state.dismissedSideTaskIds
             if (dismissedSideTasks.size > KEPT_CHATS) dismissedSideTasks.remove(dismissedSideTasks.keys.first())
         }
+        val turnStart = state.turnStartedAtMillis
+        if (state.running && turnStart != null) {
+            runningTurnStarts.remove(key)
+            runningTurnStarts[key] = turnStart
+            if (runningTurnStarts.size > KEPT_CHATS) runningTurnStarts.remove(runningTurnStarts.keys.first())
+        } else if (state.attachment is Attachment.Attached || state.attachment is Attachment.Failed) {
+            // Only clear once this session actually learned it is idle (or failed), not when switched away mid-attach.
+            runningTurnStarts.remove(key)
+        }
+    }
+
+    /** Drops stashed starts for chats the latest live poll already confirmed idle, keeping active profiles watched. */
+    private fun pruneFinishedTurnStarts(gateway: GatewayUrl) {
+        val live = active?.live?.value ?: return
+        val iter = runningTurnStarts.entries.iterator()
+        while (iter.hasNext()) {
+            val (key, startedAt) = iter.next()
+            if (key.first != gateway) continue
+            val askedAt = live.askedAtForSession(key.third, key.second)
+            if (askedAt > startedAt && live.statuses[key.third]?.running != true) iter.remove()
+        }
+    }
+
+    /** Open chat's profile plus any profiles with background running chats stashed on [gateway]. */
+    private fun watchedProfilesFor(gateway: GatewayUrl, openProfile: String?): Set<String> = buildSet {
+        openProfile?.let(::add)
+        runningTurnStarts.keys.forEach { (gw, prof, _) -> if (gw == gateway && prof != null) add(prof) }
     }
 
     private fun closeOpen() {

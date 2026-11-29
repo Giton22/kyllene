@@ -93,8 +93,14 @@ class ChatSession(
     /** The host's account/profile lifetime when this source was created, even if a collector starts later. */
     val ownerVersion: Long = 0,
     dismissedSideTaskIds: Set<String> = emptySet(),
+    /** When a running turn left behind on this device began (epoch ms), kept by [ChatHost] across chat switches. */
+    initialTurnStartedAtMillis: Long? = null,
 ) {
-    private fun nowSeconds(): Double = clock.now().toEpochMilliseconds() / 1000.0
+    /** Consumed once an idle resume or any turn lifecycle event supersedes the stashed start time. */
+    @kotlin.concurrent.Volatile private var stashedTurnStartedAtMillis: Long? = initialTurnStartedAtMillis
+
+    private fun nowMillis(): Long = clock.now().toEpochMilliseconds()
+    private fun nowSeconds(): Double = nowMillis() / 1000.0
 
     private val _state = MutableStateFlow(
         ChatState(
@@ -484,14 +490,24 @@ class ChatSession(
             val sentText = visible.takeIf { attachments.isEmpty() && resent.isEmpty() && display == null && it.isNotEmpty() }
             // The session authority's id for it, which its turn's events carry.
             val admissionId = result.string("admission_id")?.takeIf { client.sessionAuthority }
+            stashedTurnStartedAtMillis = null
             _state.update { state ->
                 // The session authority answers every prompt "queued", one that starts a turn too. Marked so, a prompt
                 // whose turn began before this read the reply would wait for a start that has already come.
                 val started = admissionId != null && admissionId in state.startedAdmissions
                 val held = status == "queued" && !(client.sessionAuthority && startsTurn) && !started
+                val nextRunning = state.running || !started
+                val nextStart = if (nextRunning) state.turnStartedAtMillis ?: nowMillis() else null
+                val nextSource = when {
+                    !nextRunning -> TurnStartSource.None
+                    state.turnStartedAtMillis != null -> state.turnStartSource
+                    else -> TurnStartSource.Authoritative
+                }
                 val sent = state.copy(
                     // A turn whose start was read first has said whether it still runs, its end too.
-                    running = state.running || !started,
+                    running = nextRunning,
+                    turnStartedAtMillis = nextStart,
+                    turnStartSource = nextSource,
                     messages = state.messages.updateUser(key) {
                         it.copy(pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId)
                     },
@@ -750,9 +766,14 @@ class ChatSession(
             if (result.string("status") !in TURN_STARTING_STATUSES) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
             // The stored rows decide once the turn is over, so what shows matches the gateway's transcript.
             rewound = true
+            stashedTurnStartedAtMillis = null
             _state.update { state ->
+                val nextStart = state.turnStartedAtMillis ?: nowMillis()
+                val nextSource = if (state.turnStartedAtMillis != null) state.turnStartSource else TurnStartSource.Authoritative
                 state.copy(
                     running = true,
+                    turnStartedAtMillis = nextStart,
+                    turnStartSource = nextSource,
                     messages = state.messages.updateUser(newKey) {
                         // The session authority's reply has no row; a short turn may have given it one already.
                         it.copy(pending = false, rowId = result.long("user_row_id") ?: it.rowId, sentText = trimmed)
@@ -2312,6 +2333,8 @@ class ChatSession(
                     attachment = Attachment.Failed(e.message ?: "Couldn't open the session."),
                     // As runCatchingAttach: a chat the gateway turned down has no turn left to follow.
                     running = it.running && e !is RpcException,
+                    turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> it.running && e !is RpcException },
+                    turnStartSource = if (it.running && e !is RpcException) it.turnStartSource else TurnStartSource.None,
                 )
             }
             throw SteerNotSent(e)
@@ -2920,6 +2943,9 @@ class ChatSession(
         if (event.type == "message.complete") {
             turnStartedAt = null
             turnReplyKey = null
+            stashedTurnStartedAtMillis = null
+        } else if (event.type == "message.start") {
+            stashedTurnStartedAtMillis = null
         }
         _state.update { it.reduce(event, now) }
         when (event.type) {
@@ -3110,11 +3136,14 @@ class ChatSession(
                     }
                 }
                 _state.update {
+                    val nextRunning = it.running && !gone
                     it.copy(
                         historyLoaded = true,
                         historyError = result.errorMessage,
                         // Gone from the gateway (deleted elsewhere, or with its bot): nothing of it is still running.
-                        running = it.running && !gone,
+                        running = nextRunning,
+                        turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> nextRunning },
+                        turnStartSource = if (nextRunning) it.turnStartSource else TurnStartSource.None,
                     )
                 }
             }
@@ -3293,8 +3322,16 @@ class ChatSession(
         }
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
         val messages = (stored + unsettled).withSavedStepsFolded()
+        // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
+        val (refinedStart, refinedSource) = if (savedCopyAt == null) {
+            refineTurnStartFromMessages(state, messages)
+        } else {
+            state.turnStartedAtMillis to state.turnStartSource
+        }
         state.copy(
             messages = messages,
+            turnStartedAtMillis = refinedStart,
+            turnStartSource = refinedSource,
             historyLoaded = true,
             // Laid out again, the rows read no better than before: a failed read still shows as one.
             historyError = if (relaid) state.historyError else null,
@@ -3303,6 +3340,55 @@ class ChatSession(
         )
     }
 
+    /**
+     * Picks the running turn's start time (epoch ms) on `session.resume`, preferring the gateway's own
+     * `turn_started_at`, then a live start already seen in this session (when still the same turn), then
+     * the stashed start from [ChatHost] (unless the transcript shows a newer turn started while away),
+     * then the current turn's stored prompt timestamp, and finally the current clock.
+     */
+    private fun resolveResumedTurnStart(
+        state: ChatState,
+        running: Boolean,
+        resumable: Boolean,
+        messages: List<ChatMessage>,
+    ): Pair<Long?, TurnStartSource> {
+        if (!running) return null to TurnStartSource.None
+        val now = nowMillis()
+        val gatewayStart = turnStartedAt?.takeIf { it > 0.0 }?.let { (it * 1000.0).toLong().coerceAtMost(now) }
+        if (gatewayStart != null) return gatewayStart to TurnStartSource.Authoritative
+        val inferred = if (state.savedCopyAt == null) inferredTurnStartedAtMillis(messages, now) else null
+        if (state.running && state.turnStartedAtMillis != null && state.turnStartSource == TurnStartSource.Authoritative) {
+            if (!resumable && inferred != null && inferred > state.turnStartedAtMillis + NEW_TURN_SKEW_MS) {
+                return inferred to TurnStartSource.Authoritative
+            }
+            return state.turnStartedAtMillis to TurnStartSource.Authoritative
+        }
+        val stashed = stashedTurnStartedAtMillis?.takeIf { it > 0L }?.coerceAtMost(now)
+        if (stashed != null) {
+            if (inferred != null && inferred > stashed + NEW_TURN_SKEW_MS) {
+                return inferred to TurnStartSource.Authoritative
+            }
+            return stashed to TurnStartSource.Stashed
+        }
+        if (inferred != null) return inferred to TurnStartSource.Authoritative
+        return (state.turnStartedAtMillis ?: now) to TurnStartSource.Fallback
+    }
+
+    /** When fresh gateway history finishes loading after a running resume, refine a fallback or stale stashed start. */
+    private fun refineTurnStartFromMessages(
+        state: ChatState,
+        messages: List<ChatMessage>,
+    ): Pair<Long?, TurnStartSource> {
+        val current = state.turnStartedAtMillis
+        val source = state.turnStartSource
+        if (!state.running || source == TurnStartSource.Authoritative) return current to source
+        val inferred = inferredTurnStartedAtMillis(messages, nowMillis()) ?: return current to source
+        return when {
+            source == TurnStartSource.Fallback || current == null -> inferred to TurnStartSource.Authoritative
+            source == TurnStartSource.Stashed && inferred > current + NEW_TURN_SKEW_MS -> inferred to TurnStartSource.Authoritative
+            else -> current to source
+        }
+    }
     private suspend fun runCatchingAttach(
         client: JsonRpcClient,
         reconnected: Boolean = false,
@@ -3323,6 +3409,8 @@ class ChatSession(
                 // The gateway itself turned the chat down (gone with its deleted bot, say): no turn of it can be
                 // followed, so none shows as running, nor keeps "Working…" in the shade. A lost link isn't that.
                 running = it.running && e !is RpcException,
+                turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> it.running && e !is RpcException },
+                turnStartSource = if (it.running && e !is RpcException) it.turnStartSource else TurnStartSource.None,
             )
         }
         false
@@ -3460,19 +3548,23 @@ class ChatSession(
         // Named with the id it goes with, so no reader ever pairs this socket with the old id or the old socket with this one.
         attachedClient = client
         _state.update { state ->
+            val nextMessages = when {
+                resumable -> state.messages
+                running -> state.withInflight(streamed).messages
+                    .also { replyKey = it.inflightReplyKey(streamed) }
+                    .withSavedStepsFolded()
+                reconnected -> state.withoutStaleReply().messages
+                else -> state.messages
+            }
+            val (nextTurnStart, nextSource) = resolveResumedTurnStart(state, running, resumable, nextMessages)
             state.copy(
                 attachment = Attachment.Attached(runtimeId),
                 running = running,
+                turnStartedAtMillis = nextTurnStart,
+                turnStartSource = nextSource,
                 // Picking up replays the turn itself; otherwise the reply shows as far as the gateway has it,
                 // or, when the turn ended while away, as the transcript just read has it.
-                messages = when {
-                    resumable -> state.messages
-                    running -> state.withInflight(streamed).messages
-                        .also { replyKey = it.inflightReplyKey(streamed) }
-                        .withSavedStepsFolded()
-                    reconnected -> state.withoutStaleReply().messages
-                    else -> state.messages
-                },
+                messages = nextMessages,
                 // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
                 responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
                 inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
@@ -3486,6 +3578,8 @@ class ChatSession(
                 // Not picked up, so what the turn did since the compaction is lost: its "complete" line is out of date.
                 .let { if (resumable) it else it.withoutCompactionDone() }
         }
+        // Once the gateway confirmed idle (or a newer/authoritative start took over), don't reuse the old stashed time.
+        if (!running || _state.value.turnStartSource == TurnStartSource.Authoritative) stashedTurnStartedAtMillis = null
         // Named by the try of the update that landed, not by one that lost to another change.
         if (running && !resumable) turnReplyKey = replyKey
         // Read before the turn's start was known, the rows merged its saved steps into the reply before them when its
@@ -4051,3 +4145,29 @@ private val ChatMessage.isLocalOnly: Boolean
         is ChatMessage.Event -> false
         is ChatMessage.Command -> true
     }
+
+private const val NEW_TURN_SKEW_MS = 5_000L
+
+/**
+ * Estimates when a running turn began from the stored transcript when the gateway's `session.resume`
+ * omits `turn_started_at` (as on session-authority gateways). Walks back past the live reply, queued
+ * prompts, local rows and saved tool-only steps of the current turn to the settled user prompt that
+ * started it; returns null if a completed text reply separates it from the tail.
+ */
+internal fun inferredTurnStartedAtMillis(messages: List<ChatMessage>, maxMillis: Long): Long? {
+    for (i in messages.lastIndex downTo 0) {
+        when (val m = messages[i]) {
+            is ChatMessage.Notice, is ChatMessage.Command -> continue
+            is ChatMessage.User -> {
+                if (m.pending || m.queued || m.check != null) continue
+                return m.timestamp?.takeIf { it > 0.0 }?.let { (it * 1000.0).toLong().coerceAtMost(maxMillis) }
+            }
+            is ChatMessage.Assistant -> {
+                if (m.streaming || (m.tools.isNotEmpty() && m.reactionRowId == null && m.outcome == null)) continue
+                return null
+            }
+            is ChatMessage.Event -> return null
+        }
+    }
+    return null
+}

@@ -208,6 +208,9 @@ sealed interface Attachment {
  */
 data class ResponseStart(val replyKey: String, val offset: Int, val carried: String = "", val toolOffset: Int = 0)
 
+/** How trustworthy [ChatState.turnStartedAtMillis] currently is, so loaded history refines a fallback without overriding a real start. */
+enum class TurnStartSource { None, Fallback, Stashed, Authoritative }
+
 data class ChatState(
     /** The durable `sessions` row id; null for a new chat until `session.create` answers. */
     val storedSessionId: String? = null,
@@ -242,6 +245,9 @@ data class ChatState(
     val replyReactionsSupported: Boolean = true,
     /** A turn is running on the gateway (ours or one started elsewhere). */
     val running: Boolean = false,
+    /** When the currently running turn began (epoch ms), for the live elapsed clock; null when idle or unknown. */
+    val turnStartedAtMillis: Long? = null,
+    internal val turnStartSource: TurnStartSource = TurnStartSource.None,
     /** Transient `status.update` line while a turn runs. */
     val status: String? = null,
     /** The `status.update` kind of [status] ("compacted", "process", …); null when the line came from elsewhere. */

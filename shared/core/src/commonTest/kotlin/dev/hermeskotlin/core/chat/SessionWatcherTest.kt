@@ -2,12 +2,14 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
 import dev.hermeskotlin.core.rpc.isCall
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -476,6 +478,48 @@ class SessionWatcherTest {
         watcher.chats.first { "a" in it }
         assertEquals(1, sentMethods("session.activate").size)
         assertTrue(sentMethods("session.resume").isEmpty())
+    }
+
+    @Test
+    fun onTheSessionAuthorityNamedProfileIsForwardedOnAttachReplyAndAnswer() = runTest {
+        val scope = backgroundScope
+        gateway = FakeGateway(scope).apply {
+            ready = { AUTHORITY_READY }
+            http = { json("""{"messages":[]}""") }
+            answer = { call ->
+                val sid = call.param("session_id").orEmpty()
+                when (call.method) {
+                    "session.active_list" -> when (call.param("profile")) {
+                        "work" -> """{"sessions":[{"id":"rt-w","session_key":"w","status":"working","title":"Work Chat"}]}"""
+                        else -> """{"sessions":[]}"""
+                    }
+                    "session.resume" -> """{"session_id":"$sid","running":true,"open_requests":[]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val connection = gateway.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(FakeGateway.URL, "work") }
+        val clock = { testScheduler.currentTime + 1 }
+        val active = ActiveSessions(connection, scope, clock = clock, profiles = profiles)
+        val host = ChatHost(connection, SessionsApi(gateway.client), scope, active = active)
+        val tracker = AttentionTracker(connection, host, active, scope, clock)
+        val watcher = SessionWatcher(connection, host, active, tracker, scope, 10, clock).also { it.follow(true) }
+
+        watcher.chats.first { "w" in it }
+        val resumeParams = sentMethods("session.resume").single()["params"]!!.jsonObject
+        assertEquals("work", resumeParams["profile"]?.jsonPrimitive?.contentOrNull)
+
+        assertTrue(watcher.reply("w", "Carry on"))
+        val submitParams = sentMethods("prompt.submit").single()["params"]!!.jsonObject
+        assertEquals("work", submitParams["profile"]?.jsonPrimitive?.contentOrNull)
+
+        sockets.last().push(event("clarify.request", "rt-w", """{"prompt_id":"prm-w","execution_generation":2,"questions":[$q1]}"""))
+        watcher.chats.first { it["w"]?.requests?.isNotEmpty() == true }
+        val clarify = watcher.find("prm-w")?.second as InputRequest.Clarify
+        assertTrue(watcher.answer("prm-w", InputAnswers.clarify(clarify, listOf(listOf("Ada")))))
+        val respondParams = sentMethods("clarify.respond").single()["params"]!!.jsonObject
+        assertEquals("work", respondParams["profile"]?.jsonPrimitive?.contentOrNull)
     }
 
     private companion object {
