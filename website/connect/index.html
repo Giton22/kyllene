@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Hermes Agent to Android (Tailscale &amp; HTTPS) · Kyllene</title>
+<meta name="description" content="How to connect Kyllene, the open-source Hermes Agent Android app, to hermes dashboard over local Wi-Fi, Tailscale, HTTPS, or Cloudflare Access.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/connect/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:url" content="https://kyllene.app/connect/">
+<meta property="og:title" content="Connect Hermes Agent to Android · Kyllene">
+<meta property="og:description" content="Connect Kyllene to hermes dashboard over Wi-Fi, Tailscale, HTTPS, or Cloudflare Access, with no account and no middleman server.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Kyllene", "item": "https://kyllene.app/" },
+    { "@type": "ListItem", "position": 2, "name": "Connect Hermes Agent to Android", "item": "https://kyllene.app/connect/" }
+  ]
+}
+</script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/">Kyllene</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/connect/" aria-current="page">Connect</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Watches</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/connect/">Connect guide</a>
+        <a href="/push/">Encrypted push</a>
+        <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="/#install">Download</a>
+  </div>
+</header>
+
+<main>
+<section class="article-hero band">
+  <div class="wrap">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Kyllene</a>
+      <span aria-hidden="true">/</span>
+      <span>Connect guide</span>
+    </nav>
+    <span class="eyebrow">Networking</span>
+    <h1>Connect Hermes Agent to your Android phone</h1>
+    <p class="lede">Kyllene connects straight to the <code>hermes dashboard</code> running on your server, homelab, VPS, or Tailnet, the same way Hermes Desktop's remote gateway connection does. There is no Kyllene cloud and no account.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap prose">
+    <h2>What you need</h2>
+    <ul>
+      <li><strong>Hermes Agent 0.22.0 or newer</strong> running <code>hermes dashboard</code> on a machine reachable from your phone. Older versions still connect, and Kyllene will remind you to run <code>hermes update</code>.</li>
+      <li><strong>Android 8.0 or newer</strong> with the latest Kyllene APK from <a href="https://github.com/Giton22/kyllene/releases/latest">GitHub Releases</a>.</li>
+      <li><strong>A network path</strong> between your phone and your gateway: local Wi-Fi, Tailscale, or an <code>https://</code> address.</li>
+    </ul>
+
+    <h2>Three ways to reach your gateway</h2>
+
+    <h3>1. Tailscale (recommended for remote access)</h3>
+    <p>Install <a href="https://tailscale.com">Tailscale</a> on both your Hermes host and your Android phone. Point Kyllene at your machine's MagicDNS name or Tailscale IP (with the dashboard port, or over Tailscale Serve HTTPS). Your traffic stays on your private Tailnet without exposing your dashboard to the public internet.</p>
+
+    <h3>2. Local Wi-Fi</h3>
+    <p>On the same home or office network, enter your host's local IP address and dashboard port directly. Kyllene saves multiple gateways and keeps each one signed in, so you can switch between a home server and a VPS in one tap.</p>
+
+    <h3>3. Public HTTPS and Cloudflare Access</h3>
+    <p>If your Hermes dashboard sits behind a reverse proxy with HTTPS, enter its <code>https://</code> URL. Kyllene warns before it would send a password over an unencrypted internet connection.</p>
+    <p>Gateways protected by <strong>Cloudflare Access</strong> are supported natively with a Cloudflare service token (Client ID and Client Secret).</p>
+
+    <h2>Sign-in methods</h2>
+    <ul>
+      <li><strong>Username and password:</strong> your standard Hermes dashboard credentials, stored encrypted with a key in the Android Keystore.</li>
+      <li><strong>SSO / OIDC gateways:</strong> sign in through your browser if your gateway uses single sign-on.</li>
+    </ul>
+
+    <h2>Troubleshooting with Check connection</h2>
+    <p>If a gateway doesn't answer, open <strong>Settings → Check connection</strong> inside Kyllene. It tests three steps one at a time (reaching the server, verifying sign-in, and establishing the live event stream) and tells you specifically what to fix.</p>
+
+    <div class="callout">
+      <p><strong>Need notifications when you leave Wi-Fi or Tailscale?</strong> Set up the optional <a href="/push/">end-to-end encrypted push plugin</a> to receive Hermes notifications over mobile data without Google services. Approving and replying from a notification still use your direct gateway connection.</p>
+    </div>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="/#install">Download Kyllene for Android</a>
+      <a class="btn btn-ghost" href="https://github.com/Giton22/kyllene">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="/">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll(".menu nav a").forEach((a) => {
+    a.addEventListener("click", () => { a.closest("details").open = false; });
+  });
+</script>
+</body>
+</html>

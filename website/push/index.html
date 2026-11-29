@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encrypted push for Hermes Agent on Android · Kyllene</title>
+<meta name="description" content="Get Hermes Agent notifications on Android outside your network using end-to-end encrypted ntfy push, without Google Play Services.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/push/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:url" content="https://kyllene.app/push/">
+<meta property="og:title" content="Encrypted push notifications for Hermes Agent on Android · Kyllene">
+<meta property="og:description" content="End-to-end encrypted push notifications for Hermes Agent over ntfy, without Google services.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Kyllene", "item": "https://kyllene.app/" },
+    { "@type": "ListItem", "position": 2, "name": "Encrypted push notifications", "item": "https://kyllene.app/push/" }
+  ]
+}
+</script>
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="/">Kyllene</a>
+    <nav class="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/connect/">Connect</a>
+      <a href="/push/" aria-current="page">Encrypted push</a>
+      <a href="/watches/">Watches</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/connect/">Connect guide</a>
+        <a href="/push/">Encrypted push</a>
+        <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/#install">Install</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="/#install">Download</a>
+  </div>
+</header>
+
+<main>
+<section class="article-hero band">
+  <div class="wrap">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="/">Kyllene</a>
+      <span aria-hidden="true">/</span>
+      <span>Encrypted push</span>
+    </nav>
+    <span class="eyebrow">Notifications</span>
+    <h1>Hermes Agent push notifications on Android, end-to-end encrypted</h1>
+    <p class="lede">When your phone is off Wi-Fi or your Tailnet, Kyllene can still notify you when Hermes finishes a turn or asks to run a command, with no Google services and no plaintext leaving your gateway.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap prose">
+    <h2>How it works</h2>
+    <p>When Kyllene can reach your gateway directly, notifications arrive straight over the live gateway connection. When you enable optional off-network push, Kyllene installs and registers the <code>herald-push</code> plugin on your Hermes gateway.</p>
+    <p>Both your gateway and your Android phone make outbound connections to an <strong>ntfy</strong> server (public <code>https://ntfy.sh</code> by default, or your own self-hosted ntfy instance). Neither side needs to open an inbound port.</p>
+
+    <h2>End-to-end encrypted and signed</h2>
+    <ul>
+      <li><strong>Per-device keys:</strong> during registration over your authenticated gateway session, your phone and gateway each generate P-256 key pairs for encryption (ECDH + AES-256-GCM) and signing (ECDSA P-256/SHA-256).</li>
+      <li><strong>Android Keystore:</strong> your phone's private keys never leave the device and are wrapped by an Android Keystore key.</li>
+      <li><strong>Opaque relay:</strong> the ntfy server only sees encrypted, signed envelopes on random 128-bit topic names, never your prompts, commands, or replies.</li>
+      <li><strong>Pinned plugin commits:</strong> Kyllene installs the push plugin at a pinned commit so unreviewed code never lands on your gateway.</li>
+    </ul>
+
+    <h2>Notification actions and current scope</h2>
+    <p>When your phone can reach your gateway directly (over Wi-Fi, Tailscale, or HTTPS), you can tap <strong>Approve</strong>, <strong>Deny</strong>, or <strong>Reply</strong> straight from the Android notification shade.</p>
+    <p>Off-network push currently runs one way (gateway to phone), delivering bot messages, approval alerts, scheduled job reports, and call rings when your gateway is out of reach. Sending approvals or replies back over push (<code>p2g</code>) is reserved in the protocol and not implemented yet, so acting on a notification still uses your direct gateway connection.</p>
+
+    <div class="callout">
+      <p>The full wire protocol specification is documented in <a href="https://github.com/Giton22/kyllene/blob/master/docs/push-protocol.md">docs/push-protocol.md</a> on GitHub.</p>
+    </div>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="/#install">Download Kyllene for Android</a>
+      <a class="btn btn-ghost" href="/connect/">Gateway connection guide</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="/">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll(".menu nav a").forEach((a) => {
+    a.addEventListener("click", () => { a.closest("details").open = false; });
+  });
+</script>
+</body>
+</html>
