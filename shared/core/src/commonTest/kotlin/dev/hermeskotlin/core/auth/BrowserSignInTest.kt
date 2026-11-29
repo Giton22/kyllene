@@ -186,6 +186,13 @@ class BrowserSignInTest {
     }
 
     @Test
+    fun callbackQueryDecodesAndSurvivesBrokenEscapes() {
+        assertEquals(mapOf("code" to "a b", "state" to "s"), callbackQuery("/callback?code=a%20b&state=s"))
+        assertEquals(emptyMap(), callbackQuery("/callback"))
+        assertEquals(emptyMap(), callbackQuery("/callback?code=%zz&state=%"))
+    }
+
+    @Test
     fun holdsTheAppUpFromBeforeTheBrowserOpensUntilTheCodeIsRedeemed() = runTest {
         var heldWhileWaiting = false
         val (browser, loopback) = signIn { opened ->
