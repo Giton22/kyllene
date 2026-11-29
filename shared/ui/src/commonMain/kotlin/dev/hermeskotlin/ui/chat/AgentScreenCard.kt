@@ -287,9 +287,14 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
             held = null
         }
     }
-    LaunchedEffect(call.running, heldTap, send) {
+    LaunchedEffect(call.running, heldTap, send, answered, open) {
         val (_, result) = heldTap ?: return@LaunchedEffect
         if (call.running || send == null || sent.value) return@LaunchedEffect
+        // Answered anyway (on another device, say), or the chat moved on from it: the kept tap has nothing to answer.
+        if (answered || !open) {
+            held = null
+            return@LaunchedEffect
+        }
         // The call ended without taking it (it was never waited on here, or the agent gave up): it goes as words.
         sent.value = true
         held = null

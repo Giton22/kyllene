@@ -147,6 +147,45 @@ class AgentScreenLateTapTest {
     }
 
     @Test
+    fun aKeptTapIsDroppedWhenTheCallWasAnsweredElsewhereOrTheChatMovedOn() {
+        listOf("answered elsewhere", "moved on").forEach { case ->
+            runComposeUiTest {
+                var call by mutableStateOf(ToolActivity("choose", SHOW_UI_TOOL, running = true, agentScreen = screen))
+                var open by mutableStateOf(true)
+                val browser = Browser()
+                val koin = koinApplication { modules(module { single { AgentScreens() }; single<DesktopWeb> { browser } }) }
+                val sent = mutableListOf<String>()
+
+                setContent {
+                    KoinIsolatedContext(koin) {
+                        HermesTheme(ColorScheme.Light) {
+                            CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides { sent += it }) {
+                                CompositionLocalProvider(LocalAgentScreens provides rememberAgentScreenContext()) {
+                                    AgentScreenCard(ScreenView(call, call, screen), open = open)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                waitUntil { browser.takesTaps == true }
+                browser.answer!!("pick", tap)
+                waitForIdle()
+                if (case == "answered elsewhere") {
+                    call = call.copy(running = false, output = """{"event":"left","surface_id":"pick"}""")
+                } else {
+                    open = false
+                    waitForIdle()
+                    call = call.copy(running = false, failed = true, output = AgentScreens.NOT_SHOWN)
+                }
+                waitForIdle()
+                assertTrue(sent.isEmpty(), case)
+                assertEquals(false, browser.takesTaps, case)
+            }
+        }
+    }
+
+    @Test
     fun aClosedCardTakesNoTapsAndSaysNothingOfThem() = runComposeUiTest {
         var open by mutableStateOf(true)
         val call = ToolActivity("choose", SHOW_UI_TOOL, agentScreen = screen.copy(wait = false), output = """{"shown":true}""")
