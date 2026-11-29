@@ -272,6 +272,10 @@ class ChatSession(
         voiceLive: VoiceLiveTurn? = null,
     ): SendOutcome = submitPrompt(text, attachments, display, queue, voiceLive, resent = emptyList())
 
+    /** A card answer has no composer draft to restore on an idle send's refusal. */
+    suspend fun submitCardAnswer(text: String): SendOutcome =
+        submitPrompt(text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(), keepRejected = true)
+
     /**
      * Sets or clears the user's reaction on the stored reply [replyKey], by its row: the newest row can change
      * meanwhile. Reactions go one at a time; another tap on the same reply (by its row: a reload can rename a live
@@ -2109,28 +2113,37 @@ class ChatSession(
      *
      * A steer the turn ended before reading isn't lost: the gateway queues the leftover as the next prompt,
      * and that turn shows up like one started elsewhere, its prompt pulled from the transcript.
+     * A card answer opts out of client fallback so a refused steer cannot start another turn.
      */
-    suspend fun steer(text: String): SendOutcome {
+    suspend fun steer(text: String, fallbackToPrompt: Boolean = true): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return SendOutcome.NotSent
         val client = connectedClient()
         val runtimeId = client?.let(::liveRuntimeId)
-        // Offline or mid-reconnect, submit says so or attaches again, and queues the text.
-        if (!_state.value.running || client == null || runtimeId == null) return submit(trimmed, queue = true)
+        val generation = executionGeneration
+        if (!_state.value.running || client == null || runtimeId == null ||
+            (!fallbackToPrompt && client.sessionAuthority && generation == null)
+        ) {
+            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            _state.update { it.copy(error = STEER_NOT_SENT) }
+            return SendOutcome.NotSent
+        }
         val key = "local-${_state.value.keySeq}"
         _state.update {
             it.copy(messages = it.messages + ChatMessage.User(key, trimmed, pending = true), keySeq = it.keySeq + 1, error = null)
         }
         val reply = try {
-            steerOnGateway(client, runtimeId, trimmed)
+            steerOnGateway(client, runtimeId, trimmed, generation)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
             removeMessage(key)
-            if (e.code == STEER_UNSUPPORTED) return submit(trimmed)
-            // Refused before any agent saw it: the turn it was meant for is gone, or can't take a steer. It runs next.
-            if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true)
-            _state.update { it.copy(error = e.message.ifBlank { "Couldn't steer the reply." }) }
+            if (fallbackToPrompt) {
+                if (e.code == STEER_UNSUPPORTED) return submit(trimmed)
+                // Refused before any agent saw it: it can run next as an ordinary prompt.
+                if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true)
+            }
+            _state.update { it.copy(error = e.message.ifBlank { STEER_NOT_SENT }) }
             return SendOutcome.NotSent
         } catch (e: SteerNotSent) {
             // The running turn couldn't be read, so nothing went out: the text goes back.
@@ -2154,9 +2167,10 @@ class ChatSession(
             ) {}
         }
         if (status != STEER_ACCEPTED) {
-            // Turned down: the turn ended meanwhile, or the agent can't take it now. It runs next instead.
             removeMessage(key)
-            return submit(trimmed, queue = true)
+            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            _state.update { it.copy(error = STEER_NOT_SENT) }
+            return SendOutcome.NotSent
         }
         _state.update { state ->
             // Like a correction: what streamed so far stays above it, the rest of the turn continues below.
@@ -2267,7 +2281,7 @@ class ChatSession(
      *
      * @throws SteerNotSent when the running turn couldn't be read.
      */
-    private suspend fun steerOnGateway(client: JsonRpcClient, runtimeId: String, text: String): JsonObject? {
+    private suspend fun steerOnGateway(client: JsonRpcClient, runtimeId: String, text: String, generation: Long?): JsonObject? {
         suspend fun send(id: String, generation: Long?) = client.request(
             "session.steer",
             buildJsonObject {
@@ -2277,7 +2291,7 @@ class ChatSession(
             },
         ) as? JsonObject
         if (!client.sessionAuthority) return send(runtimeId, null)
-        executionGeneration?.let { return send(runtimeId, it) }
+        generation?.let { return send(runtimeId, it) }
         val fresh = try {
             attach(client, reconnected = true)
         } catch (e: CancellationException) {
@@ -2294,8 +2308,8 @@ class ChatSession(
             }
             throw SteerNotSent(e)
         }
-        val generation = executionGeneration?.takeIf { _state.value.running } ?: return null
-        return send(fresh, generation)
+        val freshGeneration = executionGeneration?.takeIf { _state.value.running } ?: return null
+        return send(fresh, freshGeneration)
     }
 
     /** A resume overtaken by a change of connection. */
@@ -3541,6 +3555,7 @@ class ChatSession(
 
         /** `session.steer`'s status for a steer the agent didn't take, or (on the session authority) may have. */
         const val STEER_REJECTED = "rejected"
+        const val STEER_NOT_SENT = "Couldn't steer the reply."
 
         /**
          * Session-authority refusals of a steer that came before any agent saw it (session_busy_controls.py

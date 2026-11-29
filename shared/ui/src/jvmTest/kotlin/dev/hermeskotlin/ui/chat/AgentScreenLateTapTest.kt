@@ -14,6 +14,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.SHOW_UI_TOOL
 import dev.hermeskotlin.core.chat.ScreenView
@@ -68,6 +69,11 @@ class AgentScreenLateTapTest {
         override fun PluginPage(url: String, gateway: String, title: String, onClose: () -> Unit) = Unit
     }
 
+    private fun recordAnswers(sent: MutableList<String>): (String, (SendOutcome) -> Unit) -> Unit = { text, done ->
+        sent += text
+        done(SendOutcome.Sent)
+    }
+
     @Test
     fun aTapWhileTheScreenOpensReachesTheCallOnceItWaits() = runComposeUiTest {
         val owner = object : LifecycleOwner {
@@ -87,7 +93,7 @@ class AgentScreenLateTapTest {
                     CompositionLocalProvider(
                         LocalLifecycleOwner provides owner,
                         LocalAgentScreenChat provides "chat",
-                        LocalAgentScreenSend provides { sent += it },
+                        LocalAgentScreenSend provides recordAnswers(sent),
                     ) {
                         CompositionLocalProvider(LocalAgentScreens provides rememberAgentScreenContext()) {
                             LaunchedEffect(Unit) { owner.lifecycle.currentState = Lifecycle.State.STARTED }
@@ -125,7 +131,7 @@ class AgentScreenLateTapTest {
         setContent {
             KoinIsolatedContext(koin) {
                 HermesTheme(ColorScheme.Light) {
-                    CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides { sent += it }) {
+                    CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides recordAnswers(sent)) {
                         CompositionLocalProvider(LocalAgentScreens provides rememberAgentScreenContext()) {
                             AgentScreenCard(ScreenView(call, call, screen), open = true)
                         }
@@ -159,7 +165,7 @@ class AgentScreenLateTapTest {
                 setContent {
                     KoinIsolatedContext(koin) {
                         HermesTheme(ColorScheme.Light) {
-                            CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides { sent += it }) {
+                            CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides recordAnswers(sent)) {
                                 CompositionLocalProvider(LocalAgentScreens provides rememberAgentScreenContext()) {
                                     AgentScreenCard(ScreenView(call, call, screen), open = open)
                                 }
@@ -196,11 +202,18 @@ class AgentScreenLateTapTest {
         val browser = Browser()
         val koin = koinApplication { modules(module { single { AgentScreens() }; single<DesktopWeb> { browser } }) }
         val sent = mutableListOf<String>()
+        var settle: ((SendOutcome) -> Unit)? = null
 
         setContent {
             KoinIsolatedContext(koin) {
                 HermesTheme(ColorScheme.Light) {
-                    CompositionLocalProvider(LocalAgentScreenChat provides "chat", LocalAgentScreenSend provides { sent += it }) {
+                    CompositionLocalProvider(
+                        LocalAgentScreenChat provides "chat",
+                        LocalAgentScreenSend provides { text, done ->
+                            sent += text
+                            settle = done
+                        },
+                    ) {
                         CompositionLocalProvider(LocalAgentScreens provides rememberAgentScreenContext()) {
                             AgentScreenCard(ScreenView(call, call, call.agentScreen!!), open = open)
                         }
@@ -221,6 +234,13 @@ class AgentScreenLateTapTest {
         browser.answer!!("pick", tap)
         waitForIdle()
         assertEquals(listOf(screenTapMessage(tap)), sent)
+        assertFalse(browser.takesTaps == true)
+        runOnIdle { settle?.invoke(SendOutcome.NotSent) }
+        waitUntil { browser.takesTaps == true }
+        browser.answer!!("pick", tap)
+        waitForIdle()
+        assertEquals(List(2) { screenTapMessage(tap) }, sent)
+        runOnIdle { settle?.invoke(SendOutcome.Unsettled) }
         assertFalse(browser.takesTaps == true)
     }
 }
