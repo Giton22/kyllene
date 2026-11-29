@@ -836,6 +836,40 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aRefusedCardSteerDoesNotBecomeTheNextPrompt() = runTest {
+        val (chat, transport) = runningChat(
+            backgroundScope,
+            mapOf("session.steer" to """{"status":"rejected"}""", "prompt.submit" to """{"status":"queued"}"""),
+        )
+
+        assertEquals(SendOutcome.NotSent, chat.steer("Tapped salad", fallbackToPrompt = false))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertTrue(chat.state.value.error != null)
+    }
+
+    @Test
+    fun aCardSteerKeepsItsGenerationAndAnAmbiguousRefusalIsNotRetried() = runTest {
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"stored-1","running":true,"execution_generation":4}""",
+                "session.steer" to """{"status":"rejected"}""",
+            ),
+            ready = AUTHORITY_READY,
+        )
+        val chat = ChatSession(url, "stored-1", "Chat", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "stored-1" && it.running }
+
+        assertEquals(SendOutcome.Unsettled, chat.steer("Tapped salad", fallbackToPrompt = false))
+        val steer = transport.sent.value.single { it.isCall("session.steer") }
+        assertEquals("4", steer.param("execution_generation"))
+        assertEquals("Tapped salad", steer.param("text"))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertEquals(SendCheck.Unknown, chat.state.value.messages.filterIsInstance<ChatMessage.User>().last().check)
+    }
+
+    @Test
     fun aRejectedSteerRunsAsTheNextPrompt() = runTest {
         val (chat, transport) = runningChat(
             backgroundScope,

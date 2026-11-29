@@ -26,6 +26,7 @@ import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
@@ -662,6 +663,12 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
+        onCardAnswer = transcript.session?.takeIf { ownsTranscript }?.let { chat ->
+            val send: (String, (SendOutcome) -> Unit) -> Unit = { text, onResult ->
+                viewModel.sendCardAnswer(chat, state, text, onResult)
+            }
+            send
+        },
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
@@ -835,6 +842,7 @@ internal fun ChatView(
     placeholder: String,
     notice: String?,
     actions: ChatActions,
+    onCardAnswer: ((String, (SendOutcome) -> Unit) -> Unit)? = null,
     widgetFiles: WidgetFiles? = null,
     /** The prompt being edited in the composer, whose send replaces it. */
     editing: String? = null,
@@ -1169,7 +1177,7 @@ internal fun ChatView(
                                     ScreenViews.of(state.messages, views)
                                 }
                             },
-                            LocalAgentScreenSend provides actions::sendPrompt,
+                            LocalAgentScreenSend provides onCardAnswer,
                             LocalCommentHost provides commentHost,
                         ) {
                             key(conversationKey) {

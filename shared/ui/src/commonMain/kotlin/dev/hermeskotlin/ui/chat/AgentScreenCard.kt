@@ -36,7 +36,9 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ScreenView
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.screenViews
@@ -127,10 +129,9 @@ internal val LocalAgentScreenChat = compositionLocalOf<String?> { null }
 internal expect fun agentScreenRendererAvailable(): Boolean
 
 /**
- * Where a tap on a screen goes when no call waits on it: the chat's next message, from the user. Null where
- * taps can't be sent (a preview, a chat that isn't open).
+ * Sends an answer when no call waits on the card. Null when the chat cannot send taps (for example a preview).
  */
-internal val LocalAgentScreenSend = compositionLocalOf<((String) -> Unit)?> { null }
+internal val LocalAgentScreenSend = compositionLocalOf<((String, (SendOutcome) -> Unit) -> Unit)?> { null }
 
 /**
  * Draws [screen], the call [key]'s. Taps go to [onAnswer] only while [takesTaps]; at other times it's a picture of
@@ -203,6 +204,12 @@ internal class ScreenViews(
     }
 }
 
+/** Recheck before sending a tap from a card whose transcript may have changed since it was drawn. */
+internal fun ChatState.cardAnswerBoundary() = messages.lastOrNull(ScreenViews::movesOn)?.key to
+    messages.asReversed().firstNotNullOfOrNull { message ->
+        (message as? ChatMessage.Assistant)?.tools?.lastOrNull { it.agentScreen != null }
+    }
+
 internal val LocalScreenViews = compositionLocalOf { ScreenViews(emptyMap()) }
 
 /**
@@ -270,12 +277,20 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
         }
         wasRunning = call.running
     }
-    // No call waits on it (the agent didn't wait, or the call ended without an answer): while the card is open (see
-    // ScreenViews), a tap still reaches the agent, as the user's next message. Once only, and never for a screen
-    // already answered.
+    // When no call waits, an open card can steer the running turn or send the user's next message.
     val send = LocalAgentScreenSend.current
     // Read when the tap comes, not as composed: taps come one after another, faster than the card recomposes.
     val sent = rememberSaveable(call.id) { mutableStateOf(false) }
+    // The pending user row closes a recreated card. Only a settled send belongs in saved UI state.
+    val sending = remember(call.id) { mutableStateOf(false) }
+    fun sendAnswer(result: JsonElement) {
+        val sendAnswer = send ?: return
+        sending.value = true
+        sendAnswer(screenTapMessage(result)) {
+            sent.value = it != SendOutcome.NotSent
+            sending.value = false
+        }
+    }
     // A tap while the screen is drawn but its call's request hasn't reached the phone yet ("Opening…"): kept, as
     // [surface, answer], and handed to the call once it waits, or sent as the next message if it never does.
     var held by rememberSaveable(call.id) { mutableStateOf<String?>(null) }
@@ -284,7 +299,7 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
     // call that failed wasn't, even after a tap (the answer was too long, say): the user can tap again.
     val answered = !call.failed && (tappedLive || call.output.orEmpty().contains("\"event\""))
     val opening = waits && !live && !wasLive && !answered
-    val replies = open && send != null && !call.running && !answered && !sent.value && heldTap == null
+    val replies = open && send != null && !call.running && !answered && !sent.value && !sending.value && heldTap == null
     LaunchedEffect(live, heldTap) {
         val (surface, result) = heldTap ?: return@LaunchedEffect
         if (!live) return@LaunchedEffect
@@ -297,7 +312,7 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
     }
     LaunchedEffect(call.running, heldTap, send, answered, open) {
         val (_, result) = heldTap ?: return@LaunchedEffect
-        if (call.running || send == null || sent.value) return@LaunchedEffect
+        if (call.running || send == null || sent.value || sending.value) return@LaunchedEffect
         // Answered anyway (on another device, say), the chat moved on from it, or the call ended for another reason
         // than not being shown (the user stopped it, say): the kept tap has nothing to answer. An open card takes a
         // tap again.
@@ -306,9 +321,8 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
             return@LaunchedEffect
         }
         // The call ended without taking it (the phone never showed it in time): it goes as words.
-        sent.value = true
         held = null
-        send(screenTapMessage(result))
+        sendAnswer(result)
     }
     val takesTaps = live || replies || (opening && heldTap == null)
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
@@ -327,9 +341,8 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
                     if (answeredHere) tappedLive = true
                 } else if (opening && held == null) {
                     held = JsonArray(listOf(JsonPrimitive(surface), result)).toString()
-                } else if (replies && send != null && !sent.value) {
-                    sent.value = true
-                    send(screenTapMessage(result))
+                } else if (replies && !sent.value && !sending.value) {
+                    sendAnswer(result)
                 }
             },
             onFail = { surface, message ->
