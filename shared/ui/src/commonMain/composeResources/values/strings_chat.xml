@@ -147,6 +147,9 @@
     <string name="chat_screen_opening">Opening…</string>
     <string name="chat_screen_tap_answers">A tap answers in the chat</string>
     <string name="chat_screen_click_answers">A click answers in the chat</string>
+    <string name="chat_screen_asked_earlier_tap">Asked earlier: a tap still answers in the chat</string>
+    <string name="chat_screen_asked_earlier_click">Asked earlier: a click still answers in the chat</string>
+    <string name="chat_screen_held">Got your answer: it goes once the screen opens</string>
 
     <!-- Tool calls -->
     <string name="chat_tool_failed">Failed</string>

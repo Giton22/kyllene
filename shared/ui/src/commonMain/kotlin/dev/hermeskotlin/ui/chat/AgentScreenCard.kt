@@ -38,6 +38,7 @@ import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ScreenView
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.screenViews
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.AgentScreens.DesktopStage
@@ -53,6 +54,7 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.designsystem.warning
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -150,33 +152,57 @@ internal expect fun AgentScreenSurface(
 )
 
 /**
- * The chat's screens ([byCall], from [screenViews]) and the calls in its last message, once finished ([newest]):
- * a tap on a screen that one of them made or changed, and no call waits on, is sent as the next message. A
- * message after it (the user's own, or a new turn) means the conversation moved on.
+ * The chat's screens ([byCall], from [screenViews]) and which of them still take a tap that no call waits on
+ * ([open], by the id of the call whose card it is): it's sent as the user's next message. Only the newest screen
+ * does, until the user sends something of their own after it, or while it's from history the agent no longer holds
+ * (before a compression, or from a session the chat moved on from). Turns the user didn't start (a scheduled job's
+ * message, a subagent or `/bg` reporting back, the agent carrying on) and a reply still streaming leave it open.
+ * [earlier] are the open ones with something newer below them, so the card says it was asked earlier.
  */
-internal class ScreenViews(val byCall: Map<String, ScreenView>, val newest: Set<String>) {
+internal class ScreenViews(
+    val byCall: Map<String, ScreenView>,
+    val open: Set<String> = emptySet(),
+    val earlier: Set<String> = emptySet(),
+) {
     companion object {
         fun of(messages: List<ChatMessage>, took: (AgentScreen) -> Boolean = { true }) =
-            ScreenViews(screenViews(calls(messages), took), newest(messages))
+            of(messages, screenViews(calls(messages), took))
+
+        fun of(messages: List<ChatMessage>, views: Map<String, ScreenView>): ScreenViews {
+            // The views come in the order their cards were made: a newer screen replaces the ones above it.
+            val newest = views.values.lastOrNull()?.takeUnless { it.owner.earlier } ?: return ScreenViews(views)
+            val at = messages.indexOfLast { message ->
+                (message as? ChatMessage.Assistant)?.tools?.any { it.id == newest.latest.id } == true
+            }
+            if (at < 0) return ScreenViews(views)
+            val after = messages.subList(at + 1, messages.size)
+            if (after.any(::movesOn)) return ScreenViews(views)
+            val open = setOf(newest.owner.id)
+            return ScreenViews(views, open, earlier = if (after.isEmpty()) emptySet() else open)
+        }
 
         /** Every tool call in the chat, in order: what the screens are made from. */
         fun calls(messages: List<ChatMessage>): List<ToolActivity> =
             messages.flatMap { (it as? ChatMessage.Assistant)?.tools.orEmpty() }
 
-        /** The calls of the newest reply, once it finished. */
-        fun newest(messages: List<ChatMessage>): Set<String> =
-            (messages.lastOrNull() as? ChatMessage.Assistant)?.takeUnless { it.streaming }?.tools.orEmpty().mapTo(HashSet()) { it.id }
+        /**
+         * A message after which no screen above it takes a tap: one the user sent (typed, spoken, a suggested reply,
+         * a steer, a tap on another screen, on any device), or a compaction. Machinery the agent reads (a scheduled
+         * job, a subagent's report, a plugin's prompt) never shows as a prompt: it's an event, a notice or nothing.
+         */
+        fun movesOn(message: ChatMessage): Boolean =
+            message is ChatMessage.User || (message as? ChatMessage.Event)?.event is TranscriptEvent.Compaction
     }
 }
 
-internal val LocalScreenViews = compositionLocalOf { ScreenViews(emptyMap(), emptySet()) }
+internal val LocalScreenViews = compositionLocalOf { ScreenViews(emptyMap()) }
 
 /**
  * A screen the agent drew with `phone_show_ui`, under the reply that made it, with what later calls changed on
  * it: a card, with an accent edge while it waits. The newest of those calls is the one that waits or ended.
  */
 @Composable
-internal fun AgentScreenCard(view: ScreenView, newest: Boolean) {
+internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Boolean = false) {
     val screen = view.screen
     val call = view.latest
     if (!agentScreenRendererAvailable()) return
@@ -236,15 +262,40 @@ internal fun AgentScreenCard(view: ScreenView, newest: Boolean) {
         }
         wasRunning = call.running
     }
-    // No call waits on it (the agent didn't wait, or the call ended without an answer): on the newest reply, a tap
-    // still reaches the agent, as the user's next message. Once only, and never for a screen already answered.
+    // No call waits on it (the agent didn't wait, or the call ended without an answer): while the card is open (see
+    // ScreenViews), a tap still reaches the agent, as the user's next message. Once only, and never for a screen
+    // already answered.
     val send = LocalAgentScreenSend.current
     // Read when the tap comes, not as composed: taps come one after another, faster than the card recomposes.
     val sent = rememberSaveable(call.id) { mutableStateOf(false) }
+    // A tap while the screen is drawn but its call's request hasn't reached the phone yet ("Opening…"): kept, as
+    // [surface, answer], and handed to the call once it waits, or sent as the next message if it never does.
+    var held by rememberSaveable(call.id) { mutableStateOf<String?>(null) }
+    val heldTap = remember(held) { held?.let(::heldTap) }
     // Answered: the call returned a tap, or one was tapped here while it waited (its result may not be in yet). A
     // call that failed wasn't, even after a tap (the answer was too long, say): the user can tap again.
     val answered = !call.failed && (tappedLive || call.output.orEmpty().contains("\"event\""))
-    val replies = newest && send != null && !call.running && !answered && !sent.value
+    val opening = waits && !live && !wasLive && !answered
+    val replies = open && send != null && !call.running && !answered && !sent.value && heldTap == null
+    LaunchedEffect(live, heldTap) {
+        val (surface, result) = heldTap ?: return@LaunchedEffect
+        if (!live) return@LaunchedEffect
+        val answeredHere = if (isDesktop) context.registry?.answer(chat, surface, result, call.id) == true
+        else context.onAnswer(chat, surface, result, call.id)
+        if (answeredHere) {
+            tappedLive = true
+            held = null
+        }
+    }
+    LaunchedEffect(call.running, heldTap, send) {
+        val (_, result) = heldTap ?: return@LaunchedEffect
+        if (call.running || send == null || sent.value) return@LaunchedEffect
+        // The call ended without taking it (it was never waited on here, or the agent gave up): it goes as words.
+        sent.value = true
+        held = null
+        send(screenTapMessage(result))
+    }
+    val takesTaps = live || replies || (opening && heldTap == null)
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AgentScreenSurface(
@@ -252,13 +303,15 @@ internal fun AgentScreenCard(view: ScreenView, newest: Boolean) {
             key = view.owner.id,
             screen = screen,
             live = live,
-            takesTaps = live || replies,
+            takesTaps = takesTaps,
             onAnswer = { surface, result ->
                 if (live) {
                     // Only a tap a call took: one just after the turn stopped went nowhere, and may be tapped again.
                     val answeredHere = if (isDesktop) context.registry?.answer(chat, surface, result, call.id) == true
                     else context.onAnswer(chat, surface, result, call.id)
                     if (answeredHere) tappedLive = true
+                } else if (opening && held == null) {
+                    held = JsonArray(listOf(JsonPrimitive(surface), result)).toString()
                 } else if (replies && send != null && !sent.value) {
                     sent.value = true
                     send(screenTapMessage(result))
@@ -277,12 +330,15 @@ internal fun AgentScreenCard(view: ScreenView, newest: Boolean) {
                 .heightIn(max = 560.dp)
                 .clip(shape)
                 .background(Theme[colors][surface])
-                .border(1.dp, if (live || replies) Theme[colors][accentSoft] else Theme[colors][stroke], shape)
+                .border(1.dp, if (takesTaps || heldTap != null) Theme[colors][accentSoft] else Theme[colors][stroke], shape)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         )
         val note = when {
             live -> stringResource(Res.string.chat_screen_waiting)
-            waits && !wasLive -> stringResource(Res.string.chat_screen_opening)
+            heldTap != null -> stringResource(Res.string.chat_screen_held)
+            opening -> stringResource(Res.string.chat_screen_opening)
+            replies && askedEarlier ->
+                stringResource(if (isDesktop) Res.string.chat_screen_asked_earlier_click else Res.string.chat_screen_asked_earlier_tap)
             replies -> stringResource(if (isDesktop) Res.string.chat_screen_click_answers else Res.string.chat_screen_tap_answers)
             else -> null
         }
@@ -290,11 +346,18 @@ internal fun AgentScreenCard(view: ScreenView, newest: Boolean) {
             Text(
                 note,
                 style = Theme[typography][caption],
-                color = if (live || replies) Theme[colors][accentText] else Theme[colors][textTertiary],
+                color = if (takesTaps || heldTap != null) Theme[colors][accentText] else Theme[colors][textTertiary],
                 modifier = Modifier.padding(start = 4.dp),
             )
         }
     }
+}
+
+/** A tap kept while its screen opened, as the card saves it: its surface and its answer. */
+private fun heldTap(saved: String): Pair<String, JsonElement>? {
+    val parts = runCatching { Json.parseToJsonElement(saved) }.getOrNull() as? JsonArray ?: return null
+    val surface = (parts.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return null
+    return surface to (parts.getOrNull(1) ?: return null)
 }
 
 /** A live, request-scoped card whose provenance is displayed by Kyllene outside the remote surface. */

@@ -1157,14 +1157,16 @@ internal fun ChatView(
                             LocalScreenViews provides LocalAgentScreens.current.let { screens ->
                                 // Worked out again when a tool call changes, not on every token of a reply.
                                 val calls = ScreenViews.calls(state.messages)
-                                val newest = ScreenViews.newest(state.messages)
-                                remember(calls, newest, screens, agentScreenChat) {
+                                // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
+                                val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
+                                val count = state.messages.size
+                                remember(calls, movedOn, count, screens, agentScreenChat) {
                                     val views = if (isDesktop) {
                                         screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
                                     } else {
                                         screenViews(calls, took = { screens.took(agentScreenChat, it) })
                                     }
-                                    ScreenViews(views, newest)
+                                    ScreenViews.of(state.messages, views)
                                 }
                             },
                             LocalAgentScreenSend provides actions::sendPrompt,
@@ -3216,7 +3218,9 @@ internal fun AssistantReply(
         // Screens the agent drew, under what it said and whatever the tool-activity setting: they're for the user to answer.
         val screens = LocalScreenViews.current
         message.tools.forEach { call ->
-            screens.byCall[call.id]?.let { key(call.id) { AgentScreenCard(it, newest = it.latest.id in screens.newest) } }
+            screens.byCall[call.id]?.let { view ->
+                key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
+            }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
         if (media.isNotEmpty()) ReplyMediaList(media)
