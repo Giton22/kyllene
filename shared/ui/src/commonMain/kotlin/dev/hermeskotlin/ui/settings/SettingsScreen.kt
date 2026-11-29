@@ -902,6 +902,16 @@ internal fun SettingsView(
                         icon = Lucide.MessageCircle,
                     )
                     Divider()
+                    if (!isDesktop) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_live_updates),
+                            detail = stringResource(Res.string.settings_live_updates_detail),
+                            checked = settings.liveUpdates,
+                            onCheckedChange = { on -> onUpdate { it.copy(liveUpdates = on) } },
+                            icon = Lucide.BellRing,
+                        )
+                        Divider()
+                    }
                     SwitchRow(
                         title = stringResource(Res.string.settings_notify_other_in_app),
                         detail = stringResource(Res.string.settings_notify_other_in_app_detail),

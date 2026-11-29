@@ -144,6 +144,7 @@ data class AppSettings(
      * The one thing that keeps Herald up in the background, with a quiet notification.
      */
     val pushAnywhere: Boolean = false,
+    val liveUpdates: Boolean = false,
     /** The agent may use tools on this phone ([phoneToolsOn]); off, none of them, whatever their own switches say. */
     val phoneTools: Boolean = false,
     /** The phone tools switched on, by gateway name (`PhoneTool.id`). Each starts off. */

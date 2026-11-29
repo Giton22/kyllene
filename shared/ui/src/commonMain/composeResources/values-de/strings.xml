@@ -317,4 +317,6 @@
     <string name="managed_update_restart_now">Jetzt neu starten</string>
     <string name="plugin_notifications_what_desktop">Es beobachtet die Chats deiner Bots und schickt jede neue Antwort Ende-zu-Ende verschlüsselt über ntfy.sh an diesen Computer, solange Kyllene läuft.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Erfahre von deinen Bots auch außerhalb des Netzes deines Gateways, Ende-zu-Ende verschlüsselt über ntfy.sh. Installiert das herald-push-Plugin auf dem Gateway. Empfängt Nachrichten, solange Kyllene läuft.</string>
+    <string name="settings_live_updates">Live-Updates</string>
+    <string name="settings_live_updates_detail">Laufende Chats und Anfragen ab Android 16 auf dem Sperrbildschirm anzeigen. Erfordert „Überall benachrichtigen“.</string>
 </resources>

@@ -315,4 +315,6 @@
     <string name="managed_update_restart_now">立即重启</string>
     <string name="plugin_notifications_what_desktop">它会关注你的机器人的对话，并在 Kyllene 运行时将每条新回复通过 ntfy.sh 端到端加密发送到这台电脑。</string>
     <string name="settings_notifications_anywhere_desktop_detail">即使不在网关所在的网络中，也能收到机器人的消息，经 ntfy.sh 端到端加密传送。会在网关上安装 herald-push 插件。Kyllene 运行时可以接收消息。</string>
+    <string name="settings_live_updates">实时更新</string>
+    <string name="settings_live_updates_detail">在 Android 16 或更高版本的锁定屏幕上显示正在运行的聊天和请求。需要启用随处通知。</string>
 </resources>
