@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -153,6 +154,13 @@ class ChatSession(
 
     /** A [rewind] cut the transcript; the stored rows replace the live copy once its turn ends. */
     private var rewound = false
+
+    /**
+     * Agent reactions to a prompt not shown with its row yet, held while its turn runs: reading the transcript
+     * mid-turn would lay the turn's saved steps beside its live reply. The turn's receipt names the row, or a
+     * read under way for another reason shows it.
+     */
+    private val heldReactions = MutableStateFlow<List<GatewayEvent>>(emptyList())
     private var jobs: List<Job> = emptyList()
 
     /** What went out for each bubble marked by a [SendCheck], by key: a skill's bubble shows less than was sent. */
@@ -2680,7 +2688,14 @@ class ChatSession(
                         gapHeld?.takeIf { gapRuntime == runtimeId }?.add(event)
                         return@collect
                     }
-                    if (live != runtimeId) return@collect
+                    if (live != runtimeId) {
+                        // The legacy Desktop bridge emits this tool event under the saved id, whose
+                        // replay sequence is independent of the attached runtime's.
+                        if (!client.sessionAuthority && event.type == "message.reaction" &&
+                            runtimeId == _state.value.storedSessionId
+                        ) deliver(event.copy(seq = null)) // behind any frames a catch-up still holds
+                        return@collect
+                    }
                     if (event.type == REPLAY_GAP && client.sessionAuthority) true else {
                         deliver(event)
                         false
@@ -2926,6 +2941,20 @@ class ChatSession(
             "status.update" -> if ((event.payload as? JsonObject).string("kind") == "goal" && controlUnpublished(anyChat = true)) {
                 scope.launch { refreshControl() }
             }
+            "message.reaction" -> {
+                val payload = event.payload as? JsonObject
+                val rowId = payload.long("row_id")
+                if (payload.string("role") == "user" && rowId != null && rowId > 0 && payload?.get("reactions") is JsonArray) {
+                    // A reaction can arrive before this prompt's saved row is named by the turn's receipt.
+                    if (_state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }) {
+                        if (_state.value.running) hold(event) else scope.launch { loadHistory(reaction = event) }
+                    } else {
+                        // This one is newer than any held for the same prompt.
+                        heldReactions.update { held -> held.filterNot { it.reactionRow() == rowId } }
+                        scope.launch { saveAgentReaction(rowId) }
+                    }
+                }
+            }
             "message.start" -> if (ownTurnsPending > 0) {
                 ownTurnsPending--
             } else {
@@ -2939,11 +2968,15 @@ class ChatSession(
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
                 _state.update { it.copy(inputRequests = emptyList()) }
+                val reread = foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)
+                // The receipt just named the prompt's row, so a reaction held during the turn can land now. One it
+                // didn't name is read from the transcript, by the read below when there is one.
+                landHeldReactions(now).takeUnless { reread }?.forEach { held -> scope.launch { loadHistory(reaction = held) } }
                 // A gateway that sends no `session.control.update` (v0.22.1's authority): the goal's turn moved it on
                 // unseen, so it's read again. A turn from another client may be the kickoff of a goal it just typed
                 // into a chat that had none, so that one is read whatever the strip shows.
                 if (controlUnpublished(anyChat = foreignTurn)) scope.launch { refreshControl() }
-                if (foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)) {
+                if (reread) {
                     foreignTurn = false
                     rewound = false
                     scope.launch { loadHistory() }
@@ -2975,6 +3008,42 @@ class ChatSession(
         }
     }
 
+    /** Holds [event] until its turn ends; a newer reaction to the same prompt replaces it. */
+    private fun hold(event: GatewayEvent) {
+        val row = event.reactionRow()
+        heldReactions.update { held -> (held.filterNot { it.reactionRow() == row } + event).takeLast(MAX_HELD_REACTIONS) }
+    }
+
+    /**
+     * Lands each held reaction whose prompt now shows with its row. The rest stay held while [keepUnshown] (after a
+     * read mid-turn), else they're let go and returned, to be read from the transcript. One [readAfter] came from a
+     * read that started after it, which already has it or a newer one, so it's dropped instead.
+     */
+    private fun landHeldReactions(
+        now: Double,
+        keepUnshown: Boolean = false,
+        readAfter: List<GatewayEvent> = emptyList(),
+    ): List<GatewayEvent> {
+        fun shown(row: Long) = _state.value.messages.any { it is ChatMessage.User && it.agentReactionRowId == row }
+        val held = heldReactions.getAndUpdate { list ->
+            if (keepUnshown) list.filter { event -> event.reactionRow()?.let { !shown(it) } == true } else emptyList()
+        }
+        val unshown = mutableListOf<GatewayEvent>()
+        for (event in held) {
+            val row = event.reactionRow() ?: continue
+            if (shown(row)) {
+                if (readAfter.any { it === event }) continue
+                _state.update { it.reduce(event, now) }
+                scope.launch { saveAgentReaction(row) }
+            } else if (!keepUnshown) {
+                unshown += event
+            }
+        }
+        return unshown
+    }
+
+    private fun GatewayEvent.reactionRow(): Long? = (payload as? JsonObject).long("row_id")
+
     private fun claimUnclaimed(runtimeId: String): List<InputRequest> =
         unclaimed.filter { it.first == runtimeId }.map { it.second }.also { unclaimed.removeAll { it.first == runtimeId } }
 
@@ -2982,8 +3051,18 @@ class ChatSession(
      * Reads the newest page of the transcript and lays it over the loaded rows, so older pages scrolled back to
      * stay. When it no longer meets them (many turns since), the chat starts over from the newest page.
      */
-    private suspend fun loadHistory(): Unit = historyMutex.withLock {
+    private suspend fun loadHistory(reaction: GatewayEvent? = null): Unit = historyMutex.withLock {
         val id = _state.value.storedSessionId ?: return
+        val reactionRow = reaction?.reactionRow()
+        // A turn started since (a queued prompt): a read now would lay its saved steps beside its live reply.
+        if (reaction != null && _state.value.running &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return hold(reaction)
+        // Skip older or hidden prompts. If a read was in flight when the reaction arrived, it may
+        // already have revealed the prompt without its reaction, so allow the follow-up read then.
+        if (reactionRow != null && rows.any { (it.id ?: 0L) >= reactionRow } &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
         if (rows.isEmpty()) {
             cache?.savedTranscript(gateway, profile, id)?.let { saved ->
@@ -2994,6 +3073,8 @@ class ChatSession(
                 showRows(risks?.all().orEmpty(), older = false, savedCopyAt = saved.savedAt)
             }
         }
+        val shownBeforeRead = _state.value.messages
+        val heldBeforeRead = heldReactions.value
         val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
         val flagged = risks?.all().orEmpty()
         when (result) {
@@ -3007,8 +3088,12 @@ class ChatSession(
                 rows = joined ?: if (full) page.fromFirstTurn() else page
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
-                showRows(flagged, older)
+                showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
+                // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
+                if (heldReactions.value.isNotEmpty()) scope.launch {
+                    streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
+                }
             }
             else -> {
                 val gone = result is ApiResult.Failed && result.status == HTTP_NOT_FOUND
@@ -3016,6 +3101,7 @@ class ChatSession(
                     // A write still under way would bring it back.
                     saveJob?.cancel()
                     savedCopyKey = null
+                    latestSavedRows = null
                     cache?.forgetChat(gateway, profile, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
@@ -3035,20 +3121,47 @@ class ChatSession(
         }
     }
 
-    /** The last saved copy's row count, newest row ID and user reactions. */
-    private var savedCopyKey: Triple<Int, Long?, List<Pair<Long?, String>>>? = null
+    /** The last saved copy's row count, newest row ID and reactions by author. */
+    private var savedCopyKey: Triple<Int, Long?, List<Triple<Long?, String?, String?>>>? = null
+    private var latestSavedRows: Pair<List<SessionMessage>, String?>? = null
     private var saveJob: Job? = null
     private val savedCopyRefreshMutex = Mutex()
 
     /** Writes [saved] as the device's copy of chat [id], off the history lock; a newer copy replaces one still being written. */
     private fun saveCopy(id: String, saved: List<SessionMessage>, savedSessionId: String?) {
         val cache = cache ?: return
-        val reactions = saved.mapNotNull { row -> row.userReaction?.let { row.id to it } }
-        val key = Triple(saved.size, saved.lastOrNull()?.id, reactions)
+        val retained = OfflineCache.transcriptWindow(saved)
+        val reactions = retained.mapNotNull { row ->
+            val user = row.userReaction
+            val agent = row.agentReaction
+            if (user == null && agent == null) null else Triple(row.id, user, agent)
+        }
+        val key = Triple(retained.size, retained.lastOrNull()?.id, reactions)
         if (key == savedCopyKey) return
         savedCopyKey = key
+        latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, saved, savedSessionId) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId) }
+    }
+
+    private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
+        historyMutex.withLock history@{
+            val state = _state.value
+            val id = state.storedSessionId ?: return@history
+            val prompt = state.messages.filterIsInstance<ChatMessage.User>()
+                .lastOrNull { it.agentReactionRowId == rowId } ?: return@history
+            fun updateReaction(source: List<SessionMessage>): List<SessionMessage> {
+                val index = source.indexOfLast { it.id == rowId && it.role == "user" }
+                if (index < 0 || source[index].agentReaction == prompt.agentReaction) return source
+                return source.toMutableList().apply { set(index, get(index).withAgentReaction(prompt.agentReaction)) }
+            }
+            rows = updateReaction(rows)
+            // The offline copy can contain newer rows from completed turns still shown through live events.
+            latestSavedRows?.let { (saved, savedSessionId) ->
+                val updated = updateReaction(saved)
+                if (updated !== saved) saveCopy(id, updated, savedSessionId)
+            }
+        }
     }
 
     /**
@@ -3127,7 +3240,8 @@ class ChatSession(
                     val stored = state.messages.takeWhile { it.key in shownBefore }.size
                     state.copy(
                         // The live reply took in the turn's saved steps, which this page brings again.
-                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged) + state.messages.drop(stored))
+                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored))
                             .withSavedStepsFolded(),
                         olderMessages = full,
                     )
@@ -3143,7 +3257,14 @@ class ChatSession(
      * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
      * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
      */
-    private fun showRows(flagged: Map<String, ToolRisk>, older: Boolean, savedCopyAt: Long? = null, relaid: Boolean = false) = _state.update { state ->
+    private fun showRows(
+        flagged: Map<String, ToolRisk>,
+        older: Boolean,
+        savedCopyAt: Long? = null,
+        relaid: Boolean = false,
+        freshRows: Set<Long> = emptySet(),
+        shownBeforeRead: List<ChatMessage> = emptyList(),
+    ) = _state.update { state ->
         // Read again on each try of the update, so the one that lands says what the rows were laid out with.
         val startedAt = turnStartedAt.also { rowsLaidOutFor = it }
         // Keep a reply that is streaming right now; the stored rows don't have it yet. Nor do they
@@ -3156,6 +3277,7 @@ class ChatSession(
         }
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+            .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead)
         // A prompt sent without a reply that the transcript now has arrived after all.
         val storedPrompts = stored.mapNotNull { (it as? ChatMessage.User)?.text }
         // Only the gateway's transcript says a prompt arrived; the saved copy is from before it.
@@ -3578,6 +3700,7 @@ class ChatSession(
         const val STOP_SETTLE_TIMEOUT_MS = 10_000L
 
         const val MAX_UNCLAIMED = 8
+        const val MAX_HELD_REACTIONS = 8
 
         /** Bounds [loadAllHistory]: 50 pages of the dashboard's most is 25,000 rows. */
         const val MAX_HISTORY_PAGES = 50

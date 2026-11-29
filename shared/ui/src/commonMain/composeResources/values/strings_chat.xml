@@ -534,6 +534,7 @@
     <string name="chat_react_acknowledge">Got it</string>
     <string name="chat_react_continue">Continue</string>
     <string name="chat_react_verify">Verify</string>
+    <string name="chat_agent_reaction">Agent reacted with %1$s</string>
     <string name="chat_react_explain">Explain</string>
     <string name="chat_reply_more">More</string>
     <string name="chat_message_actions">Message actions</string>

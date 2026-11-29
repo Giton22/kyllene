@@ -504,6 +504,7 @@
     <string name="chat_react_acknowledge">Compris</string>
     <string name="chat_react_continue">Continuer</string>
     <string name="chat_react_verify">Vérifier</string>
+    <string name="chat_agent_reaction">L’agent a réagi avec %1$s</string>
     <string name="chat_react_explain">Expliquer</string>
     <string name="chat_reply_more">Plus</string>
     <string name="chat_message_actions">Actions du message</string>

@@ -504,6 +504,7 @@
     <string name="chat_react_acknowledge">Értem</string>
     <string name="chat_react_continue">Folytatás</string>
     <string name="chat_react_verify">Ellenőrzés</string>
+    <string name="chat_agent_reaction">Az ügynök reakciója: %1$s</string>
     <string name="chat_react_explain">Magyarázat</string>
     <string name="chat_reply_more">Továbbiak</string>
     <string name="chat_message_actions">Üzenetműveletek</string>
