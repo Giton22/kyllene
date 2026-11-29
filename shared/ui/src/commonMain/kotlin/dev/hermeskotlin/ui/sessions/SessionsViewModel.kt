@@ -361,7 +361,15 @@ class SessionsViewModel(
     fun refresh() = load(refresh = true)
 
     /** Background refetch without the spinner, e.g. when the list becomes visible again. */
-    fun refreshQuietly() = load(refresh = false)
+    fun refreshQuietly() = reloadUnlessBulk()
+
+    /**
+     * A reload nobody asked for (a list event, a reconnect, the list showing again): held until a bulk action's
+     * calls are all in, since the gateway's list read before then still has the rows that action took out.
+     */
+    private fun reloadUnlessBulk() {
+        if (bulkInFlight > 0) deferredReload = true else load(refresh = false)
+    }
 
     fun setFilter(filter: SessionListFilter) {
         if (filter == _state.value.filter) return
@@ -1166,7 +1174,7 @@ class SessionsViewModel(
                 .filter { it.type in REFRESH_EVENTS }
                 .debounce(400)
                 .collect {
-                    if (bulkInFlight > 0) deferredReload = true else load(refresh = false)
+                    reloadUnlessBulk()
                 }
         }
         // Projects come over the socket, which may connect after the list (REST) has loaded.
@@ -1183,7 +1191,7 @@ class SessionsViewModel(
             connection.state.collect { state ->
                 val connected = state is ConnectionState.Connected
                 if (!connected) _listReads.tryEmit(ListRead.Stale)
-                if (connected && !wasConnected) load(refresh = false)
+                if (connected && !wasConnected) reloadUnlessBulk()
                 wasConnected = connected
             }
         }

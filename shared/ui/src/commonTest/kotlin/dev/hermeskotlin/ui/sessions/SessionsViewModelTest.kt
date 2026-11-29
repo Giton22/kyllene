@@ -50,6 +50,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -1107,5 +1108,26 @@ class SessionsViewModelTest {
         assertFalse(vm.state.value.refreshing, "refresh spinner must not stick when a bulk action cancels loadJob")
         assertFalse(vm.state.value.loading)
         assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun quietReloadDuringBulkArchiveWaitsForTheBatch() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(total = 2, rowsNow = { serverRows }, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+        // The list shows again (or the socket comes back) while the PATCH is out: the gateway still lists "a".
+        vm.refreshQuietly()
+        runCurrent()
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "a reload mid-batch must not bring the archived row back")
+
+        serverRows = """{"id":"b","title":"Beta"}"""
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
     }
 }
