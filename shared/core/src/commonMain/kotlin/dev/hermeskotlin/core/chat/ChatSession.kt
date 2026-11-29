@@ -3692,19 +3692,28 @@ class ChatSession(
             if (!ownsCatchUp(client, runtimeId, waiting)) return
             seqEpoch
         }
-        // As far back as the ring reaches (tui_gateway/event_replay.py `_REPLAY_BUFFER_MAX`); asked from further back,
-        // it says it dropped some.
-        val from = (upTo - REPLAY_RING_SIZE).coerceAtLeast(0)
+        suspend fun ask(from: Long): JsonObject? = client.request(
+            "session.events.since",
+            buildJsonObject {
+                put("session_id", runtimeId)
+                put("last_seen", from)
+                epoch?.let { put("replay_epoch", it) }
+            },
+        ) as? JsonObject
         val replayed = try {
-            val reply = client.request(
-                "session.events.since",
-                buildJsonObject {
-                    put("session_id", runtimeId)
-                    put("last_seen", from)
-                    epoch?.let { put("replay_epoch", it) }
-                },
-            ) as? JsonObject
-            EventReplay.parse(reply, runtimeId, from, epoch)
+            // As far back as the ring reaches (tui_gateway/event_replay.py `_REPLAY_BUFFER_MAX`), less what may stream
+            // in before the ask lands: asked from a seq it dropped since, it answers `truncated`.
+            var from = ringStart(upTo)
+            var reply = ask(from)
+            var events = EventReplay.parse(reply, runtimeId, from, epoch)
+            // More streamed in than that: once more, from where the ring reaches now.
+            val latest = reply.long("latest_seq")
+            if (events == null && reply.boolean("truncated") == true && latest != null && ringStart(latest) in (from + 1)..<upTo) {
+                from = ringStart(latest)
+                reply = ask(from)
+                events = EventReplay.parse(reply, runtimeId, from, epoch)
+            }
+            events
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -3824,6 +3833,12 @@ class ChatSession(
 
         /** How many events the gateway's ring keeps per session (tui_gateway/event_replay.py `_REPLAY_BUFFER_MAX`). */
         const val REPLAY_RING_SIZE = 512L
+
+        /** Room below the ring's size for the events stamped between a resume and the ring read that follows it. */
+        const val REPLAY_SLACK = 128L
+
+        /** The oldest seq to ask the ring from when its newest is [latest]. */
+        fun ringStart(latest: Long): Long = (latest - REPLAY_RING_SIZE + REPLAY_SLACK).coerceAtLeast(0)
 
         val LEGACY_END_RECHECK_DELAYS = listOf(0L, 350L, 1_000L)
 

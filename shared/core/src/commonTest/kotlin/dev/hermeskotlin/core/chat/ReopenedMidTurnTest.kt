@@ -127,11 +127,17 @@ class ReopenedMidTurnTest {
     /** The ring dropped frames (event_replay.py `is_truncated`): every `since` answers `truncated`. */
     private var ringLost = false
 
+    /** Frames stamped between the open's resume and its ring read: still streaming, they're published first. */
+    private var streamedBeforeTheAsk = 0
+
     /** session_controls.py events_since + session_events.py SessionEvents.since (v0.23.4). */
     private fun since(params: JsonObject): String {
         val from = (params["last_sequence"] as? JsonPrimitive)?.longOrNull ?: (params["last_seen"] as? JsonPrimitive)?.longOrNull ?: 0
         val epoch = (params["replay_epoch"] as? JsonPrimitive)?.contentOrNull
-        val missing = epoch != sessionEpoch || from > sequence || ringLost
+        repeat(streamedBeforeTheAsk) { publish("thinking.delta", """{"text":""}""") }
+        streamedBeforeTheAsk = 0
+        // event_replay.py keeps the last _REPLAY_BUFFER_MAX (512) frames; asked from before them, `is_truncated`.
+        val missing = epoch != sessionEpoch || from > sequence || from < sequence - 512 || ringLost
         val events = if (missing) emptyList() else ring.drop(from.toInt())
         return """{"events":[${events.joinToString(",")}],"latest_seq":$sequence,"last_sequence":$sequence,""" +
             """"epoch":"$sessionEpoch","replay_epoch":"$sessionEpoch","truncated":$missing,"snapshot_required":$missing,""" +
@@ -275,5 +281,31 @@ class ReopenedMidTurnTest {
         val chat = openMidTurn(backgroundScope, "how are")
 
         assertEquals("how are", chat.replyEndingWith("how are"))
+    }
+
+    /**
+     * A long chat, whose ring is full (600 seqs of an earlier turn), opened while the reply streams on: the [streamed]
+     * frames stamped before the ring is read push its oldest out, and the reply is still rebuilt.
+     */
+    private suspend fun CoroutineScope.openLongChatMidTurn(streamed: Int): String? {
+        publish("message.start")
+        repeat(600) { publish("message.delta", """{"text":"."}""") }
+        publish("message.complete", """{"text":"done","status":"complete"}""")
+        publish("message.start")
+        publish("message.delta", """{"text":"Hello "}""")
+        publish("message.delta", """{"text":"world, "}""")
+        streamedBeforeTheAsk = streamed
+        return openMidTurn(this, "how are").replyEndingWith("how are")
+    }
+
+    @Test
+    fun authorityOpenedMidTurnInALongChatShowsTheWholeReplySoFar() = runTest {
+        assertEquals("Hello world, how are", backgroundScope.openLongChatMidTurn(streamed = 3))
+    }
+
+    /** More streamed in before the ask than the room left for it: the ring is read again from where it reaches now. */
+    @Test
+    fun authorityOpenedMidTurnInALongChatStreamingFastShowsTheWholeReplySoFar() = runTest {
+        assertEquals("Hello world, how are", backgroundScope.openLongChatMidTurn(streamed = 200))
     }
 }
