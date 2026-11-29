@@ -187,7 +187,11 @@ class WatchLink(
             _historyLoading.value = true
             try {
                 if (!profileChecked && !synchronizeProfile()) {
+                    // Say why even before a first page: the screen would otherwise only offer Refresh.
+                    val choice = store.chat.value
+                    val here = choice.scope ?: store.phoneScope ?: WatchScope("")
                     _history.value = _history.value?.copy(error = notConnected, failureCode = null)
+                        ?: HistoryPage(HistoryRequest("", here, store.phoneScope ?: here, choice.id, choice.botProfile), error = notConnected)
                     return@launch
                 }
                 val choice = store.chat.value
@@ -262,6 +266,8 @@ class WatchLink(
         val waiting = CompletableDeferred<Boolean>()
         statusRequest = id to waiting
         latestStatus = id
+        // Lists and pages for the old profile can still arrive until the phone answers this check.
+        profileChecked = false
         scope.launch(main) {
             try {
                 val chat = store.chat.value
