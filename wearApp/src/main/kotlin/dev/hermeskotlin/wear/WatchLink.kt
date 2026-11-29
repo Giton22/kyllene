@@ -266,8 +266,8 @@ class WatchLink(
         val waiting = CompletableDeferred<Boolean>()
         statusRequest = id to waiting
         latestStatus = id
-        // Lists and pages for the old profile can still arrive until the phone answers this check.
-        profileChecked = false
+        // profileChecked stays as it is: the screen checks every 30 s, and a page asked for before that must still
+        // land. A changed profile resets the watch (resetProfile), which clears what came from the old one.
         scope.launch(main) {
             try {
                 val chat = store.chat.value
