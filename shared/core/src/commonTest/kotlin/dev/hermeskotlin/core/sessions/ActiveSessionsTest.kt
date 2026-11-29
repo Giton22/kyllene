@@ -246,6 +246,38 @@ class ActiveSessionsTest {
     }
 
     @Test
+    fun profileNoLongerServedDropsItsCachedRowsButBusyRefusalKeepsThem() = runTest {
+        var botReply = """{"sessions":[${row("bot-1", "working")}]}"""
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                if (call.method != "session.active_list") "{}"
+                else if (call.param("profile") == "bot-a") botReply
+                else """{"sessions":[]}"""
+            }
+        }
+        val connection = fake.start()
+        val active = ActiveSessions(connection, backgroundScope, pollMs = 10_000, settleMs = 500, clock = { testScheduler.currentTime + 1 })
+        active.watchProfiles(Any(), setOf("bot-a"))
+        backgroundScope.launch { active.live.collect {} }
+        val first = active.live.first { "bot-1" in it.statuses }
+        val firstAsked = first.askedAtForSession("bot-1", "bot-a")
+
+        // Still starting (hot-serve): retryable, so the last answer stands with its old time.
+        botReply = "error:4001:runtime_draining"
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(LiveStatus.Working, active.live.value.statuses["bot-1"])
+        assertEquals(firstAsked, active.live.value.askedAtForSession("bot-1", "bot-a"))
+
+        // No longer served (the bot was deleted): its rows go, and the profile counts as asked just now.
+        botReply = "error:4001:profile_mismatch"
+        advanceTimeBy(10_001)
+        val gone = active.live.first { "bot-1" !in it.statuses }
+        assertTrue(gone.askedAtForSession("bot-1", "bot-a") > firstAsked)
+    }
+
+    @Test
     fun legacyGatewayIgnoresProfileStoreAndWatchedProfiles() = runTest {
         val requestedProfiles = mutableListOf<String?>()
         val fake = FakeGateway(backgroundScope, reconnects = false).apply {
