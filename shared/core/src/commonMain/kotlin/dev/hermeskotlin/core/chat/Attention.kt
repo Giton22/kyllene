@@ -78,10 +78,13 @@ class AttentionTracker(
     /** Whether a turn is running, by runtime session id, from each `message.start` and `message.complete`. */
     private val turns = MutableStateFlow<Map<String, Turn>>(emptyMap())
 
-    val waiting: StateFlow<Map<String, Waiting>> = combine(links, requests, open, turns, active.live) { links, requests, openPair, turns, live ->
+    /** [links] with each runtime id's profile, so a profile learned after its link still recomputes what reads it. */
+    private val linkedProfiles = combine(links, runtimeProfiles, ::Pair)
+
+    val waiting: StateFlow<Map<String, Waiting>> = combine(linkedProfiles, requests, open, turns, active.live) { linked, requests, openPair, turns, live ->
+        val (links, profiles) = linked
         val open = openPair?.second
         val openId = open?.storedSessionId
-        val profiles = runtimeProfiles.value
         val endedAt = buildMap<String, Long> {
             turns.forEach { (runtimeId, turn) ->
                 if (!turn.running) {
@@ -134,9 +137,9 @@ class AttentionTracker(
      * answer newer than the event beats the event (a `message.complete` missed while offline). The open chat
      * speaks for itself, turns started elsewhere included.
      */
-    val running: StateFlow<Map<String, Boolean>> = combine(links, turns, open, active.live) { links, turns, openPair, live ->
+    val running: StateFlow<Map<String, Boolean>> = combine(linkedProfiles, turns, open, active.live) { linked, turns, openPair, live ->
+        val (links, profiles) = linked
         val open = openPair?.second
-        val profiles = runtimeProfiles.value
         buildMap {
             live.statuses.forEach { (storedId, status) -> put(storedId, status.running) }
             turns.forEach { (runtimeId, turn) ->
@@ -157,8 +160,8 @@ class AttentionTracker(
      */
     fun watched(runtimeId: String, storedId: String, running: Boolean, openRequests: List<InputRequest>, profile: String? = null) {
         val now = clock()
-        links.update { it + (runtimeId to storedId) }
         runtimeProfiles.update { it + (runtimeId to profile) }
+        links.update { it + (runtimeId to storedId) }
         turns.update { it + (runtimeId to Turn(running, now)) }
         if (openRequests.isNotEmpty()) requests.update { all -> all + openRequests.associate { it.id to OpenRequest(runtimeId, it, now) } }
     }
@@ -204,10 +207,10 @@ class AttentionTracker(
                 val runtimeId = state?.runtimeSessionId
                 val storedId = state?.storedSessionId
                 if (runtimeId != null && storedId != null) {
-                    if (links.value[runtimeId] != storedId) links.update { it + (runtimeId to storedId) }
                     if (runtimeId !in runtimeProfiles.value || runtimeProfiles.value[runtimeId] != profile) {
                         runtimeProfiles.update { it + (runtimeId to profile) }
                     }
+                    if (links.value[runtimeId] != storedId) links.update { it + (runtimeId to storedId) }
                 }
                 // Kept for after the user leaves it: the open chat knows, from its resume, of turns begun elsewhere.
                 if (runtimeId != null && state.running != turns.value[runtimeId]?.running) {
