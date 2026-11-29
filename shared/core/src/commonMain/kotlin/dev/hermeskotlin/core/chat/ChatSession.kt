@@ -2666,7 +2666,14 @@ class ChatSession(
                         gapHeld?.takeIf { gapRuntime == runtimeId }?.add(event)
                         return@collect
                     }
-                    if (live != runtimeId) return@collect
+                    if (live != runtimeId) {
+                        // The legacy Desktop bridge emits this tool event under the saved id, whose
+                        // replay sequence is independent of the attached runtime's.
+                        if (!client.sessionAuthority && event.type == "message.reaction" &&
+                            runtimeId == _state.value.storedSessionId
+                        ) apply(event.copy(seq = null))
+                        return@collect
+                    }
                     if (event.type == REPLAY_GAP && client.sessionAuthority) true else {
                         deliver(event)
                         false
@@ -2915,10 +2922,10 @@ class ChatSession(
             "message.reaction" -> {
                 val payload = event.payload as? JsonObject
                 val rowId = payload.long("row_id")
-                if (payload.string("role") == "user" && rowId != null && payload?.get("reactions") is JsonArray) {
+                if (payload.string("role") == "user" && rowId != null && rowId > 0 && payload?.get("reactions") is JsonArray) {
                     // A reaction can arrive before this prompt's saved row is named by the turn's receipt.
                     if (_state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }) {
-                        scope.launch { loadHistory() }
+                        scope.launch { loadHistory(reactionRow = rowId) }
                     } else {
                         scope.launch { saveAgentReaction(rowId) }
                     }
@@ -2980,8 +2987,13 @@ class ChatSession(
      * Reads the newest page of the transcript and lays it over the loaded rows, so older pages scrolled back to
      * stay. When it no longer meets them (many turns since), the chat starts over from the newest page.
      */
-    private suspend fun loadHistory(): Unit = historyMutex.withLock {
+    private suspend fun loadHistory(reactionRow: Long? = null): Unit = historyMutex.withLock {
         val id = _state.value.storedSessionId ?: return
+        // Skip older or hidden prompts. If a read was in flight when the reaction arrived, it may
+        // already have revealed the prompt without its reaction, so allow the follow-up read then.
+        if (reactionRow != null && rows.any { (it.id ?: 0L) >= reactionRow } &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
         if (rows.isEmpty()) {
             cache?.savedTranscript(gateway, profile, id)?.let { saved ->
@@ -3044,17 +3056,18 @@ class ChatSession(
     /** Writes [saved] as the device's copy of chat [id], off the history lock; a newer copy replaces one still being written. */
     private fun saveCopy(id: String, saved: List<SessionMessage>, savedSessionId: String?) {
         val cache = cache ?: return
-        val reactions = saved.mapNotNull { row ->
+        val retained = OfflineCache.transcriptWindow(saved)
+        val reactions = retained.mapNotNull { row ->
             val user = row.userReaction
             val agent = row.agentReaction
             if (user == null && agent == null) null else Triple(row.id, user, agent)
         }
-        val key = Triple(saved.size, saved.lastOrNull()?.id, reactions)
+        val key = Triple(retained.size, retained.lastOrNull()?.id, reactions)
         if (key == savedCopyKey) return
         savedCopyKey = key
-        latestSavedRows = saved to savedSessionId
+        latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, saved, savedSessionId) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId) }
     }
 
     private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
