@@ -95,6 +95,12 @@ class SessionsViewModelTest {
         rows: String = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta"}""",
         /** The list's rows at each read, for a list that changes; [rows] by default. */
         rowsNow: () -> String = { rows },
+        /** The whole `/api/sessions` body for each read (its `archived`, `offset` and `limit`), in place of [rowsNow]. */
+        listPage: ((archived: String?, offset: Int, limit: Int) -> String)? = null,
+        /** The `archived` filter and `offset` of each `/api/sessions` read, in order. */
+        listRequests: MutableList<Pair<String?, Int>> = mutableListOf(),
+        /** The `limit` of each `/api/sessions` read, in order. */
+        listLimits: MutableList<Int> = mutableListOf(),
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -102,10 +108,17 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
-                request.url.encodedPath == "/api/sessions" -> respond(
-                    """{"sessions":[${rowsNow()}],"total":$total}""",
-                    if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
-                )
+                request.url.encodedPath == "/api/sessions" -> {
+                    val offset = request.url.parameters["offset"]?.toInt() ?: 0
+                    val limit = request.url.parameters["limit"]?.toInt() ?: 20
+                    listRequests += request.url.parameters["archived"] to offset
+                    listLimits += limit
+                    respond(
+                        listPage?.invoke(request.url.parameters["archived"], offset, limit)
+                            ?: """{"sessions":[${rowsNow()}],"total":$total}""",
+                        if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
+                    )
+                }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
                     if (profilesFail()) respond("", HttpStatusCode.ServiceUnavailable)
@@ -657,7 +670,7 @@ class SessionsViewModelTest {
 
     @Test
     fun aPageWithNothingNewStopsLoadingMore() = runTest(dispatcher) {
-        val vm = viewModel(total = 5)
+        val vm = viewModel(total = 200)
         vm.bind(gateway)
         assertTrue(vm.awaitLoaded().canLoadMore)
 
@@ -670,7 +683,7 @@ class SessionsViewModelTest {
 
     @Test
     fun aRefreshDuringLoadMoreClearsItsSpinner() = runTest(dispatcher) {
-        val vm = viewModel(total = 5)
+        val vm = viewModel(total = 200)
         vm.bind(gateway)
         vm.awaitLoaded()
 
@@ -760,5 +773,183 @@ class SessionsViewModelTest {
         vm.consumeSessionExpired()
 
         assertFalse(vm.state.value.sessionExpired)
+    }
+    /**
+     * A gateway's archive as `GET /api/sessions?archived=only` serves it (hermes-agent `_session_rows` with
+     * `include_pinned=True`): the page of [archived] rows at offset/limit, then every pinned row the page missed,
+     * archived or not, back-filled on every page. The total counts the archived rows only.
+     */
+    private fun archivePage(archived: List<String>, pinnedUnarchived: List<String> = emptyList(), pinnedArchived: Set<String> = emptySet()) =
+        { filter: String?, offset: Int, limit: Int ->
+            val page = archived.drop(offset).take(limit)
+            val backFilled = (archived.filter { it in pinnedArchived } - page.toSet()).map { """{"id":"$it","pinned":true,"archived":true}""" } +
+                pinnedUnarchived.map { """{"id":"$it","pinned":true,"archived":false}""" }
+            val rows = page.map { """{"id":"$it","pinned":${it in pinnedArchived},"archived":true}""" } + backFilled
+            if (filter == "only") """{"sessions":[${rows.joinToString(",")}],"total":${archived.size}}"""
+            else """{"sessions":[${pinnedUnarchived.joinToString(",") { """{"id":"$it","pinned":true}""" }}],"total":${pinnedUnarchived.size}}"""
+        }
+
+    @Test
+    fun theArchivedListLeavesOutPinnedChatsThatArentArchived() = runTest(dispatcher) {
+        val vm = viewModel(listPage = archivePage(listOf("old"), pinnedUnarchived = listOf("kept")))
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        vm.setFilter(SessionListFilter.Archived)
+
+        val state = vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        assertEquals(listOf("old"), state.sessions.map { it.id })
+        assertTrue(state.sessions.all { it.archived })
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun pinnedChatsBackFilledIntoTheArchiveDontSkipArchivedRowsOnTheNextPage() = runTest(dispatcher) {
+        val archived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = archivePage(archived, pinnedUnarchived = listOf("pin1", "pin2")), listRequests = reads)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        assertTrue(vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }.canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        // The second page starts after the 50 archived rows the first one held.
+        assertEquals(listOf<Pair<String?, Int>>("only" to 0, "only" to 50), reads.filter { it.first == "only" })
+        assertEquals(archived, state.sessions.map { it.id })
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun anArchivedPinBackFilledOntoTheFirstPageDoesntSkipArchivedRowsOnTheNextPage() = runTest(dispatcher) {
+        // An archived, pinned chat older than the first page comes back on it too, out of its place.
+        val archived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = archivePage(archived, pinnedArchived = setOf("arch57")), listRequests = reads)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        assertTrue(vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }.canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        assertEquals(archived.toSet(), state.sessions.map { it.id }.toSet())
+        assertEquals(60, state.sessions.size)
+        assertFalse(state.canLoadMore)
+    }
+
+    /**
+     * A gateway's recent list ([rows], newest first) as `GET /api/sessions?archived=exclude` serves it: the page at
+     * offset/limit, then every [pinned] row the page missed, on every page. The total counts [rows].
+     */
+    private fun recentPage(rows: List<String>, pinned: Set<String>) = { _: String?, offset: Int, limit: Int ->
+        val page = rows.drop(offset).take(limit)
+        val all = page + (rows.filter { it in pinned } - page.toSet())
+        """{"sessions":[${all.joinToString(",") { """{"id":"$it","pinned":${it in pinned}}""" }}],"total":${rows.size}}"""
+    }
+
+    private val sixtyArchived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+
+    /** The archive of [sixtyArchived] with two pinned chats that aren't archived back-filled, its first page loaded. */
+    private suspend fun archiveWithPins(
+        reads: MutableList<Pair<String?, Int>> = mutableListOf(),
+        limits: MutableList<Int> = mutableListOf(),
+        patches: MutableList<String> = mutableListOf(),
+    ): SessionsViewModel {
+        val vm = viewModel(
+            listPage = archivePage(sixtyArchived, pinnedUnarchived = listOf("pin1", "pin2")),
+            listRequests = reads, listLimits = limits, patches = patches,
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        return vm
+    }
+
+    @Test
+    fun pinsOlderThanTheFirstRecentPageDontSkipRowsOnTheNextPage() = runTest(dispatcher) {
+        val rows = (0 until 60).map { "r" + it.toString().padStart(2, '0') } + listOf("old1", "old2")
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = recentPage(rows, pinned = setOf("old1", "old2")), listRequests = reads)
+        vm.bind(gateway)
+        assertTrue(vm.awaitLoaded().canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        // The pins stay on Recent, but the second page starts after the 50 rows the first one paged through.
+        assertEquals(listOf<Pair<String?, Int>>("exclude" to 0, "exclude" to 50), reads)
+        assertEquals(rows.toSet(), state.sessions.map { it.id }.toSet())
+        assertEquals(62, state.sessions.size)
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun aSavedArchiveLeavesOutPinnedChatsThatArentArchived() = runTest(dispatcher) {
+        // Saved before Kyllene left the back-filled pins out.
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl, null, SessionListFilter.Archived,
+            listOf(SessionSummary("old", archived = true), SessionSummary("kept", pinned = true)),
+        )
+        val vm = viewModel(listStatus = HttpStatusCode.InternalServerError, cache = cache)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        vm.setFilter(SessionListFilter.Archived)
+
+        val state = vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        assertEquals(listOf("old"), state.sessions.map { it.id })
+        assertEquals(7_000L, state.savedCopyAt)
+    }
+
+    @Test
+    fun deletingAnArchivedChatStartsTheNextPageOneSooner() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = archiveWithPins(reads)
+
+        vm.delete(vm.state.value.sessions.first { it.id == "arch10" })
+        vm.loadMore()
+
+        vm.state.first { !it.loadingMore }
+        // The gateway's archive moved up one past the deleted chat, so the row after the first page is now its 49th.
+        assertEquals("only" to 49, reads.last())
+    }
+
+    @Test
+    fun anUndoneUnarchiveLeavesTheNextPageWhereItWas() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val patches = mutableListOf<String>()
+        val vm = archiveWithPins(reads, patches = patches)
+
+        vm.toggleArchived(vm.state.value.sessions.first { it.id == "arch10" })
+        vm.state.first { it.undo != null }
+        vm.undoArchive()
+        vm.state.first { patches.size == 2 }
+        vm.loadMore()
+
+        vm.state.first { !it.loadingMore }
+        assertEquals("only" to 50, reads.last())
+    }
+
+    @Test
+    fun aRefreshAfterTwoPagesAsksForBoth() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val limits = mutableListOf<Int>()
+        val vm = archiveWithPins(reads, limits)
+        vm.loadMore()
+        vm.state.first { !it.loadingMore }
+
+        vm.refresh()
+
+        val state = vm.state.first { !it.refreshing }
+        assertEquals("only" to 0, reads.last())
+        assertEquals(100, limits.last())
+        assertEquals(sixtyArchived, state.sessions.map { it.id })
+        assertFalse(state.canLoadMore)
     }
 }

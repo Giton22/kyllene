@@ -69,6 +69,7 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.slash.SlashCatalog
@@ -184,7 +185,12 @@ data class ChatTarget(
 data class BotIdentity(val name: String, val label: String, val chatsProfile: String? = null)
 
 /** A transcript and its file callbacks travel together while the selected route changes. */
-internal data class ChatTranscript(val state: ChatState = ChatState(), val widgetFiles: WidgetFiles? = null, val owner: ChatTarget? = null)
+internal data class ChatTranscript(
+    val state: ChatState = ChatState(),
+    val widgetFiles: WidgetFiles? = null,
+    val owner: ChatTarget? = null,
+    val session: ChatSession? = null,
+)
 
 internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
 
@@ -424,13 +430,15 @@ class ChatViewModel(
         }
     }
 
+    internal val gatewayScreenOwner = host.session
+
     internal val transcript: StateFlow<ChatTranscript> = widgetSession
         .flatMapLatest { bound ->
             if (bound == null) flowOf(ChatTranscript()) else {
                 val (chat, owner) = bound
                 // Keyed by whose files these are, so a new title or draft on the same chat doesn't reload its widgets.
                 val files = WidgetFiles(owner.gateway.gatewayUrl to owner.profile, { previewFile(it, owner) }, { downloadFile(it, owner) })
-                chat.state.map { ChatTranscript(it, files, owner) }
+                chat.state.map { ChatTranscript(it, files, owner, chat) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ChatTranscript())
@@ -1382,6 +1390,19 @@ class ChatViewModel(
         }
     }
 
+    internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
+        fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
+        val state = chat.state.value
+        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+            return onResult(SendOutcome.NotSent)
+        }
+
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
+            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+        }
+    }
+
     override fun interrupt() {
         val chat = session.value ?: return
         viewModelScope.launch {
@@ -1617,6 +1638,11 @@ class ChatViewModel(
 
     override fun dismissNotice(key: String) {
         session.value?.dismissNotice(key)
+    }
+
+    override fun dismissSideCard(card: ChatMessage.Command) {
+        val chat = session.value ?: return
+        if (chat === host.session.value && chat.ownerVersion == host.ownerVersion.value) chat.dismissSideCard(card)
     }
 
     override fun skipSpeech() = voice.skipSpeech()

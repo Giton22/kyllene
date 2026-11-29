@@ -59,10 +59,11 @@
     </plurals>
     <string name="chat_table_more">de plus dans le fichier complet</string>
     <string name="chat_file_open_failed">Impossible d’ouvrir %1$s</string>
+    <string name="chat_file_open_timed_out">Le délai d’ouverture de %1$s a expiré</string>
     <string name="chat_file_no_preview">Pas d’aperçu pour ce fichier</string>
     <string name="chat_file_no_preview_type">Pas d’aperçu pour les fichiers %1$s</string>
     <string name="chat_file_save_hint">Enregistrez-le sur le téléphone, ou partagez-le avec une app qui l’ouvre.</string>
-    <string name="chat_file_save_hint_desktop">Enregistrez-le, puis ouvrez-le avec une app adaptée.</string>
+    <string name="chat_file_save_hint_desktop">Ouvrez le fichier dans une autre application ou enregistrez une copie.</string>
     <string name="chat_file_get_failed">Impossible de récupérer %1$s. %2$s</string>
     <string name="chat_get_failed_named">Impossible de récupérer %1$s depuis le Gateway.</string>
 
@@ -126,10 +127,14 @@
     <string name="chat_sessions_open">Ouvrir les sessions</string>
     <string name="chat_sessions_next">Prochaine conversation qui vous attend</string>
 
+    <string name="chat_gateway_screen_title">Demande d’un outil de la passerelle</string>
     <string name="chat_screen_waiting">En attente de votre réponse</string>
     <string name="chat_screen_opening">Ouverture…</string>
     <string name="chat_screen_tap_answers">Un appui répond dans la conversation</string>
     <string name="chat_screen_click_answers">Un clic répond dans la conversation</string>
+    <string name="chat_screen_asked_earlier_tap">Demandé plus tôt : un appui répond encore dans la conversation</string>
+    <string name="chat_screen_asked_earlier_click">Demandé plus tôt : un clic répond encore dans la conversation</string>
+    <string name="chat_screen_held">Réponse retenue : elle part dès que l’écran est ouvert</string>
 
     <string name="chat_tool_failed">Échec</string>
     <string name="chat_tool_suspicious">Sortie suspecte</string>
@@ -499,6 +504,7 @@
     <string name="chat_react_acknowledge">Compris</string>
     <string name="chat_react_continue">Continuer</string>
     <string name="chat_react_verify">Vérifier</string>
+    <string name="chat_agent_reaction">L’agent a réagi avec %1$s</string>
     <string name="chat_react_explain">Expliquer</string>
     <string name="chat_reply_more">Plus</string>
     <string name="chat_message_actions">Actions du message</string>
