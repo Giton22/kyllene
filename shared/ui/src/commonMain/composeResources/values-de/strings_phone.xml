@@ -118,7 +118,7 @@
     <string name="phone_tool_call_me">Hermes darf mich anrufen</string>
     <string name="phone_tool_call_me_detail">Der Agent ruft dich an, wenn etwas nicht warten kann oder du ihn darum bittest, auch aus einem geplanten Job. Nimm an, und Hermes sagt dir am Telefon, warum. Er ruft nur dich an.</string>
     <string name="phone_approval_sound">Änderungen an den Toneinstellungen bestätigen</string>
-    <string name="phone_approval_alarms">Stellen von Weckern bestätigen</string>
+    <string name="phone_approval_alarms">Stellen von Weckern und Timern bestätigen</string>
     <string name="phone_approval_open">Öffnen von Links, Karten und Apps bestätigen</string>
     <string name="phone_approval_clipboard">Kopieren von Text bestätigen</string>
     <string name="phone_approval_geofences">Änderungen an überwachten Orten bestätigen</string>

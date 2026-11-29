@@ -199,6 +199,32 @@ class PhoneConfirmationsTest {
         }
     }
 
+    @Test fun optOutStillAsksWhenTheVisibleLockScreenNeedsNoAuthentication() = runTest {
+        val (_, confirmations) = fixture(ask = false)
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val keyguard = shadowOf(context.getSystemService(KeyguardManager::class.java))
+        keyguard.setIsDeviceLocked(false)
+        keyguard.setKeyguardLocked(true)
+        PhoneConfirmations.inApp.value = false
+        var runs = 0
+        val result = async { confirmations.confirm(PhoneTool.Calendar, "Add event") { runs++ } }
+        try {
+            runCurrent()
+            if (PhoneConfirmations.asking.value.isEmpty()) result.await()
+            assertEquals(0, runs)
+            val question = PhoneConfirmations.asking.value.single()
+            assertFalse(result.isCompleted)
+            keyguard.setKeyguardLocked(false)
+            runCurrent()
+            assertEquals(0, runs)
+            assertTrue(PhoneConfirmations.allow(question.key, Robolectric.buildActivity(Activity::class.java).setup().get()))
+            result.await()
+            assertEquals(1, runs)
+        } finally {
+            result.cancelAndJoin()
+        }
+    }
+
     @Test fun aPendingFallbackCannotExecuteWhileStillLocked() = runTest {
         val (_, confirmations) = fixture(ask = false)
         val context = org.robolectric.RuntimeEnvironment.getApplication()

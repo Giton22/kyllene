@@ -120,7 +120,7 @@
     <string name="phone_tool_call_me">Hermes can call me</string>
     <string name="phone_tool_call_me_detail">The agent rings you when something can’t wait, or when you ask it to call you, from a scheduled job too. Answer, and Hermes tells you why on the line. It only ever calls you.</string>
     <string name="phone_approval_sound">Require approval to change sound controls</string>
-    <string name="phone_approval_alarms">Require approval to set alarms</string>
+    <string name="phone_approval_alarms">Require approval to set alarms and timers</string>
     <string name="phone_approval_open">Require approval to open links, maps and apps</string>
     <string name="phone_approval_clipboard">Require approval to copy text</string>
     <string name="phone_approval_geofences">Require approval to change watched places</string>

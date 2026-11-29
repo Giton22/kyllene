@@ -116,7 +116,7 @@
     <string name="phone_tool_call_me">Hermes 可以给我打电话</string>
     <string name="phone_tool_call_me_detail">当事情等不了，或你让它打给你时（包括来自定时任务），代理会给你打电话。接听后 Hermes 会在通话中告诉你原因。只会打给你。</string>
     <string name="phone_approval_sound">更改声音设置前需要批准</string>
-    <string name="phone_approval_alarms">设置闹钟前需要批准</string>
+    <string name="phone_approval_alarms">设置闹钟和计时器前需要批准</string>
     <string name="phone_approval_open">打开链接、地图和应用前需要批准</string>
     <string name="phone_approval_clipboard">复制文本前需要批准</string>
     <string name="phone_approval_geofences">更改监控地点前需要批准</string>

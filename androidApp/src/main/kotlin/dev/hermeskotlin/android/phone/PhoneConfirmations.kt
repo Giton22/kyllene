@@ -102,8 +102,7 @@ class PhoneConfirmations(private val context: Context, private val settings: Set
         if (tool !in settings.settings.value?.enabledPhoneTools().orEmpty()) throw PhoneToolException(PhoneToolsBridge.SWITCHED_OFF)
     }
 
-    private fun deviceLocked(): Boolean =
-        context.getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true
+    private val keyguard get() = context.getSystemService(KeyguardManager::class.java)
 
     /** Direct actions use the worker dispatcher unless they launch an activity. */
     suspend fun confirm(
@@ -116,12 +115,13 @@ class PhoneConfirmations(private val context: Context, private val settings: Set
         val caller = currentCoroutineContext()
         fun requiresApproval(): Boolean =
             settings.settings.value?.requiresPhoneToolPermission(tool) != false ||
-                deviceLocked() || (needsActivity && !inApp.value)
+                keyguard?.let { it.isDeviceLocked || it.isKeyguardLocked } == true ||
+                (needsActivity && !inApp.value)
 
         fun runAction(from: Context) {
             caller.ensureActive()
             checkEnabled(tool)
-            if (deviceLocked()) throw PhoneToolException(text(R.string.phone_unlock_before_approval))
+            if (keyguard?.isDeviceLocked == true) throw PhoneToolException(text(R.string.phone_unlock_before_approval))
             action(from)
         }
 

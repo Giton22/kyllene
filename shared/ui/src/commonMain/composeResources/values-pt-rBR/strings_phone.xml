@@ -118,7 +118,7 @@
     <string name="phone_tool_call_me">O Hermes pode me ligar</string>
     <string name="phone_tool_call_me_detail">O agente liga para você quando algo não pode esperar ou quando você pede, inclusive a partir de uma tarefa agendada. Atenda e o Hermes diz o motivo na chamada. Só liga para você.</string>
     <string name="phone_approval_sound">Exigir aprovação para mudar os controles de som</string>
-    <string name="phone_approval_alarms">Exigir aprovação para definir alarmes</string>
+    <string name="phone_approval_alarms">Exigir aprovação para definir alarmes e temporizadores</string>
     <string name="phone_approval_open">Exigir aprovação para abrir links, mapas e apps</string>
     <string name="phone_approval_clipboard">Exigir aprovação para copiar texto</string>
     <string name="phone_approval_geofences">Exigir aprovação para mudar lugares monitorados</string>

@@ -99,7 +99,7 @@ class AndroidPhoneToolsTest {
             val chats = ChatTargets(host, watcher, GatewayRepository(InMemoryKeyValueStore()), ProfileStore(InMemoryKeyValueStore()))
             val confirmations = PhoneConfirmations(context, settings)
             val runner = AndroidPhoneTools(context, confirmations, Geofences(context, settings, scope), chats,
-                ChatNotifications(context), AgentScreens())
+                ChatNotifications(context), AgentScreens(), host, connection)
             shadowOf(application).grantPermissions(Manifest.permission.READ_CALENDAR)
             PhoneConfirmations.inApp.value = false
             shadowOf(context.getSystemService(KeyguardManager::class.java)).setIsDeviceLocked(true)

@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 class PhoneToolPermissionTest {
     private val approvalTitles = mapOf(
         PhoneTool.Sound to "Require approval to change sound controls",
-        PhoneTool.Alarms to "Require approval to set alarms",
+        PhoneTool.Alarms to "Require approval to set alarms and timers",
         PhoneTool.Open to "Require approval to open links, maps and apps",
         PhoneTool.Clipboard to "Require approval to copy text",
         PhoneTool.Geofences to "Require approval to change watched places",
@@ -53,7 +53,7 @@ class PhoneToolPermissionTest {
                 settings = settings.copy(phoneToolsAsk = settings.phoneToolsAsk + (tool.id to on))
             })
         }
-        val permission = onNodeWithText("Require approval to set alarms")
+        val permission = onNodeWithText("Require approval to set alarms and timers")
         permission.performScrollTo().assertIsOn().performClick().assertIsOff()
         onNodeWithText(PhoneTool.Alarms.title).performScrollTo().performClick()
         permission.performScrollTo().assertIsNotEnabled().assertIsOff().performMouseInput { click() }
