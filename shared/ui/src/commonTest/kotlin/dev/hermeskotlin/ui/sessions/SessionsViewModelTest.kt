@@ -36,6 +36,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +50,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -101,6 +103,10 @@ class SessionsViewModelTest {
         listRequests: MutableList<Pair<String?, Int>> = mutableListOf(),
         /** The `limit` of each `/api/sessions` read, in order. */
         listLimits: MutableList<Int> = mutableListOf(),
+        /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
+        beforeMutate: suspend () -> Unit = {},
+        /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
+        beforeList: suspend () -> Unit = {},
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -109,6 +115,7 @@ class SessionsViewModelTest {
         config.addHandler { request ->
             when {
                 request.url.encodedPath == "/api/sessions" -> {
+                    beforeList()
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
                     val limit = request.url.parameters["limit"]?.toInt() ?: 20
                     listRequests += request.url.parameters["archived"] to offset
@@ -129,8 +136,12 @@ class SessionsViewModelTest {
                     madeFolders += request.body.toByteArray().decodeToString()
                     respond("""{"ok":true}""", HttpStatusCode.OK, json)
                 }
-                request.method == HttpMethod.Delete -> respond("""{"detail":"Store is busy"}""", deleteStatus, json)
+                request.method == HttpMethod.Delete -> {
+                    beforeMutate()
+                    respond("""{"detail":"Store is busy"}""", deleteStatus, json)
+                }
                 request.method == HttpMethod.Patch -> {
+                    beforeMutate()
                     patches += request.body.toByteArray().decodeToString()
                     respond(if (patchStatus.isSuccess()) "{}" else """{"detail":"Store is busy"}""", patchStatus, json)
                 }
@@ -288,6 +299,10 @@ class SessionsViewModelTest {
 
         override suspend fun close(code: Short, reason: String) {
             inbound.close()
+        }
+
+        fun pushEvent(type: String) {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
         }
     }
 
@@ -951,5 +966,169 @@ class SessionsViewModelTest {
         assertEquals(100, limits.last())
         assertEquals(sixtyArchived, state.sessions.map { it.id })
         assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun bulkArchiveOffersMultiUndoAndRestoresAllRows() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(
+            patches = patches,
+            total = 3,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}""",
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+        val targets = loaded.filter { it.id == "a" || it.id == "c" }
+
+        vm.setArchivedMany(targets, archived = true)
+        val archived = vm.state.first { it.undo != null }
+        assertEquals(listOf("b"), archived.sessions.map { it.id })
+        assertEquals(2, archived.undo!!.count)
+        assertEquals(Res.string.sessions_archived, archived.undo!!.message)
+
+        vm.undoArchive()
+        val restored = vm.state.first { patches.size == 4 }
+        assertEquals(listOf("a", "b", "c"), restored.sessions.map { it.id })
+        assertEquals(null, restored.undo)
+    }
+
+    @Test
+    fun bulkPinUpdatesOnlyRowsThatNeedChanging() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(
+            patches = patches,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta","pinned":false}""",
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setPinnedMany(loaded, pinned = true)
+        assertEquals(1, patches.size)
+        assertTrue(vm.state.value.sessions.all { it.pinned })
+
+        vm.setPinnedMany(vm.state.value.sessions, pinned = false)
+        assertEquals(3, patches.size)
+        assertTrue(vm.state.value.sessions.none { it.pinned })
+    }
+
+    @Test
+    fun bulkDeleteRemovesAllSelectedRowsAndRollsBackOnFailure() = runTest(dispatcher) {
+        val okVm = viewModel(
+            total = 3,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}""",
+        )
+        okVm.bind(gateway)
+        val loaded = okVm.awaitLoaded().sessions
+        okVm.deleteMany(loaded.filter { it.id != "b" })
+        assertEquals(listOf("b"), okVm.state.value.sessions.map { it.id })
+
+        val failVm = viewModel(
+            deleteStatus = HttpStatusCode.ServiceUnavailable,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}""",
+        )
+        failVm.bind(gateway)
+        failVm.deleteMany(failVm.awaitLoaded().sessions)
+        val failedState = failVm.state.first { it.message != null }
+        assertEquals(listOf("a", "b"), failedState.sessions.map { it.id })
+    }
+
+    @Test
+    fun bulkDeleteDefersMidBatchRefreshEventsUntilBatchCompletes() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        val socket = LiveGateway(emptyMap())
+        val vm = viewModel(
+            socket = socket,
+            total = 3,
+            rowsNow = { serverRows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.deleteMany(loaded.filter { it.id != "b" })
+        // Optimistically removed immediately.
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+
+        // Gateway emits sessions.changed while DELETEs are still in flight (server still has "c").
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        socket.pushEvent("sessions.changed")
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "mid-batch reload must be deferred")
+
+        // Finish the batch; the deferred reload runs against the settled server state.
+        serverRows = """{"id":"b","title":"Beta"}"""
+        gate.complete(Unit)
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun bulkArchiveSessionExpiredPropagatesEvenAfterFilterChanges() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.Unauthorized,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}""",
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setArchivedMany(loaded, archived = true)
+        // User switches filter before the unauthorized PATCH response lands.
+        vm.setFilter(SessionListFilter.Archived)
+        gate.complete(Unit)
+
+        assertTrue(vm.state.first { it.sessionExpired }.sessionExpired)
+    }
+
+    @Test
+    fun bulkActionDuringSlowRefreshClearsSpinnerAndReloadsAfterBatch() = runTest(dispatcher) {
+        var gate: CompletableDeferred<Unit>? = null
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(
+            total = 2,
+            rowsNow = { serverRows },
+            beforeList = { gate?.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        // Start a slow pull-to-refresh; then trigger a bulk action before the refresh answers.
+        gate = CompletableDeferred()
+        vm.refresh()
+        assertTrue(vm.state.value.refreshing)
+
+        // Release subsequent reloads (the deferred reload after the batch completes).
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        gate = null
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+
+        assertFalse(vm.state.value.refreshing, "refresh spinner must not stick when a bulk action cancels loadJob")
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun quietReloadDuringBulkArchiveWaitsForTheBatch() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(total = 2, rowsNow = { serverRows }, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+        // The list shows again (or the socket comes back) while the PATCH is out: the gateway still lists "a".
+        vm.refreshQuietly()
+        runCurrent()
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "a reload mid-batch must not bring the archived row back")
+
+        // Once the batch is in, the held reload runs: the gateway's list (now with a new chat) shows.
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
     }
 }

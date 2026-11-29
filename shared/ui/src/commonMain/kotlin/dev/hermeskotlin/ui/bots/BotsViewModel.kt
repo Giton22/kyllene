@@ -44,6 +44,7 @@ import dev.hermeskotlin.ui.chat.PendingSwitch
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -119,6 +120,7 @@ class BotsViewModel(
     attention: AttentionTracker,
     /** The chats saved on this device, which go with their bot. */
     private val cache: OfflineCache? = null,
+    private val active: ActiveSessions? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BotsUiState())
@@ -151,6 +153,14 @@ class BotsViewModel(
             needsYou(state.all, waiting, troubles, routines)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
+
+    /** Bots whose chat has a turn running on the gateway right now, by profile name. */
+    val runningBots: StateFlow<Set<String>> = visible.flatMapLatest { shown ->
+        if (!shown) return@flatMapLatest emptyFlow()
+        combine(_state, attention.running) { state, running ->
+            runningBots(state.all, running)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptySet())
 
     private val _mode = MutableStateFlow(SidebarMode.Chats)
     val mode: StateFlow<SidebarMode> = _mode.asStateFlow()
@@ -235,6 +245,20 @@ class BotsViewModel(
                     if (connected && _state.value.all.isEmpty()) refreshNow()
                 }
         }
+        // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
+        // so every bot on the roster shows its Running and Waiting marks even when not open.
+        if (active != null) {
+            viewModelScope.launch {
+                _state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } }
+                    .distinctUntilChanged()
+                    .collect { names -> active.watchProfiles(this@BotsViewModel, names) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        active?.unwatchProfiles(this)
+        super.onCleared()
     }
 
     fun bind(url: GatewayUrl) {

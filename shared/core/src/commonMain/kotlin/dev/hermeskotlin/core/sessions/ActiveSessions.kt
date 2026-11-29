@@ -3,29 +3,41 @@ package dev.hermeskotlin.core.sessions
 import dev.hermeskotlin.core.chat.string
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.core.rpc.RpcException
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlin.concurrent.Volatile
 
 /** What a live session on the gateway is doing, from `session.active_list`. */
@@ -60,12 +72,37 @@ enum class LiveStatus {
     }
 }
 
-/** One live session: its runtime id on the gateway, what it's doing, and its title (blank before it has one). */
-data class LiveSession(val runtimeId: String, val status: LiveStatus, val title: String = "")
+/**
+ * One live session: its runtime id on the gateway, what it's doing, its title (blank before it has one),
+ * the profile it lives in (null for the launch profile), and when that profile was last asked (epoch ms;
+ * 0 uses the enclosing [LiveSessions.askedAtMillis]).
+ */
+data class LiveSession(
+    val runtimeId: String,
+    val status: LiveStatus,
+    val title: String = "",
+    val profile: String? = null,
+    val askedAtMillis: Long = 0,
+)
 
-/** The gateway's live sessions by stored session id, as asked at [askedAtMillis] (epoch ms; 0 before any answer). */
-data class LiveSessions(val rows: Map<String, LiveSession> = emptyMap(), val askedAtMillis: Long = 0) {
+/**
+ * The gateway's live sessions by stored session id, as asked at [askedAtMillis] (epoch ms; 0 before any answer).
+ * On session-authority gateways, [profileAskedAt] records when each polled profile last answered successfully so
+ * a failed profile never advances freshness for its own cached or missing sessions.
+ */
+data class LiveSessions(
+    val rows: Map<String, LiveSession> = emptyMap(),
+    val askedAtMillis: Long = 0,
+    val profileAskedAt: Map<String?, Long> = emptyMap(),
+) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
+
+    /** When [storedId] (in [knownProfile], when known) was last answered for by the gateway (epoch ms; 0 if never). */
+    fun askedAtForSession(storedId: String, knownProfile: String? = null): Long {
+        rows[storedId]?.askedAtMillis?.takeIf { it > 0L }?.let { return it }
+        if (profileAskedAt.isEmpty()) return askedAtMillis
+        return profileAskedAt[knownProfile] ?: 0L
+    }
 }
 
 /**
@@ -75,8 +112,10 @@ data class LiveSessions(val rows: Map<String, LiveSession> = emptyMap(), val ask
  * every [pollMs] while something collects [live] ([backgroundPollMs] while [inBackground]). It stops asking
  * when nothing does.
  *
- * The answer covers every profile in the gateway process (the handler ignores `profile`), keyed by stored
- * id: callers match it against the chats they list. Empty while disconnected, so nothing old shows as live.
+ * Legacy gateways answer for every profile in one call. On a session-authority gateway, `session.active_list`
+ * is scoped to one profile authority, so this asks for the launch profile, the picked profile in [profiles],
+ * and any extra profiles registered through [watchProfiles] (bots, open chats in another profile), merging
+ * the rows by stored session id. Empty while disconnected, so nothing old shows as live.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ActiveSessions(
@@ -86,6 +125,7 @@ class ActiveSessions(
     private val settleMs: Long = 500,
     private val clock: () -> Long = { getTimeMillis() },
     private val backgroundPollMs: Long = 30_000,
+    private val profiles: ProfileStore? = null,
 ) {
     /** Herald is out of sight: nobody reads the list, only notifications need the statuses, so ask less often. */
     @Volatile
@@ -97,32 +137,62 @@ class ActiveSessions(
             if (back) wakes.trySend(Unit)
         }
 
-    /** Ends the wait between asks when Herald comes back in sight. */
+    /** Ends the wait between asks when Herald comes back in sight or the watched profile set changes. */
     private val wakes = Channel<Unit>(Channel.CONFLATED)
 
+    /** Extra named profiles to poll on session-authority gateways (e.g., bots roster, open chat), keyed by caller. */
+    private val watchedProfiles = MutableStateFlow<Map<Any, Set<String>>>(emptyMap())
+
+    /** Registers [profiles] to include in session-authority polls for [owner], replacing any prior set for [owner]. */
+    fun watchProfiles(owner: Any, profiles: Set<String>) {
+        val clean = profiles.mapNotNullTo(LinkedHashSet()) { it.trim().takeIf(String::isNotEmpty) }
+        watchedProfiles.update { current ->
+            if (clean.isEmpty()) current - owner else current + (owner to clean)
+        }
+    }
+
+    /** Removes any extra profiles registered by [owner]. */
+    fun unwatchProfiles(owner: Any) {
+        watchedProfiles.update { it - owner }
+    }
+
     val live: StateFlow<LiveSessions> = connection.state
-        .map { (it as? ConnectionState.Connected)?.client }
+        .map { state -> (state as? ConnectionState.Connected)?.let { it.client to it.gateway } }
         .distinctUntilChanged()
-        .flatMapLatest { client -> client?.let(::poll) ?: flowOf(LiveSessions()) }
+        .flatMapLatest { connected -> connected?.let { (client, gateway) -> poll(client, gateway) } ?: flowOf(LiveSessions()) }
         .stateIn(scope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), LiveSessions())
+
+    private data class ProfileSnapshot(val rows: Map<String, LiveSession>, val askedAtMillis: Long)
 
     // No empty answer first: collecting again (the sidebar opening) would blank every live mark until the
     // gateway answers. A link dropped while collected clears them on the way (no client); otherwise the last
     // answer stands for that moment, and its time lets newer turn events beat it.
-    private fun poll(client: JsonRpcClient): Flow<LiveSessions> = channelFlow {
+    private fun poll(client: JsonRpcClient, gateway: GatewayUrl): Flow<LiveSessions> = channelFlow {
         val nudges = Channel<Unit>(Channel.CONFLATED)
-        launch { client.events.collect { if (it.type in CHANGES) nudges.trySend(Unit) } }
-        while (true) {
-            val askedAt = clock()
-            val rows = try {
-                parse(client.request("session.active_list"))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A timeout or a dropped reply: the last answer stands until the next ask.
-                null
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect { if (it.type in CHANGES) nudges.trySend(Unit) }
+        }
+        if (client.sessionAuthority) {
+            profiles?.let { store ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    store.changes.collect { if (it == gateway) wakes.trySend(Unit) }
+                }
             }
-            if (rows != null) send(LiveSessions(rows, askedAt))
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                watchedProfiles
+                    .map { all -> all.values.flatten().toSet() }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { wakes.trySend(Unit) }
+            }
+        }
+        val lastByProfile = mutableMapOf<String?, ProfileSnapshot>()
+        while (true) {
+            // Drain any stale wake buffered before this poll starts so we don't fire a redundant back-to-back ask.
+            wakes.tryReceive()
+            val askedAt = clock()
+            val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
+            if (snapshot != null) send(snapshot)
             val nudged = withTimeoutOrNull(if (inBackground) backgroundPollMs else pollMs) {
                 select { nudges.onReceive { true }; wakes.onReceive { false } }
             }
@@ -134,17 +204,106 @@ class ActiveSessions(
         }
     }
 
-    private fun parse(result: JsonElement): Map<String, LiveSession> =
+    private suspend fun fetchAll(
+        client: JsonRpcClient,
+        gateway: GatewayUrl,
+        askedAt: Long,
+        lastByProfile: MutableMap<String?, ProfileSnapshot>,
+    ): LiveSessions? {
+        if (!client.sessionAuthority) {
+            return try {
+                val rows = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
+                LiveSessions(rows, askedAt)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A timeout or a dropped reply: the last answer stands until the next ask.
+                null
+            }
+        }
+        val scopes = buildList {
+            add(null)
+            profiles?.get(gateway)?.takeIf(String::isNotBlank)?.let(::add)
+            watchedProfiles.value.values.forEach { names -> names.forEach(::add) }
+        }.distinct()
+        lastByProfile.keys.retainAll(scopes.toSet())
+        val results = coroutineScope {
+            scopes.map { scope ->
+                async {
+                    val scopeAskedAt = clock()
+                    val params = scope?.let { name -> buildJsonObject { put("profile", name) } } ?: JsonObject(emptyMap())
+                    try {
+                        val response = if (scopes.size > 1) {
+                            client.request("session.active_list", params, timeoutMs = ACTIVE_LIST_TIMEOUT_MS)
+                        } else {
+                            client.request("session.active_list", params)
+                        }
+                        val parsed = parse(
+                            response,
+                            profile = scope,
+                            askedAtMillis = scopeAskedAt,
+                        )
+                        Triple(scope, ProfileSnapshot(parsed, scopeAskedAt), true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RpcException) {
+                        val permanent = scope != null && (
+                            e.reason in PERMANENT_PROFILE_REFUSALS ||
+                                PERMANENT_PROFILE_REFUSALS.any { r -> e.message.contains(r, ignoreCase = true) }
+                            )
+                        if (permanent) {
+                            Triple(scope, ProfileSnapshot(emptyMap(), scopeAskedAt), false)
+                        } else {
+                            Triple(scope, null, false)
+                        }
+                    } catch (_: Exception) {
+                        Triple(scope, null, false)
+                    }
+                }
+            }.awaitAll()
+        }
+        val merged = LinkedHashMap<String, LiveSession>()
+        val askedByProfile = LinkedHashMap<String?, Long>()
+        var anySucceeded = false
+        for ((scope, fresh, succeeded) in results) {
+            if (succeeded && fresh != null) {
+                lastByProfile[scope] = fresh
+                anySucceeded = true
+            } else if (fresh != null) {
+                // Permanent refusal (unserved/missing profile): clear any old cached rows for it.
+                lastByProfile.remove(scope)
+            }
+            val effective = fresh ?: lastByProfile[scope] ?: continue
+            if (effective.askedAtMillis > 0L) askedByProfile[scope] = effective.askedAtMillis
+            // Launch profile is queried first, so its sessions keep profile = null even if also queried by name.
+            effective.rows.forEach { (key, session) -> if (key !in merged) merged[key] = session }
+        }
+        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile) else null
+    }
+
+    private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): Map<String, LiveSession> =
         ((result as? JsonObject)?.get("sessions") as? JsonArray).orEmpty().mapNotNull { row ->
             val obj = runCatching { row.jsonObject }.getOrNull() ?: return@mapNotNull null
             val key = obj.string("session_key")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val runtimeId = obj.string("id")?.takeIf { it.isNotBlank() } ?: key
-            key to LiveSession(runtimeId, LiveStatus.parse(obj.string("status")), obj.string("title").orEmpty())
+            key to LiveSession(
+                runtimeId = runtimeId,
+                status = LiveStatus.parse(obj.string("status")),
+                title = obj.string("title").orEmpty(),
+                profile = profile,
+                askedAtMillis = askedAtMillis,
+            )
         }.toMap()
 
     private companion object {
         /** Events after which a status may have changed. */
         val CHANGES = setOf("sessions.changed", "message.start", "message.complete")
+
+        /** Authority refusals that mean a named profile is not served here rather than transiently busy. */
+        val PERMANENT_PROFILE_REFUSALS = setOf("profile_mismatch", "not_found", "permission_denied")
+
+        /** Short per-profile timeout so one wedged profile can't stall status polling for 30 s. */
+        const val ACTIVE_LIST_TIMEOUT_MS = 10_000L
 
         /** Brief gaps (a screen rotating) keep the poll going. */
         const val STOP_AFTER_MS = 5_000L

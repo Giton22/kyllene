@@ -1537,6 +1537,7 @@ private fun ColumnScope.Dock(
                 tool = state.runningTool(),
                 todos = state.livePlan(),
                 turnKey = runningTurnKey(state),
+                turnStartedAtMillis = state.turnStartedAtMillis,
                 onStop = actions::interrupt,
                 // Not once it's over: the card fades out with the turn already ended.
                 canStop = connected && state.running,

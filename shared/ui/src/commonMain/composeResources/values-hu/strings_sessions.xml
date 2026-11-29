@@ -480,4 +480,44 @@
     <string name="sessions_config_refresh_failed">Nem sikerült frissíteni</string>
     <string name="sessions_config_save_failed">Nem sikerült menteni: %1$s</string>
     <string name="sessions_config_yaml_saved">config.yaml mentve</string>
+
+    <!-- Sidebar redesign: Hub, date groups, and multi-select -->
+    <string name="sessions_tab_hub">Központ</string>
+    <string name="sessions_hub_activity">Tevékenység</string>
+    <string name="sessions_hub_agent">Ügynök</string>
+    <string name="sessions_hub_inbox_detail">Ütemezett feladatok jelentései</string>
+    <string name="sessions_hub_scheduled_detail">Automatizált futások és rutinok</string>
+    <string name="sessions_hub_archived_detail">Elrejtett, folytatható csevegések</string>
+    <string name="sessions_hub_capabilities_detail">Képességek, eszközök és MCP-k</string>
+    <string name="sessions_hub_plugins_detail">Gateway-bővítmények és oldalak</string>
+    <string name="sessions_hub_insights_detail">Használat, költség és fő eszközök</string>
+    <string name="sessions_hub_config_detail">Hermes-beállítások és config.yaml</string>
+    <string name="sessions_group_today">Ma</string>
+    <string name="sessions_group_yesterday">Tegnap</string>
+    <string name="sessions_group_previous_week">Elmúlt 7 nap</string>
+    <string name="sessions_group_older">Régebbi</string>
+    <string name="sessions_select">Kijelölés</string>
+    <string name="sessions_select_chat">%1$s kijelölése</string>
+    <string name="sessions_select_chats">Csevegések kijelölése</string>
+    <string name="sessions_select_all">Összes kijelölése</string>
+    <string name="sessions_deselect_all">Kijelölés törlése</string>
+    <string name="sessions_cancel_selection">Kijelölés megszüntetése</string>
+    <plurals name="sessions_selected_count">
+        <item quantity="one">%1$d kijelölve</item>
+        <item quantity="other">%1$d kijelölve</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_title">
+        <item quantity="one">%1$d csevegés törlése?</item>
+        <item quantity="other">%1$d csevegés törlése?</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_detail">
+        <item quantity="one">Ez a csevegés és az üzenetei törlődnek a gatewayről. Ez nem vonható vissza.</item>
+        <item quantity="other">A kijelölt %1$d csevegés és az üzeneteik törlődnek a gatewayről. Ez nem vonható vissza.</item>
+    </plurals>
+    <plurals name="sessions_undo_many_toast">
+        <item quantity="one">%1$s: %2$d csevegés</item>
+        <item quantity="other">%1$s: %2$d csevegés</item>
+    </plurals>
+    <string name="sessions_row_selected">Kijelölve</string>
+    <string name="sessions_row_not_selected">Nincs kijelölve</string>
 </resources>
