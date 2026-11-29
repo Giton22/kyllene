@@ -1398,8 +1398,8 @@ class ChatViewModel(
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text)
-            if (ownsChat()) onResult(outcome)
+            // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
+            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
         }
     }
 

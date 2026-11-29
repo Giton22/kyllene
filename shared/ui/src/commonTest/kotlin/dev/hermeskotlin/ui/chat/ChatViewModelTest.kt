@@ -135,14 +135,44 @@ class ChatViewModelTest {
             vm.sendCardAnswer(chat, from, "Tapped salad", result::complete)
             assertEquals(SendOutcome.Sent, result.await())
             // The earlier rendered card has no new user row, so another tap with that snapshot is refused.
-            vm.sendCardAnswer(chat, from, "Tapped again") { assertEquals(SendOutcome.NotSent, it) }
+            val refused = mutableListOf<SendOutcome>()
+            vm.sendCardAnswer(chat, from, "Tapped again", refused::add)
             vm.open(target.copy(storedSessionId = "s2"))
-            vm.sendCardAnswer(chat, from, "Tapped after moving") { assertEquals(SendOutcome.NotSent, it) }
+            vm.sendCardAnswer(chat, from, "Tapped after moving", refused::add)
             runCurrent()
+            assertEquals(List(2) { SendOutcome.NotSent }, refused)
             val calls = sent.map { Json.parseToJsonElement(it).jsonObject }
                 .map { it["method"]?.jsonPrimitive?.content }
             assertEquals(listOf("session.steer"), calls.filter { it in setOf("session.steer", "prompt.submit", "session.interrupt") })
         }
+    }
+
+    @Test
+    fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
+        val (vm, host) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":true}"""
+                "session.steer" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+
+        val result = CompletableDeferred<SendOutcome>()
+        vm.sendCardAnswer(chat, chat.state.value, "Tapped salad", result::complete)
+        val steer = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.steer" }
+        vm.open(target.copy(storedSessionId = "s2"))
+        assertNotSame(chat, host.session.value)
+        socket!!.push("""{"jsonrpc":"2.0","id":${steer["id"]},"result":{"status":"queued"}}""")
+        runCurrent()
+        // The card that sent it is told, so it doesn't stay "sending" on a send that settled.
+        assertTrue(result.isCompleted)
+        assertEquals(SendOutcome.Sent, result.await())
     }
 
     private val dispatcher = UnconfinedTestDispatcher()
