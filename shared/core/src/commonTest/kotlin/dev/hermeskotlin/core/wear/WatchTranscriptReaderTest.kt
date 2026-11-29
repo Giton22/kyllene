@@ -206,6 +206,22 @@ class WatchTranscriptReaderTest {
     }
 
     @Test
+    fun aRestatedPromptOfAnotherRequestAndAPictureOnlyPromptStillShow() = runTest {
+        val s = setup()
+        val header = "[STILL IN PROGRESS — this is the active request, restated after the compaction boundary because it " +
+            "was not finished yet. Continue it; do not start over.]"
+        val rows = listOf(
+            """{"id":1,"role":"user","content":"continue","message_uid":"first"}""",
+            """{"id":2,"role":"assistant","content":"done"}""",
+            // The same words, but restating a later request whose original isn't on this page: the chat shows it.
+            """{"id":3,"role":"user","content":${JsonPrimitive("$header\ncontinue")},"message_uid":"second"}""",
+            """{"id":4,"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}""",
+        )
+        s.gateway.http = { json("""{"session_id":"saved","messages":[${rows.joinToString(",")}]}""") }
+        assertEquals(listOf("continue", "done", "continue", "[Image]"), s.reader.read(request()).messages.map { it.text })
+    }
+
+    @Test
     fun alikeLegacyRowsInOneSecondKeepTheirOwnKeys() = runTest {
         val s = setup()
         val rows = listOf(row(null, "user", "ok", 1.0), row(null, "assistant", "done", 2.0), row(null, "user", "ok", 1.0))

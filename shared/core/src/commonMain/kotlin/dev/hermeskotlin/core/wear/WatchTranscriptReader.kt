@@ -77,6 +77,8 @@ class WatchTranscriptReader(
                     else -> return@withTimeoutOrNull failed(HistoryFailure.ReadFailed)
                 }
                 val prompts = mutableSetOf<String>()
+                val legacyPrompts = mutableSetOf<String>()
+                val promptsByUid = mutableMapOf<String, MutableSet<String>>()
                 val legacyIds = mutableMapOf<String, Int>()
                 val rows = page.messages.mapIndexedNotNull { index, row ->
                     if (row.isHidden || row.displayKind == "failed_turn" || (row.role != "user" && row.role != "assistant")) {
@@ -91,14 +93,33 @@ class WatchTranscriptReader(
                             if (TranscriptRows.isNoise(shown.trim(), row.displayKind, row.displayMetadata) ||
                                 TranscriptRows.classify(shown, row.displayKind, displayMetadata = row.displayMetadata) != null ||
                                 parseDelegationReport(shown.trim()) != null) return@mapIndexedNotNull null
-                            // Compaction restates the running prompt in the new session; show it once, as the chat does.
-                            if (restated != null && restated in prompts) return@mapIndexedNotNull null
-                            if (restated == null) prompts += shown.trim()
-                            // What the chat shows for the prompt: the skill invocation, or the words without the files' contents.
+                            // Compaction restates the running prompt in the new session; hide it when the chat does
+                            // (historyToMessages): its original is on this page, by request id or, for legacy rows, by text.
+                            if (restated != null) {
+                                val uids = row.requestUids
+                                if (uids.any { restated in promptsByUid[it].orEmpty() }) return@mapIndexedNotNull null
+                                if (row.imageCount == 0 && restated in prompts) {
+                                    if (uids.isEmpty() || restated in legacyPrompts) return@mapIndexedNotNull null
+                                    if (uids.singleOrNull() == row.messageUid && row.displayContent != null &&
+                                        TranscriptRows.carriesRestatedRequest(row.storedText)) return@mapIndexedNotNull null
+                                }
+                            }
+                            // What the chat shows for the prompt: the skill invocation, or the words without the files'
+                            // contents, and a mark for each picture.
                             val raw = unwrapCorrection(shown)
                             val (files, words) = skillInvocationText(raw)?.let { emptyList<ShownAttachment>() to it }
                                 ?: splitAttachmentRefs(raw, "watch")
-                            (listOf(words.trim()) + files.map { "[${it.name}]" }).filter { it.isNotEmpty() }.joinToString("\n")
+                            val text = (listOf(words.trim()) + List(row.imageCount) { "[Image]" } + files.map { "[${it.name}]" })
+                                .filter { it.isNotEmpty() }.joinToString("\n")
+                            if (text.isNotBlank()) {
+                                val said = shown.trim()
+                                row.requestUids.forEach { promptsByUid.getOrPut(it) { mutableSetOf() } += said }
+                                if (row.imageCount == 0) {
+                                    prompts += said
+                                    if (row.requestUids.isEmpty()) legacyPrompts += said
+                                }
+                            }
+                            text
                         }
                         "assistant" -> row.text.takeUnless(TranscriptRows::isSilence) ?: return@mapIndexedNotNull null
                         else -> return@mapIndexedNotNull null
