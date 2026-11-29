@@ -6,5 +6,13 @@
             android:name=".AgentScreenExamplesActivity"
             android:exported="true"
             android:theme="@style/Theme.HermesKotlin" />
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="1" />
+        <service android:name=".AutoCallService" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.CALLING" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
