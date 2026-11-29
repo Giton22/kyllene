@@ -94,8 +94,8 @@ class UndoToastInDrawerTest {
         composeRule.setContent {
             sidebar = rememberSidebarState()
             scope = rememberCoroutineScope()
-            // As in Home: the drawer over the chat shows the toast; the window's shows otherwise.
-            val drawerOver by remember { derivedStateOf { sidebar.fraction > 0f && !sidebar.docked } }
+            // As in Home: the drawer over the chat shows the toast (Home's undoToast = drawerOver); the window's otherwise.
+            val drawerOver by remember { derivedStateOf { sidebar.drawerOver } }
             HermesTheme(ColorScheme.Light) {
                 Box(Modifier.fillMaxSize()) {
                     SidebarLayout(
@@ -110,7 +110,7 @@ class UndoToastInDrawerTest {
                         },
                         content = { Box(Modifier.fillMaxSize()) },
                     )
-                    if (!drawerOver) ArchiveUndoToast(viewModel = vm)
+                    ArchiveUndoToast(sidebar, viewModel = vm)
                 }
             }
             LaunchedEffect(Unit) { sidebar.open() }

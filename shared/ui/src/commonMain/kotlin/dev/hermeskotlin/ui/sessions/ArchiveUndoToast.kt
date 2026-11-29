@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.Archive
 import com.composables.icons.lucide.ArchiveRestore
 import com.composables.icons.lucide.Lucide
+import dev.hermeskotlin.designsystem.components.SidebarState
 import dev.hermeskotlin.designsystem.components.Toast
 import dev.hermeskotlin.ui.chat.AFTER_HOVER_MILLIS
 import kotlinx.coroutines.delay
@@ -42,11 +44,13 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * "Archived “title” · Undo" after a chat is archived or unarchived, from the sidebar or the chat's menu. It
  * spans the bottom of the screen, clear of the content above, and goes after [UNDO_MILLIS], or the time the user's
- * accessibility settings ask for; with a screen reader on, it stays until it's closed. While the phone's drawer is
- * over the chat, the sidebar shows it instead, above its footer ([SidebarUndoToast]).
+ * accessibility settings ask for; with a screen reader on, it stays until it's closed. While the [sidebar]'s drawer
+ * is over the chat, the drawer shows it instead, above its footer ([SidebarUndoToast]).
  */
 @Composable
-fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
+fun ArchiveUndoToast(sidebar: SidebarState? = null, viewModel: SessionsViewModel = koinViewModel()) {
+    val inDrawer by remember(sidebar) { derivedStateOf { sidebar?.drawerOver == true } }
+    if (inDrawer) return
     Box(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp),
         contentAlignment = Alignment.BottomCenter,
@@ -63,6 +67,9 @@ fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
 internal fun SidebarUndoToast(viewModel: SessionsViewModel) {
     UndoToast(viewModel, Modifier.padding(horizontal = 12.dp))
 }
+
+/** The phone's drawer is over the chat (shown, not docked): its sidebar shows the toast then, not the window. */
+internal val SidebarState.drawerOver: Boolean get() = fraction > 0f && !docked
 
 @Composable
 private fun UndoToast(viewModel: SessionsViewModel, modifier: Modifier = Modifier) {
