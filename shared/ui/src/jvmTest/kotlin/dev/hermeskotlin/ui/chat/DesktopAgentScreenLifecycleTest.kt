@@ -55,7 +55,7 @@ class DesktopAgentScreenLifecycleTest {
                                 owner.lifecycle.currentState = Lifecycle.State.STARTED
                                 result.complete(runCatching { registry.await(screen, "chat", callId = call.id) })
                             }
-                            AgentScreenCard(ScreenView(call, call, screen), newest = true)
+                            AgentScreenCard(ScreenView(call, call, screen), open = true)
                         }
                     }
                 }

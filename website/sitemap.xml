@@ -2,6 +2,18 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://kyllene.app/</loc>
-    <lastmod>2026-10-30</lastmod>
+    <lastmod>2026-11-29</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/connect/</loc>
+    <lastmod>2026-11-29</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/push/</loc>
+    <lastmod>2026-11-29</lastmod>
+  </url>
+  <url>
+    <loc>https://kyllene.app/watches/</loc>
+    <lastmod>2026-11-29</lastmod>
   </url>
 </urlset>

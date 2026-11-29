@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
@@ -110,6 +111,70 @@ class ChatViewModelTest {
         assertTrue(second.state.value.messages.none { it is ChatMessage.Command })
     }
 
+    @Test
+    fun aCardAnswerSteersWithOtherComposerModesSelected() = runTest(dispatcher) {
+        listOf(RunningSend.Queue, RunningSend.StopAndSend).forEach { mode ->
+            sent.clear()
+            val (vm, host) = viewModel(runningSend = mode) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    "session.steer", "prompt.submit" -> """{"status":"queued"}"""
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+            assertEquals(mode, vm.runningSend.value)
+
+            val chat = assertNotNull(host.session.value)
+            val from = chat.state.value
+            val result = CompletableDeferred<SendOutcome>()
+            vm.sendCardAnswer(chat, from, "Tapped salad", result::complete)
+            assertEquals(SendOutcome.Sent, result.await())
+            // The earlier rendered card has no new user row, so another tap with that snapshot is refused.
+            val refused = mutableListOf<SendOutcome>()
+            vm.sendCardAnswer(chat, from, "Tapped again", refused::add)
+            vm.open(target.copy(storedSessionId = "s2"))
+            vm.sendCardAnswer(chat, from, "Tapped after moving", refused::add)
+            runCurrent()
+            assertEquals(List(2) { SendOutcome.NotSent }, refused)
+            val calls = sent.map { Json.parseToJsonElement(it).jsonObject }
+                .map { it["method"]?.jsonPrimitive?.content }
+            assertEquals(listOf("session.steer"), calls.filter { it in setOf("session.steer", "prompt.submit", "session.interrupt") })
+        }
+    }
+
+    @Test
+    fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
+        val (vm, host) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":true}"""
+                "session.steer" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+
+        val result = CompletableDeferred<SendOutcome>()
+        vm.sendCardAnswer(chat, chat.state.value, "Tapped salad", result::complete)
+        val steer = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.steer" }
+        vm.open(target.copy(storedSessionId = "s2"))
+        assertNotSame(chat, host.session.value)
+        socket!!.push("""{"jsonrpc":"2.0","id":${steer["id"]},"result":{"status":"queued"}}""")
+        runCurrent()
+        // The card that sent it is told, so it doesn't stay "sending" on a send that settled.
+        assertTrue(result.isCompleted)
+        assertEquals(SendOutcome.Sent, result.await())
+    }
+
     private val dispatcher = UnconfinedTestDispatcher()
     private val gateway = SavedGateway("https://hermes.example.ts.net")
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -192,6 +257,7 @@ class ChatViewModelTest {
         seenStore: SeenStore? = null,
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
+        runningSend: RunningSend = RunningSend.Steer,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -214,7 +280,7 @@ class ChatViewModelTest {
         val vm = ChatViewModel(
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
-            SettingsStore(InMemoryKeyValueStore(), scope), PetApi(connection), JourneyApi(client), AudioApi(client),
+            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
             NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
             object : VoiceKeepAlive {
                 override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false

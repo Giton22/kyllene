@@ -59,10 +59,11 @@
     </plurals>
     <string name="chat_table_more">mais no arquivo completo</string>
     <string name="chat_file_open_failed">Não foi possível abrir %1$s</string>
+    <string name="chat_file_open_timed_out">O tempo de espera para abrir %1$s expirou</string>
     <string name="chat_file_no_preview">Não há prévia para este arquivo</string>
     <string name="chat_file_no_preview_type">Não há prévia para arquivos %1$s</string>
     <string name="chat_file_save_hint">Salve no telefone ou compartilhe com um app que o abra.</string>
-    <string name="chat_file_save_hint_desktop">Salve e depois abra com um app que consiga.</string>
+    <string name="chat_file_save_hint_desktop">Abra em outro app ou salve uma cópia.</string>
     <string name="chat_file_get_failed">Não foi possível obter %1$s. %2$s</string>
     <string name="chat_get_failed_named">Não foi possível obter %1$s do Gateway.</string>
 
@@ -131,6 +132,9 @@
     <string name="chat_screen_opening">Abrindo…</string>
     <string name="chat_screen_tap_answers">Um toque responde na conversa</string>
     <string name="chat_screen_click_answers">Um clique responde na conversa</string>
+    <string name="chat_screen_asked_earlier_tap">Perguntado antes: um toque ainda responde na conversa</string>
+    <string name="chat_screen_asked_earlier_click">Perguntado antes: um clique ainda responde na conversa</string>
+    <string name="chat_screen_held">Resposta guardada: ela vai assim que a tela abrir</string>
 
     <string name="chat_tool_failed">Falhou</string>
     <string name="chat_tool_suspicious">Saída suspeita</string>
@@ -500,6 +504,7 @@
     <string name="chat_react_acknowledge">Entendi</string>
     <string name="chat_react_continue">Continuar</string>
     <string name="chat_react_verify">Verificar</string>
+    <string name="chat_agent_reaction">O agente reagiu com %1$s</string>
     <string name="chat_react_explain">Explicar</string>
     <string name="chat_reply_more">Mais</string>
     <string name="chat_message_actions">Ações da mensagem</string>

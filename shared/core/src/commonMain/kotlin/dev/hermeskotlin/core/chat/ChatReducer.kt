@@ -139,6 +139,19 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
         } else {
             complete(payload, now).withPromptRow(payload?.get("persisted_turn") as? JsonObject).withoutAgentNotices()
         }
+        "message.reaction" -> {
+            if (payload.string("role") != "user") return this
+            val rowId = payload.long("row_id") ?: return this
+            val reactions = payload?.get("reactions") as? JsonArray ?: return this
+            val index = messages.indexOfLast { it is ChatMessage.User && it.agentReactionRowId == rowId }
+            if (index < 0) return this
+            val user = messages[index] as ChatMessage.User
+            val emoji = reactionEmoji(reactions, "agent")
+            if (user.agentReaction == emoji) return this
+            copy(messages = messages.toMutableList().apply {
+                set(index, user.copy(agentReaction = emoji, agentReactionRevision = user.agentReactionRevision + 1))
+            })
+        }
         "notification.show" -> showNotice(payload)
         "notification.clear" -> withoutNotice(payload.string("key"))
         "status.update" -> {
@@ -694,6 +707,8 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         text,
                         attachments = attachments,
                         rowId = row.id?.takeIf { cuttable },
+                        reactionRowId = row.id?.takeIf { !cuttable && restated == null },
+                        agentReaction = row.agentReaction.takeIf { restated == null },
                         // Pictures and files went up once and can't be sent again with the text.
                         sentText = raw.takeIf { attachments.isEmpty() && raw.isNotEmpty() },
                         timestamp = row.timestamp,
@@ -713,6 +728,8 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 }
                 // A step of the running turn is saved before its calls end: one with no result row yet still runs.
                 val runningTurn = turnStartedAt != null && row.timestamp != null && row.timestamp >= turnStartedAt
+                val earlier = !row.active || row.compacted ||
+                    (liveSessionId != null && row.sessionId != null && row.sessionId != liveSessionId)
                 val tools = row.storedToolCalls.mapIndexed { i, call ->
                     val result = call.id?.let(results::get)?.content
                     ToolActivity(
@@ -726,6 +743,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,
                         agentScreen = AgentScreen.from(call.name, call.arguments),
+                        earlier = earlier,
                     )
                 }
                 val reasoning = row.reasoningText

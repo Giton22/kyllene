@@ -56,10 +56,11 @@
     </plurals>
     <string name="chat_table_more">更多内容在完整文件中</string>
     <string name="chat_file_open_failed">无法打开 %1$s</string>
+    <string name="chat_file_open_timed_out">打开 %1$s 超时</string>
     <string name="chat_file_no_preview">此文件无法预览</string>
     <string name="chat_file_no_preview_type">%1$s 文件无法预览</string>
     <string name="chat_file_save_hint">保存到手机，或分享给能打开它的应用。</string>
-    <string name="chat_file_save_hint_desktop">保存后用能打开它的应用打开。</string>
+    <string name="chat_file_save_hint_desktop">在其他应用中打开，或保存副本。</string>
     <string name="chat_file_get_failed">无法获取 %1$s。%2$s</string>
     <string name="chat_get_failed_named">无法从网关获取 %1$s。</string>
 
@@ -128,6 +129,9 @@
     <string name="chat_screen_opening">正在打开…</string>
     <string name="chat_screen_tap_answers">点按即可在对话中回答</string>
     <string name="chat_screen_click_answers">点击即可在对话中回答</string>
+    <string name="chat_screen_asked_earlier_tap">之前问过：点按仍可在对话中回答</string>
+    <string name="chat_screen_asked_earlier_click">之前问过：点击仍可在对话中回答</string>
+    <string name="chat_screen_held">已记下你的回答：屏幕打开后就发送</string>
 
     <string name="chat_tool_failed">失败</string>
     <string name="chat_tool_suspicious">可疑输出</string>
@@ -487,6 +491,7 @@
     <string name="chat_react_acknowledge">知道了</string>
     <string name="chat_react_continue">继续</string>
     <string name="chat_react_verify">验证</string>
+    <string name="chat_agent_reaction">智能体用 %1$s 作出了回应</string>
     <string name="chat_react_explain">解释</string>
     <string name="chat_reply_more">更多</string>
     <string name="chat_message_actions">消息操作</string>
