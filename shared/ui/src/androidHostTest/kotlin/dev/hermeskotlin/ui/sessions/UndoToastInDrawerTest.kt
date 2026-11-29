@@ -5,7 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
@@ -56,7 +60,9 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -89,6 +95,12 @@ class UndoToastInDrawerTest {
     private lateinit var scope: CoroutineScope
     private lateinit var vm: SessionsViewModel
 
+    /** The gateway's and the view model's helpers run here; cancelled after each test, so none runs on into the next. */
+    private val services = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    @After
+    fun stopServices() = services.cancel()
+
     private fun showArchived() {
         vm = viewModel()
         composeRule.setContent {
@@ -102,9 +114,18 @@ class UndoToastInDrawerTest {
                         sidebar,
                         sidebar = {
                             Box(Modifier.fillMaxSize().testTag(DRAWER)) {
-                                SidebarFooterStack(undo = vm.takeIf { drawerOver }) {
-                                    // The phone's dock: Chats / Bots / Hub and New chat.
-                                    Box(Modifier.fillMaxWidth().height(86.dp).testTag(DOCK))
+                                SidebarFrame { footer ->
+                                    // The chat list, with room at its end for the floating footer, as SessionsSidebar's.
+                                    LazyColumn(
+                                        Modifier.fillMaxSize().testTag(LIST),
+                                        contentPadding = PaddingValues(bottom = LocalFooterInset.current),
+                                    ) {
+                                        items(ROWS) { Box(Modifier.fillMaxWidth().height(48.dp).testTag("row-$it")) }
+                                    }
+                                    SidebarFooterStack(undo = vm.takeIf { drawerOver }) {
+                                        // The phone's dock: Chats / Bots / Hub and New chat.
+                                        Box(footer.fillMaxWidth().height(86.dp).testTag(DOCK))
+                                    }
                                 }
                             }
                         },
@@ -142,6 +163,16 @@ class UndoToastInDrawerTest {
             "toast ${toast.left}..${toast.right} sticks out of the drawer ${drawer.left}..${drawer.right}",
         )
         assertTrue(toast.bottom <= dock.top, "toast ends at ${toast.bottom}, over the dock from ${dock.top}")
+    }
+
+    @Test
+    fun theListsLastChatScrollsOutFromUnderTheToast() {
+        showArchived()
+        composeRule.onNodeWithTag(LIST).performScrollToIndex(ROWS - 1)
+        composeRule.waitForIdle()
+        val last = composeRule.onNodeWithTag("row-${ROWS - 1}").getUnclippedBoundsInRoot()
+        val toast = toast().getUnclippedBoundsInRoot()
+        assertTrue(last.bottom <= toast.top, "the last chat ends at ${last.bottom}, under the toast from ${toast.top}")
     }
 
     @Test
@@ -192,7 +223,7 @@ class UndoToastInDrawerTest {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(engine, cookies)
         val auth = AuthApi(client, cookies)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val scope = services
         val connection = GatewayConnection(auth, { _, _ -> error("not connecting in tests") }, scope)
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         return SessionsViewModel(
@@ -219,5 +250,7 @@ class UndoToastInDrawerTest {
     private companion object {
         const val DRAWER = "drawer"
         const val DOCK = "dock"
+        const val LIST = "list"
+        const val ROWS = 30
     }
 }

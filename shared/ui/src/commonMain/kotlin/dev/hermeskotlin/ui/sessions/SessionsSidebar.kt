@@ -2284,7 +2284,13 @@ private fun NavTile(link: NavLink, modifier: Modifier = Modifier) {
 @Composable
 internal fun BoxScope.SidebarFooterStack(undo: SessionsViewModel?, footer: @Composable () -> Unit) {
     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-        if (undo != null) SidebarUndoToast(undo)
+        if (undo != null) {
+            // The list's last rows scroll out from under the toast too, not just the footer.
+            val toastInset = LocalToastInset.current
+            val density = LocalDensity.current
+            DisposableEffect(toastInset) { onDispose { toastInset.value = 0.dp } }
+            Box(Modifier.onSizeChanged { toastInset.value = with(density) { it.height.toDp() } }) { SidebarUndoToast(undo) }
+        }
         footer()
     }
 }
@@ -2296,12 +2302,19 @@ internal fun BoxScope.SidebarFooterStack(undo: SessionsViewModel?, footer: @Comp
  */
 internal val LocalFooterInset = compositionLocalOf { 96.dp }
 
+/** The height of the Undo toast shown above the sidebar's footer ([SidebarFooterStack]), added to [LocalFooterInset]. */
+private val LocalToastInset = compositionLocalOf { mutableStateOf(0.dp) }
+
 /** The sidebar's ground, under the system bars' insets; [content] puts the modifier it's given on the footer. */
 @Composable
-private fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Unit) {
+internal fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Unit) {
     val density = LocalDensity.current
     var measured by remember { mutableStateOf<Dp?>(null) }
-    CompositionLocalProvider(LocalFooterInset provides (measured.takeIf { isDesktop } ?: 96.dp)) {
+    val toast = remember { mutableStateOf(0.dp) }
+    CompositionLocalProvider(
+        LocalFooterInset provides (measured.takeIf { isDesktop } ?: 96.dp) + toast.value,
+        LocalToastInset provides toast,
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
