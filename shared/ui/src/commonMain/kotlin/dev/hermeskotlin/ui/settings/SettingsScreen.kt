@@ -616,13 +616,15 @@ internal fun SettingsView(
                             )
                         }
                     }
-                    Divider()
-                    SwitchRow(
-                        title = stringResource(Res.string.settings_projects_as_list),
-                        detail = stringResource(Res.string.settings_projects_as_list_detail),
-                        checked = settings.projectsAsDropdown,
-                        onCheckedChange = { on -> onUpdate { it.copy(projectsAsDropdown = on) } },
-                    )
+                    if (isDesktop) {
+                        Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_projects_as_list),
+                            detail = stringResource(Res.string.settings_projects_as_list_detail),
+                            checked = settings.projectsAsDropdown,
+                            onCheckedChange = { on -> onUpdate { it.copy(projectsAsDropdown = on) } },
+                        )
+                    }
                     Divider()
                     SwitchRow(
                         title = stringResource(Res.string.settings_sidebar_switch),

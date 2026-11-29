@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlin.time.Clock
 import org.koin.compose.viewmodel.koinViewModel
 import dev.hermeskotlin.ui.resources.*
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -78,8 +79,18 @@ fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
             shown?.let {
                 val done = stringResource(it.message)
                 val title = it.session.displayTitle
+                val text = if (it.count == 1) {
+                    stringResource(Res.string.sessions_undo_toast, done, title)
+                } else {
+                    pluralStringResource(Res.plurals.sessions_undo_many_toast, it.count, done, it.count)
+                }
+                val spoken = if (it.count == 1) {
+                    stringResource(Res.string.sessions_with_detail, done, title)
+                } else {
+                    text
+                }
                 Toast(
-                    stringResource(Res.string.sessions_undo_toast, done, title),
+                    text,
                     modifier = Modifier.widthIn(max = MaxToastWidth).fillMaxWidth().hoverable(hover),
                     icon = if (it.session.archived) Lucide.ArchiveRestore else Lucide.Archive,
                     actionLabel = stringResource(Res.string.sessions_undo),
@@ -87,7 +98,7 @@ fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
                     // It goes by itself, unless a screen reader keeps it until it's closed.
                     onDismiss = viewModel::dismissUndo.takeIf { timeout == Long.MAX_VALUE },
                     // Which chat, too.
-                    spokenMessage = stringResource(Res.string.sessions_with_detail, done, title),
+                    spokenMessage = spoken,
                 )
             }
         }

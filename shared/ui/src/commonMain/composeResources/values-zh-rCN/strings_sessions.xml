@@ -460,4 +460,44 @@
     <string name="sessions_config_refresh_failed">无法刷新</string>
     <string name="sessions_config_save_failed">无法保存 %1$s</string>
     <string name="sessions_config_yaml_saved">已保存 config.yaml</string>
+
+    <!-- Sidebar redesign: Hub, date groups, and multi-select -->
+    <string name="sessions_tab_hub">中心</string>
+    <string name="sessions_hub_activity">动态</string>
+    <string name="sessions_hub_agent">智能体</string>
+    <string name="sessions_hub_inbox_detail">定时任务报告</string>
+    <string name="sessions_hub_scheduled_detail">自动运行与例行任务</string>
+    <string name="sessions_hub_archived_detail">已隐藏但可继续的对话</string>
+    <string name="sessions_hub_capabilities_detail">技能、工具集与 MCP 服务器</string>
+    <string name="sessions_hub_plugins_detail">网关扩展与页面</string>
+    <string name="sessions_hub_insights_detail">用量、费用与常用工具</string>
+    <string name="sessions_hub_config_detail">Hermes 设置与 config.yaml</string>
+    <string name="sessions_group_today">今天</string>
+    <string name="sessions_group_yesterday">昨天</string>
+    <string name="sessions_group_previous_week">过去 7 天</string>
+    <string name="sessions_group_older">更早</string>
+    <string name="sessions_select">选择</string>
+    <string name="sessions_select_chat">选择 %1$s</string>
+    <string name="sessions_select_chats">选择对话</string>
+    <string name="sessions_select_all">全选</string>
+    <string name="sessions_deselect_all">清除</string>
+    <string name="sessions_cancel_selection">取消选择</string>
+    <plurals name="sessions_selected_count">
+        <item quantity="one">已选 %1$d 项</item>
+        <item quantity="other">已选 %1$d 项</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_title">
+        <item quantity="one">删除 %1$d 个对话？</item>
+        <item quantity="other">删除 %1$d 个对话？</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_detail">
+        <item quantity="one">此对话及其消息将从网关移除，此操作无法撤销。</item>
+        <item quantity="other">这 %1$d 个对话及其消息将从网关移除，此操作无法撤销。</item>
+    </plurals>
+    <plurals name="sessions_undo_many_toast">
+        <item quantity="one">%1$s %2$d 个对话</item>
+        <item quantity="other">%1$s %2$d 个对话</item>
+    </plurals>
+    <string name="sessions_row_selected">已选中</string>
+    <string name="sessions_row_not_selected">未选中</string>
 </resources>
