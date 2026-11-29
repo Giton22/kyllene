@@ -72,12 +72,14 @@ installed by hand updates from it too.
 - **Release qualification:** the Flatpak build starts alongside Android. Its bundle
   is attached only after Android's draft exists and JVM/desktop tests, Flatpak contracts, real installed
   UI smoke, and repository tests pass. Publication reuses that qualified bundle.
-  Repository tests use the real candidate payload on tags and a tiny fixture on PRs.
+  Repository tests use the real candidate bundle on tags (paired with a tiny base
+  release carrying the same metadata so the update tests real publication and HTTP
+  object transfer without re-bundling twice) and a tiny fixture on PRs.
   Two isolated user installations share two signed test releases: bundle and
   `.flatpakref` both update, then both reject a wrong-key commit and retain the
-  previous commit. The two releases use the same payload; this tests delivery/trust,
-  not application-data migration from a historical version. Temporary keys/origins
-  never appear in the downloadable candidate bundle.
+  previous commit. This tests delivery/trust, not application-data migration from a
+  historical version. Temporary keys/origins never appear in the downloadable
+  candidate bundle.
 
 Repository tests require Linux, Flatpak, OSTree, GnuPG and Python 3. They do not
 launch the app, download a runtime, or change the caller's installation. Run
@@ -157,9 +159,9 @@ retain any returned portal token for the next retrieval, and clear owned bytes.
 Linux integration tests start a disposable `dbus-daemon`; other hosts skip them
 explicitly. Run `./gradlew :shared:core:jvmTest --tests '*LinuxSecretPortalTest'`.
 
-The Linux Secret transport pins matching junixsocket Java/native libraries. Release
-builds analyze those two JARs as ProGuard libraries and package their original bytes,
-preserving multi-release classes and JNI resources while shrinking the application.
+The Linux Secret transport pins matching junixsocket Java/native libraries and packages
+their original bytes intact, preserving multi-release classes and JNI resources (and
+treating them as ProGuard library JARs whenever desktop ProGuard is enabled).
 The Linux runtime includes `jdk.security.auth` for D-Bus EXTERNAL authentication.
 Other desktop platforms retain FileKit's existing transport provider.
 
@@ -216,7 +218,8 @@ Notifications anywhere is off by default. On supported Linux storage, enabling i
 uses the existing gateway plugin installation consent and authenticated registration
 coordinator. While Kyllene is running, an outbound ntfy stream receives signed,
 encrypted bot replies, scheduled runs and test pings. Scheduled runs are saved in
-their source gateway's Inbox; only runs marked for notification produce a notice.
+their source gateway's Inbox. Open it from the Chats sidebar or the command palette.
+Only runs marked for notification produce a notice.
 Reply notifications follow the existing reply preference. Phone tools and incoming
 calls are not handled by this receiver. No remote images or message URLs are fetched.
 
@@ -377,6 +380,10 @@ installed commit cannot be verified, it reports retained/unknown state and leave
 the installation for inspection instead of deleting an unverified ref.
 
 Run `python3 packaging/flatpak/tests/installed_smoke.py build/kyllene.flatpak`
+(or `--repo build/flatpak-repo --branch devel` to install directly from the
+OSTree build repository without running `flatpak build-bundle`, as PR and
+`master` runs of `.github/workflows/linux.yml` do; manual `workflow_dispatch`
+runs still build and upload the `.flatpak` bundle)
 on Linux with Flatpak, its matching runtime, Xvfb, xauth, xdotool and Pillow
 installed. The app reads its settings key from the Secret portal at startup, so
 run it as CI does: `dbus-run-session` with a throwaway unlocked gnome-keyring as
@@ -462,3 +469,22 @@ Portal failures fall back to the existing tray notification where a tray is avai
 The desktop controls presentation and dismissal; the portal does not report whether
 a notice was shown or dismissed. Bringing its window forward remains subject to
 the compositor's focus policy.
+
+### Start at login
+
+On Linux Flatpak, a supported Background portal and working tray enable **Start at
+login** in the tray menu. It is off by default. Changing it asks the desktop to
+create or remove this app's login entry; a declined request retains the last
+confirmed choice. The desktop's own settings can subsequently override that choice.
+The entry runs `kyllene --background`. Kyllene hides its initial window only after
+both startup and background work were granted, with a tray available to reopen it.
+Partial consent starts visibly; unsupported environments keep ordinary window startup.
+A background second launch leaves the running instance alone. Normal launches and
+launcher actions still open it. Explicit **Quit Kyllene** stops the process and its
+receiver; startup does not create a daemon or restart it before the next login.
+Disabling startup does not change the existing close-to-tray preference.
+
+The portal wire tests require Linux and `dbus-daemon`; their private bus cannot
+activate desktop services. Other hosts explicitly skip those integration cases;
+portable consent and launch-routing contracts still run. Login-cycle acceptance
+requires a separate authorized session test; unit tests do not establish it.

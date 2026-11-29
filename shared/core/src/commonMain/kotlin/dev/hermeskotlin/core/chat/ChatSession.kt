@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.core.rpc.ResumeBoundary
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.RpcTimeoutException
 import dev.hermeskotlin.core.sessions.SessionMessage
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -90,11 +92,15 @@ class ChatSession(
     private val startInstruction: () -> String? = { null },
     /** The host's account/profile lifetime when this source was created, even if a collector starts later. */
     val ownerVersion: Long = 0,
+    dismissedSideTaskIds: Set<String> = emptySet(),
 ) {
     private fun nowSeconds(): Double = clock.now().toEpochMilliseconds() / 1000.0
 
     private val _state = MutableStateFlow(
-        ChatState(storedSessionId = initialStoredId, title = initialTitle, messages = sideTasks.map(::reopenedSideTask)),
+        ChatState(
+            storedSessionId = initialStoredId, title = initialTitle, messages = sideTasks.map(::reopenedSideTask),
+            dismissedSideTaskIds = dismissedSideTaskIds,
+        ),
     )
     val state: StateFlow<ChatState> = _state.asStateFlow()
 
@@ -148,6 +154,13 @@ class ChatSession(
 
     /** A [rewind] cut the transcript; the stored rows replace the live copy once its turn ends. */
     private var rewound = false
+
+    /**
+     * Agent reactions to a prompt not shown with its row yet, held while its turn runs: reading the transcript
+     * mid-turn would lay the turn's saved steps beside its live reply. The turn's receipt names the row, or a
+     * read under way for another reason shows it.
+     */
+    private val heldReactions = MutableStateFlow<List<GatewayEvent>>(emptyList())
     private var jobs: List<Job> = emptyList()
 
     /** What went out for each bubble marked by a [SendCheck], by key: a skill's bubble shows less than was sent. */
@@ -182,8 +195,14 @@ class ChatSession(
     /** Live events held back while the gap before them is filled; null when nothing is being caught up. */
     private var held: MutableList<GatewayEvent>? = null
 
-    /** A `session.replay_gap` waits for its `session.resume`; gaps that come before that starts need no second one. */
-    private var gapResumePending = false
+    private class PendingResume(val client: JsonRpcClient, val boundary: ResumeBoundary = ResumeBoundary())
+
+    private var pendingResume: PendingResume? = null
+    /** Old frames can still be queued in the collector when the new attachment is published. */
+    private var resumeReceiveOrder = 0L
+
+    /** The socket waiting for a replay-gap resume to start. */
+    private var pendingGapClient: JsonRpcClient? = null
 
     /**
      * The runtime taken up again after a `session.replay_gap`, and the frames of its new subscription, held until the
@@ -192,9 +211,6 @@ class ChatSession(
      */
     private var gapRuntime: String? = null
     private var gapHeld: MutableList<GatewayEvent>? = null
-
-    /** Counts `session.replay_gap`s: a catch-up begun before one has nothing left to apply. */
-    private var streamGeneration = 0
 
     /** Orders applying events, holding them and filling gaps, which run on different threads. Never held across I/O. */
     private val streamMutex = Mutex()
@@ -263,6 +279,10 @@ class ChatSession(
         queue: Boolean = false,
         voiceLive: VoiceLiveTurn? = null,
     ): SendOutcome = submitPrompt(text, attachments, display, queue, voiceLive, resent = emptyList())
+
+    /** A card answer has no composer draft to restore on an idle send's refusal. */
+    suspend fun submitCardAnswer(text: String): SendOutcome =
+        submitPrompt(text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(), keepRejected = true)
 
     /**
      * Sets or clears the user's reaction on the stored reply [replyKey], by its row: the newest row can change
@@ -477,7 +497,7 @@ class ChatSession(
                     },
                 )
                 // What streamed before the correction stays above it; the rest of the turn continues below.
-                if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key) else sent
+                if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
             }
             SendOutcome.Sent
         } catch (e: CancellationException) {
@@ -494,13 +514,15 @@ class ChatSession(
             }
             detach(uploadClient, uploadRuntimeId, queuedImages)
             val refused = SessionRefusal.of(e)
+            val error = if (e is StaleResume) "The connection changed before the message could be sent."
+            else e.message ?: "Couldn't send the message."
             if (keepRejected) {
                 unsettled[key] = UnsettledPrompt(text, display, startsTurn, keepRejected = true, copiesBefore = copiesBefore)
-                retainRejectedPrompt(key, e.message ?: "Couldn't send the message.", refused)
+                retainRejectedPrompt(key, error, refused)
             } else {
                 _state.update { state ->
                     state.copy(
-                        error = if (refused != null) null else e.message ?: "Couldn't send the message.",
+                        error = if (refused != null) null else error,
                         refused = refused,
                         // The caller gets the text back to resend; a dead bubble would only duplicate it.
                         messages = state.messages.filterNot { it.key == key },
@@ -1044,7 +1066,7 @@ class ChatSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // "Not a quick/plugin/skill command" only means the fallback had nothing either; the worker's
+            // "Not a quick/plugin/bundle/skill command" only means the fallback had nothing either; the worker's
             // failure (a timeout, a crash) is the one worth showing.
             val routingNoise = NOT_DISPATCHABLE.containsMatchIn(e.message.orEmpty())
             val shown = if (routingNoise && execError != null) execError else e
@@ -1276,12 +1298,6 @@ class ChatSession(
         liveRuntimeId(client) ?: if (rowExists) ensureAttached(client) else null
 
     /**
-     * The link on which `session.control.read` came back "no such method": that gateway predates it, so
-     * don't ask it again. A new link may be to an updated gateway, so it asks once more.
-     */
-    private var controlUnsupportedOn: JsonRpcClient? = null
-
-    /**
      * The session-authority link whose `session.control` came back "no such method" (Hermes v0.22.1 serves only
      * `.read` there): a button runs as its typed command instead, as v0.22.3's own `session.control` does. A new
      * link may be to an updated gateway, so it asks once more.
@@ -1314,13 +1330,12 @@ class ChatSession(
 
     /**
      * Reads the session's goal, loop and heartbeat once (`session.control.read`), since `session.resume`
-     * doesn't carry them; later changes arrive as `session.control.update` events. Best effort: a gateway
-     * that doesn't know the method hides the feature, and any other failure leaves the state as it is.
+     * doesn't carry them; later changes arrive as `session.control.update` events. Best effort: a failure
+     * leaves the state as it is.
      * Returns whether the gateway answered; an answer older than an update or read that came in meanwhile yields to it.
      */
     suspend fun refreshControl(): Boolean {
         val client = connectedClient() ?: return false
-        if (client === controlUnsupportedOn) return false
         val runtimeId = liveRuntimeId(client) ?: return false
         // An update that lands while the read is out is newer than the read's answer, so the answer yields to it, as it
         // does to a later read's answer: reads after a turn's end and after the judge's status can overlap.
@@ -1330,9 +1345,6 @@ class ChatSession(
             client.request("session.control.read", buildJsonObject { put("session_id", runtimeId) }) as? JsonObject
         } catch (e: CancellationException) {
             throw e
-        } catch (e: RpcException) {
-            if (e.code == METHOD_NOT_FOUND) controlUnsupportedOn = client
-            return false
         } catch (_: Exception) {
             return false
         }
@@ -1347,7 +1359,7 @@ class ChatSession(
     /**
      * Reads the session's reasoning effort once (`config.get reasoning`), since `session.create` and a
      * lazy `session.resume` leave `reasoning_effort` out of `info`; later changes arrive as `session.info`
-     * events. Best effort: an older gateway or any failure leaves the state as it is.
+     * events. Best effort: a failure leaves the state as it is.
      * Before a cold resume's agent is built, the gateway answers with the profile's level even when the
      * chat kept its own; the build's `session.info` corrects that a few seconds later.
      */
@@ -1627,59 +1639,40 @@ class ChatSession(
      * `/bg <prompt>`: a fresh agent runs [prompt] in its own session beside this chat (`prompt.background`),
      * as the TUI and Desktop do. The reply arrives later as `background.complete` and fills in the card.
      * Through `slash.exec` the slash worker would print it after its output was already collected, so it
-     * never reached the chat (hermes-agent #97635). A gateway without the method still gets that path, and the
-     * answer is read from the task's own stored session instead.
+     * never reached the chat (hermes-agent #97635).
      */
     suspend fun runInBackground(prompt: String) {
         if (prompt.isBlank()) {
             showCommandOutput("/bg", "Usage: /bg <prompt>. A separate agent runs it in the background, and its answer shows up here.")
             return
         }
-        startSideTask("/bg", "prompt.background", prompt.trim(), "Couldn't start the background task.") { client, runtimeId, key ->
-            val reply = client.request(
-                "slash.exec",
-                buildJsonObject {
-                    put("session_id", runtimeId)
-                    put("command", "bg ${prompt.trim()}")
-                },
-                timeoutMs = COMMAND_TIMEOUT_MS,
-            ) as? JsonObject
-            val output = (SlashResult.parse(reply) as? SlashResult.Output)?.text.orEmpty().replace(ANSI_ESCAPE, "").trim()
-            // The worker prints the task's id; its stored session holds the answer.
-            val taskId = WORKER_TASK_ID.find(output)?.value
-            if (taskId == null) finishCommand(key, output.ifEmpty { "Started in the background." })
-            taskId
-        }
+        startSideTask("/bg", "prompt.background", prompt.trim(), "Couldn't start the background task.")
     }
 
     /**
      * Starts a side agent through [method] under a running card for [command]. Its answer comes back as an
      * event with the returned `task_id`, which the reducer matches to the card; a `/bg` answer is also read
      * from the task's stored session ([followBackgroundTask]), since the event is lost after a reconnect.
-     * A gateway without [method] runs [fallback] instead, which returns the task's id, or null when it
-     * finished the card itself.
      */
-    private suspend fun startSideTask(
-        command: String,
-        method: String,
-        text: String,
-        failure: String,
-        fallback: (suspend (client: JsonRpcClient, runtimeId: String, key: String) -> String?)? = null,
-    ) {
+    private suspend fun startSideTask(command: String, method: String, text: String, failure: String) {
         val key = addCommand("$command $text")
         val client = connectedClient() ?: return finishCommand(key, NOT_CONNECTED, failed = true)
         try {
             val runtimeId = ensureAttached(client)
-            val taskId = try {
-                (client.request(method, buildJsonObject { put("session_id", runtimeId); put("text", text) }) as? JsonObject).string("task_id")
-            } catch (e: RpcException) {
-                if (fallback == null || e.code != METHOD_NOT_FOUND) throw e
-                fallback(client, runtimeId, key) ?: return
-            }
+            val taskId = (client.request(method, buildJsonObject { put("session_id", runtimeId); put("text", text) }) as? JsonObject)
+                .string("task_id")
+            var dismissed = false
             _state.update { state ->
-                state.copy(messages = state.messages.map { if (it is ChatMessage.Command && it.key == key) it.copy(taskId = taskId) else it })
+                dismissed = taskId in state.dismissedSideTaskIds
+                state.copy(messages = state.messages.mapNotNull {
+                    when {
+                        it !is ChatMessage.Command || it.key != key -> it
+                        dismissed -> null
+                        else -> it.copy(taskId = taskId)
+                    }
+                })
             }
-            if (taskId != null && command == "/bg") scope.launch { followBackgroundTask(taskId) }
+            if (taskId != null && !dismissed && command == "/bg") scope.launch { followBackgroundTask(taskId) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1690,8 +1683,7 @@ class ChatSession(
     /**
      * Fills the running `/bg` card for [taskId] from the task's own stored session (the agent runs under
      * that id) once its last row is the final answer. `background.complete` usually gets there first; this
-     * covers the event going to a runtime this chat no longer holds (a reconnect, another chat open meanwhile)
-     * and gateways that only run `/bg` on the slash worker.
+     * covers the event going to a runtime this chat no longer holds (a reconnect, another chat open meanwhile).
      */
     private suspend fun followBackgroundTask(taskId: String) {
         repeat(BACKGROUND_POLLS) {
@@ -1902,13 +1894,7 @@ class ChatSession(
                     put("session_id", runtimeId)
                     keep?.let { put("count", it) }
                 }
-                try {
-                    client.request(if (keep == null) "session.branch_whole" else "session.branch", params) as? JsonObject
-                } catch (e: RpcException) {
-                    // Gateways older than branch_whole only have session.branch.
-                    if (e.code != METHOD_NOT_FOUND) throw e
-                    client.request("session.branch", params) as? JsonObject
-                }
+                client.request(if (keep == null) "session.branch_whole" else "session.branch", params) as? JsonObject
             }
             // The session authority names the new chat `branched_session_id` and leaves its title to the chat list.
             val stored = result.string("stored_session_id") ?: result.string("branched_session_id")
@@ -1994,15 +1980,34 @@ class ChatSession(
      * counts them (`_visible_branch_history`): with the hidden rows among them.
      */
     private fun withHiddenRows(visible: Int, rows: List<SessionMessage> = this.rows): Int {
+        // The rows the chat starts a message at, as it shows them: a row it leaves out (a compaction reminder, a
+        // restated request whose original is loaded) starts none, and a reply's next step adds to that reply. A
+        // message may start at a row the gateway doesn't count, such as a reply's first step with only a tool call,
+        // and one row can start several (a batch of finished processes). Laid out as on screen, so a running turn's
+        // first step starts its own reply.
+        val starts = historyToMessages(rows, rowsSessionId, rowsLaidOutFor).mapNotNull { it.firstStoredRowId() }
+            .groupingBy { it }.eachCount()
         var seen = 0
         var counted = 0
+        // User rows the chat leaves out, kept only once a later row shows they sit inside the messages kept: after
+        // the last one, they belong to the next turn (its hidden prompt, say).
+        var leftOut = 0
         for (row in rows) {
-            if (seen == visible) break
+            starts[row.id]?.let { here ->
+                if (seen >= visible) return counted
+                seen += here
+                counted += leftOut
+                leftOut = 0
+            }
             if (!row.countsInBranch) continue
-            counted++
-            if (!row.isHidden) seen++
+            if (row.role == "user" && row.id !in starts) {
+                leftOut++
+            } else {
+                counted += leftOut + 1
+                leftOut = 0
+            }
         }
-        return counted + (visible - seen)
+        return counted + (visible - seen).coerceAtLeast(0)
     }
 
     /** A row `session.branch` counts (`_visible_branch_history`): a user or assistant one with text, hidden or not. */
@@ -2108,36 +2113,45 @@ class ChatSession(
     /**
      * Slips [text] into the running turn with `session.steer`: the agent reads it after its current tool
      * call, without stopping. With nothing running, or when the gateway turns it down (`rejected`), it goes
-     * as the next prompt instead; a gateway that can't steer (no such method, or an agent without it) gets a
-     * plain prompt, which its busy mode folds in as before.
+     * as the next prompt instead; an agent that can't steer gets a plain prompt, which the gateway's busy mode
+     * folds in as before.
      *
      * On the session authority, a refusal that came before any agent saw the text (the turn it was meant for
      * ended) sends it as the next prompt too. A `rejected` the agent may already have read isn't sent again.
      *
      * A steer the turn ended before reading isn't lost: the gateway queues the leftover as the next prompt,
      * and that turn shows up like one started elsewhere, its prompt pulled from the transcript.
+     * A card answer opts out of client fallback so a refused steer cannot start another turn.
      */
-    suspend fun steer(text: String): SendOutcome {
+    suspend fun steer(text: String, fallbackToPrompt: Boolean = true): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return SendOutcome.NotSent
         val client = connectedClient()
         val runtimeId = client?.let(::liveRuntimeId)
-        // Offline or mid-reconnect, submit says so or attaches again, and queues the text.
-        if (!_state.value.running || client == null || runtimeId == null) return submit(trimmed, queue = true)
+        val generation = executionGeneration
+        if (!_state.value.running || client == null || runtimeId == null ||
+            (!fallbackToPrompt && client.sessionAuthority && generation == null)
+        ) {
+            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            _state.update { it.copy(error = STEER_NOT_SENT) }
+            return SendOutcome.NotSent
+        }
         val key = "local-${_state.value.keySeq}"
         _state.update {
             it.copy(messages = it.messages + ChatMessage.User(key, trimmed, pending = true), keySeq = it.keySeq + 1, error = null)
         }
         val reply = try {
-            steerOnGateway(client, runtimeId, trimmed)
+            steerOnGateway(client, runtimeId, trimmed, generation)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
             removeMessage(key)
-            if (e.code in STEER_UNSUPPORTED) return submit(trimmed)
-            // Refused before any agent saw it: the turn it was meant for is gone, or can't take a steer. It runs next.
-            if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true)
-            _state.update { it.copy(error = e.message.ifBlank { "Couldn't steer the reply." }) }
+            if (fallbackToPrompt) {
+                if (e.code == STEER_UNSUPPORTED) return submit(trimmed)
+                // Refused before any agent saw it: it can run next as an ordinary prompt.
+                if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true)
+            }
+            _state.update { it.copy(error = e.message.ifBlank { STEER_NOT_SENT }) }
             return SendOutcome.NotSent
         } catch (e: SteerNotSent) {
             // The running turn couldn't be read, so nothing went out: the text goes back.
@@ -2161,15 +2175,108 @@ class ChatSession(
             ) {}
         }
         if (status != STEER_ACCEPTED) {
-            // Turned down: the turn ended meanwhile, or the agent can't take it now. It runs next instead.
             removeMessage(key)
-            return submit(trimmed, queue = true)
+            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            _state.update { it.copy(error = STEER_NOT_SENT) }
+            return SendOutcome.NotSent
         }
         _state.update { state ->
             // Like a correction: what streamed so far stays above it, the rest of the turn continues below.
             state.copy(messages = state.messages.updateUser(key) { it.copy(pending = false) }).sealReplyBefore(key)
         }
         return SendOutcome.Sent
+    }
+
+    /**
+     * Replaces the text of prompt [key], still queued behind the running turn, with [text]: `prompt.replace_queued` on
+     * a session authority that offers it for this prompt ([canEditQueued]). Like Hermes, the edited prompt goes to the
+     * back of the queue. A turn that took it first, or a gateway that can't, leaves it as it was, and says so in
+     * [ChatState.error]. A call that got no answer is sent again, on retry, with the same `submission_id`, so the
+     * gateway answers with the edit it may already have admitted instead of taking it twice. One the gateway took
+     * all the same shows once its `pending` lists the submission ([withPendingAdmissions]).
+     */
+    suspend fun replaceQueued(key: String, text: String): QueuedEditOutcome {
+        val trimmed = text.trim()
+        val state = _state.value
+        val prompt = state.messages.firstOrNull { it.key == key } as? ChatMessage.User
+        // Gone (a stop dropped the queue) is not started: it never ran, and its text came back with the stop.
+        if (prompt == null) {
+            _state.update { it.copy(error = "The queued message is no longer waiting, so it wasn't changed.") }
+            return QueuedEditOutcome.Failed
+        }
+        if (!prompt.queued) return queuedEditRefused(QueuedEditOutcome.Started)
+        if (trimmed.isEmpty() || trimmed == prompt.text) return QueuedEditOutcome.Failed
+        val admission = prompt.admissionId
+        val client = connectedClient()
+        val runtimeId = client?.let(::liveRuntimeId)
+        if (client == null || runtimeId == null) {
+            _state.update { it.copy(error = "Not connected to the gateway, so the queued message wasn't changed.") }
+            return QueuedEditOutcome.Failed
+        }
+        if (!client.sessionAuthority || admission == null || !state.canEditQueued(key)) {
+            return queuedEditRefused(QueuedEditOutcome.Unsupported)
+        }
+        val submission = state.unansweredQueuedEdits.entries
+            .firstOrNull { (_, edit) -> edit.replaced == admission && edit.text == trimmed }?.key ?: newRequestId()
+        // On its way, the prompt isn't offered for another edit, which would name the admission this one retires.
+        _state.update {
+            it.copy(
+                replacingAdmissions = it.replacingAdmissions + admission,
+                unansweredQueuedEdits = it.unansweredQueuedEdits + (submission to UnansweredQueuedEdit(key, admission, trimmed)),
+            )
+        }
+        val result = try {
+            client.request(
+                "prompt.replace_queued",
+                buildJsonObject {
+                    put("session_id", runtimeId)
+                    put("admission_id", admission)
+                    put("submission_id", submission)
+                    put("text", trimmed)
+                },
+            ) as? JsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RpcException) {
+            _state.update { it.copy(unansweredQueuedEdits = it.unansweredQueuedEdits - submission) }
+            return when {
+                e.code == METHOD_NOT_FOUND || e.reason == "unsupported_control" -> {
+                    _state.update { it.copy(replaceableAdmissions = it.replaceableAdmissions - admission) }
+                    queuedEditRefused(QueuedEditOutcome.Unsupported)
+                }
+                e.reason in QUEUED_EDIT_TOO_LATE -> queuedEditRefused(QueuedEditOutcome.Started)
+                else -> {
+                    _state.update { it.copy(error = e.message.ifBlank { "Couldn't change the queued message." }) }
+                    QueuedEditOutcome.Failed
+                }
+            }
+        } catch (e: Exception) {
+            // Out without a reply: the gateway may have taken it. Its `pending` naming the submission says it did.
+            val landed = _state.value.messages.any { it is ChatMessage.User && it.submissionId == submission && it.admissionId != admission }
+            if (landed) return QueuedEditOutcome.Replaced
+            _state.update { it.copy(error = "The gateway didn't answer, so the queued message may not have changed.") }
+            return QueuedEditOutcome.Failed
+        } finally {
+            _state.update { it.copy(replacingAdmissions = it.replacingAdmissions - admission) }
+        }
+        val admitted = result.string("admission_id")
+        _state.update { state ->
+            // Already shown if its `pending` came first: the prompt no longer holds [admission], so this changes nothing.
+            (if (admitted == null) state else state.withQueuedEdit(key, admission, trimmed, admitted, submission))
+                .copy(unansweredQueuedEdits = state.unansweredQueuedEdits - submission)
+        }
+        return if (admitted == null) QueuedEditOutcome.Failed else QueuedEditOutcome.Replaced
+    }
+
+    /** Says why an edit of a queued prompt didn't go, and returns [outcome]. */
+    private fun queuedEditRefused(outcome: QueuedEditOutcome): QueuedEditOutcome {
+        val message = when (outcome) {
+            QueuedEditOutcome.Started -> "Its turn had already started, so the message went as it was."
+            QueuedEditOutcome.Unsupported -> "This gateway can't change a queued message. Update Hermes to edit one."
+            else -> return outcome
+        }
+        _state.update { it.copy(error = message) }
+        return outcome
     }
 
     /**
@@ -2182,7 +2289,7 @@ class ChatSession(
      *
      * @throws SteerNotSent when the running turn couldn't be read.
      */
-    private suspend fun steerOnGateway(client: JsonRpcClient, runtimeId: String, text: String): JsonObject? {
+    private suspend fun steerOnGateway(client: JsonRpcClient, runtimeId: String, text: String, generation: Long?): JsonObject? {
         suspend fun send(id: String, generation: Long?) = client.request(
             "session.steer",
             buildJsonObject {
@@ -2192,7 +2299,7 @@ class ChatSession(
             },
         ) as? JsonObject
         if (!client.sessionAuthority) return send(runtimeId, null)
-        executionGeneration?.let { return send(runtimeId, it) }
+        generation?.let { return send(runtimeId, it) }
         val fresh = try {
             attach(client, reconnected = true)
         } catch (e: CancellationException) {
@@ -2209,12 +2316,12 @@ class ChatSession(
             }
             throw SteerNotSent(e)
         }
-        val generation = executionGeneration?.takeIf { _state.value.running } ?: return null
-        return send(fresh, generation)
+        val freshGeneration = executionGeneration?.takeIf { _state.value.running } ?: return null
+        return send(fresh, freshGeneration)
     }
 
-    /** A resume after a gap that a reconnect overtook: the chat is attached on the new socket, so it isn't sent. */
-    private class StaleGapResume : Exception()
+    /** A resume overtaken by a change of connection. */
+    private class StaleResume : Exception()
 
     /** A steer that never went out: the running turn's generation couldn't be read ([cause]). */
     private class SteerNotSent(cause: Throwable) : Exception(cause.message, cause)
@@ -2323,19 +2430,14 @@ class ChatSession(
         }
     }
 
-    /** The link on which `subagent.list` came back "no such method": that gateway only sends subagent events. */
-    private var rosterUnsupportedOn: JsonRpcClient? = null
-
     /**
-     * The subagents running now: the gateway's roster says which, with the activity this chat has seen. A gateway
-     * without `subagent.list` leaves it to the events. Null when the chat isn't attached or the answer didn't come.
+     * The subagents running now: the gateway's roster says which, with the activity this chat has seen. Null when
+     * the chat isn't attached or the answer didn't come.
      */
     suspend fun activeSubagents(): List<SubagentRow>? {
         val client = connectedClient() ?: return null
         val runtimeId = liveRuntimeId(client) ?: return null
-        if (client === rosterUnsupportedOn) return _state.value.activeSubagentRows(null)
-        val snapshots = subagentSnapshots(client, runtimeId)
-        if (snapshots == null && client !== rosterUnsupportedOn) return null
+        val snapshots = subagentSnapshots(client, runtimeId) ?: return null
         return _state.value.activeSubagentRows(snapshots)
     }
 
@@ -2350,9 +2452,7 @@ class ChatSession(
             client.request("subagent.list", buildJsonObject { put("session_id", runtimeId) }) as? JsonObject
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            // Older gateways may only supply subagent events.
-            if (e is RpcException && e.code == METHOD_NOT_FOUND) rosterUnsupportedOn = client
+        } catch (_: Exception) {
             null
         }
         if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return null
@@ -2478,6 +2578,17 @@ class ChatSession(
     /** Hides a gateway notice on this phone (its ×). The gateway isn't told. */
     fun dismissNotice(key: String) = _state.update { it.withoutNotice(key) }
 
+    /** Hides a finished side-task card and ignores later completions of its task. */
+    fun dismissSideCard(card: ChatMessage.Command) = _state.update { state ->
+        val current = state.messages.filterIsInstance<ChatMessage.Command>()
+            .firstOrNull { it.rowIdentity === card.rowIdentity && it.canDismiss } ?: return@update state
+        val taskId = current.taskId
+        state.copy(
+            messages = state.messages.filterNot { it === current || (taskId != null && it is ChatMessage.Command && it.taskId == taskId) },
+            dismissedSideTaskIds = if (taskId == null) state.dismissedSideTaskIds else state.dismissedSideTaskIds + taskId,
+        )
+    }
+
     /** Shows a title set elsewhere (a REST rename) without waiting for the gateway to echo it. */
     fun showTitle(title: String?) = _state.update { it.copy(title = title) }
 
@@ -2563,18 +2674,35 @@ class ChatSession(
     }
 
     private suspend fun followEvents() {
-        connection.events.collect { event ->
-            val runtimeId = _state.value.runtimeSessionId ?: run {
-                // Taken up again after a gap: the new subscription's frames, a gap among them too, wait for the resume.
-                val kept = event.sessionId != null && streamMutex.withLock {
-                    gapHeld?.takeIf { event.sessionId == gapRuntime }?.add(event) == true
+        connection.state.collectLatest { state ->
+            val client = (state as? ConnectionState.Connected)?.client ?: return@collectLatest
+            client.events.collect { event ->
+                val runtimeId = event.sessionId ?: return@collect
+                val replayGap = streamMutex.withLock {
+                    if (connectedClient() !== client) return@collect
+                    // The socket holds this resume's frames until the snapshot and transcript are in.
+                    if (pendingResume?.client === client) return@collect
+                    if (attachedClient === client && event.receiveOrder <= resumeReceiveOrder) return@collect
+                    val live = liveRuntimeId(client)
+                    if (live == null) {
+                        gapHeld?.takeIf { gapRuntime == runtimeId }?.add(event)
+                        return@collect
+                    }
+                    if (live != runtimeId) {
+                        // The legacy Desktop bridge emits this tool event under the saved id, whose
+                        // replay sequence is independent of the attached runtime's.
+                        if (!client.sessionAuthority && event.type == "message.reaction" &&
+                            runtimeId == _state.value.storedSessionId
+                        ) deliver(event.copy(seq = null)) // behind any frames a catch-up still holds
+                        return@collect
+                    }
+                    if (event.type == REPLAY_GAP && client.sessionAuthority) true else {
+                        deliver(event)
+                        false
+                    }
                 }
-                // Or the resume got in since: the frame goes on as any other.
-                if (kept) null else _state.value.runtimeSessionId
-            } ?: return@collect
-            if (event.sessionId != runtimeId) return@collect
-            if (event.type == REPLAY_GAP && resumeAfterGap(runtimeId)) return@collect
-            streamMutex.withLock { deliver(event) }
+                if (replayGap) resumeAfterGap(client, runtimeId)
+            }
         }
     }
 
@@ -2586,15 +2714,14 @@ class ChatSession(
      * hole is longer than `session.events.since` keeps, so the chat reloads the transcript, as after a drop with no
      * replay. The legacy sidecar sends no such frame (it closes the socket instead), so off the authority it's ignored.
      */
-    private suspend fun resumeAfterGap(runtimeId: String): Boolean {
-        val client = connectedClient()?.takeIf { it.sessionAuthority } ?: return false
-        val start = streamMutex.withLock {
+    private suspend fun resumeAfterGap(client: JsonRpcClient, runtimeId: String) {
+        streamMutex.withLock {
             // Only this socket's subscription ended; a runtime not attached on it has nothing to take up again.
-            if (liveRuntimeId(client) != runtimeId) return true
-            !gapResumePending.also { gapResumePending = true }
+            if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return
+            if (pendingGapClient === client) return
+            pendingGapClient = client
         }
-        if (start) scope.launch { reattachAfterGap(client, runtimeId) }
-        return true
+        scope.launch { reattachAfterGap(client, runtimeId) }
     }
 
     /**
@@ -2605,8 +2732,9 @@ class ChatSession(
     private suspend fun reattachAfterGap(client: JsonRpcClient, runtimeId: String) {
         val waiting = mutableListOf<GatewayEvent>()
         streamMutex.withLock {
-            gapResumePending = false
-            streamGeneration++
+            if (pendingGapClient !== client) return
+            pendingGapClient = null
+            if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return
             held = null
             gapRuntime = runtimeId
             gapHeld = waiting
@@ -2617,7 +2745,7 @@ class ChatSession(
             if (gapHeld !== waiting) return
             gapHeld = null
             gapRuntime = null
-            if (!attached) return
+            if (!attached || connectedClient() !== client) return
             if (waiting.none { it.type == REPLAY_GAP }) {
                 waiting.forEach(::deliver)
                 return
@@ -2625,7 +2753,7 @@ class ChatSession(
             // The new subscription ended too: take up the runtime the resume named, which may not be the one before.
             liveRuntimeId(client)
         }
-        again?.let { resumeAfterGap(it) }
+        again?.let { resumeAfterGap(client, it) }
     }
 
     /**
@@ -2641,14 +2769,12 @@ class ChatSession(
         if (!state.historyRead) return
         scope.launch {
             val client = connectedClient() ?: return@launch
-            val start = streamMutex.withLock {
-                // Only the runtime attached on this socket, and not while another catch-up runs. Live events are held
-                // from here, so none lands both live and again in the replay.
-                // Nor while a gap's resume takes the chat up again: it reloads the transcript itself.
-                (liveRuntimeId(client) == runtimeId && held == null && gapHeld == null && !gapResumePending)
-                    .also { if (it) held = mutableListOf() }
+            val waiting = streamMutex.withLock {
+                // The existing catch-up or gap recovery will pick up events for this socket.
+                if (liveRuntimeId(client) != runtimeId || held != null || gapHeld != null || pendingGapClient === client) return@launch
+                mutableListOf<GatewayEvent>().also { held = it }
             }
-            if (start) catchUp(client, runtimeId, foreground = true)
+            catchUp(client, runtimeId, waiting, foreground = true)
         }
     }
 
@@ -2680,10 +2806,11 @@ class ChatSession(
         if (seq != null && last != null) {
             if (seq <= last) return
             if (seq > last + 1) {
-                held = mutableListOf(event)
-                val client = connectedClient()
-                val runtimeId = _state.value.runtimeSessionId
-                if (client != null && runtimeId != null) scope.launch { catchUp(client, runtimeId) } else held = null
+                val client = connectedClient() ?: return
+                val runtimeId = liveRuntimeId(client) ?: return
+                val waiting = mutableListOf(event)
+                held = waiting
+                scope.launch { catchUp(client, runtimeId, waiting) }
                 return
             }
         }
@@ -2692,11 +2819,19 @@ class ChatSession(
 
     /**
      * Fills the gap after [lastSeq] from the gateway's event ring (`session.events.since`), then lets the held live
-     * events through. When the ring can't fill it (an older gateway, too long away, a restarted gateway) the chat
+     * events through. When the ring can't fill it (too long away, a restarted gateway) the chat
      * reloads the transcript and takes the running reply as the gateway has it, as it did before replay existed.
      */
-    private suspend fun catchUp(client: JsonRpcClient, runtimeId: String, foreground: Boolean = false) {
-        val (from, epoch, generation) = streamMutex.withLock { Triple(lastSeq, seqEpoch, streamGeneration) }
+    private suspend fun catchUp(
+        client: JsonRpcClient,
+        runtimeId: String,
+        waiting: MutableList<GatewayEvent>,
+        foreground: Boolean = false,
+    ) {
+        val (from, epoch) = streamMutex.withLock {
+            if (!ownsCatchUp(client, runtimeId, waiting)) return
+            lastSeq to seqEpoch
+        }
         val missed = if (from == null) null else try {
             val reply = client.request(
                 "session.events.since",
@@ -2713,7 +2848,7 @@ class ChatSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            null // method missing on an older gateway, or the link went again
+            null // the ring couldn't answer, or the link went again
         }
         // Back in sight mid-turn with no replay: the running reply and the gateway's copy of it are from before the
         // app went away, so neither is laid over a fresh transcript. The turn goes on from what shows, as before.
@@ -2721,13 +2856,7 @@ class ChatSession(
         // Read while live events stay held; the stream lock is only taken to apply.
         if (missed == null && !keep && rowExists && _state.value.runtimeSessionId == runtimeId) loadHistory()
         streamMutex.withLock {
-            // A gap came meanwhile: what was missed is in the transcript its resume reloads, and what's held is its own.
-            if (generation != streamGeneration) return
-            // The link went, or another runtime took over: the next attach starts its own catch-up.
-            if (_state.value.runtimeSessionId != runtimeId) {
-                held = null
-                return
-            }
+            if (!ownsCatchUp(client, runtimeId, waiting)) return
             if (missed != null) {
                 missed.forEach(::apply)
             } else if (!keep) {
@@ -2747,10 +2876,25 @@ class ChatSession(
                     _state.update { it.withoutStaleReply().withoutAgentNotices() }
                 }
             }
-            val waiting = held.orEmpty()
             held = null
             waiting.forEach(::deliver)
         }
+    }
+
+    /** Only this catch-up may abandon its buffer. Caller holds [streamMutex]. */
+    private fun ownsCatchUp(client: JsonRpcClient, runtimeId: String, waiting: MutableList<GatewayEvent>): Boolean {
+        if (held !== waiting) return false
+        if (connectedClient() === client && liveRuntimeId(client) == runtimeId) return true
+        held = null
+        return false
+    }
+
+    /** Replacing the stream retires all replay work from the previous attachment. Caller holds [streamMutex]. */
+    private fun resetReplayWork() {
+        held = null
+        gapHeld = null
+        gapRuntime = null
+        pendingGapClient = null
     }
 
     private fun apply(event: GatewayEvent) {
@@ -2760,6 +2904,8 @@ class ChatSession(
         (event.executionGeneration ?: (event.payload as? JsonObject).long("execution_generation"))?.let { seen ->
             executionGeneration = maxOf(executionGeneration ?: seen, seen)
         }
+        // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
+        if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) return
         if (event.type == "session.info" || event.type == "session.updated") {
             val payload = event.payload as? JsonObject
             // A receipt names its session; only ever forward, as a replayed older one must not rewind it.
@@ -2795,6 +2941,20 @@ class ChatSession(
             "status.update" -> if ((event.payload as? JsonObject).string("kind") == "goal" && controlUnpublished(anyChat = true)) {
                 scope.launch { refreshControl() }
             }
+            "message.reaction" -> {
+                val payload = event.payload as? JsonObject
+                val rowId = payload.long("row_id")
+                if (payload.string("role") == "user" && rowId != null && rowId > 0 && payload?.get("reactions") is JsonArray) {
+                    // A reaction can arrive before this prompt's saved row is named by the turn's receipt.
+                    if (_state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }) {
+                        if (_state.value.running) hold(event) else scope.launch { loadHistory(reaction = event) }
+                    } else {
+                        // This one is newer than any held for the same prompt.
+                        heldReactions.update { held -> held.filterNot { it.reactionRow() == rowId } }
+                        scope.launch { saveAgentReaction(rowId) }
+                    }
+                }
+            }
             "message.start" -> if (ownTurnsPending > 0) {
                 ownTurnsPending--
             } else {
@@ -2808,11 +2968,15 @@ class ChatSession(
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
                 _state.update { it.copy(inputRequests = emptyList()) }
+                val reread = foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)
+                // The receipt just named the prompt's row, so a reaction held during the turn can land now. One it
+                // didn't name is read from the transcript, by the read below when there is one.
+                landHeldReactions(now).takeUnless { reread }?.forEach { held -> scope.launch { loadHistory(reaction = held) } }
                 // A gateway that sends no `session.control.update` (v0.22.1's authority): the goal's turn moved it on
                 // unseen, so it's read again. A turn from another client may be the kickoff of a goal it just typed
                 // into a chat that had none, so that one is read whatever the strip shows.
                 if (controlUnpublished(anyChat = foreignTurn)) scope.launch { refreshControl() }
-                if (foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)) {
+                if (reread) {
                     foreignTurn = false
                     rewound = false
                     scope.launch { loadHistory() }
@@ -2844,6 +3008,42 @@ class ChatSession(
         }
     }
 
+    /** Holds [event] until its turn ends; a newer reaction to the same prompt replaces it. */
+    private fun hold(event: GatewayEvent) {
+        val row = event.reactionRow()
+        heldReactions.update { held -> (held.filterNot { it.reactionRow() == row } + event).takeLast(MAX_HELD_REACTIONS) }
+    }
+
+    /**
+     * Lands each held reaction whose prompt now shows with its row. The rest stay held while [keepUnshown] (after a
+     * read mid-turn), else they're let go and returned, to be read from the transcript. One [readAfter] came from a
+     * read that started after it, which already has it or a newer one, so it's dropped instead.
+     */
+    private fun landHeldReactions(
+        now: Double,
+        keepUnshown: Boolean = false,
+        readAfter: List<GatewayEvent> = emptyList(),
+    ): List<GatewayEvent> {
+        fun shown(row: Long) = _state.value.messages.any { it is ChatMessage.User && it.agentReactionRowId == row }
+        val held = heldReactions.getAndUpdate { list ->
+            if (keepUnshown) list.filter { event -> event.reactionRow()?.let { !shown(it) } == true } else emptyList()
+        }
+        val unshown = mutableListOf<GatewayEvent>()
+        for (event in held) {
+            val row = event.reactionRow() ?: continue
+            if (shown(row)) {
+                if (readAfter.any { it === event }) continue
+                _state.update { it.reduce(event, now) }
+                scope.launch { saveAgentReaction(row) }
+            } else if (!keepUnshown) {
+                unshown += event
+            }
+        }
+        return unshown
+    }
+
+    private fun GatewayEvent.reactionRow(): Long? = (payload as? JsonObject).long("row_id")
+
     private fun claimUnclaimed(runtimeId: String): List<InputRequest> =
         unclaimed.filter { it.first == runtimeId }.map { it.second }.also { unclaimed.removeAll { it.first == runtimeId } }
 
@@ -2851,8 +3051,18 @@ class ChatSession(
      * Reads the newest page of the transcript and lays it over the loaded rows, so older pages scrolled back to
      * stay. When it no longer meets them (many turns since), the chat starts over from the newest page.
      */
-    private suspend fun loadHistory(): Unit = historyMutex.withLock {
+    private suspend fun loadHistory(reaction: GatewayEvent? = null): Unit = historyMutex.withLock {
         val id = _state.value.storedSessionId ?: return
+        val reactionRow = reaction?.reactionRow()
+        // A turn started since (a queued prompt): a read now would lay its saved steps beside its live reply.
+        if (reaction != null && _state.value.running &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return hold(reaction)
+        // Skip older or hidden prompts. If a read was in flight when the reaction arrived, it may
+        // already have revealed the prompt without its reaction, so allow the follow-up read then.
+        if (reactionRow != null && rows.any { (it.id ?: 0L) >= reactionRow } &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
         if (rows.isEmpty()) {
             cache?.savedTranscript(gateway, profile, id)?.let { saved ->
@@ -2863,6 +3073,8 @@ class ChatSession(
                 showRows(risks?.all().orEmpty(), older = false, savedCopyAt = saved.savedAt)
             }
         }
+        val shownBeforeRead = _state.value.messages
+        val heldBeforeRead = heldReactions.value
         val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
         val flagged = risks?.all().orEmpty()
         when (result) {
@@ -2876,8 +3088,12 @@ class ChatSession(
                 rows = joined ?: if (full) page.fromFirstTurn() else page
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
-                showRows(flagged, older)
+                showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
+                // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
+                if (heldReactions.value.isNotEmpty()) scope.launch {
+                    streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
+                }
             }
             else -> {
                 val gone = result is ApiResult.Failed && result.status == HTTP_NOT_FOUND
@@ -2885,6 +3101,7 @@ class ChatSession(
                     // A write still under way would bring it back.
                     saveJob?.cancel()
                     savedCopyKey = null
+                    latestSavedRows = null
                     cache?.forgetChat(gateway, profile, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
@@ -2904,20 +3121,47 @@ class ChatSession(
         }
     }
 
-    /** The last saved copy's row count, newest row ID and user reactions. */
-    private var savedCopyKey: Triple<Int, Long?, List<Pair<Long?, String>>>? = null
+    /** The last saved copy's row count, newest row ID and reactions by author. */
+    private var savedCopyKey: Triple<Int, Long?, List<Triple<Long?, String?, String?>>>? = null
+    private var latestSavedRows: Pair<List<SessionMessage>, String?>? = null
     private var saveJob: Job? = null
     private val savedCopyRefreshMutex = Mutex()
 
     /** Writes [saved] as the device's copy of chat [id], off the history lock; a newer copy replaces one still being written. */
     private fun saveCopy(id: String, saved: List<SessionMessage>, savedSessionId: String?) {
         val cache = cache ?: return
-        val reactions = saved.mapNotNull { row -> row.userReaction?.let { row.id to it } }
-        val key = Triple(saved.size, saved.lastOrNull()?.id, reactions)
+        val retained = OfflineCache.transcriptWindow(saved)
+        val reactions = retained.mapNotNull { row ->
+            val user = row.userReaction
+            val agent = row.agentReaction
+            if (user == null && agent == null) null else Triple(row.id, user, agent)
+        }
+        val key = Triple(retained.size, retained.lastOrNull()?.id, reactions)
         if (key == savedCopyKey) return
         savedCopyKey = key
+        latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, saved, savedSessionId) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId) }
+    }
+
+    private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
+        historyMutex.withLock history@{
+            val state = _state.value
+            val id = state.storedSessionId ?: return@history
+            val prompt = state.messages.filterIsInstance<ChatMessage.User>()
+                .lastOrNull { it.agentReactionRowId == rowId } ?: return@history
+            fun updateReaction(source: List<SessionMessage>): List<SessionMessage> {
+                val index = source.indexOfLast { it.id == rowId && it.role == "user" }
+                if (index < 0 || source[index].agentReaction == prompt.agentReaction) return source
+                return source.toMutableList().apply { set(index, get(index).withAgentReaction(prompt.agentReaction)) }
+            }
+            rows = updateReaction(rows)
+            // The offline copy can contain newer rows from completed turns still shown through live events.
+            latestSavedRows?.let { (saved, savedSessionId) ->
+                val updated = updateReaction(saved)
+                if (updated !== saved) saveCopy(id, updated, savedSessionId)
+            }
+        }
     }
 
     /**
@@ -2996,7 +3240,8 @@ class ChatSession(
                     val stored = state.messages.takeWhile { it.key in shownBefore }.size
                     state.copy(
                         // The live reply took in the turn's saved steps, which this page brings again.
-                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged) + state.messages.drop(stored))
+                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored))
                             .withSavedStepsFolded(),
                         olderMessages = full,
                     )
@@ -3012,7 +3257,14 @@ class ChatSession(
      * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
      * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
      */
-    private fun showRows(flagged: Map<String, ToolRisk>, older: Boolean, savedCopyAt: Long? = null, relaid: Boolean = false) = _state.update { state ->
+    private fun showRows(
+        flagged: Map<String, ToolRisk>,
+        older: Boolean,
+        savedCopyAt: Long? = null,
+        relaid: Boolean = false,
+        freshRows: Set<Long> = emptySet(),
+        shownBeforeRead: List<ChatMessage> = emptyList(),
+    ) = _state.update { state ->
         // Read again on each try of the update, so the one that lands says what the rows were laid out with.
         val startedAt = turnStartedAt.also { rowsLaidOutFor = it }
         // Keep a reply that is streaming right now; the stored rows don't have it yet. Nor do they
@@ -3025,6 +3277,7 @@ class ChatSession(
         }
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+            .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead)
         // A prompt sent without a reply that the transcript now has arrived after all.
         val storedPrompts = stored.mapNotNull { (it as? ChatMessage.User)?.text }
         // Only the gateway's transcript says a prompt arrived; the saved copy is from before it.
@@ -3061,11 +3314,11 @@ class ChatSession(
         true
     } catch (e: CancellationException) {
         throw e
-    } catch (e: StaleGapResume) {
+    } catch (e: StaleResume) {
         false
     } catch (e: Exception) {
         _state.update {
-            it.copy(
+            if (connectedClient() !== client || it.attachment !is Attachment.Attaching) it else it.copy(
                 attachment = Attachment.Failed(e.message ?: "Couldn't open the session."),
                 // The gateway itself turned the chat down (gone with its deleted bot, say): no turn of it can be
                 // followed, so none shows as running, nor keeps "Working…" in the shade. A lost link isn't that.
@@ -3086,10 +3339,12 @@ class ChatSession(
             if (stored) attach(client, reconnected = attachedClient != null, reuse = true) else create(client)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: StaleResume) {
+            throw e
         } catch (e: Exception) {
             // Not left "Attaching": a stored chat shows the failure with its retry; a new one is made again on the next send.
             _state.update {
-                if (it.attachment !is Attachment.Attaching) it
+                if (connectedClient() !== client || it.attachment !is Attachment.Attaching) it
                 else it.copy(attachment = if (stored) Attachment.Failed(e.message ?: "Couldn't open the session.") else Attachment.Detached)
             }
             throw e
@@ -3113,20 +3368,36 @@ class ChatSession(
         reuse: Boolean = false,
         afterGap: Boolean = false,
     ): String = attachMutex.withLock {
+        if (connectedClient() !== client || (afterGap && attachedClient !== client)) throw StaleResume()
         if (reuse) liveRuntimeId(client)?.let { return@withLock it }
-        if (afterGap && (attachedClient !== client || connectedClient() !== client)) throw StaleGapResume()
+        try {
+            resume(client, reconnected, afterGap)
+        } finally {
+            if (reconnected && !afterGap) withContext(NonCancellable) {
+                streamMutex.withLock {
+                    pendingResume?.let { client.endResume(it.boundary) }
+                    pendingResume = null
+                }
+            }
+        }
+    }
+
+    private suspend fun resume(client: JsonRpcClient, reconnected: Boolean, afterGap: Boolean): String {
         val stored = _state.value.storedSessionId ?: error("No stored session to resume")
         _state.update { it.copy(attachment = Attachment.Attaching) }
-        val result = client.request(
-            "session.resume",
-            buildJsonObject {
-                put("session_id", stored)
-                profile?.let { put("profile", it) }
-                put("source", CLIENT_SOURCE)
-                put("cols", TERMINAL_COLUMNS)
-                put("omit_messages", true)
-            },
-        ) as? JsonObject ?: error("Empty session.resume reply")
+        val params = buildJsonObject {
+            put("session_id", stored)
+            profile?.let { put("profile", it) }
+            put("source", CLIENT_SOURCE)
+            put("cols", TERMINAL_COLUMNS)
+            put("omit_messages", true)
+        }
+        val pending = if (reconnected && !afterGap) streamMutex.withLock {
+            PendingResume(client).also { pendingResume = it }
+        } else null
+        val response = if (pending != null) client.resumeAtBoundary(params, pending.boundary)
+            else client.request("session.resume", params)
+        val result = response as? JsonObject ?: error("Empty session.resume reply")
         val runtimeId = result.string("session_id") ?: error("session.resume returned no session_id")
         executionGeneration = result.long("execution_generation")
         revision = result.long("revision")
@@ -3139,7 +3410,10 @@ class ChatSession(
         val open = InputRequest.parseResume(result)
         val streamed = inflight.string("assistant").orEmpty()
         val epoch = replayEpoch(client, result)
-        val (resumable, catchingUp) = streamMutex.withLock {
+        val (resumable, waiting) = streamMutex.withLock {
+            if (connectedClient() !== client) throw StaleResume()
+            if (!afterGap && (reconnected || attachedClient !== client)) resetReplayWork()
+            if (attachedClient !== client) resumeReceiveOrder = 0
             inflightText = streamed
             // Seqs count per runtime session and per epoch, so only the same of both can be picked up.
             val resumable = !afterGap && reconnected && lastSeq != null && runtimeId == seqRuntime && epoch != null && epoch == seqEpoch
@@ -3153,11 +3427,35 @@ class ChatSession(
             // The resume may name another runtime (the session's newest after a compression): its frames are held.
             if (afterGap && gapHeld != null) gapRuntime = runtimeId
             // Held from before the state names the runtime, so no live event slips in ahead of the missed ones.
-            val catchingUp = resumable && held == null
-            if (catchingUp) held = mutableListOf()
-            resumable to catchingUp
+            val waiting = if (resumable && held == null) mutableListOf<GatewayEvent>().also { held = it } else null
+            resumable to waiting
         }
         if (reconnected && (!resumable || (!_state.value.historyRead && !historyMutex.isLocked))) loadHistory()
+        if (connectedClient() !== client) throw StaleResume()
+        val receipt = pending?.boundary?.receipt
+        val early = receipt?.early.orEmpty()
+        val interruptedReplay = client.sessionAuthority && (
+            receipt?.overflow == true || early.any {
+                it.type == REPLAY_GAP || (epoch != null && it.replayEpoch != null && it.replayEpoch != epoch)
+            }
+        )
+        val beforeReply = when {
+            client.sessionAuthority -> {
+                val watermark = startSeq(client, result, epoch)
+                early.filter { event ->
+                    event.replayEpoch == epoch && watermark != null && (event.seq ?: 0) > watermark
+                }
+            }
+            // Picked up from the last seq: the catch-up orders these frames among the replayed ones, and applies them
+            // itself when the ring can't answer, so a newer turn can't be ended by an older completion.
+            running && resumable -> early
+            running && pending != null && early.lastOrNull()?.type == "message.complete" &&
+                (legacyReceiptEndsTurn(early.last(), result.double("turn_started_at")) ||
+                    legacyTurnEnded(client, result.string("session_key") ?: stored, runtimeId, pending.boundary)) ->
+                listOf(early.last())
+            else -> emptyList()
+        }
+        if (connectedClient() !== client) throw StaleResume()
         var replyKey: String? = null
         // Named with the id it goes with, so no reader ever pairs this socket with the old id or the old socket with this one.
         attachedClient = client
@@ -3175,13 +3473,18 @@ class ChatSession(
                     reconnected -> state.withoutStaleReply().messages
                     else -> state.messages
                 },
+                // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
+                responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
                 inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
+                .withPendingAdmissions(result["pending"])
                 // Opened without one (a branch on the session authority, whose `session.mutate` names no title).
                 .let { if (it.title.isNullOrBlank()) it.copy(title = (result["info"] as? JsonObject).string("title")?.takeIf(String::isNotBlank)) else it }
                 // Nothing runs, so the agent is built; its clear may have gone while this phone was away.
                 .let { if (running || resumable) it else it.withoutAgentNotices() }
+                // Not picked up, so what the turn did since the compaction is lost: its "complete" line is out of date.
+                .let { if (resumable) it else it.withoutCompactionDone() }
         }
         // Named by the try of the update that landed, not by one that lost to another change.
         if (running && !resumable) turnReplyKey = replyKey
@@ -3194,17 +3497,67 @@ class ChatSession(
                 }
             }
         }
+        val replayGap = streamMutex.withLock {
+            if (connectedClient() !== client) throw StaleResume()
+            if (pending == null) return@withLock false
+            val handoff = client.endResume(pending.boundary)
+            if (connectedClient() !== client) throw StaleResume()
+            resumeReceiveOrder = handoff.receiveOrder
+            pendingResume = null
+            if (client.sessionAuthority && (interruptedReplay || handoff.events.any { it.type == REPLAY_GAP })) {
+                true
+            } else {
+                beforeReply.forEach(::deliver)
+                handoff.events.forEach(::deliver)
+                false
+            }
+        }
+        if (replayGap) resumeAfterGap(client, runtimeId)
         // session.resume doesn't carry the goal/loop/heartbeat, nor the reasoning effort before the agent is built;
         // read them once, events take it from there.
         // After the catch-up: a missed update it replays is older than the read, so it mustn't land after it.
         val readReasoning = (result["info"] as? JsonObject)?.containsKey("reasoning_effort") != true
         scope.launch {
-            if (catchingUp) catchUp(client, runtimeId)
+            if (waiting != null && !replayGap) catchUp(client, runtimeId, waiting)
             refreshControl()
             if (readReasoning) refreshReasoning()
         }
-        runtimeId
+        return runtimeId
     }
+
+    /** A committed reply made after the snapshot's start belongs to that turn or a later one. */
+    private suspend fun legacyReceiptEndsTurn(event: GatewayEvent, started: Double?): Boolean {
+        if (started == null) return false
+        val receipt = (event.payload as? JsonObject)?.get("persisted_turn") as? JsonObject
+        val id = receipt.long("final_assistant_row_id") ?: return false
+        return historyMutex.withLock { rows.any { it.id == id && it.role == "assistant" && (it.timestamp ?: 0.0) > started } }
+    }
+
+    /** The legacy gateway publishes completion before it clears running. Let that turn settle before checking again. */
+    private suspend fun legacyTurnEnded(
+        client: JsonRpcClient, stored: String, runtimeId: String, boundary: ResumeBoundary,
+    ): Boolean = withTimeoutOrNull(3_000) {
+        for (wait in LEGACY_END_RECHECK_DELAYS) {
+            if (wait > 0) delay(wait)
+            if (connectedClient() !== client) throw StaleResume()
+            if (boundary.hasLaterTurn) return@withTimeoutOrNull false
+            val result = try {
+                client.request("session.active_list") as? JsonObject
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return@withTimeoutOrNull false
+            }
+            val row = (result?.get("sessions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+                .firstOrNull { it.string("id") == runtimeId && it.string("session_key") == stored }
+            when (row.string("status")) {
+                "idle" -> return@withTimeoutOrNull true
+                "working" -> continue
+                else -> return@withTimeoutOrNull false
+            }
+        }
+        false
+    } ?: false
 
     /** [withSavedStepsInLiveReply] for the running turn. */
     private fun List<ChatMessage>.withSavedStepsFolded(): List<ChatMessage> =
@@ -3234,6 +3587,7 @@ class ChatSession(
      * with an instruction (a seeded chat's row is stored on create), so it's resumed from then on, not made again.
      */
     private suspend fun create(client: JsonRpcClient): String = attachMutex.withLock {
+        if (connectedClient() !== client) throw StaleResume()
         // Two sends racing on a new chat: the one that waited takes the session the first made.
         liveRuntimeId(client)?.let { return@withLock it }
         _state.update { it.copy(attachment = Attachment.Attaching) }
@@ -3265,6 +3619,8 @@ class ChatSession(
         // The session authority stores every new chat's row on create, so a send after a lost link resumes it.
         if (client.sessionAuthority || !instruction.isNullOrBlank()) rowExists = true
         streamMutex.withLock {
+            resetReplayWork()
+            resumeReceiveOrder = 0
             seqEpoch = replayEpoch(client, result)
             lastSeq = startSeq(client, result, seqEpoch)
             seqRuntime = runtimeId
@@ -3295,6 +3651,8 @@ class ChatSession(
         /** The session authority's notice that it ended this socket's subscription to a session. */
         const val REPLAY_GAP = "session.replay_gap"
 
+        val LEGACY_END_RECHECK_DELAYS = listOf(0L, 350L, 1_000L)
+
         /** A message key made from a stored row (`historyToMessages`): `row-<id>`, or `row-<id>-<n>` for one of its events. */
         val ROW_KEY = Regex("row-(\\d+)(?:-\\d+)?")
 
@@ -3319,6 +3677,7 @@ class ChatSession(
 
         /** `session.steer`'s status for a steer the agent didn't take, or (on the session authority) may have. */
         const val STEER_REJECTED = "rejected"
+        const val STEER_NOT_SENT = "Couldn't steer the reply."
 
         /**
          * Session-authority refusals of a steer that came before any agent saw it (session_busy_controls.py
@@ -3331,13 +3690,17 @@ class ChatSession(
         const val STEER_MAYBE_DELIVERED =
             "Hermes may have read your steer, so it wasn't sent again. Check the reply before you send it again."
 
-        /** `session.steer` errors for a gateway that can't steer: no such method, or an agent without `steer()`. */
-        val STEER_UNSUPPORTED = setOf(METHOD_NOT_FOUND, 4010)
+        /** `session.steer`'s error for an agent without `steer()` (tui_gateway/methods_session_interrupt.py). */
+        const val STEER_UNSUPPORTED = 4010
+
+        /** `prompt.replace_queued` refusals that mean the prompt left the queue first: its turn took it, or it's gone. */
+        val QUEUED_EDIT_TOO_LATE = setOf("admission_started", "not_found")
 
         /** How long Stop & send waits for the stopped turn's `message.complete` before queueing behind it. */
         const val STOP_SETTLE_TIMEOUT_MS = 10_000L
 
         const val MAX_UNCLAIMED = 8
+        const val MAX_HELD_REACTIONS = 8
 
         /** Bounds [loadAllHistory]: 50 pages of the dashboard's most is 25,000 rows. */
         const val MAX_HISTORY_PAGES = 50
@@ -3377,7 +3740,7 @@ class ChatSession(
 
         val ANSI_ESCAPE = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
 
-        /** JSON-RPC "method not found": the gateway predates a call. */
+        /** JSON-RPC "method not found": a call this gateway, or its mode (legacy or session authority), doesn't serve. */
         const val METHOD_NOT_FOUND = -32601
 
         /** `session.mutate` refusals for a stale `expected_revision` or `expected_generation`; they carry the current ones. */
@@ -3416,17 +3779,14 @@ class ChatSession(
         /** Compressing calls the model to summarize; a long chat takes a while. */
         const val COMPRESS_TIMEOUT_MS = 180_000L
 
-        /** `command.dispatch`'s "not a quick/plugin/bundle/skill command" (older gateways lack "bundle/"). */
-        val NOT_DISPATCHABLE = Regex("""not a quick/plugin/(?:bundle/)?skill command""", RegexOption.IGNORE_CASE)
+        /** `command.dispatch`'s "not a quick/plugin/bundle/skill command" (tui_gateway/methods_tools.py). */
+        val NOT_DISPATCHABLE = Regex("""not a quick/plugin/bundle/skill command""", RegexOption.IGNORE_CASE)
 
         /** How often a running `/bg` card looks for its answer in the task's stored session, and for how long (an hour). */
         const val BACKGROUND_POLL_MS = 15_000L
         const val BACKGROUND_POLLS = 240
 
         const val BACKGROUND_NO_ANSWER = "No answer yet. When it's done, it's in its own chat in the list."
-
-        /** The id the slash worker's `/bg` prints (`bg_<HHMMSS>_<hex>`), which its stored session is filed under. */
-        val WORKER_TASK_ID = Regex("""\bbg_\d{6}_[0-9a-f]{6}\b""")
     }
 }
 
@@ -3439,6 +3799,7 @@ private val ChatMessage.Command.isBackground: Boolean get() = command == "/bg" |
  */
 private fun reopenedSideTask(card: ChatMessage.Command): ChatMessage.Command = card.copy(
     key = "task-${card.taskId}",
+    rowIdentity = Any(),
     output = if (card.running && !card.isBackground) "Its answer may have come while another chat was open." else card.output,
     running = card.running && card.isBackground,
 )
@@ -3469,12 +3830,17 @@ private fun List<InputRequest>.plusNew(more: List<InputRequest>): List<InputRequ
  */
 internal fun ChatState.withInflight(streamed: String): ChatState {
     val open = messages.indexOfLast { it is ChatMessage.Assistant && it.streaming }
+    // What came while away may hold tools, so where the current response begins isn't known any more.
     if (open < 0) {
-        return copy(messages = messages + ChatMessage.Assistant(key = "live-$keySeq", text = streamed, streaming = true), keySeq = keySeq + 1)
+        return copy(
+            messages = messages + ChatMessage.Assistant(key = "live-$keySeq", text = streamed, streaming = true),
+            keySeq = keySeq + 1,
+            responseStart = null,
+        )
     }
     val reply = messages[open] as ChatMessage.Assistant
     if (streamed.length <= reply.text.length || !streamed.startsWith(reply.text)) return this
-    return copy(messages = messages.toMutableList().apply { set(open, reply.copy(text = streamed)) })
+    return copy(messages = messages.toMutableList().apply { set(open, reply.copy(text = streamed)) }, responseStart = null)
 }
 
 /**
@@ -3554,14 +3920,34 @@ private fun String.containsJoinedCommentary(update: String): Boolean {
     while (start >= 0) {
         val end = start + update.length
         val startsAtBoundary = startsWith("\n\n", start - 2) ||
-            (start > 0 && this[start - 1] in ".!?" && startsJoinedSentence(start))
+            (start > 0 && this[start - 1] in ".!?" && startsJoinedSentence(start)) ||
+            (startsSpacedSentence(start) && followsSentenceEnd(start))
         val endsAtBoundary = startsWith("\n\n", end) ||
-            (update.last() in ".!?" && startsJoinedSentence(end))
+            (update.last() in ".!?" && (startsJoinedSentence(end) || startsSentenceAfterSpaces(end)))
         if (startsAtBoundary && endsAtBoundary) return true
         start = indexOf(update, start + 1)
     }
     return false
 }
+
+/** Whether a sentence ends just before [at], with spaces or one line break between ("Looking. Checking."). */
+private fun String.followsSentenceEnd(at: Int): Boolean {
+    var i = at - 1
+    var breaks = 0
+    while (i >= 0 && this[i].isWhitespace() && (this[i] != '\n' || ++breaks == 1)) i--
+    return i in 0..<at - 1 && this[i] in ".!?"
+}
+
+/** Whether a sentence starts after [at] past spaces or one line break ("Checking. Done."). */
+private fun String.startsSentenceAfterSpaces(at: Int): Boolean {
+    var i = at
+    var breaks = 0
+    while (i < length && this[i].isWhitespace() && (this[i] != '\n' || ++breaks == 1)) i++
+    return i > at && startsSpacedSentence(i)
+}
+
+// Past a space a dotted suffix can't be meant, so an acronym ("CI is green.") or a number starts a sentence too.
+private fun String.startsSpacedSentence(at: Int): Boolean = getOrNull(at)?.let { it.isUpperCase() || it.isDigit() } == true
 
 // Leave uppercase suffixes such as a dotted ".COM" alone.
 private fun String.startsJoinedSentence(at: Int): Boolean =
@@ -3625,6 +4011,7 @@ internal fun ChatState.withoutStaleReply(): ChatState {
             messages.map { if (it is ChatMessage.Assistant && it.streaming) it.copy(streaming = false) else it }
         },
         correctedReplyKey = null,
+        responseStart = null,
     )
 }
 
@@ -3633,9 +4020,10 @@ private fun List<ChatMessage>.updateUser(key: String, change: (ChatMessage.User)
 
 /**
  * Closes the reply streaming above the prompt [key] so the turn's later output opens a new one below
- * it; a reply that had shown nothing yet goes away.
+ * it; a reply that had shown nothing yet goes away. [sameResponse]: the model goes on with the response it was writing
+ * (a steer), whose start stays with the reply above; a redirect has it answer again, from scratch.
  */
-internal fun ChatState.sealReplyBefore(key: String): ChatState {
+internal fun ChatState.sealReplyBefore(key: String, sameResponse: Boolean = true): ChatState {
     val prompt = messages.indexOfFirst { it.key == key }
     val open = messages.indexOfLast { it is ChatMessage.Assistant && it.streaming }
     if (prompt < 0 || open !in 0 until prompt) return this
@@ -3646,6 +4034,7 @@ internal fun ChatState.sealReplyBefore(key: String): ChatState {
     return copy(
         messages = messages.toMutableList().apply { set(open, reply.copy(streaming = false)) },
         correctedReplyKey = reply.key,
+        responseStart = responseStart.takeIf { sameResponse },
     )
 }
 

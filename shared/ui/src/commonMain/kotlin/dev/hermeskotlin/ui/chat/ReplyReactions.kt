@@ -1,12 +1,18 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -27,9 +33,13 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.body
+import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.surfaceElevated
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.chat_agent_reaction
 import dev.hermeskotlin.ui.resources.chat_react_acknowledge
 import dev.hermeskotlin.ui.resources.chat_react_continue
 import dev.hermeskotlin.ui.resources.chat_react_explain
@@ -87,6 +97,30 @@ internal fun ReplyReactionBadge(emoji: String, modifier: Modifier = Modifier) {
             UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(ReplyReactionBadgeIcon))
         } else {
             Text(emoji, style = Theme[typography][body], singleLine = true, modifier = Modifier.clearAndSetSemantics {})
+        }
+    }
+}
+
+@Composable
+internal fun AgentReactionBadge(emoji: String, modifier: Modifier = Modifier) {
+    val label = stringResource(Res.string.chat_agent_reaction, emoji)
+    val icon = reactionIcon(emoji)
+    Box(
+        modifier.background(Theme[colors][surfaceElevated], CircleShape)
+            .border(1.dp, Theme[colors][stroke], CircleShape)
+            .height(20.dp)
+            .widthIn(min = 26.dp, max = 56.dp)
+            .clearAndSetSemantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) {
+            UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(13.dp))
+        } else {
+            // Emoji in this badge is a glyph sized like the vector icon. The spoken label carries its meaning.
+            val glyphStyle = with(LocalDensity.current) {
+                Theme[typography][caption].copy(fontSize = 12.dp.toSp(), lineHeight = 16.dp.toSp())
+            }
+            Text(emoji, style = glyphStyle, singleLine = true)
         }
     }
 }
