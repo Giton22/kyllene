@@ -62,6 +62,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 import dev.hermeskotlin.ui.resources.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -779,6 +781,30 @@ class SessionsViewModelTest {
         runCurrent()
         assertEquals(2, patches.size)
         assertEquals(emptyList(), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun undoOfAnEqualOfferTheToastStillHoldsTakesTheNewOneBack() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(1_000) }
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+
+        vm.toggleArchived(beta)
+        val first = vm.state.first { it.undo != null }.undo!!
+        vm.undoArchive(first)
+        vm.state.first { patches.size == 2 && it.sessions.any { row -> row.id == "b" } }
+
+        // The same row archived again in the same instant: the new offer equals the old one, and the toast's
+        // state keeps the old instance for an equal value, so that's the one its Undo passes.
+        vm.toggleArchived(vm.state.value.sessions.first { it.id == "b" })
+        val second = vm.state.first { patches.size == 3 && it.undo != null }.undo!!
+        assertEquals(first, second)
+        vm.undoArchive(first)
+        runCurrent()
+        assertEquals(4, patches.size)
+        assertEquals(listOf("a", "b"), vm.state.value.sessions.map { it.id })
     }
 
     @Test

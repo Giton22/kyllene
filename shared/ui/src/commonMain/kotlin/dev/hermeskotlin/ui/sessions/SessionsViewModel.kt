@@ -669,7 +669,8 @@ class SessionsViewModel(
      * once: an offer that was replaced or already taken back does nothing.
      */
     fun undoArchive(undo: ArchiveUndo) {
-        if (undo !== lastOffer) return
+        // By value: the toast's state keeps the old instance when an equal offer replaces it.
+        if (undo != lastOffer) return
         lastOffer = null
         _state.update { it.copy(undo = null) }
         if (!isCurrent(undo)) return
