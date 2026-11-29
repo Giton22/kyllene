@@ -35,6 +35,28 @@ internal fun displayMetadataObject(value: JsonElement?): JsonObject? = when (val
     else -> null
 }
 
-internal fun userReactionEmoji(value: JsonElement?): String? =
+internal fun userReactionEmoji(value: JsonElement?): String? = reactionEmoji(value, "user")
+
+internal fun reactionEmoji(value: JsonElement?, author: String): String? =
     (value as? JsonArray).orEmpty().asSequence().filterIsInstance<JsonObject>()
-        .firstOrNull { it.string("author") == "user" }?.string("emoji")
+        .firstOrNull { it.string("author") == author }?.string("emoji")?.takeIf { it.isNotBlank() }
+
+/** Keep live reactions on retained pages and events that arrived during a transcript read. */
+internal fun List<ChatMessage>.keepShownAgentReactions(
+    shown: List<ChatMessage>,
+    freshRows: Set<Long> = emptySet(),
+    shownBeforeRead: List<ChatMessage> = emptyList(),
+): List<ChatMessage> {
+    val currentByRow = shown.filterIsInstance<ChatMessage.User>().associateBy { it.agentReactionRowId }
+    val beforeByRow = shownBeforeRead.filterIsInstance<ChatMessage.User>().associateBy { it.agentReactionRowId }
+    return map { message ->
+        val rowId = (message as? ChatMessage.User)?.agentReactionRowId
+        val current = rowId?.let(currentByRow::get)
+        if (message is ChatMessage.User && current != null &&
+            (rowId !in freshRows || (beforeByRow[rowId]?.agentReactionRevision ?: 0) != current.agentReactionRevision)
+        ) message.copy(
+            agentReaction = current.agentReaction,
+            agentReactionRevision = current.agentReactionRevision,
+        ) else message
+    }
+}
