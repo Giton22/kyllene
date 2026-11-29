@@ -10,6 +10,8 @@ import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
 import androidx.a2ui.model.protocol.A2uiException
+import androidx.a2ui.compose.runtime.A2uiComponentState
+import androidx.a2ui.compose.runtime.observeA2uiComponentState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -108,7 +110,8 @@ import java.time.Instant
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-internal actual val drawsAgentScreens: Boolean = true
+@Composable
+internal actual fun agentScreenRendererAvailable(): Boolean = true
 
 @Composable
 internal actual fun AgentScreenSurface(
@@ -119,6 +122,10 @@ internal actual fun AgentScreenSurface(
     onAnswer: (surfaceId: String, result: JsonElement) -> Unit,
     onFail: (surfaceId: String, message: String) -> Unit,
     modifier: Modifier,
+    onRendered: (Set<String>) -> Unit,
+    draftKey: String,
+    revision: String,
+    validateOnly: Boolean,
 ) {
     val context = LocalContext.current
     val drawn = remember(key, screen) { DrawnScreens.of(context, key, screen) }
@@ -135,9 +142,21 @@ internal actual fun AgentScreenSurface(
         if (live) fail(surface, message)
     }
     val surfaces by drawn.processor.activeSurfaces.collectAsStateWithLifecycle()
+    val closed = remember(screen) { closedSurfaces(screen) }
+    val rendered = surfaces.mapNotNull { surface ->
+        key(surface.id) {
+            surface.id.takeIf { observeA2uiComponentState(surface) is A2uiComponentState.Success }
+        }
+    }.toSet() + closed
+    val notifyRendered by rememberUpdatedState(onRendered)
+    LaunchedEffect(revision, rendered, error, validateOnly) {
+        if (error == null && rendered.containsAll(screen.surfaceIds)) notifyRendered(screen.surfaceIds)
+    }
     val accents = remember(screen) { primaryColors(screen) }
     val textColor = Theme[colors][text]
-    MaterialTheme(colorScheme = materialColors(), shapes = materialShapes(), typography = materialType()) {
+    // One that takes no taps doesn't look like it does: its buttons and picks lose the accent.
+    val scheme = materialColors().let { if (takesTaps) it else it.quieted() }
+    MaterialTheme(colorScheme = scheme, shapes = materialShapes(), typography = materialType()) {
         // Material's text takes its color from a Surface around it; there's none here, so it's given the app's.
         CompositionLocalProvider(LocalContentColor provides textColor) {
             Box(modifier) {
@@ -164,7 +183,7 @@ internal actual fun AgentScreenSurface(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CompositionLocalProvider(LocalPlayerAreas provides players) {
-                        surfaces.forEach { key(it.id) { AgentColor(accents[it.id]) { A2uiSurface(surfaceModel = it) } } }
+                        surfaces.forEach { key(it.id) { AgentColor(accents[it.id]?.takeIf { takesTaps }) { A2uiSurface(surfaceModel = it) } } }
                     }
                     if (surfaces.isEmpty() && screen.messages.any { "\"deleteSurface\"" in it }) {
                         Text(
@@ -271,11 +290,7 @@ suspend fun agentScreenProblem(context: Context, screen: AgentScreen): String? {
         }
     }
     // A screen the messages close at the end has nothing left to show.
-    val closed = screen.messages.mapNotNullTo(HashSet()) { message ->
-        (runCatching { HermesJson.parseToJsonElement(message) }.getOrNull() as? JsonObject)
-            ?.let { it["deleteSurface"] as? JsonObject }?.let { (it["surfaceId"] as? JsonPrimitive)?.contentOrNull }
-    }
-    val shown = screen.surfaceIds - closed
+    val shown = screen.surfaceIds - closedSurfaces(screen)
     // What the processing throws is a screen it can't draw, said to the agent, not a crash of the tool.
     return try {
         drawsWithoutError(context, screen, shown)
@@ -283,6 +298,16 @@ suspend fun agentScreenProblem(context: Context, screen: AgentScreen): String? {
         throw e
     } catch (e: Exception) {
         "The screen couldn't be drawn: ${e.message ?: e::class.simpleName}"
+    }
+}
+
+private fun closedSurfaces(screen: AgentScreen): Set<String> = buildSet {
+    for (message in screen.messages) {
+        val body = runCatching { HermesJson.parseToJsonElement(message) }.getOrNull() as? JsonObject ?: continue
+        val created = (body["createSurface"] as? JsonObject)?.get("surfaceId") as? JsonPrimitive
+        val deleted = (body["deleteSurface"] as? JsonObject)?.get("surfaceId") as? JsonPrimitive
+        created?.contentOrNull?.let { remove(it) }
+        deleted?.contentOrNull?.let { add(it) }
     }
 }
 
@@ -458,3 +483,18 @@ private fun toJson(value: Any?): JsonElement = when (value) {
     is Array<*> -> JsonArray(value.map(::toJson))
     else -> JsonPrimitive(value.toString())
 }
+
+/**
+ * [this] for a screen that takes no taps (answered, moved on from, in history): what would be the accent, on its
+ * main buttons and picks, is the quiet fill the other buttons have, so nothing looks pressable.
+ */
+internal fun ColorScheme.quieted(): ColorScheme = copy(
+    primary = surfaceContainerHighest,
+    onPrimary = onSurfaceVariant,
+    primaryContainer = surfaceContainerHigh,
+    onPrimaryContainer = onSurfaceVariant,
+    secondary = surfaceContainerHighest,
+    onSecondary = onSurfaceVariant,
+    secondaryContainer = surfaceContainerHigh,
+    onSecondaryContainer = onSurfaceVariant,
+)

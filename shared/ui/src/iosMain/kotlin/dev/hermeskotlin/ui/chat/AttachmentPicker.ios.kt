@@ -35,6 +35,10 @@ actual fun decodeImageBitmap(bytes: ByteArray, maxEdge: Int): ImageBitmap? = dec
 actual fun rememberDecodedImage(bytes: ByteArray, maxEdge: Int): DecodedImage =
     remember(bytes, maxEdge) { DecodedImage(decodeImageBitmap(bytes, maxEdge), decoding = false) }
 
+/** No animated pictures on iOS yet: a GIF shows its first frame, decoded like any other picture. */
+@Composable
+internal actual fun rememberGifPicture(bytes: ByteArray, maxEdge: Int): AttachmentPicture? = null
+
 actual fun Modifier.fileDrop(onHover: (Boolean) -> Unit, onFiles: (List<String>) -> Unit): Modifier = this
 
 private const val NOT_YET = "Attachments aren't available on iOS yet."

@@ -26,7 +26,6 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
-import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
@@ -72,6 +71,11 @@ data class SessionsUiState(
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val canLoadMore: Boolean = false,
+    /**
+     * Where the next page starts in the gateway's list: the rows it has paged through, not the rows held, since it
+     * appends every pinned chat a page missed after that page's rows.
+     */
+    val nextOffset: Int = 0,
     /** The list itself failed to load. */
     val error: String? = null,
     /** When the rows shown were saved on this device (epoch ms): the gateway couldn't be read. Null once it has been. */
@@ -86,9 +90,9 @@ data class SessionsUiState(
     val sessionExpired: Boolean = false,
     /** The last archive or unarchive, which "Undo" can take back for a few seconds. */
     val undo: ArchiveUndo? = null,
-    /** The gateway's projects that have chats; empty when it has none or doesn't know projects. */
+    /** The gateway's projects that have chats; empty when it has none or the read hasn't come in. */
     val projects: List<Project> = emptyList(),
-    /** The gateway answers `projects.*`, so a project can be made here even before there are any. */
+    /** The project list was read, so a project can be made here even before there are any. */
     val canMakeProjects: Boolean = false,
     /** The project the recent list is narrowed to; null for every chat. */
     val project: Project? = null,
@@ -312,7 +316,6 @@ class SessionsViewModel(
         projectsAskedAt = 0
         projectsAgain = false
         selectAfterLoad = null
-        projectChangesMissing = false
         _binding.value = ListBinding(gateway, profile)
         load(refresh = false)
         if (newGateway) {
@@ -441,24 +444,12 @@ class SessionsViewModel(
         null
     } catch (e: CancellationException) {
         throw e
-    } catch (e: RpcException) {
-        if (e.code == METHOD_NOT_FOUND) {
-            // The tree answers but changes don't: stop offering them.
-            projectChangesMissing = true
-            _state.update { it.copy(canMakeProjects = false) }
-            said(Res.string.sessions_gateway_cant_change_projects)
-        } else {
-            saidOr(e.message, said(Res.string.sessions_project_change_failed))
-        }
     } catch (e: Exception) {
         saidOr(e.message, said(Res.string.sessions_project_change_failed))
     }
 
     /** A project just made, to pick once the tree shows it. */
     private var selectAfterLoad: String? = null
-
-    /** The gateway turned down a project change as unknown, so New project, Rename and Delete stay hidden. */
-    private var projectChangesMissing = false
 
     private var projectsJob: Job? = null
     private var projectSessionsJob: Job? = null
@@ -505,16 +496,12 @@ class SessionsViewModel(
         val scope = bound.value
         projectsAskedAt = now
         projectsJob = viewModelScope.launch {
-            var supported = true
             val projects = try {
                 projectsApi.projects(scope?.second)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: RpcException) {
-                // A gateway that doesn't know projects: no chips. Any other failure keeps what shows.
-                supported = e.code != METHOD_NOT_FOUND
-                if (e.code == METHOD_NOT_FOUND) emptyList() else null
             } catch (_: Exception) {
+                // A failed read keeps what shows.
                 null
             }
             if (projects != null && bound.value == scope) {
@@ -526,7 +513,7 @@ class SessionsViewModel(
                         ?: state.project?.let { p -> shown.firstOrNull { it.id == p.id } }
                     state.copy(
                         projects = shown,
-                        canMakeProjects = supported && !projectChangesMissing,
+                        canMakeProjects = true,
                         project = picked,
                         projectSessions = state.projectSessions.takeIf { picked != null && picked.id == state.project?.id },
                     )
@@ -577,15 +564,22 @@ class SessionsViewModel(
         if (!current.canLoadMore || current.loadingMore || loadJob?.isActive == true) return
         _state.update { it.copy(loadingMore = true) }
         loadJob = viewModelScope.launch {
-            val result = api.list(url, offset = current.sessions.size, filter = current.filter, profile = profile)
+            val result = api.list(url, offset = current.nextOffset, filter = current.filter, profile = profile)
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> {
                         val known = state.sessions.mapTo(HashSet()) { it.id }
-                        val fresh = result.value.sessions.filter { it.id !in known }
-                        val merged = state.sessions + fresh
-                        // A page with nothing new means the server's total counts rows the list never returns.
-                        state.copy(sessions = merged, loadingMore = false, canLoadMore = fresh.isNotEmpty() && merged.size < result.value.total)
+                        // Pins the gateway appends come back on every page.
+                        val fresh = result.value.sessions.filter { it.id !in known && state.filter.shows(it) }
+                        // From where the list stands now: a row archived or deleted meanwhile moved it.
+                        val next = state.nextOffset + SessionsApi.PAGE_SIZE
+                        state.copy(
+                            sessions = state.sessions + fresh,
+                            nextOffset = next,
+                            loadingMore = false,
+                            // A page with nothing new means the server's total counts rows the list never returns.
+                            canLoadMore = fresh.isNotEmpty() && next < result.value.total,
+                        )
                     }
                     else -> state.copy(loadingMore = false, message = result.errorMessage.verbatim(), sessionExpired = result.isExpired)
                 }
@@ -751,8 +745,15 @@ class SessionsViewModel(
         val profile = profile
         val before = _state.value
         _state.update {
+            val rows = apply(it.sessions)
+            val was = it.sessions.mapTo(HashSet()) { row -> row.id }
+            val now = rows.mapTo(HashSet()) { row -> row.id }
+            // A row of the gateway's pages leaving (or coming back) moves the rows after it by one there too.
+            val moved = rows.count { row -> row.id !in was && it.filter.pages(row) } -
+                it.sessions.count { row -> row.id !in now && it.filter.pages(row) }
             it.copy(
-                sessions = apply(it.sessions),
+                sessions = rows,
+                nextOffset = (it.nextOffset + moved).coerceAtLeast(0),
                 searchResults = it.searchResults?.let(applySearch),
                 projectSessions = it.projectSessions?.let(applyProject),
             )
@@ -765,6 +766,7 @@ class SessionsViewModel(
                 _state.update {
                     it.copy(
                         sessions = before.sessions,
+                        nextOffset = before.nextOffset,
                         searchResults = before.searchResults,
                         projectSessions = before.projectSessions.takeIf { _ -> it.project?.id == before.project?.id } ?: it.projectSessions,
                         message = result.errorMessage.verbatim(),
@@ -793,14 +795,17 @@ class SessionsViewModel(
                         state
                     } else {
                         savedShownAt = saved.savedAt
-                        state.copy(sessions = saved.sessions, loading = false, canLoadMore = false)
+                        // A list saved before the pins were left out may still hold them.
+                        val rows = saved.sessions.filter(filter::shows)
+                        state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
                     }
                 }
             }
-            // Keep however many rows are already showing so a background refetch doesn't truncate the list.
-            val limit = _state.value.sessions.size.coerceIn(SessionsApi.PAGE_SIZE, 100)
+            // Ask for as many rows as have been paged through, so a background refetch doesn't truncate the list.
+            val limit = _state.value.nextOffset.coerceIn(SessionsApi.PAGE_SIZE, 100)
             val result = api.list(url, limit = limit, filter = filter, profile = profile)
-            if (result is ApiResult.Success) cache?.saveList(url, profile, filter, result.value.sessions)
+            val rows = (result as? ApiResult.Success)?.value?.sessions?.filter(filter::shows)
+            if (rows != null) cache?.saveList(url, profile, filter, rows)
             if (result is ApiResult.Success && filter == SessionListFilter.Recent) {
                 threadsRepo.noteRows(url, profile, result.value.sessions)
                 // Threads come over the socket; another device may have changed them.
@@ -811,11 +816,12 @@ class SessionsViewModel(
                 if (result is ApiResult.Success) savedShownAt = null
                 when (result) {
                     is ApiResult.Success -> state.copy(
-                        sessions = result.value.sessions,
+                        sessions = rows.orEmpty(),
+                        nextOffset = limit,
                         loading = false,
                         refreshing = false,
                         error = null,
-                        canLoadMore = result.value.sessions.size < result.value.total,
+                        canLoadMore = limit < result.value.total,
                         savedCopyAt = null,
                     )
                     else -> state.copy(
@@ -902,12 +908,18 @@ class SessionsViewModel(
 
         /** How often a change on the gateway may ask for the projects again; a turn changes sessions every 2 s. */
         const val PROJECTS_EVERY_MS = 30_000L
-
-        /** JSON-RPC's "method not found": a gateway from before projects. */
-        const val METHOD_NOT_FOUND = -32601
     }
 
     private fun getTimeMillis(): Long = Clock.System.now().toEpochMilliseconds()
 }
 
 private val ApiResult<*>.isExpired: Boolean get() = this == ApiResult.SessionExpired
+
+/**
+ * Whether [row] belongs in this list. The gateway appends every pinned chat a page missed to each page, archived or
+ * not, so that a pin stays in reach from Recent; on Archived, the ones that aren't archived don't belong.
+ */
+private fun SessionListFilter.shows(row: SessionSummary): Boolean = this != SessionListFilter.Archived || row.archived
+
+/** Whether [row] is one the gateway pages through for this list, and not only one of the pins it appends. */
+private fun SessionListFilter.pages(row: SessionSummary): Boolean = row.archived == (this == SessionListFilter.Archived)

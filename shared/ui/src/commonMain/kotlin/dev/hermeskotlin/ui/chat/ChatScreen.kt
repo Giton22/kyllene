@@ -1,5 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.ui.gateways.savedLabel
+import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.ReleaseFocusWhenKeyboardPutAway
 import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.Shortcut
@@ -24,6 +26,11 @@ import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
+import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.phone.AgentScreens
+import dev.hermeskotlin.core.phone.desktopAgentScreenChat
+import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
 import dev.hermeskotlin.core.bots.MentionQuery
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.PathRefKind
@@ -299,6 +306,7 @@ import dev.hermeskotlin.core.chat.TodoStatus
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.compactCount
 import dev.hermeskotlin.core.chat.canEdit
+import dev.hermeskotlin.core.chat.canEditQueued
 import dev.hermeskotlin.core.chat.discardedAfter
 import dev.hermeskotlin.core.chat.regenerateTarget
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -439,6 +447,7 @@ fun ChatScreen(
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
     val state = transcript.state
+    val gatewayScreenOwner by viewModel.gatewayScreenOwner.collectAsStateWithLifecycle()
     // The same chat reopened with a new position (a notification for it) keeps the last one until the new one is read.
     val readPosition = viewModel.readPosition.collectAsStateWithLifecycle().value
         ?.takeIf { it.target.copy(readUpTo = null) == target.copy(readUpTo = null) }
@@ -463,8 +472,9 @@ fun ChatScreen(
     // Cleared (here or on another client) while open, there is nothing left to show.
     val hasControl = state.control != null
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
-    var viewing by remember { mutableStateOf<ViewerImage?>(null) }
-    var previewing by remember { mutableStateOf<GatewayFile?>(null) }
+    val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
+    var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
+    var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
     // Ctrl+J puts away and brings back; a picture still opens in the picture viewer.
     var railShown by remember { mutableStateOf(true) }
@@ -547,7 +557,7 @@ fun ChatScreen(
                 ChatRequest.OpenCheckpoints -> checkpointsOpen = true
                 // The goal may have been cleared since the menu offered it; an empty sheet would stay up.
                 ChatRequest.OpenControl -> controlOpen = viewModel.state.value.control != null
-                // `/voice` and the like on the desktop, which has no voice yet: say so, as a silent no-op reads as broken.
+                // `/voice` and the like where the desktop has no native audio (macOS): say so, as a silent no-op reads as broken.
                 // A voice chat answers aloud, so it also needs spoken replies; a call and dictation don't.
                 ChatRequest.StartVoice -> when {
                     hasSpeechPlayback -> startVoiceChat(false)
@@ -593,13 +603,25 @@ fun ChatScreen(
     val refs = if (isDesktop) refChoices(mention, pathRef, pathEntries) else emptyList()
     val density = LocalDensity.current
     val modelPillBounds = remember { mutableStateOf<Rect?>(null) }
-    val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
     val editing = viewModel.editing.collectAsStateWithLifecycle().value
+    // On a phone, Back leaves an edit as Esc does on the desktop, before the chat list behind the chat takes it.
+    PlatformBackHandler(enabled = !isDesktop && editing != null) { viewModel.cancelEdit() }
     val imagePaste = if (ownsTranscript && connected && keysEnabled && !dialogOpen && editing == null &&
         attachments.size < OutgoingAttachment.MAX_COUNT
     ) attachmentPicker.imagePasteModifier { read -> viewModel.pasteImages(target, read) } else Modifier
+    // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
+    val drawnState by rememberUpdatedState(state)
+    val cardChat = transcript.session?.takeIf { ownsTranscript }
+    val onCardAnswer = remember(viewModel, cardChat) {
+        cardChat?.let { chat ->
+            { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
+        }
+    }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
-    CompositionLocalProvider(LocalModelPillBounds provides modelPillBounds) {
+    CompositionLocalProvider(
+        LocalModelPillBounds provides modelPillBounds,
+        LocalAgentScreens provides rememberAgentScreenContext(),
+    ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
         // A stored chat opened without its title (a branch, until its resume names it) isn't a new one.
@@ -610,6 +632,13 @@ fun ChatScreen(
         },
         state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
         conversationKey = conversationKey,
+        agentScreenChat = state.storedSessionId?.let {
+            desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
+        },
+        gatewayScreenChat = state.storedSessionId?.takeIf { ownsTranscript && screenShown && connected }?.let {
+            gatewayAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
+        },
+        gatewayScreenOwner = gatewayScreenOwner,
         savedViewport = { viewModel.viewportFor(conversationKey, target) },
         onSaveViewport = viewModel::saveViewport,
         picker = picker,
@@ -642,6 +671,7 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
+        onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
@@ -665,7 +695,7 @@ fun ChatScreen(
         onOpenFile = { previewing = it; railShown = true },
         onNotice = { notice = it },
         wallpaper = rememberChatWallpaper(),
-        place = target.gateway.label,
+        place = target.gateway.savedLabel(),
         profile = target.profile,
         // Only while nothing has been sent: a stored chat stays where it began.
         places = greetingPlaces?.takeIf { target.storedSessionId == null && state.storedSessionId == null && target.bot == null },
@@ -681,7 +711,8 @@ fun ChatScreen(
         imagePaste = imagePaste,
         rail = railFile?.let { file ->
             {
-                FileViewer(file, onDismiss = { previewing = null }, load = viewModel::previewFile, download = viewModel::downloadFile, docked = true)
+                FileViewer(file, onDismiss = { previewing = null }, load = { viewModel.previewFile(it, target) },
+                    download = { viewModel.downloadFile(it, target) }, docked = true)
             }
         },
     )
@@ -734,8 +765,8 @@ fun ChatScreen(
     GatewayFileViewer(
         file = previewing.takeIf { !docked },
         onDismiss = { previewing = null },
-        load = viewModel::previewFile,
-        download = viewModel::downloadFile,
+        load = { viewModel.previewFile(it, target) },
+        download = { viewModel.downloadFile(it, target) },
     )
     viewing?.let { image ->
         CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
@@ -779,6 +810,9 @@ internal fun ChatView(
     state: ChatState,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
+    agentScreenChat: String? = state.storedSessionId,
+    gatewayScreenChat: String? = null,
+    gatewayScreenOwner: ChatSession? = null,
     /** Where the reader was in this chat's list when it last left the screen, read as the list comes back. */
     savedViewport: () -> TranscriptViewport? = { null },
     onSaveViewport: ((TranscriptViewport) -> Unit)? = null,
@@ -811,6 +845,7 @@ internal fun ChatView(
     placeholder: String,
     notice: String?,
     actions: ChatActions,
+    onCardAnswer: ((String, (SendOutcome) -> Unit) -> Unit)? = null,
     widgetFiles: WidgetFiles? = null,
     /** The prompt being edited in the composer, whose send replaces it. */
     editing: String? = null,
@@ -972,8 +1007,9 @@ internal fun ChatView(
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(findText, findOpen) { foundKey = matches.lastOrNull() }
-            val match = matches.indexOf(foundKey)
-            val found = foundKey.takeIf { findOpen && match >= 0 }
+            LaunchedEffect(matches) { if (foundKey !in matches) foundKey = matches.lastOrNull() }
+            val (activeFoundKey, match) = resolveFoundMatch(matches, foundKey)
+            val found = activeFoundKey.takeIf { findOpen && match >= 0 }
             LaunchedEffect(found) {
                 val index = listed.indexOfFirst { it.key == found }
                 if (index >= 0) {
@@ -1116,6 +1152,9 @@ internal fun ChatView(
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
                     }
+                    val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
+                        gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
+                    }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         CompositionLocalProvider(
                             LocalMediaLoader provides actions::loadMedia,
@@ -1125,16 +1164,23 @@ internal fun ChatView(
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                             LocalNotice provides onNotice,
                             LocalSubagents provides SubagentContext(state.subagents, actions::stopSubagent),
-                            LocalAgentScreenChat provides state.storedSessionId,
+                            LocalAgentScreenChat provides agentScreenChat,
                             LocalScreenViews provides LocalAgentScreens.current.let { screens ->
                                 // Worked out again when a tool call changes, not on every token of a reply.
                                 val calls = ScreenViews.calls(state.messages)
-                                val newest = ScreenViews.newest(state.messages)
-                                remember(calls, newest, screens, state.storedSessionId) {
-                                    ScreenViews(screenViews(calls) { screens.took(state.storedSessionId, it) }, newest)
+                                // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
+                                val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
+                                val count = state.messages.size
+                                remember(calls, movedOn, count, screens, agentScreenChat) {
+                                    val views = if (isDesktop) {
+                                        screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
+                                    } else {
+                                        screenViews(calls, took = { screens.took(agentScreenChat, it) })
+                                    }
+                                    ScreenViews.of(state.messages, views)
                                 }
                             },
-                            LocalAgentScreenSend provides actions::sendPrompt,
+                            LocalAgentScreenSend provides onCardAnswer,
                             LocalCommentHost provides commentHost,
                         ) {
                             key(conversationKey) {
@@ -1155,6 +1201,7 @@ internal fun ChatView(
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
+                                    replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
                                     onReadLatest = onReadLatest,
                                     reading = readAloud.key,
@@ -1162,6 +1209,7 @@ internal fun ChatView(
                                     // The voice chat and dictation have the speaker and the microphone.
                                     canReadAloud = hasSpeechPlayback && !voiceOn && !dictation.active,
                                     found = found,
+                                    gatewayCards = gatewayCards,
                                 )
                             }
                         }
@@ -1270,6 +1318,7 @@ internal fun ChatView(
                         onRef = onRef,
                         notice = notice,
                         editing = editing != null,
+                        editingQueued = editing != null && state.messages.any { it.key == editing && it is ChatMessage.User && it.queued },
                         comments = comments,
                         focusComment = focusComment,
                         onCommentFocused = { focusComment = null },
@@ -1404,6 +1453,8 @@ private fun ColumnScope.Dock(
     onRef: (RefChoice) -> Unit,
     notice: String?,
     editing: Boolean,
+    /** The prompt being edited is still queued: its edit changes it where it waits, and can go mid-turn. */
+    editingQueued: Boolean,
     comments: List<PendingComment>,
     focusComment: Long?,
     onCommentFocused: () -> Unit,
@@ -1566,14 +1617,16 @@ private fun ColumnScope.Dock(
             }
             if (editing) {
                 Banner(
-                    stringResource(Res.string.chat_editing_banner),
+                    stringResource(if (editingQueued) Res.string.chat_editing_queued_banner else Res.string.chat_editing_banner),
                     actionLabel = stringResource(Res.string.common_cancel),
                     onAction = actions::cancelEdit,
                     icon = Lucide.Pencil,
                 )
             }
             Composer(
-                editing = editing,
+                // A queued prompt's edit cuts nothing, so it isn't held for the turn's end as a rewind is.
+                editing = editing && !editingQueued,
+                editingQueued = editingQueued,
                 hazeState = panelHaze,
                 reconnectingInBanner = reconnectingInBanner,
                 actions = actions,
@@ -1629,6 +1682,7 @@ private fun ComposerNotice.text(): String = when (this) {
     is ComposerNotice.Said -> text
     ComposerNotice.PromptNotSent -> stringResource(Res.string.chat_notice_prompt_not_sent)
     ComposerNotice.CallNotStarted -> stringResource(Res.string.chat_notice_call_not_started)
+    ComposerNotice.QueuedEditOvertaken -> stringResource(Res.string.chat_notice_queued_edit_overtaken)
     ComposerNotice.ImagePasteTimedOut -> stringResource(Res.string.android_attach_photo_failed)
     is ComposerNotice.TooManyAttachments -> stringResource(Res.string.chat_notice_too_many_files, max)
     is ComposerNotice.FileTooLarge -> stringResource(Res.string.chat_notice_file_too_large, name, megabytes)
@@ -1986,6 +2040,8 @@ private fun Messages(
     connected: Boolean,
     canChange: Boolean,
     editing: String?,
+    /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
+    replaceable: Set<String> = emptySet(),
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
     onReadLatest: (() -> Unit)? = null,
@@ -1997,14 +2053,17 @@ private fun Messages(
     canReadAloud: Boolean = true,
     /** The message Find in chat is on, by its key, marked with an outline. */
     found: String? = null,
+    gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
     val lastPrompt = messages.lastOrNull { it is ChatMessage.User }?.key
-    val lastReply = messages.lastOrNull { it is ChatMessage.Assistant && it.text.isNotBlank() }?.key
+    val lastReply = messages.lastOrNull {
+        it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
+    }?.key
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
-    // The rewind rules read only the messages.
-    val chat = remember(messages) { ChatState(messages = messages) }
+    // The rewind rules read only the messages; a queued edit, the admissions the gateway can replace too.
+    val chat = remember(messages, replaceable) { ChatState(messages = messages, replaceableAdmissions = replaceable) }
     ConfirmChange(confirm, canChange, lastPrompt, chat, actions, onDismiss = { confirm = null })
     // Edit and branch only show while the chat can change; each asks before it does anything.
     fun ask(change: MessageChange, key: String): (() -> Unit)? = if (canChange) ({ confirm = change to key }) else null
@@ -2100,7 +2159,8 @@ private fun Messages(
     LaunchedEffect(awayFromBottom, messages) {
         val arrivedWithPage = oldest.isOlderThan(replySeen.oldest) &&
             messages.replyArrivedWithPage(previousReplyMessages, replySeen.mark)
-        replySeen = replySeen.next(awayFromBottom, oldest, tail, arrivedWithPage)
+        val onlyDismissedCards = messages.onlyDismissedSideCardsFrom(previousReplyMessages)
+        replySeen = replySeen.next(awayFromBottom, oldest, tail, arrivedWithPage, onlyDismissedCards)
         previousReplyMessages = messages
     }
     val newBelow = awayFromBottom && replySeen.new
@@ -2183,6 +2243,10 @@ private fun Messages(
             lastVisible != null && lastVisible.key == lastKey &&
                 layout.totalItemsCount == count && !listState.canScrollForward
         }.collect { atEnd -> if (atEnd) readLatest?.invoke() }
+    }
+    val cardsByMessage = remember(messages, gatewayCards) {
+        gatewayCards.mapNotNull { card -> card.anchor?.replyKey(messages)?.let { it to card } }
+            .groupBy({ it.first }, { it.second })
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
@@ -2268,8 +2332,13 @@ private fun Messages(
                             connected,
                             // Any prompt with a stored row is edited in place; the last one without can still go through /undo.
                             // Not while the prompt is still on its way or its delivery is in doubt.
-                            editLabel = stringResource(if (chat.canEdit(message.key)) Res.string.chat_edit else Res.string.chat_edit_last_prompt),
-                            onEdit = if (chat.canEdit(message.key)) {
+                            // A queued one is edited where it waits, on a gateway that offers that.
+                            editLabel = stringResource(
+                                if (chat.canEdit(message.key) || chat.canEditQueued(message.key)) Res.string.chat_edit else Res.string.chat_edit_last_prompt,
+                            ),
+                            onEdit = if (chat.canEditQueued(message.key)) {
+                                { actions.startQueuedEdit(message.key) }.takeIf { connected }
+                            } else if (chat.canEdit(message.key)) {
                                 rewind(MessageChange.Edit, message.key, message.key) { actions.startEdit(message.key) }
                             } else {
                                 ask(MessageChange.EditLastPrompt, message.key)
@@ -2304,9 +2373,14 @@ private fun Messages(
                             if (to != null && !message.streaming) RepliedToFold(to, message.text, reply) else reply()
                         }
                         is ChatMessage.Event -> TranscriptEventRow(message.event)
-                        is ChatMessage.Command -> CommandOutput(message)
+                        is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
+                    }
+                    for (card in cardsByMessage[message.key].orEmpty()) {
+                        key(card.cardId) {
+                            Box(Modifier.padding(top = 12.dp)) { GatewayAgentScreenCard(card) }
+                        }
                     }
                 }
             }
@@ -2484,20 +2558,21 @@ internal fun List<ChatMessage>.replyMark(): Pair<Int, Int> {
 }
 
 /**
- * The text a reader would scroll down for: a prompt, a reply's answer, a command's output, or a turn having failed
+ * The text a reader would scroll down for: a prompt, a reply's text and commentary, a command's output, or a turn having failed
  * or ended with a warning. A reply's blank space isn't counted: the stream and the stored rows space its steps
  * differently. A failure counts the same whatever it says, as the stored row may word it differently.
  */
 private fun ChatMessage.replyLength(): Int = when (this) {
     is ChatMessage.User -> text.length
     is ChatMessage.Assistant -> text.count { !it.isWhitespace() } +
+        commentary.sumOf { update -> update.count { !it.isWhitespace() } } +
         (if (error != null || outcome == TurnOutcome.Error) 1 else 0) + (if (warning != null) 1 else 0)
     is ChatMessage.Command -> output.length
     is ChatMessage.Event -> if (event is TranscriptEvent.FailedTurn) 1 else 0
     is ChatMessage.Notice -> 0
 }
 
-private fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>, mark: Pair<Int, Int>): Boolean {
+internal fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>, mark: Pair<Int, Int>): Boolean {
     val oldest = previous.firstOrNull()?.key ?: return false
     val start = indexOfFirst { it.key == oldest }
     // The page can bring the prompt for a partly loaded turn. Compare only the portion we already had.
@@ -2510,12 +2585,41 @@ private fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>, 
 }
 
 /**
+ * True when this list differs from [previous] only because one or more finished side-task cards were dismissed,
+ * with no new prompt, reply or command text arriving in the same update.
+ */
+internal fun List<ChatMessage>.onlyDismissedSideCardsFrom(previous: List<ChatMessage>): Boolean {
+    val keptKeys = mapTo(HashSet()) { it.key }
+    val withoutDismissed = previous.filterNot { it is ChatMessage.Command && it.canDismiss && it.key !in keptKeys }
+    return withoutDismissed.size < previous.size &&
+        withoutDismissed.size == size &&
+        withoutDismissed.zip(this).all { (before, after) -> before.key == after.key } &&
+        withoutDismissed.replyMark() == replyMark()
+}
+
+/**
  * The [replyMark] and oldest loaded row as they last were, and whether reply text has come ([new]) since the reader
  * left the end. It stays new until they are back there, even if a later turn brings the mark back to what it was.
  */
 internal data class ReplySeen(val oldest: String?, val mark: Pair<Int, Int>, val new: Boolean = false) {
-    fun next(away: Boolean, oldest: String?, mark: Pair<Int, Int>, arrivedWithPage: Boolean = false): ReplySeen {
-        val arrived = if (oldest.isOlderThan(this.oldest)) arrivedWithPage else mark != this.mark
+    /**
+     * An earlier stored row becoming the oldest is an older page loading above, which isn't news by itself. Then
+     * [arrivedWithPage] tells whether reply text came in the same update, from the part that was already loaded
+     * (see [replyArrivedWithPage]). [mark] is kept but not compared: the page can bring the prompt of a turn that was
+     * only partly loaded, which changes the mark without any new reply.
+     */
+    fun next(
+        away: Boolean,
+        oldest: String?,
+        mark: Pair<Int, Int>,
+        arrivedWithPage: Boolean = false,
+        onlyDismissedCards: Boolean = false,
+    ): ReplySeen {
+        val arrived = when {
+            onlyDismissedCards -> false
+            oldest.isOlderThan(this.oldest) -> arrivedWithPage
+            else -> mark != this.mark
+        }
         return ReplySeen(oldest, mark, new = away && (new || arrived))
     }
 }
@@ -2742,62 +2846,68 @@ internal fun UserBubble(
                 val waiting = message.pending || message.check != null
                 val onBubble = Theme[colors][if (waiting) textSecondary else onUserBubble]
                 // A prompt whose delivery is in doubt is marked beside it, on the side away from the edge.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    message.check?.let { DeliveryMark(it) }
-                    Column(
-                        Modifier
-                            .weight(1f, fill = false)
-                            // A sent prompt glows faintly in its own color; one still on its way doesn't.
-                            .then(if (waiting) Modifier else Modifier.glow(shape, bubbleGlow(Theme[colors][userBubble])))
-                            .clip(shape)
-                            .background(Theme[colors][if (waiting) accentSoft else userBubble], shape)
-                            // The prompt being edited is outlined in the text color, which shows on the accent fill.
-                            .then(if (editing) Modifier.border(2.dp, Theme[colors][textColor], shape) else Modifier)
-                            .then(
-                                // A desktop's way to the same actions: a right-click, which leaves a drag to select
-                                // the text as it does in a reply. A phone keeps its long-press.
-                                // With part of it selected, the right-click is the selection's: Copy copies that part.
-                                if (hasMenu && isDesktop) {
-                                    Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true }
-                                } else if (hasMenu) {
-                                    Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            menuOpen = true
-                                        },
-                                        onLongClickLabel = stringResource(Res.string.chat_message_actions),
-                                        interactionSource = null,
-                                        indication = rememberHoverIndication(onBubble),
-                                    )
-                                } else Modifier,
-                            )
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
-                        when {
-                            review != null -> SentReviewContent(review, onBubble)
-                            // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
-                            // Marked in the bubble's own text color: the accent selection would vanish on the accent fill.
-                            // Its selection offers Comment, Explain and Ask aside too, as a reply's does.
-                            message.text.isNotEmpty() && isDesktop -> CompositionLocalProvider(
-                                LocalTextSelectionColors provides TextSelectionColors(handleColor = onBubble, backgroundColor = onBubble.copy(alpha = 0.32f)),
-                            ) {
-                                val source = remember(message.key, message.text) {
-                                    CommentSource(message.key, "my message that starts “${openingWords(message.text)}”")
+                val reaction = message.agentReaction?.takeUnless { waiting }
+                Box(Modifier.padding(bottom = if (reaction == null) 0.dp else 12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        message.check?.let { DeliveryMark(it) }
+                        Column(
+                            Modifier
+                                .weight(1f, fill = false)
+                                // A sent prompt glows faintly in its own color; one still on its way doesn't.
+                                .then(if (waiting) Modifier else Modifier.glow(shape, bubbleGlow(Theme[colors][userBubble])))
+                                .clip(shape)
+                                .background(Theme[colors][if (waiting) accentSoft else userBubble], shape)
+                                // The prompt being edited is outlined in the text color, which shows on the accent fill.
+                                .then(if (editing) Modifier.border(2.dp, Theme[colors][textColor], shape) else Modifier)
+                                .then(
+                                    // A desktop's way to the same actions: a right-click, which leaves a drag to select
+                                    // the text as it does in a reply. A phone keeps its long-press.
+                                    // With part of it selected, the right-click is the selection's: Copy copies that part.
+                                    if (hasMenu && isDesktop) {
+                                        Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true }
+                                    } else if (hasMenu) {
+                                        Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuOpen = true
+                                            },
+                                            onLongClickLabel = stringResource(Res.string.chat_message_actions),
+                                            interactionSource = null,
+                                            indication = rememberHoverIndication(onBubble),
+                                        )
+                                    } else Modifier,
+                                )
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
+                            when {
+                                review != null -> SentReviewContent(review, onBubble)
+                                // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
+                                // Marked in the bubble's own text color: the accent selection would vanish on the accent fill.
+                                // Its selection offers Comment, Explain and Ask aside too, as a reply's does.
+                                message.text.isNotEmpty() && isDesktop -> CompositionLocalProvider(
+                                    LocalTextSelectionColors provides TextSelectionColors(handleColor = onBubble, backgroundColor = onBubble.copy(alpha = 0.32f)),
+                                ) {
+                                    val source = remember(message.key, message.text) {
+                                        CommentSource(message.key, "my message that starts “${openingWords(message.text)}”")
+                                    }
+                                    // What a waiting comment is about is marked, in the text color too.
+                                    CommentableSelection(source.takeIf { !message.pending }, selection) {
+                                        Text(
+                                            AnnotatedString(message.text).withHighlights(LocalTextHighlights.current, onBubble.copy(alpha = 0.24f)),
+                                            style = Theme[typography][body],
+                                            color = onBubble,
+                                        )
+                                    }
                                 }
-                                // What a waiting comment is about is marked, in the text color too.
-                                CommentableSelection(source.takeIf { !message.pending }, selection) {
-                                    Text(
-                                        AnnotatedString(message.text).withHighlights(LocalTextHighlights.current, onBubble.copy(alpha = 0.24f)),
-                                        style = Theme[typography][body],
-                                        color = onBubble,
-                                    )
-                                }
+                                message.text.isNotEmpty() -> Text(message.text, style = Theme[typography][body], color = onBubble)
                             }
-                            message.text.isNotEmpty() -> Text(message.text, style = Theme[typography][body], color = onBubble)
                         }
+                    }
+                    if (reaction != null) {
+                        AgentReactionBadge(reaction, Modifier.align(Alignment.BottomStart).offset(x = 4.dp, y = 12.dp))
                     }
                 }
             }
@@ -3059,7 +3169,9 @@ internal fun AssistantReply(
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val actionable = !message.streaming && text.isNotBlank()
-    val canMenu = isDesktop && actionable
+    val copyText = remember(message.commentary, text) { message.transcriptText(text) }
+    val copyable = !message.streaming && copyText.isNotBlank()
+    val canMenu = isDesktop && copyable
     // A reply of only code or files has nothing to say, in either menu.
     val speakable = remember(text, actionable) { actionable && readAloudText(text).isNotEmpty() }
     // Said by the menu and the icons alike; read here, as the menu is built outside composition.
@@ -3073,9 +3185,9 @@ internal fun AssistantReply(
     if (canMenu) {
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }) {
             listOfNotNull(
-                RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(text)) } },
-                onRegenerate?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
-                onBranch?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
+                RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(copyText)) } },
+                onRegenerate?.takeIf { actionable }?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
+                onBranch?.takeIf { actionable }?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
                 if (reading) RowMenuItem(if (readingPaused) resumeReadingLabel else pauseReadingLabel, if (readingPaused) Lucide.Play else Lucide.Pause, run = if (readingPaused) onResumeReading else onPauseReading)
                 else null,
                 if (reading) RowMenuItem(stopReadingLabel, Lucide.Square, run = onStopReading)
@@ -3092,6 +3204,9 @@ internal fun AssistantReply(
         ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
         if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        message.commentary.forEach { update ->
+            MarkdownText(remember(update) { linkFileUris(update) })
+        }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the pill.
         if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
         if (generated.isNotEmpty()) ReplyMediaList(remember(generated) { generated.map { it.asMedia() } })
@@ -3110,13 +3225,19 @@ internal fun AssistantReply(
             }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
-                MarkdownText(remember(text) { linkFileUris(text) }, streaming = message.streaming)
+                MarkdownText(
+                    remember(text) { linkFileUris(text) },
+                    modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
+                    streaming = message.streaming,
+                )
             }
         }
         // Screens the agent drew, under what it said and whatever the tool-activity setting: they're for the user to answer.
         val screens = LocalScreenViews.current
         message.tools.forEach { call ->
-            screens.byCall[call.id]?.let { key(call.id) { AgentScreenCard(it, newest = it.latest.id in screens.newest) } }
+            screens.byCall[call.id]?.let { view ->
+                key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
+            }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
         if (media.isNotEmpty()) ReplyMediaList(media)
@@ -3144,7 +3265,7 @@ internal fun AssistantReply(
         val react = onReact.takeIf { !message.streaming && message.reactionRowId != null }
         val reaction = message.userReaction.takeUnless { message.streaming }
         val hasMore = actions.isNotEmpty() || react != null
-        if (actionable || usage != null || react != null || reaction != null) {
+        if (copyable || usage != null || react != null || reaction != null) {
             var keysInside by remember { mutableStateOf(false) }
             var moreOpen by remember { mutableStateOf(false) }
             LaunchedEffect(hasMore) { if (!hasMore) moreOpen = false }
@@ -3160,7 +3281,7 @@ internal fun AssistantReply(
             val usageText = usage?.let { replyUsage(it.input, it.output) }
             val usageStyle = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily)
             BoxWithConstraints(Modifier.fillMaxWidth().trimEndTop(end = 0.dp, top = 4.dp)) {
-                val copyWidth = if (actionable) {
+                val copyWidth = if (copyable) {
                     val size = ButtonSize.Small
                     maxOf(size.labelledIconWidth(copyLabel), size.labelledIconWidth(LocalDesignWords.current.copied)) + 2.dp
                 } else 0.dp
@@ -3204,9 +3325,9 @@ internal fun AssistantReply(
                         else ReplyAction(Lucide.Pause, pauseReadingLabel, onPauseReading, Modifier.size(iconSize))
                         ReplyAction(Lucide.Square, stopReadingLabel, onStopReading, Modifier.size(iconSize))
                     }
-                    if (actionable) Box(hidden.alpha(alpha)) {
-                        if (labelled) CopyButton(text, visibleLabel = copyLabel)
-                        else CopyButton(text, modifier = Modifier.size(iconSize), label = copyLabel)
+                    if (copyable) Box(hidden.alpha(alpha)) {
+                        if (labelled) CopyButton(copyText, visibleLabel = copyLabel)
+                        else CopyButton(copyText, modifier = Modifier.size(iconSize), label = copyLabel)
                     }
                     if (reaction != null) ReplyReactionBadge(reaction)
                     if (hasMore) Box(hidden.alpha(alpha)) {
@@ -3258,7 +3379,7 @@ internal fun MessageTimeLabel(epochSeconds: Double?, modifier: Modifier = Modifi
     val label = remember(epochSeconds, use24Hour) { messageTime(epochSeconds, use24Hour) }
     if (label.isEmpty()) return
     if (isDesktop) {
-        // The short label ("Mon 14:05") in full under the pointer, as desktop chat apps show it.
+        // The short label ("Mon 14:05") in full while the pointer rests on it, as desktop chat apps show it.
         val full = remember(epochSeconds, use24Hour) { fullMessageTime(epochSeconds, use24Hour) }
         Tooltip(full, modifier) { Text(label, style = Theme[typography][caption], color = Theme[colors][textTertiary]) }
     } else {
@@ -3295,18 +3416,18 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
 }
 
 /**
- * With reasoning hidden, a finished reply of nothing but reasoning (a step that only thought, or only commented
- * on its way) would be a bare header: it isn't listed.
+ * With reasoning hidden, a finished reply of nothing but reasoning (a step that only thought) would be a bare header: it isn't listed.
  */
 internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
     if (showReasoning) this else filterNot {
-        it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.tools.isEmpty() && it.error == null &&
+        it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
     }
 
 /**
  * The first message newer than [readUpTo] (epoch seconds) that the person would call new: a reply, a prompt
- * from elsewhere, or another bot's row. Messages without a time (a reply still streaming) count as new.
+ * from elsewhere, or another bot's row. A reply counts once it has words to read (not a silence or only tool steps);
+ * one without a time (still streaming) counts as new.
  * Null when every message is older, or when nothing in [messages] is new.
  */
 internal fun firstUnreadKey(messages: List<ChatMessage>, readUpTo: Double): String? =
@@ -3369,8 +3490,8 @@ internal val ChatMessage.sentAt: Double?
 
 private fun ChatMessage.isNewerThan(readUpTo: Double): Boolean = when (this) {
     is ChatMessage.User -> (timestamp ?: return false) > readUpTo + UNREAD_SLACK_SECONDS
-    // Anchor the line before the first streamed word. A finished silent reply no longer needs it.
-    is ChatMessage.Assistant -> (streaming || text.replyTextOrNull() != null) &&
+    // Anchor the line before the first streamed word and keep it for finished replies with public text.
+    is ChatMessage.Assistant -> (streaming || text.replyTextOrNull() != null || commentary.isNotEmpty()) &&
         (timestamp ?: Double.MAX_VALUE) > readUpTo + UNREAD_SLACK_SECONDS
     // Another bot writing in is news even when this bot stays silent. The machinery's own rows (deliveries,
     // routines, failures) aren't: the line goes above something the person would want to read.
@@ -3386,7 +3507,7 @@ internal const val UNREAD_PAGE_LIMIT = 5
 
 /** A slash command and what it printed: a quiet outlined card in the terminal face, local to this device. */
 @Composable
-private fun CommandOutput(message: ChatMessage.Command) {
+private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Column(
         Modifier
@@ -3404,7 +3525,13 @@ private fun CommandOutput(message: ChatMessage.Command) {
                 color = Theme[colors][textSecondary],
                 modifier = Modifier.weight(1f),
             )
-            if (message.running) Spinner(Modifier.size(12.dp))
+            when {
+                message.running && message.isSideTask -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
+                    Spinner(Modifier.size(12.dp))
+                }
+                message.running -> Spinner(Modifier.size(12.dp))
+                message.canDismiss -> IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = onDismiss)
+            }
         }
         if (message.output.isNotEmpty()) {
             val source = remember(message.key, message.command) {
@@ -4141,6 +4268,8 @@ private fun Composer(
     onVoiceChat: () -> Unit,
     /** A prompt is being edited: it can't go out mid-turn, as the gateway won't cut the chat while a task runs. */
     editing: Boolean,
+    /** A queued prompt is being edited: Send changes it where it waits, so it goes mid-turn, with no Queue or Steer. */
+    editingQueued: Boolean = false,
     imagePaste: Modifier,
     /** The desktop's keys in the field before its own: a paste that attaches, a suggestion picked. */
     onKey: (KeyEvent) -> Boolean = { false },
@@ -4248,7 +4377,7 @@ private fun Composer(
                     ) {
                         AttachButton(onClick = onAttach, enabled = attachments.size < OutgoingAttachment.MAX_COUNT)
                         // Queue and Steer need the room mid-task, so the model pill folds to its sparkle meanwhile.
-                        val segments = state.running && hasText && !editing && !command
+                        val segments = state.running && hasText && !editing && !editingQueued && !command
                         Box(Modifier.weight(1f).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
                             ModelPill(state, picker, onClick = onOpenModels, compact = segments)
                         }
@@ -4256,7 +4385,7 @@ private fun Composer(
                         // Voice chat waits for the task to end, so while one runs its place goes to the ways to send.
                         if (hasSpeechPlayback && !state.running) Snug { VoiceChatButton(onClick = onVoiceChat, enabled = connected && !dictation.active) }
                         // Stop is on the live task card above; a message typed meanwhile is queued or steers the task.
-                        if (state.running && hasText && !editing) {
+                        if (state.running && hasText && !editing && !editingQueued) {
                             if (command) {
                                 // A command runs at once; there's nothing to choose.
                                 Snug { SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected) }
@@ -4270,7 +4399,10 @@ private fun Composer(
                             }
                         } else {
                             // While a task runs this only waits: nothing typed yet, or an edit, which goes once it ends.
-                            Snug { SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected && hasText && !state.running) }
+                            // A queued prompt's edit goes at once: it changes the prompt where it waits.
+                            Snug {
+                                SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected && hasText && (!state.running || editingQueued))
+                            }
                         }
                     }
                 }
