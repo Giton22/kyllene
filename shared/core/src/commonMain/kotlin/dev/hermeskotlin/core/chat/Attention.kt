@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.LiveSessions
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -86,15 +86,22 @@ class AttentionTracker(
 
     val liveAttention: StateFlow<LiveAttention> = combine(links, turns, requests, open, active.live) { links, turns, requests, open, live ->
         val statuses = live.statuses
+        val client = (connection.state.value as? ConnectionState.Connected)?.client
+        val session = host.session.value
+        // A detached chat retains its last state while resume catches up on the new socket.
+        val attached = open?.takeIf {
+            client != null && live.belongsTo(client) && session != null && session.state.value === it && session.isAttachedTo(client)
+        }
         LiveAttention(
             live, open,
-            running(links, turns, open, statuses, live.askedAtMillis),
-            waiting(links, requests, open, statuses, live.askedAtMillis),
+            running(links, turns, attached, statuses, live.askedAtMillis),
+            waiting(links, requests, attached, statuses, live.askedAtMillis),
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(), LiveAttention())
 
-    val waiting: StateFlow<Map<String, Waiting>> = liveAttention.map { it.waiting }
-        .stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+    val waiting: StateFlow<Map<String, Waiting>> = combine(links, requests, open, active.live) { links, requests, open, live ->
+        waiting(links, requests, open, live.statuses, live.askedAtMillis)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
 
     private fun waiting(
         links: Map<String, String>, requests: Map<String, OpenRequest>, open: ChatState?,
@@ -139,8 +146,9 @@ class AttentionTracker(
      * answer newer than the event beats the event (a `message.complete` missed while offline). The open chat
      * speaks for itself, turns started elsewhere included.
      */
-    val running: StateFlow<Map<String, Boolean>> = liveAttention.map { it.running }
-        .stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+    val running: StateFlow<Map<String, Boolean>> = combine(links, turns, open, active.live) { links, turns, open, live ->
+        running(links, turns, open, live.statuses, live.askedAtMillis)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
 
     private fun running(
         links: Map<String, String>, turns: Map<String, Turn>, open: ChatState?,
