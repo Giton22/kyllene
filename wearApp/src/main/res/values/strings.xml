@@ -120,6 +120,8 @@
     <string name="wear_history_empty_page">No readable messages on this page.</string>
     <string name="wear_history_empty">No saved messages yet.</string>
     <string name="wear_history_you">You</string>
+    <!-- Who answers in an ordinary chat; a bot conversation shows the bot's name instead. -->
+    <string name="wear_history_assistant" translatable="false">Hermes</string>
     <string name="wear_history_read">Read reply aloud</string>
     <string name="wear_history_update">Update Kyllene on your phone to read conversations.</string>
     <string name="wear_history_timeout">The phone didn’t answer. Try again.</string>

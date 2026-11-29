@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -70,6 +71,8 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
                 !loading && page?.error == null) page?.nextOffset else null
         }.collect { if (it != null) link.readHistory(older = true) }
     }
+    // A bot answers under its own name (the title its pick saved); an ordinary chat is Hermes.
+    val replier = chat.botProfile?.let { chat.title ?: it } ?: stringResource(R.string.wear_history_assistant)
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()), modifier = Modifier.fillMaxSize()) {
             item(key = "title") {
@@ -77,22 +80,25 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
                     textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
             }
             item(key = "older") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Centred, as the round screen narrows towards its top and bottom; what happened reads before Refresh.
+                Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
                     if (page?.nextOffset != null) Button(onClick = { link.readHistory(older = true) }, enabled = !loading,
                         label = { Text(stringResource(R.string.wear_history_earlier)) })
                     if (loading) Text(stringResource(R.string.wear_history_loading), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     val error = page?.failure?.let { stringResource(it.messageRes()) } ?: page?.error
-                    if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-                    if (!loading) Button(onClick = { positioned = false; link.readHistory() }, label = { Text(stringResource(R.string.wear_history_refresh)) })
+                    if (error != null) Text(error, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                     if (!loading && pieces.isEmpty() && error == null) Text(if (page == null) {
                         if (phone == PhoneState.Ready) stringResource(R.string.wear_history_prompt) else stringResource(R.string.wear_phone_not_connected_detail)
-                    } else if (page?.nextOffset != null) stringResource(R.string.wear_history_empty_page) else stringResource(R.string.wear_history_empty))
+                    } else if (page?.nextOffset != null) stringResource(R.string.wear_history_empty_page) else stringResource(R.string.wear_history_empty),
+                        textAlign = TextAlign.Center)
+                    if (!loading) Button(onClick = { positioned = false; link.readHistory() }, label = { Text(stringResource(R.string.wear_history_refresh)) })
                 }
             }
             pieces.forEach { (id, role, text, readAloud) ->
                 item(key = id) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(if (role == "user") stringResource(R.string.wear_history_you) else "Hermes", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        Text(if (role == "user") stringResource(R.string.wear_history_you) else replier, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                         Text(text, style = MaterialTheme.typography.bodyMedium)
                         if (readAloud != null) IconButton(onClick = { speech.say("history:$id", spokenText(readAloud)) }) {
                             Icon(painterResource(R.drawable.ic_volume), stringResource(R.string.wear_history_read),
