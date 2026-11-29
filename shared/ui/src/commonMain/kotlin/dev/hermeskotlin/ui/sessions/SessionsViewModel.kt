@@ -659,13 +659,18 @@ class SessionsViewModel(
             apply = { list -> list.filterNot { it.id == session.id } },
             call = { url, profile -> api.setArchived(url, session.id, !session.archived, profile) },
             // Not when the list moved on (another profile, gateway or filter) while the gateway answered.
-            onSuccess = { if (undo != null && isCurrent(undo)) _state.update { it.copy(undo = undo) } },
+            onSuccess = { if (undo != null && isCurrent(undo)) offer(undo) },
         )
     }
 
-    /** Takes the last archive or unarchive back: the row (or rows) return to where they were. */
-    fun undoArchive() {
-        val undo = _state.value.undo ?: return
+    /**
+     * Takes [undo] back: the row (or rows) return to where they were. [undo] is the offer the toast shows, which
+     * it keeps while it fades out, after [dismissUndo] has already cleared it. Only the latest offer, and only
+     * once: an offer that was replaced or already taken back does nothing.
+     */
+    fun undoArchive(undo: ArchiveUndo) {
+        if (undo !== lastOffer) return
+        lastOffer = null
         _state.update { it.copy(undo = null) }
         if (!isCurrent(undo)) return
         val url = gateway?.gatewayUrl ?: return
@@ -878,7 +883,7 @@ class SessionsViewModel(
                         atMillis = clock.now().toEpochMilliseconds(),
                         rows = listed,
                     )
-                    if (isCurrent(undo)) _state.update { it.copy(undo = undo) }
+                    if (isCurrent(undo)) offer(undo)
                 }
             } finally {
                 finishBulk(ids)
@@ -988,6 +993,14 @@ class SessionsViewModel(
 
     private fun isCurrent(undo: ArchiveUndo): Boolean =
         undo.gateway == gateway?.gatewayUrl && undo.profile == profile && undo.filter == _state.value.filter
+
+    /** The last offer of Undo, until it's taken back or replaced; [dismissUndo] leaves it for a toast fading out. */
+    private var lastOffer: ArchiveUndo? = null
+
+    private fun offer(undo: ArchiveUndo) {
+        lastOffer = undo
+        _state.update { it.copy(undo = undo) }
+    }
 
     fun dismissUndo() = _state.update { it.copy(undo = null) }
 

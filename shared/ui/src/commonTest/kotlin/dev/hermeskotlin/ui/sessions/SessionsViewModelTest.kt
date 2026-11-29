@@ -557,7 +557,7 @@ class SessionsViewModelTest {
         // "z" is only in the project's list, not in the loaded main list: Undo is still offered.
         vm.toggleArchived(older)
         assertTrue(vm.state.first { it.undo != null }.listed.isEmpty())
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         assertEquals(listOf("z"), vm.state.first { patches.size == 2 }.listed.map { it.id })
     }
 
@@ -733,12 +733,52 @@ class SessionsViewModelTest {
         assertEquals(listOf("b"), archived.sessions.map { it.id })
         assertEquals(Res.string.sessions_archived, archived.undo!!.message)
 
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         val restored = vm.state.first { patches.size == 2 }
         assertEquals(listOf("a", "b"), restored.sessions.map { it.id })
         assertEquals(null, restored.undo)
         assertTrue(""""archived":true""" in patches[0], patches[0])
         assertTrue(""""archived":false""" in patches[1], patches[1])
+    }
+
+    @Test
+    fun undoTappedWhileTheToastFadesOutStillPutsTheRowBack() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.bind(gateway)
+        val alpha = vm.awaitLoaded().sessions.first { it.id == "a" }
+
+        vm.toggleArchived(alpha)
+        val offer = vm.state.first { it.undo != null }.undo!!
+        // The time is up: the offer is cleared, but the toast still shows it while it fades out.
+        vm.dismissUndo()
+        vm.undoArchive(offer)
+        val restored = vm.state.first { patches.size == 2 }
+        assertEquals(listOf("a", "b"), restored.sessions.map { it.id })
+
+        // A second tap on the same fading toast takes nothing back twice.
+        vm.undoArchive(offer)
+        runCurrent()
+        assertEquals(2, patches.size)
+    }
+
+    @Test
+    fun undoOfAnOfferThatWasReplacedDoesNothing() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.toggleArchived(loaded.first { it.id == "a" })
+        val first = vm.state.first { it.undo != null }.undo!!
+        vm.toggleArchived(loaded.first { it.id == "b" })
+        vm.state.first { it.undo != null && it.undo !== first }
+
+        // The toast for "a" was still fading out when "b"'s replaced it.
+        vm.undoArchive(first)
+        runCurrent()
+        assertEquals(2, patches.size)
+        assertEquals(emptyList(), vm.state.value.sessions.map { it.id })
     }
 
     @Test
@@ -943,7 +983,7 @@ class SessionsViewModelTest {
 
         vm.toggleArchived(vm.state.value.sessions.first { it.id == "arch10" })
         vm.state.first { it.undo != null }
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         vm.state.first { patches.size == 2 }
         vm.loadMore()
 
@@ -986,7 +1026,7 @@ class SessionsViewModelTest {
         assertEquals(2, archived.undo!!.count)
         assertEquals(Res.string.sessions_archived, archived.undo!!.message)
 
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         val restored = vm.state.first { patches.size == 4 }
         assertEquals(listOf("a", "b", "c"), restored.sessions.map { it.id })
         assertEquals(null, restored.undo)
