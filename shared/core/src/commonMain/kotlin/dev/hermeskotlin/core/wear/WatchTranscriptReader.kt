@@ -2,13 +2,15 @@ package dev.hermeskotlin.core.wear
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.TranscriptRows
+import dev.hermeskotlin.core.chat.parseDelegationReport
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.network.ApiResult
-import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.wearlink.HistoryFailure
 import dev.hermeskotlin.wearlink.HistoryMessage
 import dev.hermeskotlin.wearlink.HistoryPage
 import dev.hermeskotlin.wearlink.HistoryRequest
@@ -28,17 +30,16 @@ class WatchTranscriptReader(
     private val bots: BotsApi,
 ) {
     suspend fun read(request: HistoryRequest): HistoryPage {
-        fun failed(message: String) = HistoryPage(request, error = message)
-        val saved = gateways.current() ?: return failed("Sign in to Kyllene on your phone first.")
+        fun failed(reason: HistoryFailure) = HistoryPage(request, reason)
+        val saved = gateways.current() ?: return failed(HistoryFailure.SignIn)
         val gateway = saved.gatewayUrl
-        val signIn = "Sign in to Kyllene on your phone first."
-        if (!auth.hasStoredSession(gateway) || connection.state.value is ConnectionState.SessionExpired) return failed(signIn)
+        if (!auth.hasStoredSession(gateway) || connection.state.value is ConnectionState.SessionExpired) return failed(HistoryFailure.SignIn)
         suspend fun current(): Boolean = gateways.current()?.gatewayUrl == gateway &&
             WatchScope(gateway.value, profiles.get(gateway)) == request.browserScope &&
             auth.hasStoredSession(gateway) && connection.state.value !is ConnectionState.SessionExpired
         if (request.scope.gateway != gateway.value || request.browserScope.gateway != gateway.value ||
             request.botProfile != null && request.scope.profile != request.botProfile || request.offset < 0 || !current()) {
-            return failed("Conversation changed. Choose it again on your watch.")
+            return failed(HistoryFailure.SelectionChanged)
         }
         var connecting = false
         return try {
@@ -51,42 +52,61 @@ class WatchTranscriptReader(
                     }
                     connecting = false
                     when (ready) {
-                        is ConnectionState.SessionExpired -> return@withTimeoutOrNull failed(signIn)
-                        is ConnectionState.Failed -> return@withTimeoutOrNull failed("Kyllene can't reach your gateway right now.")
+                        is ConnectionState.SessionExpired -> return@withTimeoutOrNull failed(HistoryFailure.SignIn)
+                        is ConnectionState.Failed -> return@withTimeoutOrNull failed(HistoryFailure.GatewayUnavailable)
                         else -> Unit
                     }
-                    if (!current()) return@withTimeoutOrNull failed("Phone profile changed. Choose the conversation again.")
+                    if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
                     val bot = bots.roster().bots.firstOrNull { it.name == request.botProfile }
-                        ?: return@withTimeoutOrNull failed("This bot is no longer available.")
-                    bot.canonicalSession?.openId ?: return@withTimeoutOrNull failed("This bot has no saved conversation yet.")
+                        ?: return@withTimeoutOrNull failed(HistoryFailure.BotUnavailable)
+                    bot.canonicalSession?.openId ?: return@withTimeoutOrNull failed(HistoryFailure.NoBotHistory)
                 } else request.chatId?.takeIf { it.isNotBlank() }
-                    ?: return@withTimeoutOrNull failed("Choose a saved conversation first.")
-                if (!current()) return@withTimeoutOrNull failed("Phone profile changed. Choose the conversation again.")
+                    ?: return@withTimeoutOrNull failed(HistoryFailure.ChooseChat)
+                if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
                 val result = sessions.messages(gateway, stored, limit = 20, profile = request.scope.profile, offset = request.offset)
-                if (!current()) return@withTimeoutOrNull failed("Phone profile changed. Choose the conversation again.")
-                if (result !is ApiResult.Success) return@withTimeoutOrNull failed(result.errorMessage ?: "Couldn't read the conversation.")
-                val page = result.value
+                if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
+                val page = when (result) {
+                    is ApiResult.Success -> result.value
+                    ApiResult.SessionExpired -> return@withTimeoutOrNull failed(HistoryFailure.SignIn)
+                    is ApiResult.Unavailable -> return@withTimeoutOrNull failed(HistoryFailure.GatewayUnavailable)
+                    ApiResult.RateLimited -> return@withTimeoutOrNull failed(HistoryFailure.RateLimited)
+                    else -> return@withTimeoutOrNull failed(HistoryFailure.ReadFailed)
+                }
                 val rows = page.messages.mapIndexedNotNull { index, row ->
-                    if (row.isHidden || row.role !in listOf("user", "assistant") || row.text.isBlank()) null
-                    else {
-                        // A timestamped legacy row can recur at a shifted offset after a new turn arrives.
-                        val legacy = row.timestamp?.let { "legacy:$it:${row.role}:${row.text.hashCode()}" }
-                            ?: "legacy:${request.offset + index}"
-                        HistoryMessage("${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}",
-                            row.role, clipForWatch(row.text))
+                    if (row.isHidden || row.displayKind == "failed_turn" || (row.role != "user" && row.role != "assistant")) {
+                        return@mapIndexedNotNull null
                     }
+                    if (TranscriptRows.compaction(row.text) != null) return@mapIndexedNotNull null
+                    val text = when (row.role) {
+                        "user" -> {
+                            val prompt = TranscriptRows.promptText(row)
+                            val shown = TranscriptRows.restatedRequest(prompt.trim()) ?: prompt
+                            if (TranscriptRows.isNoise(shown.trim(), row.displayKind, row.displayMetadata) ||
+                                TranscriptRows.classify(shown, row.displayKind, displayMetadata = row.displayMetadata) != null ||
+                                parseDelegationReport(shown.trim()) != null) return@mapIndexedNotNull null
+                            shown
+                        }
+                        "assistant" -> row.text.takeUnless(TranscriptRows::isSilence) ?: return@mapIndexedNotNull null
+                        else -> return@mapIndexedNotNull null
+                    }
+                    if (text.isBlank()) return@mapIndexedNotNull null
+                    // A timestamped legacy row can recur at a shifted offset after a new turn arrives.
+                    val legacy = row.timestamp?.let { "legacy:$it:${row.role}:${row.text.hashCode()}" }
+                        ?: "legacy:${request.offset + index}"
+                    HistoryMessage("${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}",
+                        row.role, clipForWatch(text))
                 }
                 // Gateway offsets count every raw row, including the hidden/tool rows omitted above.
                 HistoryPage(request, page.sessionId, rows,
                     (request.offset + page.messages.size).takeIf { page.messages.size >= 20 })
             } ?: if (connecting && current()) {
                 connection.retry()
-                failed("Kyllene can't reach your gateway right now.")
-            } else failed("The gateway didn't answer. Try again.")
+                failed(HistoryFailure.GatewayUnavailable)
+            } else failed(HistoryFailure.GatewayTimeout)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            failed(e.message ?: "Couldn't read the conversation. Try again.")
+        } catch (_: Exception) {
+            failed(HistoryFailure.ReadFailed)
         }
     }
 }

@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.hasWordsToSay
 import dev.hermeskotlin.core.voice.speakableText
 import dev.hermeskotlin.core.voice.speechChunks
+import dev.hermeskotlin.wearlink.HistoryFailure
 import dev.hermeskotlin.wearlink.HistoryPage
 import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.ChatList
@@ -508,7 +509,7 @@ class WatchRelay(
                 val bytes = WearJson.encode(page)
                 when {
                     bytes.size > MAX_WATCH_HISTORY_BYTES -> outbox.sendSafely(node, WearPaths.HISTORY,
-                        WearJson.encode(HistoryPage(request, error = "This conversation page is too large for the watch.")))
+                        WearJson.encode(HistoryPage(request, HistoryFailure.PageTooLarge)))
                     bytes.size > 80_000 -> outbox.streamSafely(node, WearPaths.HISTORY, bytes)
                     else -> outbox.sendSafely(node, WearPaths.HISTORY, bytes)
                 }

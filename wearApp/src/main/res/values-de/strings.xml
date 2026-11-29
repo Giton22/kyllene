@@ -110,4 +110,15 @@
     <string name="wear_history_read">Antwort vorlesen</string>
     <string name="wear_history_update">Aktualisiere Kyllene auf deinem Telefon, um Unterhaltungen zu lesen.</string>
     <string name="wear_history_timeout">Das Telefon hat nicht geantwortet. Versuche es erneut.</string>
+    <string name="wear_history_sign_in">Melde dich zuerst auf deinem Telefon bei Kyllene an.</string>
+    <string name="wear_history_selection_changed">Die Unterhaltung hat sich geändert. Wähle sie auf deiner Uhr erneut aus.</string>
+    <string name="wear_history_gateway_unavailable">Kyllene kann dein Gateway gerade nicht erreichen.</string>
+    <string name="wear_history_bot_unavailable">Dieser Bot ist nicht mehr verfügbar.</string>
+    <string name="wear_history_no_bot_history">Dieser Bot hat noch keine gespeicherte Unterhaltung.</string>
+    <string name="wear_history_choose_chat">Wähle zuerst eine gespeicherte Unterhaltung aus.</string>
+    <string name="wear_history_read_failed">Die Unterhaltung konnte nicht gelesen werden. Versuche es erneut.</string>
+    <string name="wear_history_gateway_timeout">Das Gateway hat nicht geantwortet. Versuche es erneut.</string>
+    <string name="wear_history_page_too_large">Diese Seite der Unterhaltung ist zu groß für die Uhr.</string>
+    <string name="wear_history_transcript_changed">Die Unterhaltung hat sich geändert. Aktualisiere die Ansicht, um sie weiterzulesen.</string>
+    <string name="wear_history_rate_limited">Zu viele Versuche. Warte eine Minute und versuche es erneut.</string>
 </resources>

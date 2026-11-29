@@ -76,6 +76,54 @@ class HistoryPagerTest {
     }
 
     @Test
+    fun localizedFailureKeepsOlderWireTextAndDoesNotOutliveALegacyError() {
+        val pager = HistoryPager()
+        val first = request()
+        pager.begin(first)
+        pager.accept(HistoryPage(first, "saved", listOf(row("old"))))
+
+        val refresh = request("refresh")
+        val error = HistoryPage(refresh, HistoryFailure.GatewayTimeout)
+        val wire = WearJson.encode(error)
+        assertEquals(error, WearJson.decode<HistoryPage>(wire))
+        assertTrue(wire.decodeToString().contains(HistoryFailure.GatewayTimeout.fallback))
+        val futureWire = wire.decodeToString().replace(HistoryFailure.GatewayTimeout.name, "FutureReason").encodeToByteArray()
+        val futurePage = WearJson.decode<HistoryPage>(futureWire)!!
+        assertEquals(null, futurePage.failure)
+        assertEquals(error.error, futurePage.error)
+        pager.begin(refresh)
+        pager.accept(error)
+        assertEquals(HistoryFailure.GatewayTimeout, pager.page!!.failure)
+        assertEquals(listOf(row("old")), pager.page!!.messages)
+
+        val retry = request("retry")
+        pager.begin(retry)
+        pager.accept(HistoryPage(retry, error = "Offline"))
+        assertEquals("Offline", pager.page!!.error)
+        assertEquals(null, pager.page!!.failure)
+    }
+
+    @Test
+    fun aNewVisitReloadsCachedHistoryWhileReconnectKeepsIt() {
+        val pager = HistoryPager()
+        val first = request()
+        pager.begin(first)
+        pager.accept(HistoryPage(first, "saved", listOf(row("old")), 20))
+        assertFalse(pager.page.shouldLoadHistory(onEntry = false))
+        assertTrue(pager.page.shouldLoadHistory(onEntry = true))
+
+        val emptyError = HistoryPage(first, error = "Offline")
+        assertTrue(emptyError.shouldLoadHistory(onEntry = false))
+        assertFalse(HistoryPage(first).shouldLoadHistory(onEntry = false))
+
+        val older = request("older", 20)
+        pager.begin(older)
+        pager.cancelPending()
+        assertFalse(pager.accept(HistoryPage(older, "saved", listOf(row("late")))))
+        assertEquals(listOf(row("old")), pager.page!!.messages)
+    }
+
+    @Test
     fun aRefreshKeepsTheTranscriptUntilAReplacementArrives() {
         val pager = HistoryPager()
         val first = request()

@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -29,6 +30,7 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
+import dev.hermeskotlin.wearlink.HistoryFailure
 
 /** Gateway-backed reading with the watch's existing local voice for optional read-aloud. */
 @Composable
@@ -38,7 +40,8 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
     val chat by store.chat.collectAsState()
     val phone by link.phone.collectAsState()
     val state = rememberTransformingLazyColumnState()
-    var positioned by remember(chat.id, chat.botProfile, chat.scope) { mutableStateOf(false) }
+    var refreshOnEntry by rememberSaveable { mutableStateOf(true) }
+    var positioned by rememberSaveable(chat.id, chat.botProfile, chat.scope) { mutableStateOf(false) }
     // Short pieces stay scrollable within the narrow middle of a round display, even for a very long answer.
     val pieces = remember(page?.messages) {
         page?.messages.orEmpty().flatMap { message ->
@@ -50,10 +53,13 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
         }
     }
     LaunchedEffect(chat.id, chat.botProfile, chat.scope, phone == PhoneState.Ready) {
-        if (phone == PhoneState.Ready) link.loadHistoryIfMissing()
+        if (phone == PhoneState.Ready) {
+            link.loadHistory(onEntry = refreshOnEntry)
+            refreshOnEntry = false
+        }
     }
-    LaunchedEffect(page?.request?.requestId, pieces.size, loading) {
-        if (!positioned && !link.historyLoading.value && pieces.isNotEmpty()) {
+    LaunchedEffect(page?.request?.requestId, pieces.size, loading, refreshOnEntry) {
+        if (!refreshOnEntry && !positioned && !link.historyLoading.value && pieces.isNotEmpty()) {
             state.scrollToItem(pieces.size + 1)
             positioned = true
         }
@@ -75,7 +81,7 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
                     if (page?.nextOffset != null) Button(onClick = { link.readHistory(older = true) }, enabled = !loading,
                         label = { Text(stringResource(R.string.wear_history_earlier)) })
                     if (loading) Text(stringResource(R.string.wear_history_loading), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                    val error = page?.error
+                    val error = page?.failure?.let { stringResource(it.messageRes()) } ?: page?.error
                     if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
                     if (!loading) Button(onClick = { positioned = false; link.readHistory() }, label = { Text(stringResource(R.string.wear_history_refresh)) })
                     if (!loading && pieces.isEmpty() && error == null) Text(if (page == null) {
@@ -97,6 +103,20 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
             }
         }
     }
+}
+
+private fun HistoryFailure.messageRes(): Int = when (this) {
+    HistoryFailure.SignIn -> R.string.wear_history_sign_in
+    HistoryFailure.SelectionChanged -> R.string.wear_history_selection_changed
+    HistoryFailure.GatewayUnavailable -> R.string.wear_history_gateway_unavailable
+    HistoryFailure.BotUnavailable -> R.string.wear_history_bot_unavailable
+    HistoryFailure.NoBotHistory -> R.string.wear_history_no_bot_history
+    HistoryFailure.ChooseChat -> R.string.wear_history_choose_chat
+    HistoryFailure.ReadFailed -> R.string.wear_history_read_failed
+    HistoryFailure.GatewayTimeout -> R.string.wear_history_gateway_timeout
+    HistoryFailure.RateLimited -> R.string.wear_history_rate_limited
+    HistoryFailure.PageTooLarge -> R.string.wear_history_page_too_large
+    HistoryFailure.TranscriptChanged -> R.string.wear_history_transcript_changed
 }
 
 private data class HistoryPiece(val id: String, val role: String, val text: String, val readAloud: String?)

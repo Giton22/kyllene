@@ -110,4 +110,15 @@
     <string name="wear_history_read">Lire la réponse à voix haute</string>
     <string name="wear_history_update">Mettez Kyllene à jour sur votre téléphone pour lire les conversations.</string>
     <string name="wear_history_timeout">Le téléphone n’a pas répondu. Réessayez.</string>
+    <string name="wear_history_sign_in">Connectez-vous d’abord à Kyllene sur votre téléphone.</string>
+    <string name="wear_history_selection_changed">La conversation a changé. Sélectionnez-la à nouveau sur votre montre.</string>
+    <string name="wear_history_gateway_unavailable">Kyllene ne peut pas joindre votre Gateway pour le moment.</string>
+    <string name="wear_history_bot_unavailable">Ce bot n’est plus disponible.</string>
+    <string name="wear_history_no_bot_history">Ce bot n’a pas encore de conversation enregistrée.</string>
+    <string name="wear_history_choose_chat">Sélectionnez d’abord une conversation enregistrée.</string>
+    <string name="wear_history_read_failed">Impossible de lire la conversation. Réessayez.</string>
+    <string name="wear_history_gateway_timeout">Le Gateway n’a pas répondu. Réessayez.</string>
+    <string name="wear_history_page_too_large">Cette page de la conversation est trop volumineuse pour la montre.</string>
+    <string name="wear_history_transcript_changed">La conversation a changé. Actualisez-la pour la relire.</string>
+    <string name="wear_history_rate_limited">Trop de tentatives. Attendez une minute et réessayez.</string>
 </resources>

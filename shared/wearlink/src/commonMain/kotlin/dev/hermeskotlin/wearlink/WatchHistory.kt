@@ -1,5 +1,6 @@
 package dev.hermeskotlin.wearlink
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** Encoded history above this size needs a small, request-scoped error instead of a channel. */
@@ -19,6 +20,21 @@ data class HistoryRequest(
 @Serializable
 data class HistoryMessage(val id: String, val role: String, val text: String)
 
+/** The watch localizes these failures. Older watches can still display the fallback text. */
+enum class HistoryFailure(val fallback: String) {
+    SignIn("Sign in to Kyllene on your phone first."),
+    SelectionChanged("Conversation changed. Choose it again on your watch."),
+    GatewayUnavailable("Kyllene can’t reach your gateway right now."),
+    BotUnavailable("This bot is no longer available."),
+    NoBotHistory("This bot has no saved conversation yet."),
+    ChooseChat("Choose a saved conversation first."),
+    ReadFailed("Couldn’t read the conversation. Try again."),
+    GatewayTimeout("The gateway didn’t answer. Try again."),
+    RateLimited("Too many attempts. Wait a minute and try again."),
+    PageTooLarge("This conversation page is too large for the watch."),
+    TranscriptChanged("The conversation changed. Refresh to read it again."),
+}
+
 @Serializable
 data class HistoryPage(
     val request: HistoryRequest,
@@ -26,7 +42,17 @@ data class HistoryPage(
     val messages: List<HistoryMessage> = emptyList(),
     val nextOffset: Int? = null,
     val error: String? = null,
-)
+    @SerialName("failure") val failureCode: String? = null,
+) {
+    constructor(request: HistoryRequest, failure: HistoryFailure) :
+        this(request, error = failure.fallback, failureCode = failure.name)
+
+    val failure: HistoryFailure? get() = HistoryFailure.entries.firstOrNull { it.name == failureCode }
+}
+
+/** A new visit refreshes even a successful cached page. Reconnects keep usable pages. */
+fun HistoryPage?.shouldLoadHistory(onEntry: Boolean): Boolean =
+    onEntry || this == null || (messages.isEmpty() && error != null)
 
 /** One scoped transcript; responses from an earlier selection never enter it. */
 class HistoryPager {
@@ -48,14 +74,13 @@ class HistoryPager {
 
     fun accept(response: HistoryPage): Boolean {
         if (response.request != pending) return false
-        pending = null
-        loading = false
+        cancelPending()
         val previous = page
         page = when {
             previous == null -> response
-            response.error != null -> previous.copy(error = response.error)
+            response.error != null -> previous.copy(error = response.error, failureCode = response.failureCode)
             response.request.offset == 0 -> response
-            response.chatId != previous.chatId -> HistoryPage(response.request, error = "The conversation changed. Refresh to read it again.")
+            response.chatId != previous.chatId -> HistoryPage(response.request, HistoryFailure.TranscriptChanged)
             else -> response.copy(messages = (response.messages + previous.messages).distinctBy { it.id })
         }
         return true
@@ -69,5 +94,13 @@ class HistoryPager {
         return true
     }
 
-    fun reset() { pending = null; page = null; loading = false }
+    fun cancelPending() {
+        pending = null
+        loading = false
+    }
+
+    fun reset() {
+        cancelPending()
+        page = null
+    }
 }

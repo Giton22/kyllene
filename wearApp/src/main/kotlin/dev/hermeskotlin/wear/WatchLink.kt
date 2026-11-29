@@ -18,6 +18,7 @@ import dev.hermeskotlin.wearlink.ChatListRequest
 import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.HistoryPage
 import dev.hermeskotlin.wearlink.HistoryPager
+import dev.hermeskotlin.wearlink.shouldLoadHistory
 import dev.hermeskotlin.wearlink.PhoneStatus
 import dev.hermeskotlin.wearlink.PhoneStatusRequest
 import dev.hermeskotlin.wearlink.RecordedAsk
@@ -169,16 +170,16 @@ class WatchLink(
         if (historyPager.select(choice.scope, choice.id, choice.botProfile)) clearHistory()
     }
 
-    fun loadHistoryIfMissing() {
+    fun loadHistory(onEntry: Boolean) {
         matchHistorySelection()
-        val page = _history.value
-        if (page == null || page.messages.isEmpty() && page.error != null) readHistory()
+        if (_history.value.shouldLoadHistory(onEntry)) readHistory(replacePending = onEntry)
     }
 
     /** Reloads the saved transcript; no ask, call or speech request is sent. */
-    fun readHistory(older: Boolean = false) {
+    fun readHistory(older: Boolean = false, replacePending: Boolean = false) {
         matchHistorySelection()
-        if (_historyLoading.value) return
+        if (_historyLoading.value && !replacePending) return
+        historyPager.cancelPending()
         historyJob?.cancel()
         val operation = UUID.randomUUID().toString()
         historyOperation = operation
@@ -186,7 +187,7 @@ class WatchLink(
             _historyLoading.value = true
             try {
                 if (!profileChecked && !synchronizeProfile()) {
-                    _history.value = _history.value?.copy(error = notConnected)
+                    _history.value = _history.value?.copy(error = notConnected, failureCode = null)
                     return@launch
                 }
                 val choice = store.chat.value

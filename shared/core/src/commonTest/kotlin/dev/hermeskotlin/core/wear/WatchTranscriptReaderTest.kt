@@ -12,6 +12,7 @@ import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.wearlink.HistoryFailure
 import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.client.request.HttpRequestData
@@ -62,6 +63,23 @@ class WatchTranscriptReaderTest {
         assertEquals(listOf("question", "reply\r\n```code```"), page.messages.map { it.text })
         assertEquals(null, page.nextOffset)
         assertEquals("saved", page.chatId)
+    }
+
+    @Test
+    fun storedControlRowsStayOutOfTheTranscriptWithoutChangingTheRawOffset() = runTest {
+        val s = setup()
+        val rows = (6..20).joinToString(",") { """{"id":$it,"role":"tool","content":"tool output"}""" }
+        s.gateway.http = { json("""{"session_id":"saved","messages":[
+            {"id":1,"role":"user","content":"Saved question"},
+            {"id":2,"role":"assistant","content":"NO_REPLY"},
+            {"id":3,"role":"user","content":"Internal wakeup","display_kind":"internal_notification"},
+            {"id":4,"role":"user","content":"System option","display_kind":"model_switch"},
+            {"id":5,"role":"assistant","content":"Saved reply"},
+            $rows
+        ]}""") }
+        val page = s.reader.read(request())
+        assertEquals(listOf("Saved question", "Saved reply"), page.messages.map { it.text })
+        assertEquals(20, page.nextOffset)
     }
 
     @Test
@@ -142,6 +160,13 @@ class WatchTranscriptReaderTest {
     }
 
     @Test
+    fun rateLimitReturnsAnActionableLocalizableFailure() = runTest {
+        val s = setup()
+        s.gateway.http = { respond("Slow down", HttpStatusCode.TooManyRequests) }
+        assertEquals(HistoryFailure.RateLimited, s.reader.read(request()).failure)
+    }
+
+    @Test
     fun savedLaunchProfileDoesNotFollowPhonesSelectedProfile() = runTest {
         val s = setup()
         var received: HttpRequestData? = null
@@ -158,6 +183,7 @@ class WatchTranscriptReaderTest {
         val page = s.reader.read(request())
         assertNotNull(page.error)
         assertTrue(page.messages.isEmpty())
+        assertEquals(HistoryFailure.GatewayTimeout, page.failure)
     }
 
 }
