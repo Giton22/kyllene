@@ -116,6 +116,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Refetch the list whenever the sidebar opens
 - [x] Rename, pin, archive and delete (`PATCH`/`DELETE /api/sessions/{id}`), with optimistic updates that roll back on error. Deleting the open chat opens the one listed after it in the view it was deleted from (the one before when it was last), and a new chat only when none is left
 - [x] Swipe a chat row: right pins or unpins, left archives (with Undo); in Archived, right unarchives and left deletes (after asking). A row's swipe wins over the drawer's swipe-left close; screen readers get the same actions
+- [x] On the phone's drawer, the archive's Undo toast shows in the drawer, above its dock, at the drawer's width, instead of reaching past its edge over the dimmed chat
 - [x] Chat options (⋮ beside new chat) for the open chat: rename, pin, export as Markdown, copy session ID, archive, delete
 - [x] Floating see-through composer over the conversation; putting the on-screen keyboard away lets go of its focus, except while a hardware keyboard is attached, as some on-screen keyboards hide on its first key (#472)
 - [x] Ctrl+Enter on a hardware keyboard sends from the phone's chat composer, with the word still being typed; Enter still starts a line (#482)
