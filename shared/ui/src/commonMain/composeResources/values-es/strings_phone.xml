@@ -123,4 +123,8 @@
     <string name="phone_approval_clipboard">Pedir aprobación para copiar texto</string>
     <string name="phone_approval_geofences">Pedir aprobación para cambiar los lugares vigilados</string>
     <string name="phone_approval_calendar">Pedir aprobación para cambiar eventos del calendario</string>
+    <string name="phone_approval_off_title">¿Desactivar la aprobación para %1$s?</string>
+    <string name="phone_approval_off_message">Siempre que tu teléfono esté desbloqueado, el agente podrá usar esta herramienta sin preguntarte, incluso con Kyllene cerrada. Seguirá preguntando mientras el teléfono esté bloqueado.</string>
+    <string name="phone_approval_off_message_open">Mientras tu teléfono esté desbloqueado y Kyllene esté abierta, el agente podrá usar esta herramienta sin preguntarte. Seguirá preguntando mientras el teléfono esté bloqueado o Kyllene esté en segundo plano.</string>
+    <string name="phone_approval_turn_off">Desactivar</string>
 </resources>

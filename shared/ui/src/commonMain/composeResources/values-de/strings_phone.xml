@@ -123,4 +123,8 @@
     <string name="phone_approval_clipboard">Kopieren von Text bestätigen</string>
     <string name="phone_approval_geofences">Änderungen an überwachten Orten bestätigen</string>
     <string name="phone_approval_calendar">Änderungen an Kalenderterminen bestätigen</string>
+    <string name="phone_approval_off_title">Bestätigung für %1$s ausschalten?</string>
+    <string name="phone_approval_off_message">Immer wenn dein Telefon entsperrt ist, kann der Agent dieses Tool dann nutzen, ohne dich zu fragen, auch wenn Kyllene geschlossen ist. Er fragt weiterhin, solange das Telefon gesperrt ist.</string>
+    <string name="phone_approval_off_message_open">Solange dein Telefon entsperrt und Kyllene geöffnet ist, kann der Agent dieses Tool dann nutzen, ohne dich zu fragen. Er fragt weiterhin, solange das Telefon gesperrt oder Kyllene im Hintergrund ist.</string>
+    <string name="phone_approval_turn_off">Ausschalten</string>
 </resources>

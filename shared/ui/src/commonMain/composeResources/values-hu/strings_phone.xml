@@ -123,4 +123,8 @@
     <string name="phone_approval_clipboard">Jóváhagyás kérése szöveg másolásához</string>
     <string name="phone_approval_geofences">Jóváhagyás kérése a figyelt helyek módosításához</string>
     <string name="phone_approval_calendar">Jóváhagyás kérése a naptáresemények módosításához</string>
+    <string name="phone_approval_off_title">Kikapcsolod a jóváhagyást ehhez: %1$s?</string>
+    <string name="phone_approval_off_message">Amikor a telefon fel van oldva, az ügynök kérdezés nélkül használhatja ezt az eszközt, akkor is, ha a Kyllene be van zárva. Zárolt telefonon továbbra is rákérdez.</string>
+    <string name="phone_approval_off_message_open">Amíg a telefon fel van oldva és a Kyllene nyitva van, az ügynök kérdezés nélkül használhatja ezt az eszközt. Továbbra is rákérdez, ha a telefon zárolva van, vagy a Kyllene a háttérben fut.</string>
+    <string name="phone_approval_turn_off">Kikapcsolás</string>
 </resources>

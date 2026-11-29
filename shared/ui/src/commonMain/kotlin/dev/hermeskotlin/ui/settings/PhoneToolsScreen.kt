@@ -227,6 +227,12 @@ internal fun PhoneToolsView(
         onRemovePhone(it.id)
         removing = null
     }
+    // Approval going off is asked first; going back on isn't.
+    var unapproving by remember { mutableStateOf<PhoneTool?>(null) }
+    ApprovalOffDialog(unapproving, onDismiss = { unapproving = null }) {
+        onPermission(it, false)
+        unapproving = null
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -293,7 +299,9 @@ internal fun PhoneToolsView(
                             }
                             if (tool.hasWriteConfirmation) {
                                 Divider()
-                                PhoneToolPermissionRow(tool, settings, onPermission)
+                                PhoneToolPermissionRow(tool, settings) { t, required ->
+                                    if (required) onPermission(t, true) else unapproving = t
+                                }
                             }
                         }
                     }

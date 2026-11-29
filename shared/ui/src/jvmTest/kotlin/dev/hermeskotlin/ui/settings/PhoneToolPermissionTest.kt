@@ -54,12 +54,49 @@ class PhoneToolPermissionTest {
             })
         }
         val permission = onNodeWithText("Require approval to set alarms and timers")
-        permission.performScrollTo().assertIsOn().performClick().assertIsOff()
+        permission.performScrollTo().assertIsOn().performClick()
+        onNodeWithText("Turn off").performClick()
+        permission.performScrollTo().assertIsOff()
         onNodeWithText(PhoneTool.Alarms.title).performScrollTo().performClick()
         permission.performScrollTo().assertIsNotEnabled().assertIsOff().performMouseInput { click() }
         assertEquals(1, changes)
         onNodeWithText(PhoneTool.Alarms.title).performScrollTo().performClick()
         permission.performScrollTo().assertIsEnabled().assertIsOff()
+    }
+
+    @Test fun turningApprovalOffAsksFirstAndTurningItOnDoesNot() = runDesktopComposeUiTest(width = 360, height = 640) {
+        var settings by mutableStateOf(AppSettings(phoneTools = true, phoneToolsOn = listOf(PhoneTool.Calendar.id)))
+        val changes = mutableListOf<Pair<PhoneTool, Boolean>>()
+        setContent {
+            page(settings, onPermission = { tool, on ->
+                changes += tool to on
+                settings = settings.copy(phoneToolsAsk = settings.phoneToolsAsk + (tool.id to on))
+            })
+        }
+        val permission = onNodeWithText("Require approval to change calendar events")
+        val title = "Turn off approval for Calendar?"
+
+        // Cancel keeps approval on and changes nothing.
+        permission.performScrollTo().performClick()
+        onNodeWithText(title).assertIsDisplayed()
+        // Calendar writes need no app in front: the user is told they happen even while Kyllene is closed.
+        onNodeWithText("even while Kyllene is closed", substring = true).assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        waitUntil { onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+        assertEquals(emptyList(), changes)
+        permission.performScrollTo().assertIsOn()
+
+        // Turn off is the only way it goes off.
+        permission.performClick()
+        onNodeWithText("Turn off").performClick()
+        assertEquals(listOf(PhoneTool.Calendar to false), changes)
+        permission.performScrollTo().assertIsOff()
+
+        // Back on at once, with no question.
+        permission.performClick()
+        assertEquals(listOf(PhoneTool.Calendar to false, PhoneTool.Calendar to true), changes)
+        onAllNodesWithText(title).assertCountEquals(0)
+        permission.performScrollTo().assertIsOn()
     }
 
     @Test fun permissionsCanBeConfiguredInLightThemeAt360dp() = runDesktopComposeUiTest(width = 360, height = 640) {

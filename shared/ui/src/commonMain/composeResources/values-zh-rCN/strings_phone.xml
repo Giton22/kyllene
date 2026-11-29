@@ -121,4 +121,8 @@
     <string name="phone_approval_clipboard">复制文本前需要批准</string>
     <string name="phone_approval_geofences">更改监控地点前需要批准</string>
     <string name="phone_approval_calendar">更改日历事件前需要批准</string>
+    <string name="phone_approval_off_title">关闭“%1$s”的批准？</string>
+    <string name="phone_approval_off_message">只要手机处于解锁状态，即使 Kyllene 已关闭，智能体也可以不经询问直接使用此工具。手机锁定时，它仍会询问。</string>
+    <string name="phone_approval_off_message_open">手机解锁且 Kyllene 处于打开状态时，智能体将可以不经询问直接使用此工具。手机锁定或 Kyllene 在后台时，它仍会询问。</string>
+    <string name="phone_approval_turn_off">关闭</string>
 </resources>

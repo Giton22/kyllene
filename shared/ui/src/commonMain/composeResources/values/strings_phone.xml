@@ -125,4 +125,9 @@
     <string name="phone_approval_clipboard">Require approval to copy text</string>
     <string name="phone_approval_geofences">Require approval to change watched places</string>
     <string name="phone_approval_calendar">Require approval to change calendar events</string>
+    <!-- Asked before a tool's approval switch goes off; %1$s: the tool's name, such as "Calendar" -->
+    <string name="phone_approval_off_title">Turn off approval for %1$s?</string>
+    <string name="phone_approval_off_message">Whenever your phone is unlocked, the agent can then use this tool without asking you, even while Kyllene is closed. It still asks while the phone is locked.</string>
+    <string name="phone_approval_off_message_open">While your phone is unlocked and Kyllene is open, the agent can then use this tool without asking you. It still asks while the phone is locked or Kyllene is in the background.</string>
+    <string name="phone_approval_turn_off">Turn off</string>
 </resources>
