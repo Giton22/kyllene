@@ -811,6 +811,8 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                 // A page in the chat's place: no chat is showing, so none is marked.
                 selectedId = openSessionId.takeIf { mainPage.content == null },
                 visible = sidebar.isOpen,
+                // Over the chat, the drawer shows the archive's Undo itself: the window's would reach past its edge.
+                undoToast = drawerOver,
                 onOpenSession = { session, readUpTo ->
                     if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
@@ -948,7 +950,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
         }
     }
 
-    ArchiveUndoToast()
+    if (!drawerOver) ArchiveUndoToast()
 
     val shortcutBus = LocalShortcuts.current
     val settingsStore = koinInject<SettingsStore>()

@@ -42,10 +42,30 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * "Archived “title” · Undo" after a chat is archived or unarchived, from the sidebar or the chat's menu. It
  * spans the bottom of the screen, clear of the content above, and goes after [UNDO_MILLIS], or the time the user's
- * accessibility settings ask for; with a screen reader on, it stays until it's closed.
+ * accessibility settings ask for; with a screen reader on, it stays until it's closed. While the phone's drawer is
+ * over the chat, the sidebar shows it instead, above its footer ([SidebarUndoToast]).
  */
 @Composable
 fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
+    Box(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        UndoToast(viewModel)
+    }
+}
+
+/**
+ * The same toast in the sidebar's footer, above its dock or bar: on the phone's drawer the window's would reach past
+ * the drawer's edge, over the scrim, and cover the dock. Here it keeps to the drawer and slides with it.
+ */
+@Composable
+internal fun SidebarUndoToast(viewModel: SessionsViewModel) {
+    UndoToast(viewModel, Modifier.padding(horizontal = 12.dp))
+}
+
+@Composable
+private fun UndoToast(viewModel: SessionsViewModel, modifier: Modifier = Modifier) {
     val undo = viewModel.state.collectAsStateWithLifecycle().value.undo
     // Kept while the toast fades out, so its text doesn't vanish first.
     var shown by remember { mutableStateOf(undo) }
@@ -67,40 +87,35 @@ fun ArchiveUndoToast(viewModel: SessionsViewModel = koinViewModel()) {
         delay(left.coerceAtLeast(if (wasHovered) AFTER_HOVER_MILLIS else 0))
         viewModel.dismissUndo()
     }
-    Box(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp),
-        contentAlignment = Alignment.BottomCenter,
+    AnimatedVisibility(
+        visible = undo != null,
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
     ) {
-        AnimatedVisibility(
-            visible = undo != null,
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-        ) {
-            shown?.let {
-                val done = stringResource(it.message)
-                val title = it.session.displayTitle
-                val text = if (it.count == 1) {
-                    stringResource(Res.string.sessions_undo_toast, done, title)
-                } else {
-                    pluralStringResource(Res.plurals.sessions_undo_many_toast, it.count, done, it.count)
-                }
-                val spoken = if (it.count == 1) {
-                    stringResource(Res.string.sessions_with_detail, done, title)
-                } else {
-                    text
-                }
-                Toast(
-                    text,
-                    modifier = Modifier.widthIn(max = MaxToastWidth).fillMaxWidth().hoverable(hover),
-                    icon = if (it.session.archived) Lucide.ArchiveRestore else Lucide.Archive,
-                    actionLabel = stringResource(Res.string.sessions_undo),
-                    onAction = viewModel::undoArchive,
-                    // It goes by itself, unless a screen reader keeps it until it's closed.
-                    onDismiss = viewModel::dismissUndo.takeIf { timeout == Long.MAX_VALUE },
-                    // Which chat, too.
-                    spokenMessage = spoken,
-                )
+        shown?.let {
+            val done = stringResource(it.message)
+            val title = it.session.displayTitle
+            val text = if (it.count == 1) {
+                stringResource(Res.string.sessions_undo_toast, done, title)
+            } else {
+                pluralStringResource(Res.plurals.sessions_undo_many_toast, it.count, done, it.count)
             }
+            val spoken = if (it.count == 1) {
+                stringResource(Res.string.sessions_with_detail, done, title)
+            } else {
+                text
+            }
+            Toast(
+                text,
+                modifier = modifier.widthIn(max = MaxToastWidth).fillMaxWidth().hoverable(hover),
+                icon = if (it.session.archived) Lucide.ArchiveRestore else Lucide.Archive,
+                actionLabel = stringResource(Res.string.sessions_undo),
+                onAction = viewModel::undoArchive,
+                // It goes by itself, unless a screen reader keeps it until it's closed.
+                onDismiss = viewModel::dismissUndo.takeIf { timeout == Long.MAX_VALUE },
+                // Which chat, too.
+                spokenMessage = spoken,
+            )
         }
     }
 }

@@ -369,6 +369,8 @@ fun SessionsSidebar(
     mainPage: MainPageSlot? = null,
     /** Kept up to date with the chats this list shows, for the chat options menu's Delete. */
     shownChats: ShownChats = remember { ShownChats() },
+    /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
+    undoToast: Boolean = false,
     viewModel: SessionsViewModel = koinViewModel(),
     bots: BotsViewModel = koinViewModel(),
     rooms: RoomsViewModel = koinViewModel(),
@@ -1217,60 +1219,62 @@ fun SessionsSidebar(
             }
         }
 
-        if (selection.active) {
-            val archiveTarget = selectedSessions.any { !it.archived }
-            val archivedView = state.filter == SessionListFilter.Archived || !archiveTarget
-            val pinTarget = bulkPinTarget(selectedSessions)
-            SelectionBottomBar(
-                enabled = selectedSessions.isNotEmpty(),
-                archivedView = archivedView,
-                pinTarget = pinTarget,
-                message = state.message,
-                onDismissMessage = viewModel::dismissMessage,
-                onPin = {
-                    viewModel.setPinnedMany(selectedSessions, pinTarget)
-                    selection = selection.clear()
-                },
-                onArchive = {
-                    viewModel.setArchivedMany(selectedSessions, archived = archiveTarget)
-                    selection = selection.clear()
-                },
-                onDelete = { deleteManyTarget = selectedSessions },
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
-        } else if (!isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && (pageKey == null || pageInMain)) {
-            MobileBottomDock(
-                tabs = mobileTabs,
-                selectedTab = mobileTab,
-                onSelectTab = selectMobileTab,
-                botsBadge = needsYou.size,
-                hubBadge = inboxUnread,
-                message = state.message,
-                onDismissMessage = viewModel::dismissMessage,
-                onNewChat = {
-                    closePages()
-                    hubOpen = false
-                    onNewChat(state.project)
-                },
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
-        } else if (pageKey == null || pageInMain || searchOpen) {
-            BottomBar(
-                userLabel = user?.label,
-                connection = connection,
-                message = state.message,
-                onDismissMessage = viewModel::dismissMessage,
-                onNewChat = {
-                    if (searchOpen) closeSearch()
-                    onNewChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
-                },
-                onAccount = {
-                    accountAnchor = accountRow[0]
-                    openAccount()
-                },
-                onAccountBounds = { accountRow[0] = it },
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
+        SidebarFooterStack(undo = viewModel.takeIf { undoToast }) {
+            if (selection.active) {
+                val archiveTarget = selectedSessions.any { !it.archived }
+                val archivedView = state.filter == SessionListFilter.Archived || !archiveTarget
+                val pinTarget = bulkPinTarget(selectedSessions)
+                SelectionBottomBar(
+                    enabled = selectedSessions.isNotEmpty(),
+                    archivedView = archivedView,
+                    pinTarget = pinTarget,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onPin = {
+                        viewModel.setPinnedMany(selectedSessions, pinTarget)
+                        selection = selection.clear()
+                    },
+                    onArchive = {
+                        viewModel.setArchivedMany(selectedSessions, archived = archiveTarget)
+                        selection = selection.clear()
+                    },
+                    onDelete = { deleteManyTarget = selectedSessions },
+                    modifier = footer,
+                )
+            } else if (!isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && (pageKey == null || pageInMain)) {
+                MobileBottomDock(
+                    tabs = mobileTabs,
+                    selectedTab = mobileTab,
+                    onSelectTab = selectMobileTab,
+                    botsBadge = needsYou.size,
+                    hubBadge = inboxUnread,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onNewChat = {
+                        closePages()
+                        hubOpen = false
+                        onNewChat(state.project)
+                    },
+                    modifier = footer,
+                )
+            } else if (pageKey == null || pageInMain || searchOpen) {
+                BottomBar(
+                    userLabel = user?.label,
+                    connection = connection,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onNewChat = {
+                        if (searchOpen) closeSearch()
+                        onNewChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
+                    },
+                    onAccount = {
+                        accountAnchor = accountRow[0]
+                        openAccount()
+                    },
+                    onAccountBounds = { accountRow[0] = it },
+                    modifier = footer,
+                )
+            }
         }
     }
 
@@ -2273,6 +2277,15 @@ private fun NavTile(link: NavLink, modifier: Modifier = Modifier) {
                 )
             }
         }
+    }
+}
+
+/** The sidebar's [footer], with the archive's Undo toast above it when [undo] is given ([SidebarUndoToast]). */
+@Composable
+internal fun BoxScope.SidebarFooterStack(undo: SessionsViewModel?, footer: @Composable () -> Unit) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        if (undo != null) SidebarUndoToast(undo)
+        footer()
     }
 }
 
