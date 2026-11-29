@@ -1077,7 +1077,11 @@ class ChatViewModel(
     }
 
     override fun replyTo(text: String) {
+        // While a prompt is edited the quote would land in that edit, whose send rewrites the transcript after it.
+        if (_editing.value != null) return
         val quote = "> ${quoteOneLine(text)}\n\n"
+        // The same reply quoted again is already at the composer's head: leave the draft as it is.
+        if (composer.text.startsWith(quote)) return
         composer.edit {
             // What was already typed stays, and the caret waits under the quote, ready for the answer.
             val typed = toString()
@@ -1713,7 +1717,13 @@ internal const val QUOTE_MAX = 160
  * around a reply have no place.
  */
 internal fun quoteOneLine(text: String): String =
-    stripBidiIsolates(text).replace(Regex("""\s+"""), " ").trim().let { if (it.length > QUOTE_MAX) it.take(QUOTE_MAX).trimEnd() + "…" else it }
+    stripBidiIsolates(text).replace(Regex("""\s+"""), " ").trim().let { quote ->
+        // A pair cut in half would end the quote with a lone surrogate; the same guard as the file preview's.
+        val cut = quote.take(QUOTE_MAX).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }.trimEnd()
+        // The gateway expands `@file:` and the like anywhere in a prompt: a word joiner after each `@`
+        // keeps a quoted one from pulling in files the user never asked for.
+        cut.replace("@", "@\u2060") + if (quote.length > QUOTE_MAX) "…" else ""
+    }
 
 /** The start of gateway [file] for its viewer, read through [profile]; the reason in plain words when it can't be had. */
 internal suspend fun MediaApi.fileLoad(gateway: GatewayUrl, file: GatewayFile, profile: String?): FileLoad =

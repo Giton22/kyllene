@@ -2365,7 +2365,9 @@ private fun Messages(
                                     onReact = if (connected && chat.replyReactionsSupported) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
-                                    onReply = actions::replyTo,
+                                    // Not while a prompt is edited: the quote would land in that edit, and its send
+                                    // takes the rewind path. The view model guards it too.
+                                    onReply = if (editing == null) actions::replyTo else null,
                                     onPauseReading = actions::pauseReading,
                                     onResumeReading = actions::resumeReading,
                                 )

@@ -494,6 +494,30 @@ class ChatViewModelTest {
         assertTrue(vm.composer.selection.start == text.indexOf("half typed"), "caret at ${vm.composer.selection.start}")
     }
 
+    @Test
+    fun replyingToTheSameReplyAgainLeavesTheDraftAsItIs() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+
+        vm.replyTo("Done.")
+        vm.composer.edit { append("typing my answer") }
+        vm.replyTo("Done.")
+
+        // One quote, the answer under it still there.
+        assertEquals("> Done.\n\ntyping my answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aReplyWhileAPromptIsEditedDoesntTouchTheEdit() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.startQueuedEdit(vm.queuedKey())
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+
+        vm.replyTo("Done.")
+
+        // The quote would land in an edit whose send rewrites the transcript after it.
+        assertEquals("second, edited", vm.composer.text.toString())
+    }
+
     private val scribe = BotIdentity("scribe", "Scribe")
 
     @Test
