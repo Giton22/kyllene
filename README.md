@@ -4,8 +4,10 @@
 
 # Kyllene
 
-**A native Android client for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
-Chat with your own agent, approve what it wants to do, and follow its work from your phone.
+**A free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
+Chat with your own Hermes agent, approve what it wants to do, and follow its work from your Android phone, Wear OS or Pebble watch.
+
+Website: **[kyllene.app](https://kyllene.app)**
 
 [![Website](https://img.shields.io/badge/website-kyllene.app-1F5CF2?style=flat)](https://kyllene.app)
 [![Latest release](https://img.shields.io/github/v/release/Giton22/kyllene?style=flat&label=release)](https://github.com/Giton22/kyllene/releases/latest)
@@ -14,6 +16,8 @@ Chat with your own agent, approve what it wants to do, and follow its work from 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/Giton22/kyllene?style=flat&logo=github)](https://github.com/Giton22/kyllene/stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/wCtyvQ3KcM)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-tip-FF5E5B?style=flat&logo=kofi&logoColor=white)](https://ko-fi.com/giton)
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?style=flat&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Giton22)
 
 <img src="docs/screenshots/reply.jpg" width="250" alt="A finished reply with reasoning, tools and a code block">&nbsp;
 <img src="docs/screenshots/sidebar.jpg" width="250" alt="The sessions sidebar with projects, filters and chat states">&nbsp;
@@ -28,19 +32,15 @@ the app talks to your gateway directly.
 > [!NOTE]
 > Kyllene is an independent project. It isn't made or endorsed by Nous Research.
 
-> [!TIP]
-> Kyllene was called **Herald** until this release. It's the same app: an update installs over Herald
-> and keeps your sign-in, chats and settings.
-
 ## Contents
 
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Install](#install)
+- [Support Kyllene](#support-kyllene)
 - [Requirements](#requirements)
 - [Privacy](#privacy)
 - [Community](#community)
-- [Support Herald](#support-herald)
 - [Development](#development)
 - [Releasing](#releasing)
 - [License](#license)
@@ -110,11 +110,40 @@ app installs it on the watch. It works on every Pebble with a microphone (Pebble
 Pebble 2 Duo, Time 2 and Round 2) and talks through Kyllene on the phone, which needs no setup beyond being signed in.
 What it does, and how, is in [docs/pebble.md](docs/pebble.md).
 
+## Support Kyllene
+
+Kyllene is free, open source and has no ads. Volunteers build it, and donations pay for the tools and the
+developer fees it needs. If it's useful to you:
+
+- [Star it on GitHub](https://github.com/Giton22/kyllene). A star helps other people find it.
+- Give once on [Ko-fi](https://ko-fi.com/giton), or every month on [GitHub Sponsors](https://github.com/sponsors/Giton22).
+
+In the app, it's all under **Settings → Support Kyllene**, with the people who build Kyllene and help pay for it
+under **Contributors and supporters**. New contributors and public GitHub sponsors are added each week. If you give
+on Ko-fi and would like your name there, say so in your message.
+
+**Maintainer:** [Giton22](https://github.com/Giton22)
+
+**Contributors:** [StavenCross](https://github.com/StavenCross), [AlexGreenUK](https://github.com/AlexGreenUK),
+[StefanoHernandez](https://github.com/StefanoHernandez), [Rockey011](https://github.com/Rockey011),
+[faultoverload](https://github.com/faultoverload), [jcrabapple](https://github.com/jcrabapple),
+[asmodaydoescoding](https://github.com/asmodaydoescoding), [goetterbote2342](https://github.com/goetterbote2342),
+[oriolj](https://github.com/oriolj), [0rcasec](https://github.com/0rcasec), [guberm](https://github.com/guberm),
+[matanrom](https://github.com/matanrom), [jaffer1979](https://github.com/jaffer1979),
+[vdexter221](https://github.com/vdexter221), [smhc](https://github.com/smhc), [maxdewald](https://github.com/maxdewald),
+[kiwipaulrob](https://github.com/kiwipaulrob), [humbledude](https://github.com/humbledude),
+[crabiosa](https://github.com/crabiosa), [ZeroOttantotto](https://github.com/ZeroOttantotto),
+[subhashhhhhh](https://github.com/subhashhhhhh), [rusty4444](https://github.com/rusty4444),
+[lamahuissn-web](https://github.com/lamahuissn-web), [danno131313](https://github.com/danno131313),
+[Aquillum](https://github.com/Aquillum) and [palominoz](https://github.com/palominoz)
+
+**Supporters:** [dimitar-gif](https://github.com/dimitar-gif). Thank you!
+
 ## Requirements
 
 | | |
 |---|---|
-| **Hermes Agent** | The dashboard running (`hermes dashboard`) and reachable from your phone. Kyllene is built against Hermes Agent's main branch as of October 2026; older versions may lack some features. |
+| **Hermes Agent** | Hermes Agent 0.22.0 or newer (tested to 0.23.4), with the dashboard running (`hermes dashboard`) and reachable from your phone. On an older version Kyllene still connects, and says to run `hermes update`. |
 | **Network** | The same Wi-Fi, [Tailscale](https://tailscale.com), or an `https://` address. Kyllene warns before it would send a password over the internet unencrypted. Gateways behind Cloudflare Access are supported with a service token. |
 | **Sign-in** | A dashboard username and password, or browser sign-in on SSO/OIDC gateways. |
 
@@ -147,11 +176,6 @@ and hear about new releases first. In the app, it's under **Settings → About �
 Found a bug? [Open an issue](https://github.com/Giton22/kyllene/issues/new/choose) here or post it in
 the server's #bug-reports.
 
-## Support Herald
-
-Herald is free and open source. If it's useful to you, you can support its development through
-[GitHub Sponsors](https://github.com/sponsors/Giton22) or [Ko-fi](https://ko-fi.com/giton).
-
 ## Development
 
 Want to contribute? Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
@@ -181,8 +205,6 @@ Run the experimental desktop app, or package it (an MSI on Windows, a DMG on mac
 ```bash
 ./gradlew :desktopApp:packageReleaseDistributionForCurrentOS
 ```
-
-The release package goes through ProGuard, which takes a few minutes; `packageDistributionForCurrentOS` skips it.
 
 ### Project layout
 
@@ -235,7 +257,7 @@ the same values from an untracked `keystore.properties` at the repository root.
 
 ## Star history
 
-<a href="https://www.star-history.com/?type=date&repos=Giton22%2Fherald">
+<a href="https://www.star-history.com/?type=date&repos=Giton22%2Fkyllene">
  <picture>
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Giton22/kyllene&type=date&theme=dark&legend=top-left" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Giton22/kyllene&type=date&legend=top-left" />

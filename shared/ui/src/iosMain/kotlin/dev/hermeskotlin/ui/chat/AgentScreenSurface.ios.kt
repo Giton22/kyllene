@@ -5,8 +5,9 @@ import androidx.compose.ui.Modifier
 import dev.hermeskotlin.core.chat.AgentScreen
 import kotlinx.serialization.json.JsonElement
 
-// The A2UI renderer is Android only; iOS shows the call as a tool line, as the desktop does.
-internal actual val drawsAgentScreens: Boolean = false
+// No A2UI renderer on iOS yet: the call shows as its tool line, as on a desktop without its web renderer.
+@Composable
+internal actual fun agentScreenRendererAvailable(): Boolean = false
 
 @Composable
 internal actual fun AgentScreenSurface(
@@ -17,4 +18,8 @@ internal actual fun AgentScreenSurface(
     onAnswer: (surfaceId: String, result: JsonElement) -> Unit,
     onFail: (surfaceId: String, message: String) -> Unit,
     modifier: Modifier,
+    onRendered: (Set<String>) -> Unit,
+    draftKey: String,
+    revision: String,
+    validateOnly: Boolean,
 ) = Unit
