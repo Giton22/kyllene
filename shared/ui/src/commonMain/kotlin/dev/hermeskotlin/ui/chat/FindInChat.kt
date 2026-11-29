@@ -53,7 +53,7 @@ import org.jetbrains.compose.resources.stringResource
 /** The words of [message] that Find in chat looks through; none for what isn't said (tool rows, events). */
 internal fun findableText(message: ChatMessage): String = when (message) {
     is ChatMessage.User -> message.text
-    is ChatMessage.Assistant -> message.text
+    is ChatMessage.Assistant -> message.transcriptText()
     is ChatMessage.Command -> "${message.command}\n${message.output}"
     is ChatMessage.Notice -> message.text
     is ChatMessage.Event -> ""
@@ -64,6 +64,12 @@ internal fun findMatches(messages: List<ChatMessage>, query: String): List<Int> 
     val needle = query.trim()
     if (needle.isEmpty()) return emptyList()
     return messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
+}
+
+/** Keeps [currentKey] when it is still in [matches], else falls back to the newest remaining match. */
+internal fun resolveFoundMatch(matches: List<String>, currentKey: String?): Pair<String?, Int> {
+    val index = matches.indexOf(currentKey)
+    return if (index >= 0) currentKey to index else matches.lastOrNull() to matches.lastIndex
 }
 
 /**

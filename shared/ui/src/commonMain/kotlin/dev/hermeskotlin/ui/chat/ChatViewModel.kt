@@ -41,7 +41,9 @@ import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.chat.ModelSwitch
 import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.QueuedEditOutcome
 import dev.hermeskotlin.core.chat.canEdit
+import dev.hermeskotlin.core.chat.canEditQueued
 import dev.hermeskotlin.core.chat.promptNow
 import dev.hermeskotlin.core.chat.regenerateTarget
 import dev.hermeskotlin.core.network.errorMessage
@@ -68,6 +70,7 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.slash.SlashCatalog
@@ -79,6 +82,9 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
@@ -180,7 +186,12 @@ data class ChatTarget(
 data class BotIdentity(val name: String, val label: String, val chatsProfile: String? = null)
 
 /** A transcript and its file callbacks travel together while the selected route changes. */
-internal data class ChatTranscript(val state: ChatState = ChatState(), val widgetFiles: WidgetFiles? = null, val owner: ChatTarget? = null)
+internal data class ChatTranscript(
+    val state: ChatState = ChatState(),
+    val widgetFiles: WidgetFiles? = null,
+    val owner: ChatTarget? = null,
+    val session: ChatSession? = null,
+)
 
 internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
 
@@ -335,7 +346,7 @@ class ChatViewModel(
             } else null
             val shared = answer?.value?.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
             if (target != owner) return@launch
-            // Only a clear answer without one (an older gateway, an untracked chat) is left alone; an unknown one is sent.
+            // Only a clear answer without one (an untracked chat) is left alone; an unknown one is sent.
             readTracked = answer == null || shared != null
             readResolved = true
             _readPosition.value = ChatReadPosition(owner, shared?.takeIf { it > 0 } ?: fallback)
@@ -420,13 +431,15 @@ class ChatViewModel(
         }
     }
 
+    internal val gatewayScreenOwner = host.session
+
     internal val transcript: StateFlow<ChatTranscript> = widgetSession
         .flatMapLatest { bound ->
             if (bound == null) flowOf(ChatTranscript()) else {
                 val (chat, owner) = bound
                 // Keyed by whose files these are, so a new title or draft on the same chat doesn't reload its widgets.
                 val files = WidgetFiles(owner.gateway.gatewayUrl to owner.profile, { previewFile(it, owner) }, { downloadFile(it, owner) })
-                chat.state.map { ChatTranscript(it, files, owner) }
+                chat.state.map { ChatTranscript(it, files, owner, chat) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ChatTranscript())
@@ -443,6 +456,8 @@ class ChatViewModel(
 
     /** Files waiting in the composer for the next send. */
     val attachments: StateFlow<List<OutgoingAttachment>> = _attachments.asStateFlow()
+
+    private var imagePasteScope: CoroutineScope? = null
 
     /** Files picked in chats that aren't open, by [trayKey]; they live as long as the app does. */
     private val trays = mutableMapOf<String, List<OutgoingAttachment>>()
@@ -466,6 +481,14 @@ class ChatViewModel(
 
     /** The prompt being edited in the composer; the next send replaces it and everything after it. */
     val editing: StateFlow<String?> = _editing.asStateFlow()
+
+    private val _editingQueued = MutableStateFlow(false)
+
+    /**
+     * The prompt [editing] is one still queued behind the running turn: the next send changes its text where it
+     * waits (`prompt.replace_queued`), and cuts nothing, so it can go while the turn runs.
+     */
+    val editingQueued: StateFlow<Boolean> = _editingQueued.asStateFlow()
 
     /** What the composer held when the edit started, given back when it ends. */
     private var typedBeforeEdit = ""
@@ -523,11 +546,38 @@ class ChatViewModel(
                 }
         }
         viewModelScope.launch {
-            combine(state, _editing) { chat, key -> key?.takeIf { chat.historyLoaded }?.let { it to chat.promptNow(it, editingRowId) } }
+            // A queued edit's prompt has no row yet: it's watched below, by whether it still waits.
+            combine(state, _editing) { chat, key ->
+                key?.takeIf { chat.historyLoaded && !_editingQueued.value }?.let { it to chat.promptNow(it, editingRowId) }
+            }
                 .filterNotNull()
                 .collect { (key, now) ->
                     // A reload gives a prompt sent from here its stored key; it's still the same row.
                     if (now == null) editGone() else if (now != key) _editing.value = now
+                }
+        }
+        viewModelScope.launch {
+            // Its turn took the queued prompt before the edit went: it went as it was. What was typed for it stays in
+            // the composer, to send as a message of its own or drop, and the screen says so. One a stop dropped never
+            // ran: the edit just ends, and the stop gives its text back.
+            combine(state, _editing, _editingQueued) { chat, key, queued ->
+                key?.takeIf { queued }?.let { k ->
+                    val prompt = chat.messages.firstOrNull { it.key == k } as? ChatMessage.User
+                    when {
+                        prompt == null -> QueuedEditWatch.Gone
+                        !prompt.queued -> QueuedEditWatch.Started
+                        else -> QueuedEditWatch.Waiting
+                    }
+                }
+            }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .collect { watch ->
+                    when (watch) {
+                        QueuedEditWatch.Started -> queuedEditOvertaken()
+                        QueuedEditWatch.Gone -> editGone()
+                        QueuedEditWatch.Waiting -> Unit
+                    }
                 }
         }
         viewModelScope.launch {
@@ -637,6 +687,7 @@ class ChatViewModel(
 
     /** Opens [target]'s chat in the host, with the transcript's file callbacks bound to that target. */
     private fun bind(target: ChatTarget) {
+        discardImagePastes()
         val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
         session.value = chat
         widgetSession.value = chat?.let { it to target }
@@ -957,6 +1008,39 @@ class ChatViewModel(
         _attachments.update { it + fitting.take(room.coerceAtLeast(0)) }
     }
 
+    /** An accepted paste belongs to the draft even while a sheet covers its composer. */
+    internal fun pasteImages(owner: ChatTarget, read: suspend () -> Pair<List<OutgoingAttachment>, String?>) {
+        if (target?.sameChatAs(owner) != true || _editing.value != null) return
+        val chat = session.value ?: return
+        if (chat !== host.session.value || chat.ownerVersion != host.ownerVersion.value) return
+        val scope = imagePasteScope ?: CoroutineScope(
+            viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext[Job]),
+        ).also { imagePasteScope = it }
+        scope.launch {
+            // Time out the wait even if the provider is still blocked in native I/O.
+            val reading = scope.async { read() }
+            try {
+                val result = withTimeoutOrNull(IMAGE_PASTE_TIMEOUT_MS) { reading.await() }
+                if (imagePasteScope !== scope || chat !== host.session.value || chat.ownerVersion != host.ownerVersion.value) return@launch
+                if (result == null) {
+                    showNotice(ComposerNotice.ImagePasteTimedOut)
+                    return@launch
+                }
+                val (picked, error) = result
+                error?.let(::showAttachmentError)
+                if (picked.isNotEmpty()) addAttachments(picked)
+            } finally {
+                reading.cancel()
+            }
+        }
+    }
+
+    private fun discardImagePastes() {
+        val previousReads = imagePasteScope
+        imagePasteScope = null
+        previousReads?.cancel()
+    }
+
     override fun removeAttachment(id: String) = _attachments.update { tray -> tray.filterNot { it.id == id } }
 
     override fun addComment(source: CommentSource, anchor: SelectionAnchor): Long {
@@ -1262,11 +1346,14 @@ class ChatViewModel(
         val attachments = _attachments.value
         val comments = _comments.value
         if (text.isBlank() && attachments.isEmpty() && comments.isEmpty()) return
-        _editing.value?.let { key -> return sendEdit(chat, key, text, comments) }
-        val command = SlashCommand.parse(text.trim())
+        _editing.value?.let { key ->
+            return if (_editingQueued.value) sendQueuedEdit(chat, key, text, comments) else sendEdit(chat, key, text, comments)
+        }
+        val command = SlashCommand.parse(text.trim()).takeIf { attachments.isEmpty() }
+        if (command?.name == "") return
+        discardImagePastes()
         // Commands run at once either way; they never become a turn to queue. Waiting comments stay for the next prompt.
-        if (command != null && attachments.isEmpty()) {
-            if (command.name.isEmpty()) return
+        if (command != null) {
             composer.clearText()
             runCommand(chat, command)
             return
@@ -1310,6 +1397,19 @@ class ChatViewModel(
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
             if (outcome == SendOutcome.NotSent) giveBack(text)
+        }
+    }
+
+    internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
+        fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
+        val state = chat.state.value
+        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+            return onResult(SendOutcome.NotSent)
+        }
+
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
+            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
         }
     }
 
@@ -1365,6 +1465,19 @@ class ChatViewModel(
         val prompt = state.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return
         if (_editing.value == null) typedBeforeEdit = composer.text.toString()
         editingRowId = prompt.rowId
+        _editingQueued.value = false
+        _editing.value = key
+        composer.setTextAndPlaceCursorAtEnd(prompt.text)
+    }
+
+    override fun startQueuedEdit(key: String) {
+        val state = state.value
+        if (connectionState.value !is ConnectionState.Connected || !state.canEditQueued(key)) return
+        val prompt = state.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return
+        if (_editing.value == null) typedBeforeEdit = composer.text.toString()
+        editingRowId = null
+        // Set first: the rewind edit's watch skips a queued edit.
+        _editingQueued.value = true
         _editing.value = key
         composer.setTextAndPlaceCursorAtEnd(prompt.text)
     }
@@ -1372,8 +1485,54 @@ class ChatViewModel(
     override fun cancelEdit() {
         if (_editing.value == null) return
         _editing.value = null
+        _editingQueued.value = false
         composer.setTextAndPlaceCursorAtEnd(typedBeforeEdit)
         typedBeforeEdit = ""
+    }
+
+    /** Where the queued prompt being edited is now. */
+    private enum class QueuedEditWatch { Waiting, Started, Gone }
+
+    /**
+     * The queued prompt being edited left the queue first: its turn started with the text it had. The edit stays in
+     * the composer, ahead of what it put aside, to send as a message of its own or drop; it isn't sent by itself.
+     */
+    private fun queuedEditOvertaken() {
+        val original = (state.value.messages.firstOrNull { it.key == _editing.value } as? ChatMessage.User)?.text
+        val edited = composer.text.toString().takeUnless { it.trim() == original?.trim() }.orEmpty()
+        _editing.value = null
+        _editingQueued.value = false
+        composer.setTextAndPlaceCursorAtEnd(listOf(edited, typedBeforeEdit).filter { it.isNotBlank() }.joinToString("\n\n"))
+        typedBeforeEdit = ""
+        showNotice(ComposerNotice.QueuedEditOvertaken)
+    }
+
+    /**
+     * Sends the edit of queued prompt [key]: its text becomes [text] (with any [comments]) where it waits, and it
+     * moves to the back of the queue. Unchanged, the edit just ends. Turned down, the edit is back in the composer
+     * while the prompt still waits; once its turn took it, what was typed stays there to send or drop.
+     */
+    private fun sendQueuedEdit(chat: ChatSession, key: String, text: String, comments: List<PendingComment>) {
+        if (text.isBlank() && comments.isEmpty()) return
+        val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
+        val before = (state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User)?.text
+        if (outgoing.trim() == before?.trim()) return cancelEdit()
+        _comments.value = emptyList()
+        cancelEdit()
+        viewModelScope.launch {
+            val outcome = chat.replaceQueued(key, outgoing)
+            // Answered once another chat is open: its composer, comments and edit aren't this one's to change.
+            if (outcome == QueuedEditOutcome.Replaced || session.value !== chat) return@launch
+            _comments.update { comments + it }
+            if (outcome == QueuedEditOutcome.Failed && state.value.canEditQueued(key)) {
+                typedBeforeEdit = composer.text.toString()
+                _editingQueued.value = true
+                _editing.value = key
+                composer.setTextAndPlaceCursorAtEnd(text)
+            } else {
+                giveBack(text)
+            }
+        }
     }
 
     /**
@@ -1383,6 +1542,7 @@ class ChatViewModel(
     private fun editGone() {
         val edited = composer.text.toString()
         _editing.value = null
+        _editingQueued.value = false
         composer.setTextAndPlaceCursorAtEnd(listOf(edited, typedBeforeEdit).filter { it.isNotBlank() }.joinToString("\n\n"))
         typedBeforeEdit = ""
     }
@@ -1490,6 +1650,11 @@ class ChatViewModel(
         session.value?.dismissNotice(key)
     }
 
+    override fun dismissSideCard(card: ChatMessage.Command) {
+        val chat = session.value ?: return
+        if (chat === host.session.value && chat.ownerVersion == host.ownerVersion.value) chat.dismissSideCard(card)
+    }
+
     override fun skipSpeech() = voice.skipSpeech()
 
     override fun sendVoiceNow() = voice.sendNow()
@@ -1526,6 +1691,8 @@ class ChatViewModel(
 
         /** Typing pauses this long before the draft is written to storage. */
         const val DRAFT_SAVE_DEBOUNCE_MS = 400L
+
+        const val IMAGE_PASTE_TIMEOUT_MS = 30_000L
 
         /** What Explain asks of the agent about the selection. */
         const val EXPLAIN_NOTE = "Explain this in more detail."
@@ -1572,6 +1739,12 @@ sealed interface ComposerNotice {
 
     /** The Call Hermes shortcut's call couldn't start. */
     data object CallNotStarted : ComposerNotice
+
+    /** A queued message's turn started before its edit was sent; the edit waits in the composer. */
+    data object QueuedEditOvertaken : ComposerNotice
+
+    /** An Android clipboard provider didn't finish in time. */
+    data object ImagePasteTimedOut : ComposerNotice
 
     /** More files were picked than a message carries. */
     data class TooManyAttachments(val max: Int) : ComposerNotice

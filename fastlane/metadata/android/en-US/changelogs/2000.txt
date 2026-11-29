@@ -1,0 +1,7 @@
+- Edit a queued prompt before its turn starts (Hermes Agent 0.22.3+)
+- Minimize approval and question cards to a small pill while reading the chat
+- Pick a model per scheduled job in the job editor
+- System Back in an open chat now returns to the chat list
+- Optional switch in Settings → Chat to open web links in your default browser
+- Release notes link on the update card and a Support Kyllene section
+- Fixed mid-turn reconnects, animated GIFs, browser sign-in, and gateway renames

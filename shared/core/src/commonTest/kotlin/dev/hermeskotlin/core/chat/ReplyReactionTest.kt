@@ -15,6 +15,43 @@ class ReplyReactionTest {
     )
 
     @Test
+    fun savedAgentReactionIsAttachedToItsPromptEvenAfterCompaction() {
+        val prompt = HermesJson.decodeFromString<SessionMessage>("""{"id":41,"role":"user","content":"Go ahead",
+            "active":false,"compacted":true,"display_metadata":{"reactions":[
+            {"author":"user","emoji":"👍"},{"author":"agent","emoji":"🚀"}]}}""")
+        val shown = assertIs<ChatMessage.User>(historyToMessages(listOf(prompt)).single())
+        assertEquals("🚀", shown.agentReaction)
+        assertEquals("Go ahead", shown.text)
+    }
+
+    @Test
+    fun aLiveReactionReplacesOrClearsOnlyTheNamedPrompt() {
+        val state = ChatState(messages = listOf(
+            ChatMessage.User("older", "Same text", rowId = 40, agentReaction = "👍"),
+            ChatMessage.User("newer", "Same text", rowId = 41, agentReaction = "❤️"),
+        ))
+        fun update(state: ChatState, reactions: String) = state.reduce(
+            dev.hermeskotlin.core.rpc.GatewayEvent("message.reaction", HermesJson.parseToJsonElement(
+                """{"row_id":40,"role":"user","reactions":$reactions}"""), "runtime", null),
+        )
+        val added = update(state, """[{"author":"agent","emoji":"🚀"}]""")
+        assertEquals(listOf("🚀", "❤️"), added.messages.filterIsInstance<ChatMessage.User>().map { it.agentReaction })
+        val removed = update(added, """[{"author":"user","emoji":"👍"}]""")
+        assertEquals(listOf(null, "❤️"), removed.messages.filterIsInstance<ChatMessage.User>().map { it.agentReaction })
+    }
+
+    @Test
+    fun transcriptRefreshKeepsLateReactionsAndTrustsFreshRowsForRemovals() {
+        val older = ChatMessage.User("older", "Older prompt", rowId = 40)
+        val recent = ChatMessage.User("recent", "Recent prompt", rowId = 41, agentReaction = "👍")
+        val removed = ChatMessage.User("removed", "Another prompt", rowId = 42, agentReaction = "❤️")
+        val refreshed = listOf(older, recent.copy(agentReaction = "🚀"), removed.copy(agentReaction = null))
+        val shown = listOf(older.copy(agentReaction = "😂"), recent.copy(agentReactionRevision = 2), removed)
+        val result = refreshed.keepShownAgentReactions(shown, setOf(41L, 42L), listOf(older, recent, removed))
+        assertEquals(listOf("😂", "👍", null), result.filterIsInstance<ChatMessage.User>().map { it.agentReaction })
+    }
+
+    @Test
     fun aMergedReplyTargetsTheAnswerRowAndRestoresItsUserReaction() {
         val step = HermesJson.decodeFromString<SessionMessage>("""{"id":41,"role":"assistant","reasoning":"Thinking"}""")
         val answer = HermesJson.decodeFromString<SessionMessage>("""{"id":42,"role":"assistant","content":"Done",

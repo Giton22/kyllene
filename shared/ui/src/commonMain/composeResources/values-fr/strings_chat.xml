@@ -59,10 +59,11 @@
     </plurals>
     <string name="chat_table_more">de plus dans le fichier complet</string>
     <string name="chat_file_open_failed">Impossible d’ouvrir %1$s</string>
+    <string name="chat_file_open_timed_out">Le délai d’ouverture de %1$s a expiré</string>
     <string name="chat_file_no_preview">Pas d’aperçu pour ce fichier</string>
     <string name="chat_file_no_preview_type">Pas d’aperçu pour les fichiers %1$s</string>
     <string name="chat_file_save_hint">Enregistrez-le sur le téléphone, ou partagez-le avec une app qui l’ouvre.</string>
-    <string name="chat_file_save_hint_desktop">Enregistrez-le, puis ouvrez-le avec une app adaptée.</string>
+    <string name="chat_file_save_hint_desktop">Ouvrez le fichier dans une autre application ou enregistrez une copie.</string>
     <string name="chat_file_get_failed">Impossible de récupérer %1$s. %2$s</string>
     <string name="chat_get_failed_named">Impossible de récupérer %1$s depuis le Gateway.</string>
 
@@ -126,10 +127,14 @@
     <string name="chat_sessions_open">Ouvrir les sessions</string>
     <string name="chat_sessions_next">Prochaine conversation qui vous attend</string>
 
+    <string name="chat_gateway_screen_title">Demande d’un outil de la passerelle</string>
     <string name="chat_screen_waiting">En attente de votre réponse</string>
     <string name="chat_screen_opening">Ouverture…</string>
     <string name="chat_screen_tap_answers">Un appui répond dans la conversation</string>
     <string name="chat_screen_click_answers">Un clic répond dans la conversation</string>
+    <string name="chat_screen_asked_earlier_tap">Demandé plus tôt : un appui répond encore dans la conversation</string>
+    <string name="chat_screen_asked_earlier_click">Demandé plus tôt : un clic répond encore dans la conversation</string>
+    <string name="chat_screen_held">Réponse retenue : elle part dès que l’écran est ouvert</string>
 
     <string name="chat_tool_failed">Échec</string>
     <string name="chat_tool_suspicious">Sortie suspecte</string>
@@ -293,6 +298,10 @@
     <string name="chat_usage_account">Compte</string>
 
     <string name="chat_requests_more">+%1$d de plus</string>
+    <string name="chat_request_minimize">Réduire</string>
+    <string name="chat_request_restore">Développer</string>
+    <string name="chat_request_pill_approval">Autorisation requise</string>
+    <string name="chat_request_pill_question">Question en attente</string>
     <string name="chat_stop_task_button">Arrêter la tâche</string>
     <string name="chat_approval_title">Autoriser cette commande ?</string>
     <string name="chat_approval_tool">Hermes veut l’exécuter avec %1$s.</string>
@@ -463,13 +472,14 @@
 
     <string name="chat_notice_voice_mic">La voix a besoin du micro. Autorisez-le dans les paramètres d’Android.</string>
     <string name="chat_notice_dictation_mic">La dictée a besoin du micro. Autorisez-le dans les paramètres d’Android.</string>
-    <string name="chat_notice_no_desktop_voice">Le chat vocal n’est pas encore sur ordinateur.</string>
-    <string name="chat_notice_no_desktop_dictation">La dictée n’est pas encore sur ordinateur.</string>
-    <string name="chat_notice_voice_needs_ffmpeg">Le chat vocal a besoin de ffmpeg dans /usr/bin/ffmpeg pour dire ses réponses. Installez-le, puis relancez le chat vocal.</string>
+    <string name="chat_notice_no_desktop_voice">Le chat vocal n’est pas encore disponible sur macOS.</string>
+    <string name="chat_notice_no_desktop_dictation">La dictée n’est pas encore disponible sur macOS.</string>
+    <string name="chat_notice_voice_needs_ffmpeg">Le chat vocal a besoin de ffmpeg dans le PATH pour dire ses réponses (sous Linux, dans le PATH ou dans /usr/bin/ffmpeg). Installez-le, puis redémarrez Kyllene.</string>
     <string name="chat_notice_nothing_waiting">Rien en attente</string>
     <string name="chat_notice_adopted">%1$s adopté</string>
     <string name="chat_notice_prompt_not_sent">Le prompt n’a pas été envoyé : Kyllene n’a pas pu joindre le Gateway. Il est dans la zone de saisie.</string>
     <string name="chat_notice_call_not_started">L’appel n’a pas démarré : Kyllene n’a pas pu joindre le Gateway.</string>
+    <string name="chat_notice_queued_edit_overtaken">Son tour a commencé avant votre modification : le message est parti tel quel. Votre modification est dans la zone de saisie.</string>
     <string name="chat_notice_too_many_files">Jusqu’à %1$d pièces jointes par message.</string>
     <string name="chat_notice_file_too_large">%1$s dépasse %2$d Mo.</string>
     <string name="chat_uploading">Envoi de %1$s · %2$d %</string>
@@ -479,6 +489,7 @@
     <string name="chat_drop_limits">Jusqu’à %1$d fichiers, %2$d Mo chacun.</string>
     <string name="chat_send_again">Renvoyer</string>
     <string name="chat_editing_banner">Modification d’un message. L’envoi le remplace, ainsi que tout ce qui suit.</string>
+    <string name="chat_editing_queued_banner">Modification d’un message en file. L’envoi le modifie et le place en fin de file.</string>
 
     <string name="chat_copy">Copier</string>
     <string name="chat_reply">Répondre</string>
@@ -494,6 +505,7 @@
     <string name="chat_react_acknowledge">Compris</string>
     <string name="chat_react_continue">Continuer</string>
     <string name="chat_react_verify">Vérifier</string>
+    <string name="chat_agent_reaction">L’agent a réagi avec %1$s</string>
     <string name="chat_react_explain">Expliquer</string>
     <string name="chat_reply_more">Plus</string>
     <string name="chat_message_actions">Actions du message</string>

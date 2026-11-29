@@ -62,13 +62,10 @@ import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.ui.bots.StartOverDialog
 import dev.hermeskotlin.ui.bots.BotsViewModel
 import dev.hermeskotlin.ui.bots.LocalBotFaces
-import dev.hermeskotlin.core.phone.AgentScreens
-import dev.hermeskotlin.ui.chat.AgentScreenContext
 import dev.hermeskotlin.ui.chat.ChatScreen
 import dev.hermeskotlin.ui.chat.GreetingPlaces
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import dev.hermeskotlin.ui.chat.LocalAgentScreens
 import dev.hermeskotlin.ui.rooms.RoomScreen
 import dev.hermeskotlin.ui.rooms.DesktopRoomScreen
 import dev.hermeskotlin.ui.rooms.RoomsViewModel
@@ -101,9 +98,9 @@ import dev.hermeskotlin.ui.settings.PhoneQuestionDialog
 import dev.hermeskotlin.ui.settings.SettingsScreen
 import dev.hermeskotlin.ui.plugins.PluginWebView
 import dev.hermeskotlin.ui.signin.SignInScreen
-import dev.hermeskotlin.ui.update.LocalRenameOffer
+import dev.hermeskotlin.ui.update.LocalSupportOffer
 import dev.hermeskotlin.ui.update.LocalUpdateOffer
-import dev.hermeskotlin.ui.update.rememberRenameOffer
+import dev.hermeskotlin.ui.update.rememberSupportOffer
 import dev.hermeskotlin.ui.update.rememberUpdateOffer
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filter
@@ -181,20 +178,6 @@ fun App(
         settingsStore.update { it.copy(zoom = zoom) }
         true
     }
-    val agentScreens = koinInject<AgentScreens>()
-    val liveScreens by agentScreens.live.collectAsStateWithLifecycle()
-    val screensGot by agentScreens.got.collectAsStateWithLifecycle()
-    val screenContext = remember(liveScreens, screensGot) {
-        AgentScreenContext(
-            liveScreens,
-            agentScreens::shown,
-            agentScreens::answer,
-            agentScreens::fail,
-            // Only a chat Kyllene knows the id of: the phone's calls are kept by it.
-            onDrawn = { chat, screen -> if (chat != null) agentScreens.drawn(screen, chat) },
-            took = { chat, screen -> AgentScreens.took(screen, chat, screensGot) },
-        )
-    }
     ProvideAppLanguage(settings.language) { hermesTheme(palette)(schemeFor(settings, dark)) {
         val ground = Theme[colors][background]
         LaunchedEffect(ground) { onBackground(ground) }
@@ -203,17 +186,16 @@ fun App(
             LocalAppSettings provides settings,
             LocalCodeWrap provides settings.wrapCode,
             LocalGlow provides settings.glow,
-            LocalAgentScreens provides screenContext,
             LocalAppVersion provides appVersion,
             LocalUpdateOffer provides rememberUpdateOffer(releasesRepo, appVersion, settings.checkForUpdates),
-            LocalRenameOffer provides rememberRenameOffer(),
+            LocalSupportOffer provides rememberSupportOffer(),
             LocalDensity provides Density(density.density, density.fontScale * settings.textSize.scale),
             LocalDesktopLayout provides isDesktop,
             LocalDesignWords provides rememberDesignWords(),
         ) {
             // The screens leave composition rather than sit under the cover, so their sheets and dialogs
             // (windows of their own) can't show over it. View models and drafts outlive this.
-            val screens = @Composable {
+            AppScreens(titleBar, zoom = if (isDesktop) settings.zoom / 100f else 1f) {
                 PlatformTextContextMenu {
                     if (locked) {
                         AppLockCover(onUnlock)
@@ -223,30 +205,34 @@ fun App(
                     }
                 }
             }
-            if (titleBar == null) {
-                screens()
-            } else {
-                // The screens run up to the window's top edge, one surface with the title bar: the sidebar's
-                // header and the chat's sit in its row, as a modern desktop app's do, clear of the system's buttons.
-                val text = LocalDensity.current
-                val controls = with(text) {
-                    WindowControls(
-                        start = if (titleBar.start > 0.dp) (titleBar.start + WINDOW_CONTROLS_GAP).roundToPx() else 0,
-                        end = if (titleBar.end > 0.dp) (titleBar.end + WINDOW_CONTROLS_GAP).roundToPx() else 0,
-                        height = titleBar.height.roundToPx(),
-                    )
-                }
-                Box(Modifier.fillMaxSize().background(Theme[colors][background]).then(titleBar.frame)) {
-                    CompositionLocalProvider(
-                        LocalWindowControls provides controls,
-                        LocalDensity provides Density(text.density * settings.zoom / 100f, text.fontScale),
-                    ) {
-                        screens()
-                    }
-                }
-            }
         }
     } }
+}
+
+/** Draws the screens at the app zoom while keeping the window's frame and controls at their original scale. */
+@Composable
+internal fun AppScreens(titleBar: TitleBar?, zoom: Float, content: @Composable () -> Unit) {
+    val text = LocalDensity.current
+    val screens = @Composable {
+        CompositionLocalProvider(LocalDensity provides Density(text.density * zoom, text.fontScale), content = content)
+    }
+    if (titleBar == null) {
+        screens()
+    } else {
+        // The sidebar and chat headers share the title bar's row, clear of the system buttons.
+        val controls = with(text) {
+            WindowControls(
+                start = if (titleBar.start > 0.dp) (titleBar.start + WINDOW_CONTROLS_GAP).roundToPx() else 0,
+                end = if (titleBar.end > 0.dp) (titleBar.end + WINDOW_CONTROLS_GAP).roundToPx() else 0,
+                height = titleBar.height.roundToPx(),
+            )
+        }
+        Box(Modifier.fillMaxSize().background(Theme[colors][background]).then(titleBar.frame)) {
+            CompositionLocalProvider(LocalWindowControls provides controls) {
+                screens()
+            }
+        }
+    }
 }
 
 /** The zoom levels Ctrl+= and Ctrl+- step through, in percent, as a browser's. */
@@ -341,12 +327,23 @@ private fun Routes() {
     val shortcuts = LocalShortcuts.current
     val boundChat = remember { mutableStateOf<ChatViewModel?>(null) }
     var pendingReveal by remember { mutableStateOf<Shortcut.RevealChat?>(null) }
+    var pendingNotice by remember { mutableStateOf<Shortcut.RevealNotice?>(null) }
     fun revealChat() {
         gatewaysOpen = false
         app.cancelPendingCall()
     }
     ShortcutHandler { shortcut ->
-        if (shortcut is Shortcut.RevealChat) {
+        if (shortcut is Shortcut.RevealNotice) {
+            if (route is Route.Chat) return@ShortcutHandler false
+            if (!shortcut.current()) return@ShortcutHandler true
+            val source = shortcut.source
+            val target = source?.let { boundChat.value?.targetFor(it) }
+            if (source != null && target != null && app.returnToChat(source, target)) revealChat()
+            pendingReveal = null
+            pendingNotice = shortcut
+            true
+        } else if (shortcut is Shortcut.RevealChat) {
+            pendingNotice = null
             val target = boundChat.value?.targetFor(shortcut.source)
             if (shortcut.current() && target != null && (route as? Route.SignIn)?.adding == true) {
                 pendingReveal = shortcut
@@ -405,6 +402,15 @@ private fun Routes() {
             pendingReveal = null
         } else if (route is Route.Chat) {
             pendingReveal = null
+            shortcuts.fire(pending)
+        }
+    }
+
+    LaunchedEffect(route, pendingNotice) {
+        val pending = pendingNotice ?: return@LaunchedEffect
+        if (!pending.current()) pendingNotice = null
+        else if (route is Route.Chat) {
+            pendingNotice = null
             shortcuts.fire(pending)
         }
     }
@@ -543,7 +549,8 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
         closeDrawer()
     }
 
-    PlatformBackHandler(enabled = sidebar.isOpen && !sidebar.docked) { closeDrawer() }
+    // A phone's open drawer is the chat list, whose Back leaves the app (ChatListBackHandler); a desktop's closes.
+    PlatformBackHandler(enabled = isDesktop && sidebar.isOpen && !sidebar.docked) { closeDrawer() }
     // A hosted room closes back to the chat before anything else.
     PlatformBackHandler(enabled = openRoom != null) { rooms.close() }
     // A Desktop room's read-only copy closes back to the chat too.
@@ -593,11 +600,12 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     var shownInboxLink by remember { mutableStateOf<InboxLink?>(null) }
     LaunchedEffect(inboxLink) {
         val link = inboxLink ?: return@LaunchedEffect
+        if (!link.current()) { inboxLinks.consume(link); return@LaunchedEffect }
         app.cancelPendingCall()
         try {
             sidebar.open()
         } finally {
-            shownInboxLink = link
+            if (link.current()) shownInboxLink = link else inboxLinks.consume(link)
         }
     }
     // A room asked for from outside the screens (a tapped notification) opens over the chat.
@@ -677,6 +685,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     val chatShown = lifecycleState.isAtLeast(Lifecycle.State.STARTED) && openRoom == null && desktopRoom == null &&
         !settingsOpen && pluginUrl == null && editing == null && !pageShown
     LaunchedEffect(chatShown) { others.setChatShown(chatShown) }
+    ChatListBackHandler(sidebar, chatShown)
     // The phone's drawer over the chat: the sidebar says it all there, so the banner waits until it closes.
     val drawerOver by remember { derivedStateOf { sidebar.fraction > 0f && !sidebar.docked } }
     DisposableEffect(others) { onDispose { others.setChatShown(false) } }
@@ -720,6 +729,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     val bus = LocalShortcuts.current
     val openModals = LocalOpenModals.current
     var pendingReveal by remember { mutableStateOf<Shortcut.RevealChat?>(null) }
+    var pendingNotice by remember { mutableStateOf<Shortcut.RevealNotice?>(null) }
     LaunchedEffect(pendingReveal, openModals.any, editing, pluginUrl) {
         val pending = pendingReveal ?: return@LaunchedEffect
         if (!pending.current()) {
@@ -729,6 +739,20 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
             settingsOpen = false
             menuOpen = false
             closeDrawerToChat()
+        }
+    }
+    LaunchedEffect(pendingNotice, openModals.any, editing, pluginUrl) {
+        val pending = pendingNotice ?: return@LaunchedEffect
+        if (!pending.current()) pendingNotice = null
+        else if (!openModals.any && editing == null && pluginUrl == null) {
+            pendingNotice = null
+            settingsOpen = false
+            menuOpen = false
+            closeDrawerToChat()
+            if (pending.current()) {
+                onRevealChat()
+                pending.open()
+            }
         }
     }
     ShortcutHandler { shortcut ->
@@ -748,7 +772,12 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                 closeDrawerToChat()
             }
             Shortcut.Settings -> true.also { settingsOpen = true }
+            is Shortcut.RevealNotice -> true.also {
+                pendingReveal = null
+                if (shortcut.current()) pendingNotice = shortcut
+            }
             is Shortcut.RevealChat -> true.also {
+                pendingNotice = null
                 if (shortcut.current()) {
                     onRevealChat()
                     pendingReveal = shortcut

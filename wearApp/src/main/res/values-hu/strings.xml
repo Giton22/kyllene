@@ -98,4 +98,27 @@
     <string name="wear_assistant_set">A Kyllene válaszol a gombra</string>
     <string name="wear_assistant_refused">Nincs beállítva. Koppints az újrapróbáláshoz</string>
     <string name="wear_assistant_unset">A Kyllene beállítása asszisztensként</string>
+    <string name="wear_history_view">Csevegés megtekintése</string>
+    <string name="wear_history_title">Beszélgetés</string>
+    <string name="wear_history_earlier">Korábbi üzenetek</string>
+    <string name="wear_history_loading">Betöltés…</string>
+    <string name="wear_history_refresh">Frissítés</string>
+    <string name="wear_history_prompt">Frissíts a beszélgetés betöltéséhez.</string>
+    <string name="wear_history_empty_page">Ezen az oldalon nincs olvasható üzenet.</string>
+    <string name="wear_history_empty">Még nincsenek mentett üzenetek.</string>
+    <string name="wear_history_you">Te</string>
+    <string name="wear_history_read">Válasz felolvasása</string>
+    <string name="wear_history_update">A beszélgetések olvasásához frissítsd a Kyllene-t a telefonodon.</string>
+    <string name="wear_history_timeout">A telefon nem válaszolt. Próbáld újra.</string>
+    <string name="wear_history_sign_in">Először jelentkezz be a Kyllene-be a telefonodon.</string>
+    <string name="wear_history_selection_changed">A beszélgetés megváltozott. Válaszd ki újra az órádon.</string>
+    <string name="wear_history_gateway_unavailable">A Kyllene jelenleg nem éri el a Gateway-edet.</string>
+    <string name="wear_history_bot_unavailable">Ez a bot már nem érhető el.</string>
+    <string name="wear_history_no_bot_history">Ennek a botnak még nincs mentett beszélgetése.</string>
+    <string name="wear_history_choose_chat">Először válassz ki egy mentett beszélgetést.</string>
+    <string name="wear_history_read_failed">Nem sikerült beolvasni a beszélgetést. Próbáld újra.</string>
+    <string name="wear_history_gateway_timeout">A Gateway nem válaszolt. Próbáld újra.</string>
+    <string name="wear_history_page_too_large">A beszélgetés ezen oldala túl nagy az órához.</string>
+    <string name="wear_history_transcript_changed">A beszélgetés megváltozott. Frissítsd a nézetet az olvasáshoz.</string>
+    <string name="wear_history_rate_limited">Túl sok próbálkozás. Várj egy percet, majd próbáld újra.</string>
 </resources>

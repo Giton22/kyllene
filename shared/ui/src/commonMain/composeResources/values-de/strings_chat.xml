@@ -59,10 +59,11 @@
     </plurals>
     <string name="chat_table_more">weitere in der ganzen Datei</string>
     <string name="chat_file_open_failed">%1$s ließ sich nicht öffnen</string>
+    <string name="chat_file_open_timed_out">Zeitüberschreitung beim Öffnen von %1$s</string>
     <string name="chat_file_no_preview">Keine Vorschau für diese Datei</string>
     <string name="chat_file_no_preview_type">Keine Vorschau für %1$s-Dateien</string>
     <string name="chat_file_save_hint">Speichere sie auf dem Telefon oder teile sie mit einer App, die sie öffnet.</string>
-    <string name="chat_file_save_hint_desktop">Speichere sie und öffne sie dann mit einer passenden App.</string>
+    <string name="chat_file_save_hint_desktop">Öffne die Datei in einer anderen App oder speichere eine Kopie.</string>
     <string name="chat_file_get_failed">%1$s ließ sich nicht abrufen. %2$s</string>
     <string name="chat_get_failed_named">%1$s ließ sich nicht vom Gateway abrufen.</string>
 
@@ -126,10 +127,14 @@
     <string name="chat_sessions_open">Sitzungen öffnen</string>
     <string name="chat_sessions_next">Nächster Chat, der dich braucht</string>
 
+    <string name="chat_gateway_screen_title">Gateway-Tool-Anfrage</string>
     <string name="chat_screen_waiting">Wartet auf deine Antwort</string>
     <string name="chat_screen_opening">Wird geöffnet…</string>
     <string name="chat_screen_tap_answers">Ein Tippen antwortet im Chat</string>
     <string name="chat_screen_click_answers">Ein Klick antwortet im Chat</string>
+    <string name="chat_screen_asked_earlier_tap">Früher gefragt: ein Tippen antwortet noch im Chat</string>
+    <string name="chat_screen_asked_earlier_click">Früher gefragt: ein Klick antwortet noch im Chat</string>
+    <string name="chat_screen_held">Antwort gemerkt: sie geht los, sobald der Bildschirm offen ist</string>
 
     <string name="chat_tool_failed">Fehlgeschlagen</string>
     <string name="chat_tool_suspicious">Verdächtige Ausgabe</string>
@@ -293,6 +298,10 @@
     <string name="chat_usage_account">Konto</string>
 
     <string name="chat_requests_more">+%1$d weitere</string>
+    <string name="chat_request_minimize">Minimieren</string>
+    <string name="chat_request_restore">Aufklappen</string>
+    <string name="chat_request_pill_approval">Erlaubnis nötig</string>
+    <string name="chat_request_pill_question">Frage wartet</string>
     <string name="chat_stop_task_button">Aufgabe stoppen</string>
     <string name="chat_approval_title">Diesen Befehl erlauben?</string>
     <string name="chat_approval_tool">Hermes möchte das mit %1$s ausführen.</string>
@@ -463,13 +472,14 @@
 
     <string name="chat_notice_voice_mic">Sprache braucht das Mikrofon. Erlaube es in den Android-Einstellungen.</string>
     <string name="chat_notice_dictation_mic">Diktieren braucht das Mikrofon. Erlaube es in den Android-Einstellungen.</string>
-    <string name="chat_notice_no_desktop_voice">Sprachchat gibt es auf dem Desktop noch nicht.</string>
-    <string name="chat_notice_no_desktop_dictation">Diktieren gibt es auf dem Desktop noch nicht.</string>
-    <string name="chat_notice_voice_needs_ffmpeg">Der Sprachchat braucht ffmpeg unter /usr/bin/ffmpeg, um seine Antworten zu sprechen. Installiere es und starte den Sprachchat dann erneut.</string>
+    <string name="chat_notice_no_desktop_voice">Sprachchat gibt es auf macOS noch nicht.</string>
+    <string name="chat_notice_no_desktop_dictation">Diktieren gibt es auf macOS noch nicht.</string>
+    <string name="chat_notice_voice_needs_ffmpeg">Der Sprachchat braucht ffmpeg im PATH, um seine Antworten zu sprechen (unter Linux im PATH oder unter /usr/bin/ffmpeg). Installiere es und starte Kyllene dann neu.</string>
     <string name="chat_notice_nothing_waiting">Nichts wartet</string>
     <string name="chat_notice_adopted">%1$s adoptiert</string>
     <string name="chat_notice_prompt_not_sent">Der Prompt wurde nicht gesendet: Kyllene hat das Gateway nicht erreicht. Er steht im Eingabefeld.</string>
     <string name="chat_notice_call_not_started">Der Anruf hat nicht begonnen: Kyllene hat das Gateway nicht erreicht.</string>
+    <string name="chat_notice_queued_edit_overtaken">Ihr Durchlauf hat vor deiner Änderung begonnen, daher ging die Nachricht unverändert raus. Deine Änderung steht im Eingabefeld.</string>
     <string name="chat_notice_too_many_files">Bis zu %1$d Anhänge pro Nachricht.</string>
     <string name="chat_notice_file_too_large">%1$s ist größer als %2$d MB.</string>
     <string name="chat_uploading">%1$s wird hochgeladen · %2$d %</string>
@@ -479,6 +489,7 @@
     <string name="chat_drop_limits">Bis zu %1$d Dateien, je %2$d MB.</string>
     <string name="chat_send_again">Erneut senden</string>
     <string name="chat_editing_banner">Du bearbeitest eine Nachricht. Senden ersetzt sie und alles danach.</string>
+    <string name="chat_editing_queued_banner">Du bearbeitest eine eingereihte Nachricht. Senden ändert sie, und sie rückt ans Ende der Warteschlange.</string>
 
     <string name="chat_copy">Kopieren</string>
     <string name="chat_reply">Antworten</string>
@@ -494,6 +505,7 @@
     <string name="chat_react_acknowledge">Verstanden</string>
     <string name="chat_react_continue">Fortfahren</string>
     <string name="chat_react_verify">Überprüfen</string>
+    <string name="chat_agent_reaction">Der Agent hat mit %1$s reagiert</string>
     <string name="chat_react_explain">Erklären</string>
     <string name="chat_reply_more">Mehr</string>
     <string name="chat_message_actions">Aktionen für die Nachricht</string>

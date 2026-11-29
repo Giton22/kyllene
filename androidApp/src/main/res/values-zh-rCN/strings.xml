@@ -42,6 +42,8 @@
     <string name="notification_read_aloud_stop">停止</string>
     <string name="notification_read_aloud_pause">暂停</string>
     <string name="notification_read_aloud_resume">继续</string>
+    <string name="notification_sign_in_title">正在完成登录…</string>
+    <string name="notification_sign_in_text">正在等待浏览器返回</string>
 
     <string name="notification_approve_title">允许此命令？</string>
     <string name="notification_question_title">Hermes 有个问题</string>
@@ -88,6 +90,7 @@
     <string name="phone_allow">允许</string>
     <string name="phone_deny">拒绝</string>
     <string name="phone_question_change">智能体想要更改你的手机设置</string>
+    <string name="phone_unlock_before_approval">批准此操作前，请先解锁手机。</string>
     <string name="phone_list_separator">、</string>
     <string name="phone_sentence">%1$s。</string>
 

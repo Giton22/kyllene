@@ -130,7 +130,14 @@ dependencies {
     implementation(libs.pebblekit2.client)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit4)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
+    testImplementation(libs.ktor.client.mock)
 }
 
 apply(from = rootProject.file("gradle/robolectric.gradle.kts"))
+
+tasks.withType<Test>().configureEach {
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+}
