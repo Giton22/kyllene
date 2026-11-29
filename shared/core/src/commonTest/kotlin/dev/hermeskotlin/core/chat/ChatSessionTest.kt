@@ -317,6 +317,26 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aHeldAgentReactionDoesNotOverwriteTheNewerOneAReadBrings() = runTest {
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        // Another client's turn: its prompt isn't shown yet, so the reaction is held while the turn's read runs.
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"},
+            {"id":8,"role":"user","content":"New prompt","display_metadata":{"reactions":[{"author":"agent","emoji":"🚀"}]}}]}"""
+        transport.push(authorityEvent("message.start", "turn"))
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        fun shown() = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.text == "New prompt" }
+        assertEquals("🚀", shown().agentReaction)
+
+        transport.push(authorityEvent("message.complete", "turn", """{"text":"Done","status":"complete"}"""))
+        testScheduler.runCurrent()
+        assertEquals("🚀", shown().agentReaction)
+    }
+
+    @Test
     fun clearingAReactionSurvivesLoadingEarlierHistory() = runTest {
         val rows = (3 until HISTORY_PAGE + 3).joinToString(",") { id ->
             val role = if (id % 2 != 0) "user" else "assistant"

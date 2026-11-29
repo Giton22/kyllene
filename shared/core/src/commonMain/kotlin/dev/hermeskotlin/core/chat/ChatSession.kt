@@ -2679,7 +2679,7 @@ class ChatSession(
                         // replay sequence is independent of the attached runtime's.
                         if (!client.sessionAuthority && event.type == "message.reaction" &&
                             runtimeId == _state.value.storedSessionId
-                        ) apply(event.copy(seq = null))
+                        ) deliver(event.copy(seq = null)) // behind any frames a catch-up still holds
                         return@collect
                     }
                     if (event.type == REPLAY_GAP && client.sessionAuthority) true else {
@@ -2933,13 +2933,7 @@ class ChatSession(
                 if (payload.string("role") == "user" && rowId != null && rowId > 0 && payload?.get("reactions") is JsonArray) {
                     // A reaction can arrive before this prompt's saved row is named by the turn's receipt.
                     if (_state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }) {
-                        if (_state.value.running) {
-                            heldReactions.update { held ->
-                                (held.filterNot { it.reactionRow() == rowId } + event).takeLast(MAX_HELD_REACTIONS)
-                            }
-                        } else {
-                            scope.launch { loadHistory(reactionRow = rowId) }
-                        }
+                        if (_state.value.running) hold(event) else scope.launch { loadHistory(reaction = event) }
                     } else {
                         // This one is newer than any held for the same prompt.
                         heldReactions.update { held -> held.filterNot { it.reactionRow() == rowId } }
@@ -2960,13 +2954,15 @@ class ChatSession(
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
                 _state.update { it.copy(inputRequests = emptyList()) }
-                // The receipt just named the prompt's row, so a reaction held during the turn can land now.
-                landHeldReactions(now).forEach { rowId -> scope.launch { loadHistory(reactionRow = rowId) } }
+                val reread = foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)
+                // The receipt just named the prompt's row, so a reaction held during the turn can land now. One it
+                // didn't name is read from the transcript, by the read below when there is one.
+                landHeldReactions(now).takeUnless { reread }?.forEach { held -> scope.launch { loadHistory(reaction = held) } }
                 // A gateway that sends no `session.control.update` (v0.22.1's authority): the goal's turn moved it on
                 // unseen, so it's read again. A turn from another client may be the kickoff of a goal it just typed
                 // into a chat that had none, so that one is read whatever the strip shows.
                 if (controlUnpublished(anyChat = foreignTurn)) scope.launch { refreshControl() }
-                if (foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)) {
+                if (reread) {
                     foreignTurn = false
                     rewound = false
                     scope.launch { loadHistory() }
@@ -2998,23 +2994,35 @@ class ChatSession(
         }
     }
 
+    /** Holds [event] until its turn ends; a newer reaction to the same prompt replaces it. */
+    private fun hold(event: GatewayEvent) {
+        val row = event.reactionRow()
+        heldReactions.update { held -> (held.filterNot { it.reactionRow() == row } + event).takeLast(MAX_HELD_REACTIONS) }
+    }
+
     /**
-     * Lands each held reaction whose prompt now shows with its row. The rest stay held while [keepUnshown] (a read
-     * mid-turn), else they're let go and their rows returned, to be read from the transcript.
+     * Lands each held reaction whose prompt now shows with its row. The rest stay held while [keepUnshown] (after a
+     * read mid-turn), else they're let go and returned, to be read from the transcript. One [readAfter] came from a
+     * read that started after it, which already has it or a newer one, so it's dropped instead.
      */
-    private fun landHeldReactions(now: Double, keepUnshown: Boolean = false): List<Long> {
+    private fun landHeldReactions(
+        now: Double,
+        keepUnshown: Boolean = false,
+        readAfter: List<GatewayEvent> = emptyList(),
+    ): List<GatewayEvent> {
         fun shown(row: Long) = _state.value.messages.any { it is ChatMessage.User && it.agentReactionRowId == row }
         val held = heldReactions.getAndUpdate { list ->
             if (keepUnshown) list.filter { event -> event.reactionRow()?.let { !shown(it) } == true } else emptyList()
         }
-        val unshown = mutableListOf<Long>()
+        val unshown = mutableListOf<GatewayEvent>()
         for (event in held) {
             val row = event.reactionRow() ?: continue
             if (shown(row)) {
+                if (readAfter.any { it === event }) continue
                 _state.update { it.reduce(event, now) }
                 scope.launch { saveAgentReaction(row) }
             } else if (!keepUnshown) {
-                unshown += row
+                unshown += event
             }
         }
         return unshown
@@ -3029,8 +3037,13 @@ class ChatSession(
      * Reads the newest page of the transcript and lays it over the loaded rows, so older pages scrolled back to
      * stay. When it no longer meets them (many turns since), the chat starts over from the newest page.
      */
-    private suspend fun loadHistory(reactionRow: Long? = null): Unit = historyMutex.withLock {
+    private suspend fun loadHistory(reaction: GatewayEvent? = null): Unit = historyMutex.withLock {
         val id = _state.value.storedSessionId ?: return
+        val reactionRow = reaction?.reactionRow()
+        // A turn started since (a queued prompt): a read now would lay its saved steps beside its live reply.
+        if (reaction != null && _state.value.running &&
+            _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
+        ) return hold(reaction)
         // Skip older or hidden prompts. If a read was in flight when the reaction arrived, it may
         // already have revealed the prompt without its reaction, so allow the follow-up read then.
         if (reactionRow != null && rows.any { (it.id ?: 0L) >= reactionRow } &&
@@ -3047,6 +3060,7 @@ class ChatSession(
             }
         }
         val shownBeforeRead = _state.value.messages
+        val heldBeforeRead = heldReactions.value
         val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
         val flagged = risks?.all().orEmpty()
         when (result) {
@@ -3063,8 +3077,8 @@ class ChatSession(
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
-                if (heldReactions.value.isNotEmpty()) {
-                    scope.launch { streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true) } }
+                if (heldReactions.value.isNotEmpty()) scope.launch {
+                    streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
                 }
             }
             else -> {
