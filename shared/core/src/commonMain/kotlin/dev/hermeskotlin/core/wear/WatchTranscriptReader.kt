@@ -2,8 +2,12 @@ package dev.hermeskotlin.core.wear
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.ShownAttachment
 import dev.hermeskotlin.core.chat.TranscriptRows
 import dev.hermeskotlin.core.chat.parseDelegationReport
+import dev.hermeskotlin.core.chat.skillInvocationText
+import dev.hermeskotlin.core.chat.splitAttachmentRefs
+import dev.hermeskotlin.core.chat.unwrapCorrection
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -72,6 +76,8 @@ class WatchTranscriptReader(
                     ApiResult.RateLimited -> return@withTimeoutOrNull failed(HistoryFailure.RateLimited)
                     else -> return@withTimeoutOrNull failed(HistoryFailure.ReadFailed)
                 }
+                val prompts = mutableSetOf<String>()
+                val legacyIds = mutableMapOf<String, Int>()
                 val rows = page.messages.mapIndexedNotNull { index, row ->
                     if (row.isHidden || row.displayKind == "failed_turn" || (row.role != "user" && row.role != "assistant")) {
                         return@mapIndexedNotNull null
@@ -80,19 +86,32 @@ class WatchTranscriptReader(
                     val text = when (row.role) {
                         "user" -> {
                             val prompt = TranscriptRows.promptText(row)
-                            val shown = TranscriptRows.restatedRequest(prompt.trim()) ?: prompt
+                            val restated = TranscriptRows.restatedRequest(prompt.trim())
+                            val shown = restated ?: prompt
                             if (TranscriptRows.isNoise(shown.trim(), row.displayKind, row.displayMetadata) ||
                                 TranscriptRows.classify(shown, row.displayKind, displayMetadata = row.displayMetadata) != null ||
                                 parseDelegationReport(shown.trim()) != null) return@mapIndexedNotNull null
-                            shown
+                            // Compaction restates the running prompt in the new session; show it once, as the chat does.
+                            if (restated != null && restated in prompts) return@mapIndexedNotNull null
+                            if (restated == null) prompts += shown.trim()
+                            // What the chat shows for the prompt: the skill invocation, or the words without the files' contents.
+                            val raw = unwrapCorrection(shown)
+                            val (files, words) = skillInvocationText(raw)?.let { emptyList<ShownAttachment>() to it }
+                                ?: splitAttachmentRefs(raw, "watch")
+                            (listOf(words.trim()) + files.map { "[${it.name}]" }).filter { it.isNotEmpty() }.joinToString("\n")
                         }
                         "assistant" -> row.text.takeUnless(TranscriptRows::isSilence) ?: return@mapIndexedNotNull null
                         else -> return@mapIndexedNotNull null
                     }
                     if (text.isBlank()) return@mapIndexedNotNull null
                     // A timestamped legacy row can recur at a shifted offset after a new turn arrives.
-                    val legacy = row.timestamp?.let { "legacy:$it:${row.role}:${row.text.hashCode()}" }
-                        ?: "legacy:${request.offset + index}"
+                    val legacy = (row.timestamp?.let { "legacy:$it:${row.role}:${row.text.hashCode()}" }
+                        ?: "legacy:${request.offset + index}").let { id ->
+                            // Two alike rows in one second still need their own keys on the watch's list.
+                            val seen = legacyIds[id] ?: 0
+                            legacyIds[id] = seen + 1
+                            if (seen == 0) id else "$id:$seen"
+                        }
                     HistoryMessage("${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}",
                         row.role, clipForWatch(text))
                 }

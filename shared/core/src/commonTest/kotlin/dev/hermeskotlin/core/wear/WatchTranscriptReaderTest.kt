@@ -24,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -186,4 +187,31 @@ class WatchTranscriptReaderTest {
         assertEquals(HistoryFailure.GatewayTimeout, page.failure)
     }
 
+    private fun row(id: Int?, role: String, content: String, timestamp: Double? = null) =
+        """{${id?.let { "\"id\":$it," } ?: ""}"role":"$role","content":${JsonPrimitive(content)}${timestamp?.let { ",\"timestamp\":$it" } ?: ""}}"""
+
+    @Test
+    fun promptsReadAsTheChatShowsThemWithARestatedPromptOnce() = runTest {
+        val s = setup()
+        val restated = "[STILL IN PROGRESS — this is the active request, restated after the compaction boundary because it " +
+            "was not finished yet. Continue it; do not start over.]\nPlan my trip"
+        val skill = "[IMPORTANT: The user has invoked the \"work\" skill, indicating they want you to follow its instructions. " +
+            "The full skill content is loaded below.]\n\nSecret skill body\n\nThe user has provided the following instruction " +
+            "alongside the skill invocation: fix the leak"
+        val file = "Summarize this\n\n--- Attached Context ---\n\n📄 @file:notes.md (3 tokens)\n```\nPasted file contents\n```"
+        val rows = listOf(row(1, "user", "Plan my trip"), row(2, "user", restated), row(3, "user", skill), row(4, "user", file))
+        s.gateway.http = { json("""{"session_id":"saved","messages":[${rows.joinToString(",")}]}""") }
+        val page = s.reader.read(request())
+        assertEquals(listOf("Plan my trip", "/work fix the leak", "Summarize this\n[notes.md]"), page.messages.map { it.text })
+    }
+
+    @Test
+    fun alikeLegacyRowsInOneSecondKeepTheirOwnKeys() = runTest {
+        val s = setup()
+        val rows = listOf(row(null, "user", "ok", 1.0), row(null, "assistant", "done", 2.0), row(null, "user", "ok", 1.0))
+        s.gateway.http = { json("""{"session_id":"saved","messages":[${rows.joinToString(",")}]}""") }
+        val ids = s.reader.read(request()).messages.map { it.id }
+        assertEquals(3, ids.size)
+        assertEquals(ids.size, ids.toSet().size)
+    }
 }
