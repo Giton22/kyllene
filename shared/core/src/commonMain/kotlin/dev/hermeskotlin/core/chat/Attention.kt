@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.LiveSessions
 import dev.hermeskotlin.core.sessions.LiveStatus
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,6 +44,14 @@ private data class OpenRequest(val runtimeId: String, val request: InputRequest,
 /** Whether a runtime session's turn is running, as of [atMillis] (epoch ms). */
 private data class Turn(val running: Boolean, val atMillis: Long)
 
+/** Running and waiting derived from one active-session answer. */
+data class LiveAttention(
+    val sessions: LiveSessions = LiveSessions(),
+    val openChat: ChatState? = null,
+    val running: Map<String, Boolean> = emptyMap(),
+    val waiting: Map<String, Waiting> = emptyMap(),
+)
+
 /**
  * The chats waiting on the user, and the chats with a turn running, by stored session id. Two sources feed
  * it. The first is what this phone hears itself: requests and turn events arrive by runtime session id, so
@@ -71,23 +81,41 @@ class AttentionTracker(
         .flatMapLatest { it?.state ?: flowOf(null) }
         .stateIn(scope, SharingStarted.Eagerly, null)
 
-    val waiting: StateFlow<Map<String, Waiting>> = combine(links, requests, open, active.live) { links, requests, open, live ->
+    /** Whether a turn is running, by runtime session id, from each `message.start` and `message.complete`. */
+    private val turns = MutableStateFlow<Map<String, Turn>>(emptyMap())
+
+    val liveAttention: StateFlow<LiveAttention> = combine(links, turns, requests, open, active.live) { links, turns, requests, open, live ->
+        val statuses = live.statuses
+        LiveAttention(
+            live, open,
+            running(links, turns, open, statuses, live.askedAtMillis),
+            waiting(links, requests, open, statuses, live.askedAtMillis),
+        )
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), LiveAttention())
+
+    val waiting: StateFlow<Map<String, Waiting>> = liveAttention.map { it.waiting }
+        .stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    private fun waiting(
+        links: Map<String, String>, requests: Map<String, OpenRequest>, open: ChatState?,
+        statuses: Map<String, LiveStatus>, askedAtMillis: Long,
+    ): Map<String, Waiting> {
         val openId = open?.storedSessionId
-        buildMap {
+        return buildMap {
             // Newest first: an answer from another client sends no `request.cancel`, so an older request for the
             // same chat may be one already answered (an approval, then the question that followed it).
             requests.values.reversed().forEach { (runtimeId, request, at) ->
                 val storedId = links[runtimeId] ?: return@forEach
                 // Asked after the request came and not waiting: answered elsewhere while this phone missed the word.
-                val stale = live.askedAtMillis > at && live.statuses[storedId] != LiveStatus.Waiting
+                val stale = askedAtMillis > at && statuses[storedId] != LiveStatus.Waiting
                 if (storedId != openId && storedId !in this && !stale) put(storedId, Waiting.of(request))
             }
-            live.statuses.forEach { (storedId, status) ->
+            statuses.forEach { (storedId, status) ->
                 if (status == LiveStatus.Waiting && storedId != openId && storedId !in this) put(storedId, Waiting.Unknown)
             }
             if (openId != null) open.inputRequests.firstOrNull()?.let { put(openId, Waiting.of(it)) }
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+    }
 
     /**
      * The newest open request of each other chat this phone heard, by stored session id: what [waiting] says it
@@ -104,9 +132,6 @@ class AttentionTracker(
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
-    /** Whether a turn is running, by runtime session id, from each `message.start` and `message.complete`. */
-    private val turns = MutableStateFlow<Map<String, Turn>>(emptyMap())
-
     /**
      * Whether each chat has a turn running, by stored session id. A chat neither source knows is left out:
      * the list's `is_active` can't stand in, since the gateway keeps it set while a session stays loaded,
@@ -114,18 +139,23 @@ class AttentionTracker(
      * answer newer than the event beats the event (a `message.complete` missed while offline). The open chat
      * speaks for itself, turns started elsewhere included.
      */
-    val running: StateFlow<Map<String, Boolean>> = combine(links, turns, open, active.live) { links, turns, open, live ->
+    val running: StateFlow<Map<String, Boolean>> = liveAttention.map { it.running }
+        .stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    private fun running(
+        links: Map<String, String>, turns: Map<String, Turn>, open: ChatState?,
+        statuses: Map<String, LiveStatus>, askedAtMillis: Long,
+    ): Map<String, Boolean> =
         buildMap {
-            live.statuses.forEach { (storedId, status) -> put(storedId, status.running) }
+            statuses.forEach { (storedId, status) -> put(storedId, status.running) }
             turns.forEach { (runtimeId, turn) ->
                 val storedId = links[runtimeId] ?: return@forEach
-                if (turn.atMillis >= live.askedAtMillis) put(storedId, turn.running)
+                if (turn.atMillis >= askedAtMillis) put(storedId, turn.running)
                 // The gateway was asked after this event and doesn't list the session: it isn't live, so idle.
-                else if (storedId !in live.statuses) put(storedId, false)
+                else if (storedId !in statuses) put(storedId, false)
             }
             open?.storedSessionId?.let { put(it, open.running) }
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
 
     /**
      * A chat this phone attached to without opening it ([SessionWatcher]): its requests and turns now count

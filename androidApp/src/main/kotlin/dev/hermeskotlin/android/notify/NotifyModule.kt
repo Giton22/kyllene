@@ -48,7 +48,7 @@ val notifyModule = module {
     single { ReadAloudKeeper(androidContext()) } bind ReadAloudKeepAlive::class
     single { ChatServiceKeeper(androidContext()) }
     single { SignInKeeper(androidContext(), get()) } bind SignInKeepAlive::class
-    single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
     single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
     single { WatchNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }

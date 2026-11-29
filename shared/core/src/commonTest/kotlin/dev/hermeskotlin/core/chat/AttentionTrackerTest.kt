@@ -117,6 +117,21 @@ class AttentionTrackerTest {
     }
 
     @Test
+    fun aNewEmptySnapshotClearsBothAttentionMapsInTheSameUpdate() = runTest {
+        live = mapOf("stored-9" to "waiting")
+        val (_, tracker, _) = setup(backgroundScope)
+        backgroundScope.launch { tracker.liveAttention.collect {} }
+        val waiting = tracker.liveAttention.first { it.sessions.rows.isNotEmpty() }
+        assertEquals(mapOf("stored-9" to true), waiting.running)
+        assertEquals(mapOf("stored-9" to Waiting.Unknown), waiting.waiting)
+
+        live = emptyMap()
+        val done = tracker.liveAttention.first { it.sessions.askedAtMillis > waiting.sessions.askedAtMillis }
+        assertEquals(emptyMap<String, Boolean>(), done.running)
+        assertEquals(emptyMap<String, Waiting>(), done.waiting)
+    }
+
+    @Test
     fun aRequestThisPhoneSawKeepsItsKind() = runTest {
         val (host, tracker, transport) = setup(backgroundScope)
         host.open(url, "stored-1", null).state.first { it.runtimeSessionId == "rt1" }

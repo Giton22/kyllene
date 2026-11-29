@@ -2,11 +2,9 @@ package dev.hermeskotlin.android.notify
 
 import android.os.Build
 import dev.hermeskotlin.core.chat.AttentionTracker
-import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.Waiting
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
-import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.settings.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,11 +18,9 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveUpdateNotifier(
-    private val host: ChatHost,
     private val settings: SettingsStore,
     private val connection: GatewayConnection,
     private val attention: AttentionTracker,
-    private val active: ActiveSessions,
     private val visibility: AppVisibility,
     private val notifications: ChatNotifications,
     private val bots: BotNotifier,
@@ -37,7 +33,6 @@ class LiveUpdateNotifier(
         scope.launch {
             var wasIdle = false
             val enabled = settings.settings.map { it?.liveUpdates == true && it.pushAnywhere }.distinctUntilChanged()
-            val open = host.session.flatMapLatest { it?.state ?: flowOf(null) }
             val connectedClient = connection.state
                 .map { (it as? ConnectionState.Connected)?.client }
                 .distinctUntilChanged()
@@ -47,9 +42,8 @@ class LiveUpdateNotifier(
                     selection.clear()
                     var lastActive: Update? = null
                     if (client == null) flowOf(null)
-                    else combine(
-                        attention.running, attention.waiting, active.live, open, bots.liveUpdateAppearanceRevision,
-                    ) { runs, waits, live, chat, appearanceRevision ->
+                    else combine(attention.liveAttention, bots.liveUpdateAppearanceRevision) { snapshot, appearanceRevision ->
+                        val (live, chat, runs, waits) = snapshot
                         if (!live.belongsTo(client)) return@combine null
                         val state = selection.update(
                             chat?.storedSessionId, runs.filterValues { it }.keys, waits.keys,
