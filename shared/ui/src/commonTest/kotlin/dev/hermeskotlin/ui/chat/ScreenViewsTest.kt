@@ -81,9 +81,28 @@ class ScreenViewsTest {
     }
 
     @Test
+    fun anUpdateToAnOlderScreenAfterANewerOneOpensTheOlder() {
+        val newer = reply("a2", screen("c2", create("other")))
+        val askAgain = reply("a3", screen("c3", update("pick")))
+        assertEquals(setOf("c1"), open(prompt, card, newer, askAgain))
+        assertEquals(setOf("c1"), open(prompt, card, newer, ChatMessage.User("u2", "back to the first"), askAgain))
+    }
+
+    @Test
+    fun anUpdateAfterACompressionOpensAScreenFromBeforeIt() {
+        val old = reply("a1", screen("c1", create("pick"), earlier = true))
+        assertEquals(setOf("c1"), open(old, reply("a2", screen("c2", update("pick")))))
+    }
+
+    @Test
     fun oldHistoryTakesNoTaps() {
         assertEquals(emptySet(), open(reply("a1", screen("c1", create("pick"), earlier = true))))
         val compaction = ChatMessage.Event("e1", TranscriptEvent.Compaction("Earlier: a plan was asked for."))
         assertEquals(emptySet(), open(prompt, card, compaction))
+        // Folded with other system lines in the history.
+        val grouped = ChatMessage.Event("e2", TranscriptEvent.SystemMessages(
+            listOf(TranscriptEvent.Label("Resumed an interrupted turn"), compaction.event), firstKey = "e1",
+        ))
+        assertEquals(emptySet(), open(prompt, card, grouped))
     }
 }

@@ -169,8 +169,11 @@ internal class ScreenViews(
             of(messages, screenViews(calls(messages), took))
 
         fun of(messages: List<ChatMessage>, views: Map<String, ScreenView>): ScreenViews {
-            // The views come in the order their cards were made: a newer screen replaces the ones above it.
-            val newest = views.values.lastOrNull()?.takeUnless { it.owner.earlier } ?: return ScreenViews(views)
+            // The screen the agent drew or changed last replaces the ones above it: an update asks again on an older
+            // card. What counts is that newest call, not the one that made the card (made before a compression, say).
+            val order = calls(messages).withIndex().associate { (i, call) -> call.id to i }
+            val newest = views.values.maxByOrNull { order[it.latest.id] ?: -1 }?.takeUnless { it.latest.earlier }
+                ?: return ScreenViews(views)
             val at = messages.indexOfLast { message ->
                 (message as? ChatMessage.Assistant)?.tools?.any { it.id == newest.latest.id } == true
             }
@@ -190,8 +193,13 @@ internal class ScreenViews(
          * a steer, a tap on another screen, on any device), or a compaction. Machinery the agent reads (a scheduled
          * job, a subagent's report, a plugin's prompt) never shows as a prompt: it's an event, a notice or nothing.
          */
-        fun movesOn(message: ChatMessage): Boolean =
-            message is ChatMessage.User || (message as? ChatMessage.Event)?.event is TranscriptEvent.Compaction
+        fun movesOn(message: ChatMessage): Boolean = message is ChatMessage.User ||
+            when (val event = (message as? ChatMessage.Event)?.event) {
+                is TranscriptEvent.Compaction -> true
+                // The history folds a compaction with the system lines next to it.
+                is TranscriptEvent.SystemMessages -> event.entries.any { it is TranscriptEvent.Compaction }
+                else -> false
+            }
     }
 }
 
@@ -290,12 +298,14 @@ internal fun AgentScreenCard(view: ScreenView, open: Boolean, askedEarlier: Bool
     LaunchedEffect(call.running, heldTap, send, answered, open) {
         val (_, result) = heldTap ?: return@LaunchedEffect
         if (call.running || send == null || sent.value) return@LaunchedEffect
-        // Answered anyway (on another device, say), or the chat moved on from it: the kept tap has nothing to answer.
-        if (answered || !open) {
+        // Answered anyway (on another device, say), the chat moved on from it, or the call ended for another reason
+        // than not being shown (the user stopped it, say): the kept tap has nothing to answer. An open card takes a
+        // tap again.
+        if (answered || !open || AgentScreens.NOT_SHOWN !in call.output.orEmpty()) {
             held = null
             return@LaunchedEffect
         }
-        // The call ended without taking it (it was never waited on here, or the agent gave up): it goes as words.
+        // The call ended without taking it (the phone never showed it in time): it goes as words.
         sent.value = true
         held = null
         send(screenTapMessage(result))

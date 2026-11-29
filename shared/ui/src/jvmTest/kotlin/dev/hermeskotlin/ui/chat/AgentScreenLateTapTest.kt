@@ -148,7 +148,7 @@ class AgentScreenLateTapTest {
 
     @Test
     fun aKeptTapIsDroppedWhenTheCallWasAnsweredElsewhereOrTheChatMovedOn() {
-        listOf("answered elsewhere", "moved on").forEach { case ->
+        listOf("answered elsewhere", "moved on", "stopped").forEach { case ->
             runComposeUiTest {
                 var call by mutableStateOf(ToolActivity("choose", SHOW_UI_TOOL, running = true, agentScreen = screen))
                 var open by mutableStateOf(true)
@@ -173,14 +173,18 @@ class AgentScreenLateTapTest {
                 waitForIdle()
                 if (case == "answered elsewhere") {
                     call = call.copy(running = false, output = """{"event":"left","surface_id":"pick"}""")
-                } else {
+                } else if (case == "moved on") {
                     open = false
                     waitForIdle()
                     call = call.copy(running = false, failed = true, output = AgentScreens.NOT_SHOWN)
+                } else {
+                    // The user pressed Stop: the call ends unanswered, and the tap mustn't start a new turn.
+                    call = call.copy(running = false)
                 }
                 waitForIdle()
                 assertTrue(sent.isEmpty(), case)
-                assertEquals(false, browser.takesTaps, case)
+                // A stopped card is still open: it takes a tap again, as the user's next message.
+                assertEquals(case == "stopped", browser.takesTaps, case)
             }
         }
     }
