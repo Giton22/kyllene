@@ -16,9 +16,12 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-/** Decode only pipe input; media cannot open URLs, files or inherited credential-bearing environment. */
+/**
+ * Decode only pipe input; media cannot open URLs, files or inherited credential-bearing environment. [ffmpeg] is an
+ * absolute path: a bare name would be looked up in the working directory first on Windows.
+ */
 internal class FfmpegSpeechDecoder(
-    private val ffmpeg: String = desktopFfmpegCommand(),
+    private val ffmpeg: String,
     private val start: (ProcessBuilder) -> Process = { it.start() },
 ) : SpeechDecoder {
     override suspend fun decode(chunks: ReceiveChannel<ByteArray>, format: PcmFormat?, emit: suspend (ByteArray) -> Unit) {

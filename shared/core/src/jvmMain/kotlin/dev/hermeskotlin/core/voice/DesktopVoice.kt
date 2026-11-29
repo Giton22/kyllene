@@ -49,15 +49,15 @@ fun desktopFfmpeg(
     return if (osName.startsWith("Windows")) onPath else fixed ?: onPath
 }
 
-/** Spoken replies decode with ffmpeg; without one a voice chat can't answer aloud and Read aloud stays silent. */
-fun desktopSpeechDecoder(ffmpeg: File? = desktopFfmpeg()): Boolean =
-    ffmpeg?.let { it.isFile && it.canExecute() } == true
+/**
+ * The ffmpeg this run uses, looked up once, so the voice buttons and the decoder agree on it. The PATH can't change
+ * under a running app anyway, so a new install counts from the next start.
+ */
+val desktopFfmpegFile: File? by lazy { desktopFfmpeg() }
 
-/** The command [FfmpegSpeechDecoder] runs: the resolved ffmpeg, else the bare name for the OS. */
-internal fun desktopFfmpegCommand(
-    osName: String = System.getProperty("os.name").orEmpty(),
-    ffmpeg: File? = desktopFfmpeg(osName),
-): String = ffmpeg?.absolutePath ?: if (osName.startsWith("Windows")) "ffmpeg.exe" else "ffmpeg"
+/** Spoken replies decode with ffmpeg; without one a voice chat can't answer aloud and Read aloud stays silent. */
+fun desktopSpeechDecoder(ffmpeg: File? = desktopFfmpegFile): Boolean =
+    ffmpeg?.let { it.isFile && it.canExecute() } == true
 
 /** No audio backend for this host: voice input says so instead of recording. */
 object NoVoiceRecorder : VoiceRecorder {
