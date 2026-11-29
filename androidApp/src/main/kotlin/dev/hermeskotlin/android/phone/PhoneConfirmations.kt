@@ -111,7 +111,8 @@ class PhoneConfirmations(private val context: Context, private val settings: Set
         title: String = text(R.string.phone_question_change),
         needsActivity: Boolean = false,
         action: (Context) -> Unit,
-    ) = withContext(Dispatchers.Main.immediate) {
+    ) {
+        // Only the direct action switches thread: asking posts notifications, which stays off the main thread.
         val caller = currentCoroutineContext()
         fun requiresApproval(): Boolean =
             settings.settings.value?.requiresPhoneToolPermission(tool) != false ||
@@ -133,7 +134,7 @@ class PhoneConfirmations(private val context: Context, private val settings: Set
                     withToolFailure { runAction(context) }
                     true
                 }
-            }) return@withContext
+            }) return
 
         checkEnabled(tool)
         ask(what, title, ::runAction)
