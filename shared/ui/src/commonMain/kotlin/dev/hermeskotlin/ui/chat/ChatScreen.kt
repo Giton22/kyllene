@@ -609,6 +609,14 @@ fun ChatScreen(
     val imagePaste = if (ownsTranscript && connected && keysEnabled && !dialogOpen && editing == null &&
         attachments.size < OutgoingAttachment.MAX_COUNT
     ) attachmentPicker.imagePasteModifier { read -> viewModel.pasteImages(target, read) } else Modifier
+    // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
+    val drawnState by rememberUpdatedState(state)
+    val cardChat = transcript.session?.takeIf { ownsTranscript }
+    val onCardAnswer = remember(viewModel, cardChat) {
+        cardChat?.let { chat ->
+            { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
+        }
+    }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
@@ -663,12 +671,7 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
-        onCardAnswer = transcript.session?.takeIf { ownsTranscript }?.let { chat ->
-            val send: (String, (SendOutcome) -> Unit) -> Unit = { text, onResult ->
-                viewModel.sendCardAnswer(chat, state, text, onResult)
-            }
-            send
-        },
+        onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
