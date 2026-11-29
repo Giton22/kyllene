@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.SpeechPlayer
+import dev.hermeskotlin.core.voice.IncomingSystemCallFailure
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.wear.CallChat
@@ -29,6 +30,10 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.voice_error_system_activation
+import dev.hermeskotlin.ui.resources.voice_error_system_pickup_timeout
+import org.jetbrains.compose.resources.getString
 
 data class PhoneCallState(
     /** Who's on the line: the chat that called. */
@@ -108,7 +113,7 @@ class PhoneCallModel(
             val chat = when (found) {
                 null -> {
                     call.agent?.end(CallOutcome.Declined)
-                    return@launch end(null)
+                    return@launch end(systemCallError(call.systemCallId))
                 }
                 is CallChat.Failed -> {
                     _state.update { it?.copy(notAsked = call) }
@@ -121,12 +126,14 @@ class PhoneCallModel(
                 call.agent?.end(CallOutcome.Declined)
                 return@launch
             }
-            // On the line: the agent hears it was answered, and the voice opens with why it called.
-            call.agent?.end(CallOutcome.Answered)
+            if (call.systemCallId == null) call.agent?.end(CallOutcome.Answered)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(
                 chat.session, chat.gateway, chat.profile, pause.millis,
                 opener = call.agent?.reason, incomingSystemCallId = call.systemCallId,
+                onIncomingReady = {
+                    if (_state.value?.ended != true) call.agent?.end(CallOutcome.Answered)
+                },
             )
             // A new chat gets its id with the first request: it's held from then on.
             if (call.storedSessionId == null) {
@@ -134,9 +141,12 @@ class PhoneCallModel(
             }
             launch { voice.chat.collect { v -> _state.update { it?.copy(voice = v) } } }
             voice.chat.first { it.phase == VoicePhase.Off }
+            call.agent?.end(CallOutcome.Declined)
             end(voice.chat.value.error)
         }
     }
+
+    suspend fun systemCallError(id: String?): String? = keepAlive.incomingCallError(id)
 
     fun toggleMute() = voice.toggleMute()
 
@@ -158,19 +168,26 @@ class PhoneCallModel(
     }
 }
 
-/** A Telecom hang-up can arrive while the gateway is still resolving the chat. */
-internal suspend fun resolveWhileCallIsPresent(
+internal suspend fun VoiceKeepAlive?.incomingCallError(id: String?): String? =
+    when (id?.let { this?.incomingCallFailure(it) }) {
+        IncomingSystemCallFailure.ActivationRejected -> getString(Res.string.voice_error_system_activation)
+        IncomingSystemCallFailure.PickupTimedOut -> getString(Res.string.voice_error_system_pickup_timeout)
+        null -> null
+    }
+
+/** Cancels a gateway lookup if the matching Telecom call ends before it completes. */
+internal suspend fun <T : Any> resolveWhileCallIsPresent(
     callId: String?,
     incoming: StateFlow<String?>?,
-    resolve: suspend () -> CallChat,
-): CallChat? {
+    resolve: suspend () -> T,
+): T? {
     if (callId == null) return resolve()
     if (incoming == null || incoming.value != callId) return null
     val resolved = coroutineScope {
         val target = async { resolve() }
         val hangup = async { incoming.first { it != callId } }
         try {
-            select<CallChat?> {
+            select<T?> {
                 hangup.onAwait { null }
                 target.onAwait { it }
             }

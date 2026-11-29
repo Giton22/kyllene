@@ -318,6 +318,7 @@
     <string name="voice_muted_by_android">已被 Android 静音</string>
     <string name="voice_muted_in_kyllene">已在 Kyllene 中静音</string>
     <string name="voice_error_system_activation">Android 无法激活通话。请重试。</string>
+    <string name="voice_error_system_pickup_timeout">通话连接超时，请重试。</string>
     <string name="plugin_notifications_what_desktop">它会关注你的机器人的对话，并在 Kyllene 运行时将每条新回复通过 ntfy.sh 端到端加密发送到这台电脑。</string>
     <string name="settings_notifications_anywhere_desktop_detail">即使不在网关所在的网络中，也能收到机器人的消息，经 ntfy.sh 端到端加密传送。会在网关上安装 herald-push 插件。Kyllene 运行时可以接收消息。</string>
 </resources>

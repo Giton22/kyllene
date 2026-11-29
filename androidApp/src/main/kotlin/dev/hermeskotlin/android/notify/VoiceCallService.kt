@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.core.voice.IncomingSystemCallFailure
 import dev.hermeskotlin.core.voice.LiveSystemCall
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import kotlinx.coroutines.CoroutineScope
@@ -95,10 +96,12 @@ class VoiceCallKeeper(private val context: Context, settings: SettingsStore) : V
     override suspend fun registerLiveCall(name: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall? =
         if (holding) telecom.register(name, onMute, onEnd) else null
 
-    override fun attachIncomingLiveCall(id: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall? =
+    override suspend fun attachIncomingLiveCall(id: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall? =
         if (holding) telecom.attachIncoming(id, onMute, onEnd) else null
 
-    override fun handOffIncomingCallToApp(id: String): Boolean = telecom.handOffIncomingCallToApp(id)
+    override suspend fun handOffIncomingCallToApp(id: String): Boolean = telecom.handOffIncomingCallToApp(id)
+
+    override fun incomingCallFailure(id: String): IncomingSystemCallFailure? = telecom.incomingFailure(id)
 
     private var onEnd: (() -> Unit)? = null
     private var onLost: (() -> Unit)? = null

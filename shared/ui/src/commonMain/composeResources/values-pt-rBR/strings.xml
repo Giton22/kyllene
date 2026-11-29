@@ -320,6 +320,7 @@
     <string name="voice_muted_by_android">Silenciado pelo Android</string>
     <string name="voice_muted_in_kyllene">Silenciado no Kyllene</string>
     <string name="voice_error_system_activation">O Android não conseguiu ativar a chamada. Tente novamente.</string>
+    <string name="voice_error_system_pickup_timeout">O tempo para conectar a chamada expirou. Tente novamente.</string>
     <string name="plugin_notifications_what_desktop">Ele acompanha as conversas dos seus bots e envia cada nova resposta a este computador enquanto o Kyllene estiver em execução, com criptografia de ponta a ponta pelo ntfy.sh.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Receba notícias dos seus bots mesmo fora da rede do seu Gateway, com criptografia de ponta a ponta pelo ntfy.sh. Instala o plugin herald-push no Gateway. Recebe mensagens enquanto o Kyllene estiver em execução.</string>
 </resources>

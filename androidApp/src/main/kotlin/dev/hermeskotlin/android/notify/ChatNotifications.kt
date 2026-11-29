@@ -466,8 +466,12 @@ class ChatNotifications(
         try {
             return call.outcome()
         } finally {
-            // The tool gave up (switched off, out of time): it stops ringing.
-            withContext(NonCancellable + Dispatchers.Main) { stopRinging(id) }
+            // The UI may have taken the ringing entry while still connecting the call.
+            withContext(NonCancellable + Dispatchers.Main) {
+                stopRinging(id)
+                call.end(CallOutcome.Declined)
+                if (call.outcome() != CallOutcome.Answered) managedCalls?.abortIncoming(id)
+            }
         }
     }
 

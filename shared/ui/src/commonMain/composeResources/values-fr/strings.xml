@@ -320,6 +320,7 @@
     <string name="voice_muted_by_android">Micro coupé par Android</string>
     <string name="voice_muted_in_kyllene">Micro coupé dans Kyllene</string>
     <string name="voice_error_system_activation">Android n’a pas pu activer l’appel. Réessaie.</string>
+    <string name="voice_error_system_pickup_timeout">Le délai de connexion de l’appel a expiré. Réessayez.</string>
     <string name="plugin_notifications_what_desktop">Il surveille les conversations de vos bots et envoie chaque nouvelle réponse à cet ordinateur, chiffrée de bout en bout via ntfy.sh, tant que Kyllene est en cours d’exécution.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Recevez des nouvelles de vos bots même hors du réseau de votre Gateway, chiffrées de bout en bout via ntfy.sh. Installe le plugin herald-push sur le Gateway. La réception fonctionne tant que Kyllene est en cours d’exécution.</string>
 </resources>

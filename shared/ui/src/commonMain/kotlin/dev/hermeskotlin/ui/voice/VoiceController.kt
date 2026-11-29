@@ -43,6 +43,8 @@ import dev.hermeskotlin.core.voice.speakableSoFar
 import dev.hermeskotlin.ui.resources.*
 import kotlin.concurrent.Volatile
 import org.jetbrains.compose.resources.getString
+import dev.hermeskotlin.ui.calls.incomingCallError
+import dev.hermeskotlin.ui.calls.resolveWhileCallIsPresent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -244,6 +246,7 @@ class VoiceController(
         ringback: Boolean = false,
         callName: String? = null,
         incomingSystemCallId: String? = null,
+        onIncomingReady: () -> Unit = {},
     ) {
         if (chatJob?.isActive == true) return
         cancelDictation()
@@ -279,17 +282,28 @@ class VoiceController(
                 } else null
                 // Asked while the live check goes on: a chained chat needs it before its first listen.
                 val talkOver = async { audio.bargeIn(gateway, profile) }
-                if (startLive(session, gateway, profile, opener, callName, incomingSystemCallId) { ringing?.cancelAndJoin() }) {
+                if (startLive(session, gateway, profile, opener, callName, incomingSystemCallId,
+                        onIncomingReady, onConnectionResult = { ringing?.cancelAndJoin() })) {
                     talkOver.cancel()
                     return@launch
                 }
                 ringing?.cancelAndJoin()
-                // Chained voice owns its own audio. Only continue if Telecom still has the answered call to hand off.
-                if (incomingSystemCallId != null && keepAlive?.handOffIncomingCallToApp(incomingSystemCallId) != true) {
-                    talkOver.cancel()
-                    return@launch
+                // Keep the system call cancellable until the chained route can take over without waiting.
+                if (incomingSystemCallId != null) {
+                    val incoming = keepAlive?.incomingLiveCall
+                    val settings = resolveWhileCallIsPresent(incomingSystemCallId.takeIf { incoming != null }, incoming) {
+                        talkOver.await()
+                    }
+                    if (settings == null || keepAlive?.handOffIncomingCallToApp(incomingSystemCallId) != true) {
+                        val message = keepAlive.incomingCallError(incomingSystemCallId)
+                        _chat.update { it.copy(error = message) }
+                        talkOver.cancel()
+                        return@launch
+                    }
                 }
-                converseChained(session, gateway, profile, pauseMs, opener, talkOver)
+                converseChained(session, gateway, profile, pauseMs, opener, talkOver) {
+                    if (incomingSystemCallId != null) onIncomingReady()
+                }
             } finally {
                 ringing?.cancel()
 
@@ -341,6 +355,7 @@ class VoiceController(
         pauseMs: Long,
         opener: CallReason?,
         settings: Deferred<BargeInSettings>,
+        onReady: () -> Unit,
     ) = coroutineScope {
         // Only talk-over needs call audio, for its echo cancelling. The route is settled before the first listen or
         // the opener, since changing it under a recording or a voice clips them. A gateway that can't say has
@@ -357,6 +372,8 @@ class VoiceController(
         var failures = 0
         var cutIn: String? = null
         try {
+            currentCoroutineContext().ensureActive()
+            onReady()
             if (opener != null) {
                 val said = opener.spokenOpener()
                 _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
@@ -410,17 +427,29 @@ class VoiceController(
      */
     private suspend fun startLive(
         session: ChatSession, gateway: GatewayUrl, profile: String?, opener: CallReason?,
-        callName: String?, incomingSystemCallId: String?, onConnectionResult: suspend () -> Unit,
+        callName: String?, incomingSystemCallId: String?, onIncomingReady: () -> Unit, onConnectionResult: suspend () -> Unit,
     ): Boolean {
         val calls = liveCalls ?: return false
-        val status = audio.voiceLiveStatus(gateway, profile)
+        val incoming = keepAlive?.incomingLiveCall
+        val status = resolveWhileCallIsPresent(incomingSystemCallId.takeIf { incoming != null }, incoming) {
+            audio.voiceLiveStatus(gateway, profile)
+        }
+        if (status == null) {
+            val message = keepAlive.incomingCallError(incomingSystemCallId)
+            _chat.update { it.copy(error = message) }
+            return true
+        }
         if (status !is ApiResult.Success || !status.value.live) return false
         val call = calls.create() ?: return false
         _chat.value = VoiceChatState(VoicePhase.Connecting, live = true)
         var systemCall: dev.hermeskotlin.core.voice.LiveSystemCall? = null
         val conversation = LiveConversation(
             call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult,
-            onReady = { systemCall?.activate() },
+            onReady = {
+                systemCall?.activate()
+                currentCoroutineContext().ensureActive()
+                if (incomingSystemCallId != null) onIncomingReady()
+            },
         )
         liveAppMuted = false
         liveSystemMuted = false
@@ -447,7 +476,13 @@ class VoiceController(
                 }
             }
             // A hung up or timed-out incoming call must not start a separate conversation.
-            if (incomingSystemCallId != null && systemCall == null) return true
+            if (incomingSystemCallId != null && systemCall == null) {
+                error = keepAlive.incomingCallError(incomingSystemCallId)
+                if (error == null && keepAlive?.incomingLiveCall?.value == incomingSystemCallId) {
+                    error = getString(Res.string.voice_error_system_activation)
+                }
+                return true
+            }
             error = conversation.run {
                 call.connect { offer ->
                     when (val answer = audio.startVoiceLive(gateway, offer, conversation.history(), profile)) {

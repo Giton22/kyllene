@@ -320,6 +320,7 @@
     <string name="voice_muted_by_android">Von Android stummgeschaltet</string>
     <string name="voice_muted_in_kyllene">In Kyllene stummgeschaltet</string>
     <string name="voice_error_system_activation">Android konnte den Anruf nicht aktivieren. Versuche es erneut.</string>
+    <string name="voice_error_system_pickup_timeout">Beim Verbinden des Anrufs ist die Zeit abgelaufen. Versuche es erneut.</string>
     <string name="plugin_notifications_what_desktop">Es beobachtet die Chats deiner Bots und schickt jede neue Antwort Ende-zu-Ende verschlüsselt über ntfy.sh an diesen Computer, solange Kyllene läuft.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Erfahre von deinen Bots auch außerhalb des Netzes deines Gateways, Ende-zu-Ende verschlüsselt über ntfy.sh. Installiert das herald-push-Plugin auf dem Gateway. Empfängt Nachrichten, solange Kyllene läuft.</string>
 </resources>

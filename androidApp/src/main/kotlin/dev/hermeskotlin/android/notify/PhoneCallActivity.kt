@@ -95,8 +95,13 @@ class PhoneCallActivity : ComponentActivity() {
         if (id == null) return
         lifecycleScope.launch {
             keeper.telecom.incoming.first { it != id }
-            if (model.pickingUp?.systemCallId == id) leave(null)
+            leaveEndedSystemCall(id)
         }
+    }
+
+    private suspend fun leaveEndedSystemCall(id: String) {
+        val error = model.systemCallError(id)
+        if (model.pickingUp?.systemCallId == id && keeper.telecom.incoming.value != id) leave(error)
     }
 
     private fun unlockThenTalk() {
@@ -115,7 +120,10 @@ class PhoneCallActivity : ComponentActivity() {
     private fun withMicrophone() {
         if (isFinishing || isDestroyed) return
         val managedId = model.pickingUp?.systemCallId
-        if (managedId != null && keeper.telecom.incoming.value != managedId) return leave(null)
+        if (managedId != null && keeper.telecom.incoming.value != managedId) {
+            lifecycleScope.launch { leaveEndedSystemCall(managedId) }
+            return
+        }
         val permission = Manifest.permission.RECORD_AUDIO
         if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) model.start()
         else microphone.launch(permission)

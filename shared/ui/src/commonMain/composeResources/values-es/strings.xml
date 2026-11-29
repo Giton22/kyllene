@@ -320,6 +320,7 @@
     <string name="voice_muted_by_android">Silenciado por Android</string>
     <string name="voice_muted_in_kyllene">Silenciado en Kyllene</string>
     <string name="voice_error_system_activation">Android no pudo activar la llamada. Inténtalo de nuevo.</string>
+    <string name="voice_error_system_pickup_timeout">Se agotó el tiempo para conectar la llamada. Inténtalo de nuevo.</string>
 
     <!-- Desktop push reception. -->
     <string name="plugin_notifications_what_desktop">Vigila los chats de tus bots y envía cada respuesta nueva a este ordenador mientras Kyllene está en ejecución, cifrada de extremo a extremo a través de ntfy.sh.</string>
