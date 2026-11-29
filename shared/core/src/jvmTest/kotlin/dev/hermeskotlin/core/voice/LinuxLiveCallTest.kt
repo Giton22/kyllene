@@ -26,7 +26,8 @@ class LinuxLiveCallTest {
         val app = koinApplication { modules(platformModule) }
         try {
             val call = app.koin.get<LiveCalls>().create()
-            if (System.getProperty("os.name") == "Linux" && System.getProperty("os.arch") in setOf("amd64", "x86_64", "aarch64")) {
+            // Linux and Windows on a supported CPU (nativeDesktopAudio, which DesktopVoiceTest pins down).
+            if (nativeDesktopAudio()) {
                 assertIs<LinuxLiveCall>(call); call.close()
             } else assertNull(call)
         } finally { app.close() }
