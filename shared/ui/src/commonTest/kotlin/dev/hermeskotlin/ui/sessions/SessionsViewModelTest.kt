@@ -1125,9 +1125,10 @@ class SessionsViewModelTest {
         runCurrent()
         assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "a reload mid-batch must not bring the archived row back")
 
-        serverRows = """{"id":"b","title":"Beta"}"""
+        // Once the batch is in, the held reload runs: the gateway's list (now with a new chat) shows.
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
         gate.complete(Unit)
         runCurrent()
-        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
     }
 }
