@@ -132,6 +132,9 @@
     <string name="chat_screen_opening">Megnyitás…</string>
     <string name="chat_screen_tap_answers">Egy koppintással a csevegésben válaszolhatsz</string>
     <string name="chat_screen_click_answers">Egy kattintással a csevegésben válaszolhatsz</string>
+    <string name="chat_screen_asked_earlier_tap">Korábban kérdezte: egy koppintással még válaszolhatsz a csevegésben</string>
+    <string name="chat_screen_asked_earlier_click">Korábban kérdezte: egy kattintással még válaszolhatsz a csevegésben</string>
+    <string name="chat_screen_held">Megvan a válaszod: elküldjük, amint megnyílik a képernyő</string>
 
     <string name="chat_tool_failed">Sikertelen</string>
     <string name="chat_tool_suspicious">Gyanús kimenet</string>

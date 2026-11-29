@@ -132,6 +132,9 @@
     <string name="chat_screen_opening">Ouverture…</string>
     <string name="chat_screen_tap_answers">Un appui répond dans la conversation</string>
     <string name="chat_screen_click_answers">Un clic répond dans la conversation</string>
+    <string name="chat_screen_asked_earlier_tap">Demandé plus tôt : un appui répond encore dans la conversation</string>
+    <string name="chat_screen_asked_earlier_click">Demandé plus tôt : un clic répond encore dans la conversation</string>
+    <string name="chat_screen_held">Réponse retenue : elle part dès que l’écran est ouvert</string>
 
     <string name="chat_tool_failed">Échec</string>
     <string name="chat_tool_suspicious">Sortie suspecte</string>

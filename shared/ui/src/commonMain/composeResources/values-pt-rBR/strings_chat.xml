@@ -132,6 +132,9 @@
     <string name="chat_screen_opening">Abrindo…</string>
     <string name="chat_screen_tap_answers">Um toque responde na conversa</string>
     <string name="chat_screen_click_answers">Um clique responde na conversa</string>
+    <string name="chat_screen_asked_earlier_tap">Perguntado antes: um toque ainda responde na conversa</string>
+    <string name="chat_screen_asked_earlier_click">Perguntado antes: um clique ainda responde na conversa</string>
+    <string name="chat_screen_held">Resposta guardada: ela vai assim que a tela abrir</string>
 
     <string name="chat_tool_failed">Falhou</string>
     <string name="chat_tool_suspicious">Saída suspeita</string>

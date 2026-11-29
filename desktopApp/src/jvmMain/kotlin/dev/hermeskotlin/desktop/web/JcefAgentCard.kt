@@ -128,13 +128,19 @@ private val scriptHash by lazy {
     Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(renderer.encodeToByteArray()))
 }
 
+/** The card page's own style. A card that takes no clicks looks it, after a moment: each new drawing is briefly inert. */
+internal val AGENT_CARD_STYLE = """
+    body { margin: 0; font: 14px system-ui; overflow-wrap: anywhere }
+    main { display: grid; gap: 8px; transition: filter .15s, opacity .15s }
+    main[inert] { filter: grayscale(1); opacity: .7; transition-delay: .25s }
+""".trimIndent()
+
 private fun document() = """
     <!doctype html>
     <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-$scriptHash'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:">
     <style>
-      body { margin: 0; font: 14px system-ui; overflow-wrap: anywhere }
-      main { display: grid; gap: 8px }
+      ${AGENT_CARD_STYLE.lines().joinToString(" ")}
     </style>
     <main></main><script>$renderer</script>
 """.trimIndent()

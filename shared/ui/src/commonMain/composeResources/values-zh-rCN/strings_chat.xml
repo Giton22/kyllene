@@ -129,6 +129,9 @@
     <string name="chat_screen_opening">正在打开…</string>
     <string name="chat_screen_tap_answers">点按即可在对话中回答</string>
     <string name="chat_screen_click_answers">点击即可在对话中回答</string>
+    <string name="chat_screen_asked_earlier_tap">之前问过：点按仍可在对话中回答</string>
+    <string name="chat_screen_asked_earlier_click">之前问过：点击仍可在对话中回答</string>
+    <string name="chat_screen_held">已记下你的回答：屏幕打开后就发送</string>
 
     <string name="chat_tool_failed">失败</string>
     <string name="chat_tool_suspicious">可疑输出</string>

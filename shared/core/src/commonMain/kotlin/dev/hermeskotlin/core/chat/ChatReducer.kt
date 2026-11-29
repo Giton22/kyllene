@@ -713,6 +713,8 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 }
                 // A step of the running turn is saved before its calls end: one with no result row yet still runs.
                 val runningTurn = turnStartedAt != null && row.timestamp != null && row.timestamp >= turnStartedAt
+                val earlier = !row.active || row.compacted ||
+                    (liveSessionId != null && row.sessionId != null && row.sessionId != liveSessionId)
                 val tools = row.storedToolCalls.mapIndexed { i, call ->
                     val result = call.id?.let(results::get)?.content
                     ToolActivity(
@@ -726,6 +728,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,
                         agentScreen = AgentScreen.from(call.name, call.arguments),
+                        earlier = earlier,
                     )
                 }
                 val reasoning = row.reasoningText
