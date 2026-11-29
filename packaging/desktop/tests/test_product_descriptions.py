@@ -25,3 +25,20 @@ class ProductDescriptionsTest(unittest.TestCase):
             with patch.object(product_descriptions, 'RESOURCES', root):
                 with self.assertRaisesRegex(ValueError, 'plain.*description'):
                     product_descriptions.descriptions()
+
+    def test_rejects_text_windows_installer_would_format(self):
+        for description in ('App [Preview]', 'App {beta}'):
+            with self.subTest(description=description), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                values = root / 'values'
+                values.mkdir()
+                (values / 'strings.xml').write_text(
+                    f'<resources><string name="desktop_product_description">{description}</string></resources>',
+                    encoding='utf-8',
+                )
+                with patch.object(product_descriptions, 'RESOURCES', root):
+                    with self.assertRaisesRegex(ValueError, 'plain.*description'):
+                        product_descriptions.descriptions()
+
+    def test_the_shipped_descriptions_are_plain(self):
+        self.assertIn('en', product_descriptions.descriptions())
