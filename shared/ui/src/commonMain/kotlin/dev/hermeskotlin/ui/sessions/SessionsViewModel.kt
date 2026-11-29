@@ -663,7 +663,7 @@ class SessionsViewModel(
         val url = gateway?.gatewayUrl ?: return
         val activeProfile = profile
         // A reload that started before the undo would bring back the list without the row.
-        loadJob?.cancel()
+        cancelLoadForBulk()
         val sameSearch = query.text.toString() == undo.query
         val sameProject = _state.value.project?.id == undo.projectId
         val rows = undo.rows
@@ -729,7 +729,7 @@ class SessionsViewModel(
         val scope = bound.value
         val toChange = targets.distinctBy { it.id }.filter { it.pinned != pinned && it.id !in inFlightBulkIds }
         if (toChange.isEmpty()) return
-        loadJob?.cancel()
+        cancelLoadForBulk()
         val ids = toChange.mapTo(HashSet()) { it.id }
         _state.update { state ->
             fun List<SessionSummary>.patched() = map { if (it.id in ids) it.copy(pinned = pinned) else it }
@@ -784,7 +784,7 @@ class SessionsViewModel(
         val scope = bound.value
         val toChange = targets.distinctBy { it.id }.filter { it.archived != archived && it.id !in inFlightBulkIds }
         if (toChange.isEmpty()) return
-        loadJob?.cancel()
+        cancelLoadForBulk()
         val before = _state.value
         val captured = toChange.map { s ->
             ArchivedRow(
@@ -885,7 +885,7 @@ class SessionsViewModel(
         val scope = bound.value
         val toDelete = targets.distinctBy { it.id }.filter { it.id !in inFlightBulkIds }
         if (toDelete.isEmpty()) return
-        loadJob?.cancel()
+        cancelLoadForBulk()
         val before = _state.value
         val captured = toDelete.map { s ->
             ArchivedRow(
@@ -953,6 +953,19 @@ class SessionsViewModel(
             } finally {
                 finishBulk(ids)
             }
+        }
+    }
+
+    /**
+     * Cancels an in-flight list load so stale pre-mutation rows cannot overwrite an optimistic bulk edit,
+     * clears any active loading/refreshing spinners immediately, and schedules one fresh reload after the batch.
+     */
+    private fun cancelLoadForBulk() {
+        val wasLoading = loadJob?.isActive == true
+        loadJob?.cancel()
+        if (wasLoading) {
+            deferredReload = true
+            _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
         }
     }
 

@@ -104,6 +104,8 @@ class SessionsViewModelTest {
         listLimits: MutableList<Int> = mutableListOf(),
         /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
         beforeMutate: suspend () -> Unit = {},
+        /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
+        beforeList: suspend () -> Unit = {},
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -112,6 +114,7 @@ class SessionsViewModelTest {
         config.addHandler { request ->
             when {
                 request.url.encodedPath == "/api/sessions" -> {
+                    beforeList()
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
                     val limit = request.url.parameters["limit"]?.toInt() ?: 20
                     listRequests += request.url.parameters["archived"] to offset
@@ -1077,5 +1080,32 @@ class SessionsViewModelTest {
         gate.complete(Unit)
 
         assertTrue(vm.state.first { it.sessionExpired }.sessionExpired)
+    }
+
+    @Test
+    fun bulkActionDuringSlowRefreshClearsSpinnerAndReloadsAfterBatch() = runTest(dispatcher) {
+        var gate: CompletableDeferred<Unit>? = null
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(
+            total = 2,
+            rowsNow = { serverRows },
+            beforeList = { gate?.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        // Start a slow pull-to-refresh; then trigger a bulk action before the refresh answers.
+        gate = CompletableDeferred()
+        vm.refresh()
+        assertTrue(vm.state.value.refreshing)
+
+        // Release subsequent reloads (the deferred reload after the batch completes).
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        gate = null
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+
+        assertFalse(vm.state.value.refreshing, "refresh spinner must not stick when a bulk action cancels loadJob")
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
     }
 }
