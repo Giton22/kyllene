@@ -55,6 +55,10 @@ val PhoneTool.hasWriteConfirmation: Boolean
 fun AppSettings.requiresPhoneToolPermission(tool: PhoneTool): Boolean =
     tool.hasWriteConfirmation && (phoneToolsAsk[tool.id] ?: true)
 
+/** [tool]'s approval set to [required]; unchanged for a tool that's off or has nothing to approve. */
+fun AppSettings.withPhoneToolApproval(tool: PhoneTool, required: Boolean): AppSettings =
+    if (!tool.hasWriteConfirmation || tool !in enabledPhoneTools()) this else copy(phoneToolsAsk = phoneToolsAsk + (tool.id to required))
+
 /** An approval or a question rings this phone like a call: its own switch, under the Phone tools switch. */
 val AppSettings.ringsForAnswers: Boolean get() = phoneTools && phoneRings
 
