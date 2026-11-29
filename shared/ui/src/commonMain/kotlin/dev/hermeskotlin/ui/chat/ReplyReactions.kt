@@ -1,6 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -27,9 +30,13 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.body
+import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.surfaceElevated
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.chat_agent_reaction
 import dev.hermeskotlin.ui.resources.chat_react_acknowledge
 import dev.hermeskotlin.ui.resources.chat_react_continue
 import dev.hermeskotlin.ui.resources.chat_react_explain
@@ -87,6 +94,25 @@ internal fun ReplyReactionBadge(emoji: String, modifier: Modifier = Modifier) {
             UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(ReplyReactionBadgeIcon))
         } else {
             Text(emoji, style = Theme[typography][body], singleLine = true, modifier = Modifier.clearAndSetSemantics {})
+        }
+    }
+}
+
+@Composable
+internal fun AgentReactionBadge(emoji: String, modifier: Modifier = Modifier) {
+    val label = stringResource(Res.string.chat_agent_reaction, emoji)
+    val icon = reactionIcon(emoji)
+    Box(
+        modifier.background(Theme[colors][surfaceElevated], CircleShape)
+            .border(1.dp, Theme[colors][stroke], CircleShape)
+            .size(26.dp, 20.dp)
+            .clearAndSetSemantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) {
+            UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(13.dp))
+        } else {
+            Text(emoji, style = Theme[typography][caption], singleLine = true)
         }
     }
 }

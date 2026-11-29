@@ -164,6 +164,24 @@ class ChatSessionTest {
     }
 
     @Test
+    fun agentReactionBeforeThePromptRowIsShownReloadsOnlyItsOwnChat() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        history = """{"session_id":"stored-1","messages":[
+            {"id":3,"role":"user","content":"New prompt","display_metadata":{
+            "reactions":[{"author":"agent","emoji":"👍"}]}}]}"""
+        val reaction = """{"row_id":3,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""
+
+        transport.push(event("message.reaction", "other-chat", reaction))
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.messages.none { it.key == "row-3" })
+
+        transport.push(event("message.reaction", "rt1", reaction))
+        testScheduler.runCurrent()
+        val prompt = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.key == "row-3" }
+        assertEquals("👍", prompt.agentReaction)
+    }
+
+    @Test
     fun clearingAReactionSurvivesLoadingEarlierHistory() = runTest {
         val rows = (3 until HISTORY_PAGE + 3).joinToString(",") { id ->
             val role = if (id % 2 != 0) "user" else "assistant"

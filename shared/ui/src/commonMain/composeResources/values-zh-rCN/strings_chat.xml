@@ -491,6 +491,7 @@
     <string name="chat_react_acknowledge">知道了</string>
     <string name="chat_react_continue">继续</string>
     <string name="chat_react_verify">验证</string>
+    <string name="chat_agent_reaction">智能体用 %1$s 作出了回应</string>
     <string name="chat_react_explain">解释</string>
     <string name="chat_reply_more">更多</string>
     <string name="chat_message_actions">消息操作</string>
