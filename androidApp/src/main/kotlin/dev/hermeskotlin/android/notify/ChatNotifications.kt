@@ -254,9 +254,9 @@ class ChatNotifications(
             .setContentText(title?.let { "$it · $status" } ?: status)
             .setOnlyAlertOnce(true)
             .setAutoCancel(false)
-            .setOngoing(true)
+            .setOngoing(state != null)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setRequestPromotedOngoing(true)
+            .setRequestPromotedOngoing(state != null)
             .setDeleteIntent(action(NotificationActionReceiver.ACTION_LIVE_UPDATE_CLEARED, liveUpdateToken.toString()) {
                 putExtra(NotificationActionReceiver.EXTRA_LIVE_UPDATE, liveUpdateToken)
             })

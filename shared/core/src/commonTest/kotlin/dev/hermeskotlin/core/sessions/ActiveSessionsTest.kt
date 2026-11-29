@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.sessions
 
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
 import kotlinx.coroutines.CoroutineScope
@@ -11,6 +12,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class ActiveSessionsTest {
@@ -26,8 +29,8 @@ class ActiveSessionsTest {
     private fun row(key: String, status: String) =
         """{"id":"rt-$key","session_key":"$key","status":"$status","title":"","preview":"","current":false}"""
 
-    private suspend fun connect(scope: CoroutineScope): Gateway {
-        val fake = FakeGateway(scope, reconnects = false).apply { ready = { FakeGateway.QUIET_READY } }
+    private suspend fun connect(scope: CoroutineScope, reconnects: Boolean = false): Gateway {
+        val fake = FakeGateway(scope, reconnects).apply { ready = { FakeGateway.QUIET_READY } }
         val gateway = Gateway(fake)
         fake.answer = { call ->
             if (call.method != "session.active_list") {
@@ -146,5 +149,28 @@ class ActiveSessionsTest {
 
         gateway.transport.serverClose(1006, "gone")
         assertEquals(LiveSessions(), active.live.first { it.statuses.isEmpty() })
+    }
+
+    @Test
+    fun theFirstAnswerAfterReconnectBelongsToTheNewSocketEvenIfObservedLater() = runTest {
+        val gateway = connect(backgroundScope, reconnects = true)
+        gateway.answer = """{"sessions":[${row("old", "working")}]}"""
+        val active = active(gateway)
+        backgroundScope.launch { active.live.collect {} }
+        val old = active.live.first { "old" in it.rows }
+        val oldClient = assertIs<ConnectionState.Connected>(gateway.connection.state.value).client
+        assertTrue(old.belongsTo(oldClient))
+
+        gateway.answer = """{"sessions":[${row("new", "working")}]}"""
+        gateway.transport.serverClose(1006, "gone")
+        val first = active.live.first { "new" in it.rows }
+        advanceTimeBy(2)
+        val newClient = assertIs<ConnectionState.Connected>(gateway.connection.state.value).client
+
+        assertEquals(2, gateway.asked)
+        assertTrue(first.askedAtMillis < testScheduler.currentTime)
+        assertTrue(first.belongsTo(newClient))
+        assertFalse(old.belongsTo(newClient))
+        assertFalse(first.belongsTo(oldClient))
     }
 }

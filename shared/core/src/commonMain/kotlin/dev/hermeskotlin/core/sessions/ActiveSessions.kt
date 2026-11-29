@@ -64,8 +64,15 @@ enum class LiveStatus {
 data class LiveSession(val runtimeId: String, val status: LiveStatus, val title: String = "")
 
 /** The gateway's live sessions by stored session id, as asked at [askedAtMillis] (epoch ms; 0 before any answer). */
-data class LiveSessions(val rows: Map<String, LiveSession> = emptyMap(), val askedAtMillis: Long = 0) {
+data class LiveSessions(
+    val rows: Map<String, LiveSession> = emptyMap(),
+    val askedAtMillis: Long = 0,
+    private val client: JsonRpcClient? = null,
+) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
+
+    /** A cached answer is valid only for the socket that supplied it. */
+    fun belongsTo(client: JsonRpcClient): Boolean = this.client === client
 }
 
 /**
@@ -122,7 +129,7 @@ class ActiveSessions(
                 // A timeout or a dropped reply: the last answer stands until the next ask.
                 null
             }
-            if (rows != null) send(LiveSessions(rows, askedAt))
+            if (rows != null) send(LiveSessions(rows, askedAt, client))
             val nudged = withTimeoutOrNull(if (inBackground) backgroundPollMs else pollMs) {
                 select { nudges.onReceive { true }; wakes.onReceive { false } }
             }

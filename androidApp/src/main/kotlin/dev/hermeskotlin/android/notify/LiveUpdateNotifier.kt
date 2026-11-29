@@ -38,27 +38,28 @@ class LiveUpdateNotifier(
             var wasIdle = false
             val enabled = settings.settings.map { it?.liveUpdates == true && it.pushAnywhere }.distinctUntilChanged()
             val open = host.session.flatMapLatest { it?.state ?: flowOf(null) }
-            val connectedAt = connection.state
+            val connectedClient = connection.state
                 .map { (it as? ConnectionState.Connected)?.client }
                 .distinctUntilChanged()
-                .map { it?.let { System.currentTimeMillis() } }
-            combine(enabled, connectedAt) { on, linkedAt -> linkedAt?.takeIf { on } }
+            combine(enabled, connectedClient) { on, client -> client?.takeIf { on } }
                 .distinctUntilChanged()
-                .flatMapLatest { linkedAt ->
+                .flatMapLatest { client ->
                     selection.clear()
-                    var lastActive = Update(null, null)
-                    if (linkedAt == null) flowOf(null)
-                    else combine(attention.running, attention.waiting, active.live, open) { runs, waits, live, chat ->
-                        // A cached active list can arrive before this socket has reported its own sessions.
-                        if (live.askedAtMillis < linkedAt) return@combine null
+                    var lastActive: Update? = null
+                    if (client == null) flowOf(null)
+                    else combine(
+                        attention.running, attention.waiting, active.live, open, bots.liveUpdateAppearanceRevision,
+                    ) { runs, waits, live, chat, appearanceRevision ->
+                        if (!live.belongsTo(client)) return@combine null
                         val state = selection.update(
                             chat?.storedSessionId, runs.filterValues { it }.keys, waits.keys,
                             preferOpened = visibility.visible.value,
-                        ) ?: return@combine lastActive.copy(state = null, approval = false)
+                        ) ?: return@combine lastActive?.copy(state = null, approval = false, appearanceRevision = appearanceRevision)
                         val title = bots.botWithChat(state.chat)?.label
                             ?: chat?.takeIf { it.storedSessionId == state.chat }?.title?.takeIf { it.isNotBlank() }
                             ?: live.rows[state.chat]?.title?.takeIf { it.isNotBlank() }
-                        Update(state.chat, title, state, waits[state.chat] == Waiting.Approval).also { lastActive = it }
+                        Update(state.chat, title, state, waits[state.chat] == Waiting.Approval, appearanceRevision)
+                            .also { lastActive = it }
                     }.onStart { emit(null) }
                 }
                 .distinctUntilChanged()
@@ -78,9 +79,10 @@ class LiveUpdateNotifier(
     }
 
     private data class Update(
-        val chat: String?,
+        val chat: String,
         val title: String?,
-        val state: LiveUpdateState? = null,
-        val approval: Boolean = false,
+        val state: LiveUpdateState?,
+        val approval: Boolean,
+        val appearanceRevision: Long,
     )
 }
