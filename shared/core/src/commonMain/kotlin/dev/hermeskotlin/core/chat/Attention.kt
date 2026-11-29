@@ -90,7 +90,7 @@ class AttentionTracker(
         val session = host.session.value
         // A detached chat retains its last state while resume catches up on the new socket.
         val attached = open?.takeIf {
-            client != null && live.belongsTo(client) && session != null && session.state.value === it && session.isAttachedTo(client)
+            client != null && live.belongsTo(client) && session != null && session.state.value == it && session.isAttachedTo(client)
         }
         LiveAttention(
             live, open,
