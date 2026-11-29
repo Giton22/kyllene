@@ -246,13 +246,10 @@ class BotsViewModel(
                 }
         }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
-        // so every bot on the roster shows its Running and Waiting marks even when not open. Only while the roster
-        // can show: closed or in the background, a poll per bot would go out for marks nobody sees.
+        // so every bot on the roster shows its Running and Waiting marks even when not open.
         if (active != null) {
             viewModelScope.launch {
-                combine(_state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } }, visible, desktopRoomOpen) { names, shown, room ->
-                    if (shown || room) names else emptySet()
-                }
+                _state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } }
                     .distinctUntilChanged()
                     .collect { names -> active.watchProfiles(this@BotsViewModel, names) }
             }
