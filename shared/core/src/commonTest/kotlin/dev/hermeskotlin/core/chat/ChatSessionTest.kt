@@ -281,6 +281,42 @@ class ChatSessionTest {
     }
 
     @Test
+    fun agentReactionToTheRunningPromptWaitsForItsReceiptInsteadOfReadingMidTurn() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a1","status":"queued"}""")) { null }
+        testScheduler.runCurrent()
+        val replies = chat.state.value.messages.count { it is ChatMessage.Assistant }
+        assertTrue(chat.send("react to this"))
+        val submission = assertNotNull(transport.sent.value.single { it.isCall("prompt.submit") }.param("submission_id"))
+        val key = chat.state.value.messages.last().key
+        val reply = gateway.http
+        var reads = 0
+        gateway.http = { request ->
+            reads++
+            reply(this, request)
+        }
+        transport.push(event("message.start", "stored-1"))
+        transport.push(event("tool.complete", "stored-1", """{"tool_id":"t1","name":"react_to_message"}"""))
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        // A read now would lay the turn's saved tool step beside the live reply.
+        assertEquals(0, reads)
+        assertTrue(chat.state.value.running)
+        // A newer reaction to the same prompt replaces the held one.
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"🚀"}]}"""))
+        testScheduler.runCurrent()
+
+        transport.push(event("message.complete", "stored-1",
+            """{"text":"Done","status":"complete","persisted_turn":{"row_ids":[9,10],"complete":true,"user_row_id":9,"submission_id":"$submission"}}"""))
+        val done = chat.state.first { !it.running }
+        assertEquals("🚀", assertIs<ChatMessage.User>(done.messages.first { it.key == key }).agentReaction)
+        testScheduler.runCurrent()
+        assertEquals(0, reads)
+        assertEquals(replies + 1, chat.state.value.messages.count { it is ChatMessage.Assistant })
+    }
+
+    @Test
     fun clearingAReactionSurvivesLoadingEarlierHistory() = runTest {
         val rows = (3 until HISTORY_PAGE + 3).joinToString(",") { id ->
             val role = if (id % 2 != 0) "user" else "assistant"
