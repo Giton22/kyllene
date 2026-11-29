@@ -5,11 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -105,14 +108,19 @@ internal fun AgentReactionBadge(emoji: String, modifier: Modifier = Modifier) {
     Box(
         modifier.background(Theme[colors][surfaceElevated], CircleShape)
             .border(1.dp, Theme[colors][stroke], CircleShape)
-            .size(26.dp, 20.dp)
+            .height(20.dp)
+            .widthIn(min = 26.dp, max = 56.dp)
             .clearAndSetSemantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {
             UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(13.dp))
         } else {
-            Text(emoji, style = Theme[typography][caption], singleLine = true)
+            // Emoji in this badge is a glyph sized like the vector icon. The spoken label carries its meaning.
+            val glyphStyle = with(LocalDensity.current) {
+                Theme[typography][caption].copy(fontSize = 12.dp.toSp(), lineHeight = 16.dp.toSp())
+            }
+            Text(emoji, style = glyphStyle, singleLine = true)
         }
     }
 }

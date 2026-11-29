@@ -182,6 +182,44 @@ class ChatSessionTest {
     }
 
     @Test
+    fun liveAgentReactionUpdatesAnAlreadySavedPromptInTheOfflineCopy() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false}""",
+        ))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        testScheduler.runCurrent()
+
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reply = gateway.http
+        gateway.http = { request ->
+            if (started.complete(Unit)) release.await()
+            reply(this, request)
+        }
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","content":"New prompt"},
+            {"id":4,"role":"assistant","content":"New reply"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"New reply","status":"complete"}"""))
+        started.await()
+
+        transport.push(event("message.reaction", "rt1",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().first().agentReaction)
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        val saved = assertNotNull(cache.savedTranscript(url, null, "stored-1"))
+        assertEquals("👍", saved.rows.first().agentReaction)
+        assertEquals(listOf(1L, 2L, 3L, 4L), saved.rows.map { it.id })
+
+        transport.push(event("message.reaction", "rt1", """{"row_id":1,"role":"user","reactions":[]}"""))
+        testScheduler.runCurrent()
+        assertNull(cache.savedTranscript(url, null, "stored-1")?.rows?.first()?.agentReaction)
+    }
+
+    @Test
     fun clearingAReactionSurvivesLoadingEarlierHistory() = runTest {
         val rows = (3 until HISTORY_PAGE + 3).joinToString(",") { id ->
             val role = if (id % 2 != 0) "user" else "assistant"

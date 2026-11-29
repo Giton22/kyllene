@@ -2915,11 +2915,13 @@ class ChatSession(
             "message.reaction" -> {
                 val payload = event.payload as? JsonObject
                 val rowId = payload.long("row_id")
-                if (payload.string("role") == "user" && rowId != null && payload?.get("reactions") is JsonArray &&
-                    _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }
-                ) {
+                if (payload.string("role") == "user" && rowId != null && payload?.get("reactions") is JsonArray) {
                     // A reaction can arrive before this prompt's saved row is named by the turn's receipt.
-                    scope.launch { loadHistory() }
+                    if (_state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == rowId }) {
+                        scope.launch { loadHistory() }
+                    } else {
+                        scope.launch { saveAgentReaction(rowId) }
+                    }
                 }
             }
             "message.start" -> if (ownTurnsPending > 0) {
@@ -3013,6 +3015,7 @@ class ChatSession(
                     // A write still under way would bring it back.
                     saveJob?.cancel()
                     savedCopyKey = null
+                    latestSavedRows = null
                     cache?.forgetChat(gateway, profile, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
@@ -3034,6 +3037,7 @@ class ChatSession(
 
     /** The last saved copy's row count, newest row ID and reactions by author. */
     private var savedCopyKey: Triple<Int, Long?, List<Triple<Long?, String?, String?>>>? = null
+    private var latestSavedRows: Pair<List<SessionMessage>, String?>? = null
     private var saveJob: Job? = null
     private val savedCopyRefreshMutex = Mutex()
 
@@ -3048,8 +3052,29 @@ class ChatSession(
         val key = Triple(saved.size, saved.lastOrNull()?.id, reactions)
         if (key == savedCopyKey) return
         savedCopyKey = key
+        latestSavedRows = saved to savedSessionId
         saveJob?.cancel()
         saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, saved, savedSessionId) }
+    }
+
+    private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
+        historyMutex.withLock history@{
+            val state = _state.value
+            val id = state.storedSessionId ?: return@history
+            val prompt = state.messages.filterIsInstance<ChatMessage.User>()
+                .lastOrNull { it.agentReactionRowId == rowId } ?: return@history
+            fun updateReaction(source: List<SessionMessage>): List<SessionMessage> {
+                val index = source.indexOfLast { it.id == rowId && it.role == "user" }
+                if (index < 0 || source[index].agentReaction == prompt.agentReaction) return source
+                return source.toMutableList().apply { set(index, get(index).withAgentReaction(prompt.agentReaction)) }
+            }
+            rows = updateReaction(rows)
+            // The offline copy can contain newer rows from completed turns still shown through live events.
+            latestSavedRows?.let { (saved, savedSessionId) ->
+                val updated = updateReaction(saved)
+                if (updated !== saved) saveCopy(id, updated, savedSessionId)
+            }
+        }
     }
 
     /**

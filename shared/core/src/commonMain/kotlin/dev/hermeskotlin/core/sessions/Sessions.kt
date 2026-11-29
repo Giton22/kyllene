@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.sessions
 
 import dev.hermeskotlin.core.chat.displayMetadataObject
 import dev.hermeskotlin.core.chat.reactionEmoji
+import dev.hermeskotlin.core.chat.string
 import dev.hermeskotlin.core.chat.userReactionEmoji
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.SerialName
@@ -174,6 +175,15 @@ data class SessionMessage(
     val userReaction: String? get() = userReactionEmoji(displayMetadataObject(displayMetadata)?.get("reactions"))
 
     val agentReaction: String? get() = reactionEmoji(displayMetadataObject(displayMetadata)?.get("reactions"), "agent")
+
+    internal fun withAgentReaction(emoji: String?): SessionMessage {
+        val metadata = displayMetadataObject(displayMetadata).orEmpty().toMutableMap()
+        val reactions = (metadata["reactions"] as? JsonArray).orEmpty()
+            .filterNot { (it as? JsonObject).string("author") == "agent" }.toMutableList()
+        if (emoji != null) reactions.add(JsonObject(mapOf("author" to JsonPrimitive("agent"), "emoji" to JsonPrimitive(emoji))))
+        if (reactions.isEmpty()) metadata.remove("reactions") else metadata["reactions"] = JsonArray(reactions)
+        return copy(displayMetadata = JsonObject(metadata).takeIf { it.isNotEmpty() })
+    }
 
     /** The part of a reply a stopped turn had streamed, which hermes-agent marks (v0.23.4 agent/turn_api_call.py). */
     val stopped: Boolean get() = (displayMetadataObject(displayMetadata)?.get("interrupted") as? JsonPrimitive)?.booleanOrNull == true
