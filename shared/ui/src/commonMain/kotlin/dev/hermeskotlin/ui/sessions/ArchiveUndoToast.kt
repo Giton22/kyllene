@@ -117,7 +117,8 @@ private fun UndoToast(viewModel: SessionsViewModel, modifier: Modifier = Modifie
                 modifier = modifier.widthIn(max = MaxToastWidth).fillMaxWidth().hoverable(hover),
                 icon = if (it.session.archived) Lucide.ArchiveRestore else Lucide.Archive,
                 actionLabel = stringResource(Res.string.sessions_undo),
-                onAction = viewModel::undoArchive,
+                // The offer it shows: while it fades out, the view model's has already gone.
+                onAction = { viewModel.undoArchive(it) },
                 // It goes by itself, unless a screen reader keeps it until it's closed.
                 onDismiss = viewModel::dismissUndo.takeIf { timeout == Long.MAX_VALUE },
                 // Which chat, too.
