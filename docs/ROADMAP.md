@@ -189,6 +189,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Account (sign out, change gateway) and about (app and gateway versions, update check)
 - [x] Support Kyllene: star on GitHub, Ko-fi and GitHub Sponsors, and a Contributors and supporters page naming the maintainers, contributors and the supporters who want to be named, with new contributors and public GitHub sponsors added by a weekly pull request. A card at the top of the sidebar asks once for a star or a tip: at once for someone who already had a gateway saved, three weeks after a fresh install
 - [x] Manage several saved gateways: add, rename, remove (signs out of it), choose a primary (listed first, taken over when the gateway in use is removed). Switching keeps each one signed in and reopens where you left off on it; the app opens on the last one used
+- [x] Several addresses for one machine (say a Tailscale name and a LAN address): a saved gateway's menu saves it as the same machine as another (off until set). When the one in use stops answering at all (its name doesn't resolve, nothing listens, no route, connecting times out) for 10 s and two attempts in a row, the app moves to the next signed-in address for that machine, in the open chat and profile, and says so ("Couldn't reach … Switched to …"). Each address is left once per outage: when none answers, it stays on the last and keeps retrying. A 5xx, a certificate problem, a login page or no network at all never moves it
 
 ---
 

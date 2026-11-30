@@ -248,6 +248,7 @@
     <string name="gateways_same_machine_detail">Ha a(z) „%1$s” nem válaszol, a Kyllene átvált egy másik, ugyanehhez a géphez mentett címre.</string>
     <string name="gateways_same_machine_none">Egyik sem</string>
     <string name="gateways_same_machine_as">Ugyanaz a gép, mint %1$s</string>
+    <string name="gateways_failed_over">%1$s nem volt elérhető. Átváltva erre: %2$s.</string>
 
     <string name="connect_welcome">Üdv a Kyllene-ben</string>
     <string name="connect_welcome_detail">Csatlakozz a Hermes Agent Gateway-edhez. Semmi sem megy el, amíg be nem jelentkezel.</string>

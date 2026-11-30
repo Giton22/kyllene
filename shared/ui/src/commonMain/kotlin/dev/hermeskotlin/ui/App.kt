@@ -86,6 +86,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import dev.hermeskotlin.ui.connect.ConnectScreen
+import dev.hermeskotlin.ui.gateways.FailoverToast
 import dev.hermeskotlin.ui.gateways.GatewaysSheet
 import dev.hermeskotlin.ui.sessions.ArchiveUndoToast
 import dev.hermeskotlin.ui.sessions.drawerOver
@@ -954,6 +955,9 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     }
 
     ArchiveUndoToast(sidebar)
+    val failedOver by app.failedOver.collectAsStateWithLifecycle()
+    // Over the chat, as the archive's Undo is: not out across the drawer's scrim.
+    if (!drawerOver) FailoverToast(failedOver, onDismiss = app::dismissFailover)
 
     val shortcutBus = LocalShortcuts.current
     val settingsStore = koinInject<SettingsStore>()

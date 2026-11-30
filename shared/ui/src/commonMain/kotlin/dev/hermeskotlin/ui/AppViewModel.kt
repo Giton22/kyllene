@@ -15,11 +15,13 @@ import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
+import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ClientCertAliases
+import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayList
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.inbox.InboxStore
@@ -87,6 +89,12 @@ sealed interface Route {
     }
 }
 
+/**
+ * The app moved from [from] to [to], another address for the same machine, because [from] stopped answering; [id]
+ * tells one move from the next.
+ */
+data class FailoverNotice(val from: String, val to: String, val id: Long)
+
 /** The saved gateways to switch between, and which of them still hold a session (switch without signing in). */
 data class GatewayChoices(val list: GatewayList = GatewayList(), val signedIn: Set<String> = emptySet())
 
@@ -119,6 +127,8 @@ class AppViewModel(
     private val seen: SeenStore? = null,
     /** Each gateway's Inbox kept on the phone, which goes with the gateway. */
     private val inbox: InboxStore? = null,
+    /** When to move to another address for the same machine. */
+    private val failover: GatewayFailover = GatewayFailover(),
     /** Aliases picked on the Connect screen before their gateway is saved; saved gateways carry their own. */
     private val certs: ClientCertAliases,
 ) : ViewModel() {
@@ -142,6 +152,17 @@ class AppViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, GatewayChoices())
 
     private var newChatCount = 0L
+
+    private val _failedOver = MutableStateFlow<FailoverNotice?>(null)
+
+    /** The last move to another address for the same machine, until it's been shown. */
+    val failedOver: StateFlow<FailoverNotice?> = _failedOver.asStateFlow()
+    private var failingOver: Job? = null
+    private var failovers = 0L
+
+    fun dismissFailover() {
+        _failedOver.value = null
+    }
     private var shownCallTarget: ChatTarget? = null
 
     /** Present each call once; rotation and unread-position updates keep later UI state. */
@@ -195,6 +216,12 @@ class AppViewModel(
         viewModelScope.launch {
             connection.state.collect { state ->
                 if (state is ConnectionState.SessionExpired) onSessionExpired()
+                // One move at a time; the next waits for the new address's own misses.
+                if (failingOver?.isActive == true) return@collect
+                val current = signedInGateway()
+                val choices = gatewayChoices.value
+                val target = failover.next(state, current, choices.list) { it.url in choices.signedIn } ?: return@collect
+                if (current != null) failingOver = viewModelScope.launch { failOver(current, target) }
             }
         }
         viewModelScope.launch {
@@ -342,6 +369,8 @@ class AppViewModel(
     fun switchGateway(gateway: SavedGateway, fresh: Boolean = false) {
         cancelPendingCall()
         if (gateway.url == signedInGateway()?.url) return
+        // The user's own pick: addresses the app moved away from may be moved to again.
+        failover.reset()
         viewModelScope.launch { open(gateway, fresh) }
     }
 
@@ -625,6 +654,21 @@ class AppViewModel(
             else -> return false
         }
         return true
+    }
+
+    /**
+     * [from] stopped answering: moves to [to], an address for the same machine, through the same path as a switch, so
+     * late answers from [from] go as they do then. The machine is the same, so are its profiles and chats: the user
+     * stays in the profile and chat they were in, which [home] then opens there.
+     */
+    private suspend fun failOver(from: SavedGateway, to: SavedGateway) {
+        cancelPendingCall()
+        val open = (_route.value as? Route.Chat)?.target?.takeIf { it.gateway.url == from.url } ?: return
+        profiles.set(to.gatewayUrl, currentProfile())
+        val stored = open.storedSessionId
+        if (stored != null) lastChats.set(to.gatewayUrl, LastChat(stored, open.title, open.bot?.name, open.bot?.label), open.rememberedIn)
+        open(to, fresh = stored == null)
+        if (signedInGateway()?.url == to.url) _failedOver.value = FailoverNotice(from.label, to.label, ++failovers)
     }
 
     private suspend fun open(gateway: SavedGateway, fresh: Boolean = false) {

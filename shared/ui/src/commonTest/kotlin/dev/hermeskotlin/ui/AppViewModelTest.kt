@@ -24,6 +24,7 @@ import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
+import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
@@ -45,6 +46,7 @@ import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.http.Cookie
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
@@ -53,6 +55,7 @@ import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -106,7 +109,8 @@ class AppViewModelTest {
     private val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 0L }
 
     // The connection waits on its ticket for good (a retry loop would keep the test clock busy, so a missed
-    // route would hang instead of time out); every other call fails, and sign-out still wipes cookies.
+    // route would hang instead of time out), except on an address in [unreachable], where nothing answers; every
+    // other call fails, and sign-out still wipes cookies.
     // On the test dispatcher, so no request is still finishing on another thread when a test ends.
     private val client = createHttpClient(
         MockEngine(
@@ -114,6 +118,7 @@ class AppViewModelTest {
                 dispatcher = this@AppViewModelTest.dispatcher
                 addHandler { request ->
                     if (request.url.encodedPath.endsWith("ws-ticket")) {
+                        if (request.url.host in unreachable) throw ConnectTimeoutException("Connect timeout has expired [url=${request.url}]")
                         if (botTransport == null) awaitCancellation()
                         return@addHandler respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
                     }
@@ -130,6 +135,7 @@ class AppViewModelTest {
     private lateinit var callSettings: SettingsStore
     private var sessionStatus = HttpStatusCode.OK
     private var sessionGate: CompletableDeferred<Unit>? = null
+    private val unreachable = mutableSetOf<String>()
 
     @BeforeTest fun setUp() = Dispatchers.setMain(dispatcher)
 
@@ -137,12 +143,14 @@ class AppViewModelTest {
 
     // The connection's retry loop runs in the test's background scope, so it stops with the test.
     private fun TestScope.viewModel(callStore: SettingsStore? = null, certs: ClientCertAliases = ClientCertAliases()): AppViewModel {
+        // On the test's clock, as the connection's backoff is.
+        val failover = GatewayFailover { testScheduler.currentTime }
         val connection = GatewayConnection(auth, openSocket = { _, _ -> botTransport ?: error("no socket in tests") }, scope = backgroundScope)
         val host = ChatHost(connection, SessionsApi(client), backgroundScope)
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, failover = failover, certs = certs)
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
@@ -1222,5 +1230,99 @@ class AppViewModelTest {
         app.switchProfile("work", fresh = true)
         val work = (app.route.first { it is Route.Chat && it.target.profile == "work" } as Route.Chat).target
         assertNull(work.storedSessionId)
+    }
+
+    // Two addresses saved for one machine: a tailnet name, in use, and its local network address.
+    private val tailnet = SavedGateway("https://home.example.ts.net", name = "Tailnet")
+    private val wifi = SavedGateway("http://192.168.1.20:9119", name = "Home Wi-Fi")
+
+    private suspend fun oneMachine() {
+        gateways.save(wifi)
+        gateways.save(tailnet)
+        gateways.setGroup(wifi.url, tailnet.url)
+        signedIn(tailnet)
+        signedIn(wifi)
+    }
+
+    @Test
+    fun anAddressThatStopsAnsweringMovesToTheSameMachinesOtherWhereTheUserWas() = runTest {
+        oneMachine()
+        ProfileStore(store).set(tailnet.gatewayUrl, "work")
+        lastChats.set(tailnet.gatewayUrl, LastChat("s1", "Planning"), "work")
+        // The other address was last left on another chat, in another profile.
+        lastChats.set(wifi.gatewayUrl, LastChat("w9", "Elsewhere"))
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        assertEquals("s1", vm.awaitChat(tailnet).target.storedSessionId)
+
+        val moved = vm.awaitChat(wifi).target
+
+        // The same chat in the same profile, on the address that answers.
+        assertEquals("s1", moved.storedSessionId)
+        assertEquals("work", moved.profile)
+        assertEquals("work", vm.chatsProfile.value)
+        assertEquals(wifi.url, gateways.current()?.url)
+        // Not before the window: one attempt failing doesn't move the user.
+        assertTrue(testScheduler.currentTime >= GatewayFailover.WINDOW_MS)
+        val notice = assertNotNull(vm.failedOver.value)
+        assertEquals("Tailnet" to "Home Wi-Fi", notice.from to notice.to)
+        vm.dismissFailover()
+        assertNull(vm.failedOver.value)
+    }
+
+    @Test
+    fun whenNeitherAddressAnswersItMovesOnceAndSaysSoOnce() = runTest {
+        oneMachine()
+        unreachable += setOf("home.example.ts.net", "192.168.1.20")
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        val notices = mutableListOf<FailoverNotice>()
+        backgroundScope.launch { vm.failedOver.collect { it?.let(notices::add) } }
+
+        vm.awaitChat(wifi)
+        testScheduler.advanceTimeBy(20 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+
+        // It stays on the address it moved to and keeps retrying there, rather than going back and forth.
+        assertEquals(wifi.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+        assertEquals(listOf("Tailnet" to "Home Wi-Fi"), notices.map { it.from to it.to })
+    }
+
+    @Test
+    fun anAddressInNoGroupKeepsRetrying() = runTest {
+        oneMachine()
+        gateways.setGroup(tailnet.url, null)
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+
+        testScheduler.advanceTimeBy(5 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+
+        assertEquals(tailnet.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+        assertNull(vm.failedOver.value)
+    }
+
+    @Test
+    fun aLateAnswerFromTheAddressMovedAwayFromIsDropped() = runTest {
+        oneMachine()
+        store.put("settings.v1", """{"callTargets":{"${tailnet.url}":{"sessionId":"s1","label":"Planning"}}}""")
+        unreachable += "home.example.ts.net"
+        sessionGate = CompletableDeferred()
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // A call shortcut is still looking its chat up on the old address when the app moves.
+        links.follow(AppLink.VoiceChat)
+        assertTrue(vm.openingCall.first { it })
+
+        val moved = vm.awaitChat(wifi)
+        sessionGate!!.complete(Unit)
+        runCurrent()
+
+        // Its answer, come too late, opens nothing and says nothing.
+        assertEquals(moved, vm.route.value)
+        assertNull(moved.target.draft)
+        assertNull(vm.callError.value)
+        assertFalse(vm.openingCall.value)
     }
 }

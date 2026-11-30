@@ -29,6 +29,7 @@ import dev.hermeskotlin.core.config.ConfigApi
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ConnectionCheck
+import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -97,6 +98,8 @@ val coreModule = module {
     // The Android app holds itself up while the browser is in front; nothing needs to on the desktop.
     single { BrowserSignIn(get(), get(), getOrNull() ?: SignInKeepAlive.None) }
     single { GatewayRepository(get()) }
+    // Each app view model keeps its own window of misses.
+    factory { GatewayFailover() }
     single { SessionsApi(get()) }
     single { CronApi(get()) }
     single { CapabilitiesApi(get()) }

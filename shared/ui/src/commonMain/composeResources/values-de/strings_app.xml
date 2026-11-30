@@ -248,6 +248,7 @@
     <string name="gateways_same_machine_detail">Wenn „%1$s“ nicht mehr antwortet, wechselt Kyllene zu einer anderen Adresse, die für denselben Rechner gespeichert ist.</string>
     <string name="gateways_same_machine_none">Keiner</string>
     <string name="gateways_same_machine_as">Gleicher Rechner wie %1$s</string>
+    <string name="gateways_failed_over">%1$s war nicht erreichbar. Zu %2$s gewechselt.</string>
 
     <string name="connect_welcome">Willkommen bei Kyllene</string>
     <string name="connect_welcome_detail">Verbinde dich mit deinem Hermes-Agent-Gateway. Nichts wird gesendet, bevor du dich anmeldest.</string>

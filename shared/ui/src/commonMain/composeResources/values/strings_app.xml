@@ -254,6 +254,7 @@
     <string name="gateways_same_machine_detail">When “%1$s” stops answering, Kyllene moves to another address saved for the same machine.</string>
     <string name="gateways_same_machine_none">None</string>
     <string name="gateways_same_machine_as">Same machine as %1$s</string>
+    <string name="gateways_failed_over">Couldn’t reach %1$s. Switched to %2$s.</string>
 
     <string name="connect_welcome">Welcome to Kyllene</string>
     <string name="connect_welcome_detail">Connect to your Hermes Agent gateway. Nothing is sent until you sign in.</string>
