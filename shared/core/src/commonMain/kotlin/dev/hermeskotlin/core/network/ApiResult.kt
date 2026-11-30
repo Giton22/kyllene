@@ -25,8 +25,8 @@ sealed interface ApiResult<out T> {
     /** 429: login rate limit. */
     data object RateLimited : ApiResult<Nothing>
 
-    /** Network failure or 5xx: worth retrying. */
-    data class Unavailable(val message: String) : ApiResult<Nothing>
+    /** Network failure or 5xx: worth retrying. [failure] says which, for the words the user sees; [message] is for logs. */
+    data class Unavailable(val message: String, val failure: GatewayFailure = GatewayFailure.Other) : ApiResult<Nothing>
 
     /** Anything else (4xx with a message). */
     data class Failed(val status: Int, val message: String) : ApiResult<Nothing>
@@ -48,13 +48,13 @@ internal suspend fun apiCall(isLogin: Boolean = false, block: suspend () -> Http
             isAccessLoginRedirect(status.value, response.headers[HttpHeaders.Location]) ||
                 isCloudflareRefusal(status.value, response.headers[HttpHeaders.Server], response.isJson) ->
                 ApiResult.Failed(status.value, ACCESS_BLOCKED)
-            status.value >= 500 -> ApiResult.Unavailable(response.errorMessage())
+            status.value >= 500 -> ApiResult.Unavailable(response.errorMessage(), GatewayFailure.ServerError(status.value))
             else -> ApiResult.Failed(status.value, response.errorMessage())
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        ApiResult.Unavailable(e.message ?: e::class.simpleName ?: "Connection failed")
+        ApiResult.Unavailable(e.message ?: e::class.simpleName ?: "Connection failed", gatewayFailure(e))
     }
 
 /** What a request stopped by Cloudflare Access fails with, on any gateway call. */

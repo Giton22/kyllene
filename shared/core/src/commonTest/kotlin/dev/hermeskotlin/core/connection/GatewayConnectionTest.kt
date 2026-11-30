@@ -3,14 +3,17 @@ package dev.hermeskotlin.core.connection
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.network.GatewayFailure
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.GatewayCloseCodes
 import dev.hermeskotlin.core.rpc.HandshakeRejectedException
+import dev.hermeskotlin.core.rpc.TransportClosedException
 import dev.hermeskotlin.core.rpc.handshakeStatus
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -177,6 +180,76 @@ class GatewayConnectionTest {
         testScheduler.advanceTimeBy(59_000)
         testScheduler.runCurrent()
         assertEquals(0, transport.sent.value.count { it["method"]?.jsonPrimitive?.contentOrNull == "gateway.ping" })
+        connection.stop()
+    }
+
+    @Test
+    fun aTicketMintThatGotNoAnswerSaysNothingAnswered() = runTest {
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val engine = MockEngine { throw ConnectTimeoutException("Connect timeout has expired [url=https://hermes.example.ts.net/]") }
+        val connection = GatewayConnection(AuthApi(createHttpClient(engine, cookies), cookies), { _, _ -> error("must not open") }, backgroundScope)
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.ConnectTimeout), reconnecting.failure)
+        // The words logs and older checks read stay as they were.
+        assertTrue(reconnecting.reason.startsWith("Can't reach gateway: "))
+        connection.stop()
+    }
+
+    @Test
+    fun aTicketMintTheGatewayAnsweredWith5xxSaysWhichStatus() = runTest {
+        val connection = GatewayConnection(auth(HttpStatusCode.BadGateway), { _, _ -> error("must not open") }, backgroundScope)
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.ServerError(502), reconnecting.failure)
+        connection.stop()
+    }
+
+    @Test
+    fun aSocketThatCouldNotConnectSaysNothingAnswered() = runTest {
+        val connection = GatewayConnection(auth(), { _, _ -> throw ConnectTimeoutException("Connect timeout has expired") }, backgroundScope)
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.ConnectTimeout), reconnecting.failure)
+        connection.stop()
+    }
+
+    @Test
+    fun aSocketThatDroppedSaysItClosed() = runTest {
+        val connection = GatewayConnection(auth(), { _, _ -> throw TransportClosedException(1006, null) }, backgroundScope)
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.Closed(1006), reconnecting.failure)
+        connection.stop()
+    }
+
+    @Test
+    fun eachWayTheChatConnectionIsTurnedDownCarriesItsCause() = runTest {
+        suspend fun failedWith(error: Exception): ConnectionState.Failed {
+            val connection = GatewayConnection(auth(), { _, _ -> throw error }, backgroundScope)
+            connection.start(url)
+            return assertIs<ConnectionState.Failed>(connection.state.first { it is ConnectionState.Failed }).also { connection.stop() }
+        }
+        val forbidden = IllegalStateException("Expected HTTP 101 response but was '403 Forbidden'")
+        assertEquals(GatewayFailure.Forbidden, failedWith(HandshakeRejectedException(403, forbidden)).failure)
+        assertEquals(GatewayFailure.Forbidden, failedWith(TransportClosedException(GatewayCloseCodes.REQUEST_GUARD, "host_mismatch")).failure)
+        val found = IllegalStateException("Expected HTTP 101 response but was '302 Found'")
+        assertEquals(GatewayFailure.LoginRedirect, failedWith(HandshakeRejectedException(302, found)).failure)
+        val missing = IllegalStateException("Expected HTTP 101 response but was '404 Not Found'")
+        assertEquals(GatewayFailure.NoWebSocketRoute, failedWith(HandshakeRejectedException(404, missing)).failure)
+    }
+
+    @Test
+    fun aGatewayThatNeverSaysItIsReadyDidNotRespond() = runTest {
+        val connection = GatewayConnection(auth(), { _, _ -> FakeTransport() }, backgroundScope, readyTimeoutMs = 50)
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.NoResponse, reconnecting.failure)
         connection.stop()
     }
 
