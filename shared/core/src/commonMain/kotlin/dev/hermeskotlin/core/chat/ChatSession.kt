@@ -2953,6 +2953,7 @@ class ChatSession(
             stashedTurnStartedAtMillis = null
         } else if (event.type == "message.start") {
             stashedTurnStartedAtMillis = null
+            rebuiltToolIds = emptySet()
         }
         _state.update { it.reduce(event, now) }
         when (event.type) {
@@ -3516,8 +3517,9 @@ class ChatSession(
                 lastSeq = startSeq(client, result, epoch)
                 // The turn may have changed while away: the gateway's copy names its reply again below.
                 turnReplyKey = null
-                rebuiltToolIds = emptySet()
             }
+            // Only the turn they were rebuilt for dates its saved steps: not one that ended while away, nor another.
+            if (!resumable || !running) rebuiltToolIds = emptySet()
             // Opened mid-turn on the session authority, which sends no copy of the reply: the turn's frames so far
             // are below its `last_sequence`, so the reply is rebuilt from its ring (see [rebuildTurn]).
             val rebuildTo = lastSeq?.takeIf {
@@ -4169,10 +4171,14 @@ internal fun List<GatewayEvent>.turnSoFar(upTo: Long, generation: Long?): List<G
     return after.filter { it.type in REPLY_EVENTS }
 }
 
-/** Events that add to the reply itself: its text, reasoning and tool calls, and the live activity line. */
+/**
+ * Events that add to the reply itself: its text, reasoning and tool calls, the live activity line, the risk flags on
+ * its calls' output and the subagents they spawned.
+ */
 private val REPLY_EVENTS = setOf(
     "message.delta", "message.interim", "reasoning.delta", "reasoning.available", "thinking.delta",
-    "tool.start", "tool.progress", "tool.generating", "tool.complete",
+    "tool.start", "tool.progress", "tool.generating", "tool.complete", "tool.output_risk",
+    "subagent.spawn_requested", "subagent.start", "subagent.progress", "subagent.thinking", "subagent.tool", "subagent.complete",
 )
 
 /** A line only this device shows (a notice, a command) and no reply or prompt: it sits after the stored rows. */

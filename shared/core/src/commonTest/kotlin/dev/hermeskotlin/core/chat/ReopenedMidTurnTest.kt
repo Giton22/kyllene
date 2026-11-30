@@ -144,6 +144,9 @@ class ReopenedMidTurnTest {
             """"count":${events.size},"open_requests":[]}"""
     }
 
+    /** Whether stored-1's turn still runs, as its `session.resume` says. */
+    private var turnRunning = true
+
     /**
      * session_controls.py `resume` (v0.23.4): no `inflight` and no `turn_started_at`; `last_sequence` is the ring's
      * watermark at attach (session_authority.py `attach`), so the turn's earlier frames are below it.
@@ -151,8 +154,8 @@ class ReopenedMidTurnTest {
     private fun authorityAnswer(call: FakeGateway.Call): String? = when (call.method) {
         "session.resume" -> {
             val sid = call.param("session_id")
-            val running = sid == "stored-1"
-            val (epoch, last) = if (running) sessionEpoch to sequence else "other-epoch" to 0L
+            val running = sid == "stored-1" && turnRunning
+            val (epoch, last) = if (sid == "stored-1") sessionEpoch to sequence else "other-epoch" to 0L
             """{"session_id":"$sid","stored_session_id":"$sid","messages":[],"messages_omitted":true,""" +
                 """"running":$running,"authority_epoch":1,"replay_epoch":"$epoch","last_sequence":$last,""" +
                 """"subscription_id":"sub-$sid","revision":1,"execution_generation":1,"pending":[],"prompts":[],"info":{},""" +
@@ -246,6 +249,59 @@ class ReopenedMidTurnTest {
         val replies = chat.state.value.messages.dropWhile { (it as? ChatMessage.User)?.text != "p3" }.drop(1)
         assertEquals(1, replies.size, "the saved step shows apart from the live reply: $replies")
         assertEquals(listOf("t1"), (replies.single() as ChatMessage.Assistant).tools.map { it.id })
+    }
+
+    /**
+     * A viewer attached live sees the call's output flagged (gateway/run_turn_progress.py `tool.output_risk`) and the
+     * subagent it spawned (`subagent.*`): the reply rebuilt from the ring shows them too.
+     */
+    @Test
+    fun authorityOpenedMidTurnKeepsTheRiskFlagAndSubagentsOfTheReplySoFar() = runTest {
+        publish("message.start")
+        publish("message.delta", """{"text":"Reading. "}""")
+        publish("tool.start", toolPayload("t1"))
+        publish("tool.complete", toolPayload("t1", result = "page"))
+        publish("tool.output_risk", """{"tool_id":"t1","risk":"high","findings":["prompt injection"],"redacted":false}""")
+        publish("subagent.start", """{"subagent_id":"s1","goal":"Read the docs","task_index":1}""")
+
+        val chat = openMidTurn(backgroundScope, "Done")
+
+        chat.replyEndingWith("Done")
+        val tool = chat.state.value.reply()?.tools?.single { it.id == "t1" }
+        assertEquals(listOf("prompt injection"), tool?.risk?.findings, "the rebuilt call lost its risk flag")
+        assertEquals(listOf("s1"), chat.state.value.subagents.map { it.id }, "the rebuilt reply lost its subagent")
+    }
+
+    /**
+     * The link drops after a rebuilt reply, and the turn ends meanwhile with its call left without a result (stopped):
+     * the catch-up can't answer, so the chat reads the transcript again. The ended turn's saved step shows, its call
+     * stopped, as a reply of a turn no longer running.
+     */
+    @Test
+    fun authorityRebuiltTurnEndedWhileAwayShowsItsStepStopped() = runTest {
+        transcript = transcript + listOf(
+            """{"id":4,"role":"assistant","content":"Checking.","timestamp":200.0,"tool_calls":[{"id":"t1","type":"function","function":{"name":"terminal","arguments":"{\"command\":\"ls\"}"}}]}""",
+        )
+        publish("message.start")
+        publish("message.delta", """{"text":"Checking. "}""")
+        publish("tool.start", toolPayload("t1"))
+        val chat = openMidTurn(backgroundScope, "more")
+        chat.replyEndingWith("more")
+
+        val dropped = gateway.sockets.last()
+        publish("message.complete", """{"text":"Checking. more","status":"interrupted"}""")
+        turnRunning = false
+        ringLost = true
+        dropped.serverClose(1006)
+
+        val shown = withTimeoutOrNull(10_000) {
+            chat.state.first { s ->
+                gateway.sockets.last() !== dropped && !s.running && s.messages.any { it.key.startsWith("row-4") } &&
+                    s.messages.filterIsInstance<ChatMessage.Assistant>().none { it.streaming }
+            }
+        } ?: chat.state.value
+        val calls = shown.messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }.filter { it.id == "t1" }
+        assertEquals(listOf(false), calls.map { it.running }, "the ended turn's step: ${shown.messages}")
     }
 
     /** A ring that can't answer (truncated, snapshot_required) rebuilds nothing; the reply streams on from the open. */
