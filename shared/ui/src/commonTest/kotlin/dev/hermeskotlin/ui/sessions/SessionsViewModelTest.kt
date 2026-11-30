@@ -1197,4 +1197,114 @@ class SessionsViewModelTest {
         runCurrent()
         assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
     }
+
+    private fun String.unreadSent() = Json.parseToJsonElement(this).jsonObject.getValue("unread").jsonPrimitive.content
+
+    @Test
+    fun markingAChatUnreadShowsItAsANewReplyAndTellsTheGateway() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val patches = mutableListOf<String>()
+        val vm = viewModel(socket = LiveGateway(emptyMap()), patches = patches, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+
+        vm.setUnread(beta, unread = true)
+        // A second tap while the gateway hasn't answered sends nothing more.
+        vm.setUnread(beta, unread = true)
+
+        assertEquals(RowStatus(unread = true), vm.statuses.first { "b" in it }.getValue("b"))
+        gate.complete(Unit)
+        vm.state.first { patches.isNotEmpty() }
+        runCurrent()
+        assertEquals(listOf("true"), patches.map { it.unreadSent() })
+        assertTrue(assertNotNull(vm.seen.value).isUnread(beta))
+    }
+
+    @Test
+    fun aChatMarkedUnreadHereIsReadOnceAnotherClientReadsIt() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        var readAt = "1200.0"
+        val vm = viewModel(
+            seen = seen,
+            rowsNow = { """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta","last_active":1100.0,"last_read_at":$readAt}""" },
+        )
+        vm.bind(gateway)
+        vm.setUnread(vm.awaitLoaded().sessions.first { it.id == "b" }, unread = true)
+        seen.seen(gateway.gatewayUrl).first { "b" in it.markedUnread }
+
+        // Hermes Desktop reads it: the gateway's watermark moves past the one the mark was made against.
+        readAt = "1500.0"
+        vm.refresh()
+        val row = vm.state.first { s -> s.sessions.any { it.id == "b" && it.lastReadAt == 1500.0 } }.sessions.first { it.id == "b" }
+        assertFalse(assertNotNull(vm.seen.value).isUnread(row))
+    }
+
+    @Test
+    fun markingAChatReadClearsTheGatewaysUnreadAtOnceAndTellsIt() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        // Marked unread from another client: the gateway's watermark is zero.
+        val vm = viewModel(
+            patches = patches,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta","last_active":1300.0,"unread":true,"last_read_at":0}""",
+        )
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        assertTrue(assertNotNull(vm.seen.value).isUnread(beta))
+
+        vm.setUnread(beta, unread = false)
+
+        val row = vm.state.value.sessions.first { it.id == "b" }
+        assertFalse(assertNotNull(vm.seen.value).isUnread(row))
+        vm.state.first { patches.isNotEmpty() }
+        assertEquals(listOf("false"), patches.map { it.unreadSent() })
+    }
+
+    @Test
+    fun aMarkTheGatewayTurnsDownGoesBackAndSaysWhy() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val vm = viewModel(seen = seen, patchStatus = HttpStatusCode.ServiceUnavailable)
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+
+        vm.setUnread(beta, unread = true)
+
+        val state = vm.state.first { it.message != null }
+        assertTrue("Store is busy" in assertIs<Said.Verbatim>(state.message).text)
+        assertFalse(seen.seen(gateway.gatewayUrl).first().isUnread(state.sessions.first { it.id == "b" }))
+        assertEquals(beta, state.sessions.first { it.id == "b" })
+    }
+
+    @Test
+    fun aRefusalThatComesInAfterAProfileSwitchLeavesTheNewListAlone() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val vm = viewModel(seen = seen, patchStatus = HttpStatusCode.ServiceUnavailable, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        vm.setUnread(beta, unread = true)
+
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        gate.complete(Unit)
+
+        // The mark goes back where it was made; the list now showing hears nothing of it.
+        seen.seen(gateway.gatewayUrl).first { "b" !in it.markedUnread }
+        runCurrent()
+        assertEquals(null, vm.state.value.message)
+        assertFalse(seen.seen(gateway.gatewayUrl, "work").first().isUnread(beta))
+        assertFalse(assertNotNull(vm.seen.value).isUnread(vm.state.value.sessions.first { it.id == "b" }))
+    }
+
+    @Test
+    fun aRowsMenuOffersMarkReadOrUnreadByWhatItShows() {
+        assertEquals(true, null.readMark(open = false))
+        assertEquals(false, RowStatus(unread = true).readMark(open = false))
+        assertEquals(true, RowStatus(waiting = dev.hermeskotlin.core.chat.Waiting.Approval).readMark(open = false))
+        // Nothing while a turn runs, and the open chat is being read.
+        assertEquals(null, RowStatus(unread = true, running = true).readMark(open = false))
+        assertEquals(null, null.readMark(open = true))
+        assertEquals(false, RowStatus(unread = true).readMark(open = true))
+    }
 }

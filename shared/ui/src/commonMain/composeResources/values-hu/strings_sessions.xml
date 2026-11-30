@@ -107,6 +107,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Kitűzés</string>
     <string name="sessions_unpin">Kitűzés megszüntetése</string>
+    <string name="sessions_mark_read">Olvasottnak jelölés</string>
+    <string name="sessions_mark_unread">Olvasatlannak jelölés</string>
     <string name="sessions_archive">Archiválás</string>
     <string name="sessions_unarchive">Visszaállítás</string>
     <string name="sessions_archived">Archiválva</string>

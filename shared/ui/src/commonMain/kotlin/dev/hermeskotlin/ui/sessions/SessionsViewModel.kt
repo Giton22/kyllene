@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -152,6 +153,18 @@ data class RowStatus(val waiting: Waiting? = null, val unread: Boolean = false, 
     /** A reply not yet read: a running turn isn't one until it ends, as in Hermes Desktop. */
     val newReply: Boolean get() = unread && !running
     val needsAttention: Boolean get() = waiting != null || newReply
+}
+
+/**
+ * What a row's menu offers for its read state: Mark read (false) for a chat with a reply not yet read, Mark unread
+ * (true) for one with nothing new, or neither (null) while a turn runs in it. The chat that's [open] is being read,
+ * so it can't be marked unread.
+ */
+internal fun RowStatus?.readMark(open: Boolean): Boolean? = when {
+    this?.running == true -> null
+    this?.unread == true -> false
+    open -> null
+    else -> true
 }
 
 /** The gateway and profile a list is of; null [profile] is the gateway's launch profile. */
@@ -284,6 +297,8 @@ class SessionsViewModel(
     private var deferredReload = false
     /** Session ids currently being mutated by an in-flight bulk call, preventing duplicate double-tap requests. */
     private val inFlightBulkIds = mutableSetOf<String>()
+    /** Chats marked read or unread that the gateway hasn't answered for yet; another tap on one meanwhile does nothing. */
+    private val markingRead = mutableSetOf<String>()
 
     /** When the rows showing were saved on the device (epoch ms); null once the gateway's list replaced them. */
     private var savedShownAt: Long? = null
@@ -631,6 +646,47 @@ class SessionsViewModel(
         apply = { list -> list.map { if (it.id == session.id) it.copy(pinned = !session.pinned) else it } },
         call = { url, profile -> api.setPinned(url, session.id, !session.pinned, profile) },
     )
+
+    /**
+     * Marks [session] unread, or read, here and on the gateway, which shares it with every client. The row shows it
+     * at once and goes back if the gateway says no. A gateway too old to keep read state takes the call without
+     * keeping it, so the mark here holds on its own until the chat is read.
+     */
+    fun setUnread(session: SessionSummary, unread: Boolean) {
+        val scope = bound.value ?: return
+        val (url, profile) = scope
+        if (!markingRead.add(session.id)) return
+        // The row as the gateway will have it, for a chat it already called unread (or read): a watermark of zero
+        // is an explicit mark-unread.
+        updateRow(session.id) {
+            it.copy(unread = unread, lastReadAt = it.lastReadAt?.let { at -> if (unread) 0.0 else maxOf(at, it.activityAt ?: at) })
+        }
+        viewModelScope.launch {
+            try {
+                val before = seenStore.seen(url, profile).first()
+                if (unread) seenStore.markUnread(url, session.id, session.lastReadAt, profile) else seenStore.markSeen(url, session, profile)
+                val result = api.setUnread(url, session.id, unread, profile)
+                if (result is ApiResult.Success) return@launch
+                seenStore.restore(url, session.id, before, profile)
+                // Another gateway or profile listed meanwhile has rows of its own, and nothing to say about this one.
+                if (bound.value != scope) return@launch
+                updateRow(session.id) { it.copy(unread = session.unread, lastReadAt = session.lastReadAt) }
+                _state.update { it.copy(message = result.errorMessage.verbatim(), sessionExpired = result.isExpired) }
+            } finally {
+                markingRead -= session.id
+            }
+        }
+    }
+
+    /** Changes the row [id] wherever it shows: the list, the search results and the project's chats. */
+    private fun updateRow(id: String, change: (SessionSummary) -> SessionSummary) = _state.update { state ->
+        fun List<SessionSummary>.changed() = map { if (it.id == id) change(it) else it }
+        state.copy(
+            sessions = state.sessions.changed(),
+            searchResults = state.searchResults?.changed(),
+            projectSessions = state.projectSessions?.changed(),
+        )
+    }
 
     /**
      * Archiving moves the row to the other filter, so it leaves the current list either way. Once the
