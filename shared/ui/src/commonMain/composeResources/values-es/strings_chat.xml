@@ -460,7 +460,6 @@
     <string name="chat_link_none">Sin conexión</string>
     <string name="chat_link_connecting_again">Sin conexión · reconectando…</string>
     <string name="chat_link_signed_out">Sesión cerrada · vuelve a iniciar sesión</string>
-    <string name="chat_link_waiting_network">Esperando la red…</string>
     <string name="chat_link_reconnecting">Reconectando…</string>
     <string name="chat_offline_title">No se puede contactar con %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Tu borrador se conserva.</string>

@@ -42,7 +42,7 @@ class OfflineBannerRenderingTest {
                 Column {
                     for ((tag, backdrop) in listOf("black" to Color.Black, "white" to Color.White)) {
                         Box(Modifier.width(360.dp).background(backdrop).testTag(tag)) {
-                            OfflineBanner("Test gateway", "Waiting for network…", onRetry = {})
+                            OfflineBanner("Test gateway", "Can’t find home.example.ts.net.", onRetry = {})
                         }
                     }
                 }

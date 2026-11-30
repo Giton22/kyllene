@@ -460,7 +460,6 @@
     <string name="chat_link_none">Pas de connexion</string>
     <string name="chat_link_connecting_again">Pas de connexion · reconnexion…</string>
     <string name="chat_link_signed_out">Déconnecté · reconnectez-vous</string>
-    <string name="chat_link_waiting_network">En attente du réseau…</string>
     <string name="chat_link_reconnecting">Reconnexion…</string>
     <string name="chat_offline_title">Impossible de joindre %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Votre brouillon est conservé.</string>
