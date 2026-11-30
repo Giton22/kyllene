@@ -626,6 +626,10 @@ fun SessionsSidebar(
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
     val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
+    // A chat open here or in a window of its own is being read, so it can't be marked unread.
+    val readMarkOf: (SessionSummary) -> Boolean? = { s ->
+        statuses[s.id].readMark(open = s.id == selectedId || (isDesktop && s.id in windowed))
+    }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
         val keys = windowInfo.keyboardModifiers
@@ -711,7 +715,7 @@ fun SessionsSidebar(
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
                 .takeIf { !s.archived },
-            statuses[s.id].readMark(open = s.id == selectedId)?.let { unread ->
+            readMarkOf(s)?.let { unread ->
                 RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
                     viewModel.setUnread(s, unread)
                 }
@@ -1292,7 +1296,7 @@ fun SessionsSidebar(
         onSelect = { selection = selection.start(it.id) },
         onTogglePinned = { viewModel.togglePinned(it) },
         onSetUnread = viewModel::setUnread,
-        readMark = actionTarget?.let { s -> statuses[s.id].readMark(open = s.id == selectedId) },
+        readMark = actionTarget?.let(readMarkOf),
         onRename = { renameTarget = it },
         onToggleArchived = { viewModel.toggleArchived(it) },
         onDelete = { deleteTarget = it },

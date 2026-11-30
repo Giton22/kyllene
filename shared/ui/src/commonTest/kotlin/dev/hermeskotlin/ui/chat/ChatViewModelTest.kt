@@ -1010,9 +1010,12 @@ class ChatViewModelTest {
         // Something in the chat's place (a room) is enough, without the app leaving the screen.
         vm.onScreen(false)
         assertNull(seen.caughtUp.value)
+        // Marked unread meanwhile: leaving isn't reading, so the mark stays.
+        seen.markUnread(gateway.gatewayUrl, "s1", readAt = 1200.0, profile = "scribe")
         vm.markLooked()
         runCurrent()
         assertNull(seen.caughtUp.value)
+        assertTrue("s1" in seen.seen(gateway.gatewayUrl, "scribe").first().markedUnread)
         // Shown again on the same end: caught up again without another write.
         vm.onScreen(true)
         vm.readLatest(target, assertNotNull(host.session.value).state.value)
