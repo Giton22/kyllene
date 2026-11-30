@@ -226,6 +226,11 @@ data class ChatState(
     val reasoningRevision: Long = 0,
     /** Priority tier on; null until the gateway reports it. */
     val fast: Boolean? = null,
+    /**
+     * The profile's tier (`config.get fast` without a session): priority on or off, shown until the chat has its own
+     * [fast]. Never sent: a new session that isn't told a tier inherits the profile's.
+     */
+    val profileFast: Boolean? = null,
     /** Tool approvals skipped for this chat (`/yolo`); null until the gateway reports it. */
     val yolo: Boolean? = null,
     val historyLoaded: Boolean = false,

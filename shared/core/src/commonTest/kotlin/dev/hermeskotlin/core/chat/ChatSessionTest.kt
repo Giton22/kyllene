@@ -1540,8 +1540,7 @@ class ChatSessionTest {
 
         assertEquals("max", chat.state.first { it.profileReasoningEffort != null }.profileReasoningEffort)
         assertNull(chat.state.value.reasoningEffort)
-        val get = transport.awaitSent { it.isCall("config.get") }
-        assertEquals("reasoning", get.param("key"))
+        val get = transport.awaitSent { it.isCall("config.get") && it.param("key") == "reasoning" }
         assertEquals("work", get.param("profile"))
         assertNull(get.param("session_id"))
 

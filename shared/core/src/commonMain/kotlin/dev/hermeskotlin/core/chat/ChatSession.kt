@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -1440,6 +1441,33 @@ class ChatSession(
     }
 
     /**
+     * Reads the profile's tier for a chat with no session yet (`config.get fast` without a `session_id`: `fast`,
+     * `ultrafast` or `normal`), so its picker and pill show Fast as the first reply will run it. Best effort; kept
+     * apart from [ChatState.fast] so `session.create` still leaves the tier to the profile.
+     */
+    private suspend fun refreshProfileFast(client: JsonRpcClient) {
+        val result = try {
+            client.request(
+                "config.get",
+                buildJsonObject {
+                    put("key", "fast")
+                    profile?.let { put("profile", it) }
+                },
+            ) as? JsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        val fast = when (result.string("value")) {
+            "fast", "ultrafast" -> true
+            "normal" -> false
+            else -> return
+        }
+        _state.update { it.copy(profileFast = fast) }
+    }
+
+    /**
      * Runs one `session.control` action (pause a goal, add a sub-goal, ...) and applies the snapshot it
      * returns at once rather than waiting for the event. A `send` dispatch (a resumed goal's kickoff)
      * goes out as a prompt with its `display` on the bubble, queued behind a running turn. Returns null
@@ -2680,7 +2708,10 @@ class ChatSession(
                 return@collectLatest
             }
             if (!rowExists) { // a new chat attaches on first send
-                refreshProfileReasoning(connectionState.client)
+                coroutineScope {
+                    launch { refreshProfileReasoning(connectionState.client) }
+                    launch { refreshProfileFast(connectionState.client) }
+                }
                 return@collectLatest
             }
             // Load what couldn't be read before the link came up; after a drop, attaching catches up.
