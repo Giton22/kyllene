@@ -244,6 +244,10 @@
     <string name="gateways_pick">Choisir…</string>
     <string name="gateways_change">Changer…</string>
     <string name="gateways_clear">Effacer</string>
+    <string name="gateways_same_machine">Même machine que…</string>
+    <string name="gateways_same_machine_detail">Quand « %1$s » ne répond plus, Kyllene passe à une autre adresse enregistrée pour la même machine.</string>
+    <string name="gateways_same_machine_none">Aucune</string>
+    <string name="gateways_same_machine_as">Même machine que %1$s</string>
 
     <string name="connect_welcome">Bienvenue dans Kyllene</string>
     <string name="connect_welcome_detail">Connectez-vous à votre Gateway Hermes Agent. Rien n’est envoyé avant votre connexion.</string>

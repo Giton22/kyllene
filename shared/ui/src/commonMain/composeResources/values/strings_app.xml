@@ -250,6 +250,10 @@
     <string name="gateways_pick">Pick…</string>
     <string name="gateways_change">Change…</string>
     <string name="gateways_clear">Clear</string>
+    <string name="gateways_same_machine">Same machine as…</string>
+    <string name="gateways_same_machine_detail">When “%1$s” stops answering, Kyllene moves to another address saved for the same machine.</string>
+    <string name="gateways_same_machine_none">None</string>
+    <string name="gateways_same_machine_as">Same machine as %1$s</string>
 
     <string name="connect_welcome">Welcome to Kyllene</string>
     <string name="connect_welcome_detail">Connect to your Hermes Agent gateway. Nothing is sent until you sign in.</string>

@@ -438,6 +438,7 @@ private fun Routes() {
         onRename = app::renameGateway,
         onRemove = app::removeGateway,
         onSetClientCert = app::setClientCert,
+        onSetSameMachine = app::setSameMachine,
     )
 }
 

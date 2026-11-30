@@ -531,6 +531,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         onRename = { _, _ -> },
                         onRemove = {},
                         onSetClientCert = { _, _ -> },
+                        onSetSameMachine = { _, _ -> },
                     )
                 }
                 PreviewScene.BotEditor -> BotEditor(

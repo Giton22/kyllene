@@ -241,6 +241,10 @@
     <string name="gateways_pick">选择…</string>
     <string name="gateways_change">更改…</string>
     <string name="gateways_clear">清除</string>
+    <string name="gateways_same_machine">与…是同一台机器</string>
+    <string name="gateways_same_machine_detail">当“%1$s”不再响应时，Kyllene 会切换到为同一台机器保存的另一个地址。</string>
+    <string name="gateways_same_machine_none">无</string>
+    <string name="gateways_same_machine_as">与 %1$s 是同一台机器</string>
 
     <string name="connect_welcome">欢迎使用 Kyllene</string>
     <string name="connect_welcome_detail">连接到你的 Hermes Agent 网关。登录前不会发送任何内容。</string>

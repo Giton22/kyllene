@@ -548,6 +548,22 @@ class AppViewModelTest {
     }
 
     @Test
+    fun twoAddressesCanBeSavedAsOneMachineAndTakenApart() = runTest {
+        gateways.save(home)
+        gateways.save(work)
+        signedIn(work)
+        val vm = viewModel()
+        vm.awaitChat(work)
+
+        vm.setSameMachine(home, work)
+        val grouped = vm.gatewayChoices.first { it.list.sameMachine(home.url).isNotEmpty() }.list
+        assertEquals(listOf(work.url), grouped.sameMachine(home.url).map { it.url })
+
+        vm.setSameMachine(work, null)
+        assertTrue(vm.gatewayChoices.first { it.list.gateways.all { g -> g.group == null } }.list.sameMachine(home.url).isEmpty())
+    }
+
+    @Test
     fun switchingToASignedOutGatewayAsksToSignIn() = runTest {
         gateways.save(home)
         gateways.save(work)

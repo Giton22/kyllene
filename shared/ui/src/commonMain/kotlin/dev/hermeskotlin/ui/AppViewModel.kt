@@ -353,6 +353,11 @@ class AppViewModel(
         viewModelScope.launch { gateways.rename(gateway.url, name) }
     }
 
+    /** Saves [gateway] as the same machine as [other], which the app moves to when it stops answering; null for none. */
+    fun setSameMachine(gateway: SavedGateway, other: SavedGateway?) {
+        viewModelScope.launch { gateways.setGroup(gateway.url, other?.url) }
+    }
+
     /** Picks the client certificate to present to [gateway]; a null [alias] goes back to presenting none. */
     fun setClientCert(gateway: SavedGateway, alias: String?) {
         viewModelScope.launch {
