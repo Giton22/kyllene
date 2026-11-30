@@ -212,6 +212,133 @@ class SeenStoreTest {
     }
 
     @Test
+    fun markingAReadChatUnreadLastsUntilItIsReadAgain() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val read = session("s1", at = 1_200.0)
+        store.markSeen(home, read)
+
+        store.markUnread(home, "s1", readAt = null)
+        assertTrue(store.seen(home).first().isUnread(read))
+        // Leaving it without reading it to its end doesn't end the mark.
+        store.markLooked(home, "s1", at = 1_200.0, read = false)
+        assertTrue(store.seen(home).first().isUnread(read))
+
+        // Read again to the same end it had.
+        store.markLooked(home, "s1", at = 1_200.0)
+        assertFalse(store.seen(home).first().isUnread(read))
+
+        // Mark read.
+        store.markUnread(home, "s1", readAt = null)
+        store.markSeen(home, read)
+        assertFalse(store.seen(home).first().isUnread(read))
+        // A row with no times to record is marked read too.
+        store.markUnread(home, "s2", readAt = null)
+        store.markSeen(home, SessionSummary("s2"))
+        assertFalse(store.seen(home).first().isUnread(SessionSummary("s2")))
+    }
+
+    @Test
+    fun aMarkUnreadLastsUntilAnotherClientReadsTheChat() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markLooked(home, "s1", at = 1_400.0)
+        store.markUnread(home, "s1", readAt = 1_200.0)
+        val seen = store.seen(home).first()
+
+        // A list read before the gateway took the mark, or one that ignores it, or that marks it with zero.
+        assertTrue(seen.isUnread(sharedRow("1200.0")))
+        assertTrue(seen.isUnread(sharedRow("1100.0")))
+        assertTrue(seen.isUnread(sharedRow("0")))
+        // Read in another client since: the gateway's watermark moved past the mark.
+        assertFalse(seen.isUnread(sharedRow("1500.0")))
+        // A gateway that keeps no watermark.
+        assertTrue(seen.isUnread(SessionSummary("s1", lastActive = 1_300.0)))
+    }
+
+    @Test
+    fun aMarkMadeWithoutAWatermarkEndsWithTheFirstRead() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markLooked(home, "s1", at = 1_400.0)
+        store.markUnread(home, "s1", readAt = null)
+        val seen = store.seen(home).first()
+
+        assertTrue(seen.isUnread(SessionSummary("s1", lastActive = 1_300.0)))
+        assertFalse(seen.isUnread(sharedRow("1350.0")))
+        // The gateway's own mark-unread still says unread.
+        assertTrue(seen.isUnread(sharedRow("0", unread = true)))
+    }
+
+    @Test
+    fun aChatFromOutsideTheGatewaysClientsCanBeMarkedUnread() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val telegram = from("telegram", "tg", at = 1_100.0)
+        store.markUnread(home, "tg", readAt = null)
+
+        assertTrue(store.seen(home).first().isUnread(telegram))
+        assertEquals(1_000.0, store.seen(home).first().readUpTo(telegram))
+    }
+
+    @Test
+    fun eachProfileKeepsItsOwnMarks() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markUnread(home, "s1", readAt = null, profile = "scribe")
+
+        assertTrue(store.seen(home, "scribe").first().isUnread(session("s1", at = 900.0)))
+        assertFalse(store.seen(home).first().isUnread(session("s1", at = 900.0)))
+    }
+
+    @Test
+    fun whatWasKeptBeforeMarksExistedStillLoads() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("chat.seen.v1.$home", """{"since":500.0,"chats":{"s1":1200.0},"leftRunning":["s1"]}""")
+        clock = 5_000.0
+
+        val seen = SeenStore(disk) { clock }.seen(home).first()
+
+        assertEquals(SeenChats(since = 500.0, chats = mapOf("s1" to 1_200.0), leftRunning = setOf("s1")), seen)
+    }
+
+    @Test
+    fun marksSurviveARestartAndTheLooksLimit() = runTest {
+        val disk = InMemoryKeyValueStore()
+        val store = SeenStore(disk) { clock }
+        store.markUnread(home, "kept", readAt = null)
+        // More looks than are remembered, at chats the mark has nothing to do with.
+        repeat(301) { store.markLooked(home, "other$it", at = 1_100.0 + it) }
+
+        assertTrue(SeenStore(disk) { clock }.seen(home).first().isUnread(session("kept", at = 900.0)))
+    }
+
+    @Test
+    fun pastTheLimitTheOldestMarkGoesFirst() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        repeat(301) { store.markUnread(home, "s$it", readAt = null) }
+
+        val seen = store.seen(home).first()
+        assertFalse(seen.isUnread(session("s0", at = 900.0)))
+        assertTrue(seen.isUnread(session("s1", at = 900.0)))
+        assertTrue(seen.isUnread(session("s300", at = 900.0)))
+    }
+
+    @Test
+    fun aRefusedMarkPutsTheChatBackAsItWas() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markLooked(home, "s1", at = 1_200.0, running = true)
+        val before = store.seen(home).first()
+        val unread = session("s1", at = 1_300.0)
+
+        // Mark read moved the look on; the gateway said no.
+        store.markSeen(home, unread)
+        store.restore(home, "s1", before)
+        assertEquals(before, store.seen(home).first())
+        assertTrue(store.seen(home).first().isUnread(unread))
+
+        // Mark unread, said no to.
+        store.markUnread(home, "s2", readAt = null)
+        store.restore(home, "s2", before)
+        assertEquals(before, store.seen(home).first())
+    }
+
+    @Test
     fun sourcesOutsideTheGatewaysClients() {
         assertTrue(isExternalSource("telegram"))
         assertTrue(isExternalSource(" Discord "))

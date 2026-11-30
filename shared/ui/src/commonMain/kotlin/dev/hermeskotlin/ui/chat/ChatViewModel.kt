@@ -652,7 +652,7 @@ class ChatViewModel(
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
             val at = seen?.lastLook(target.gateway.gatewayUrl, id, target.profile) ?: return@launch
-            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running)
+            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running, read = false)
         }
     }
 
