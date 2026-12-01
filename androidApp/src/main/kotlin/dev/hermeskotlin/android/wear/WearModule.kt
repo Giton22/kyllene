@@ -11,23 +11,24 @@ import dev.hermeskotlin.ui.voice.WatchCalls
 import dev.hermeskotlin.ui.calls.PhoneCallModel
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.dsl.viewModelOf
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
+/** Qualifier for the flavor-provided Wear OS [WatchOutbox] (`PhoneOutbox` in `full`, no-op in `foss`). */
+val wearOsOutbox = named("wearOsOutbox")
+
 /**
- * The watch companion's phone side: the relay to Hermes, its live calls, the Data Layer and the Pebble link under them,
- * its request notifications and the accent it follows.
+ * The watch companion's phone side: the relay to Hermes, its live calls, the Data Layer (in `full`) and the Pebble
+ * link under them, and its request notifications.
  */
 val wearModule = module {
     single { PebbleOutbox(androidContext(), get(), get(), get()) }
-    single<WatchOutbox> { RoutingOutbox(PhoneOutbox(androidContext()), get()) }
+    single<WatchOutbox> { RoutingOutbox(get(wearOsOutbox), get()) }
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
     single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
     single { WatchCalls(get(), get(), get(), get(), get()) }
     single { WearRequests(get(), get()) }
-    single(createdAtStart = true) { WatchProfileNotifier(androidContext(), get(), get(), get()).also { it.start() } }
-    single { WatchRinger(androidContext(), get(), get(), get(), get(), get()) }
-    single { WatchAccentSync(androidContext(), get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.
     viewModelOf(::PhoneCallModel)
 }

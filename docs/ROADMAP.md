@@ -50,6 +50,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Robolectric tests don't download Android at test time: Gradle fetches the `android-all-instrumented` jars for the SDK levels the tests use (cached in CI), and Robolectric is pointed at them
 - [x] Releases: a `v1.2.3` tag builds a signed APK into a draft GitHub release; the app offers newer releases
 - [x] Per-ABI APKs beside the universal one, a "Which APK?" table in the notes, and the update banner downloads the device's own and links to the release history of the repository offering the update
+- [x] F-Droid `foss` product flavor: strips Google Play Services Wearable (`play-services-wearable`) while keeping Pebble watch support, omits Play's encrypted `dependenciesInfo` block, builds unsigned release APKs with optional `-PabiFilter` per-ABI splits, tracks default `versionName`/`versionCode` in `version.properties` for F-Droid AutoUpdate, verifies zero GMS classes in CI, and includes a `packaging/fdroid/dev.herald.android.yml` recipe
 
 ### Design system (`shared/designsystem`)
 - [x] Tokens: colors (light/dark), radii, typography
