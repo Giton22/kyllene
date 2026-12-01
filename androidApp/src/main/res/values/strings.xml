@@ -98,7 +98,6 @@
 
     <!-- Calls -->
     <string name="call_needs_microphone">Kyllene needs the microphone for calls. The question is in the chat.</string>
-    <string name="call_new_session">New session</string>
 
     <!-- Phone tools: what the agent asks to do, before it happens -->
     <string name="phone_allow">Allow</string>

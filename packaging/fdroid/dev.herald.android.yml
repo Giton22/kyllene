@@ -1,0 +1,100 @@
+Categories:
+  - Internet
+License: MIT
+AuthorName: Giton22
+WebSite: https://kyllene.app
+SourceCode: https://github.com/Giton22/kyllene
+IssueTracker: https://github.com/Giton22/kyllene/issues
+Changelog: https://github.com/Giton22/kyllene/releases
+Donate: https://ko-fi.com/giton
+
+RepoType: git
+Repo: https://github.com/Giton22/kyllene.git
+
+Builds:
+  - versionName: 0.21.0
+    versionCode: 21001
+    commit: v0.21.0
+    subdir: androidApp
+    gradle:
+      - foss
+    rm:
+      - desktopApp
+      - wearApp
+      - pebbleApp
+      - packaging
+      - gradle/gradle-daemon-jvm.properties
+      - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
+    prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
+      /include(":wearApp")/d' ../settings.gradle.kts
+    gradleprops:
+      - appVersion=$$VERSION$$
+      - abiFilter=armeabi-v7a
+
+  - versionName: 0.21.0
+    versionCode: 21002
+    commit: v0.21.0
+    subdir: androidApp
+    gradle:
+      - foss
+    rm:
+      - desktopApp
+      - wearApp
+      - pebbleApp
+      - packaging
+      - gradle/gradle-daemon-jvm.properties
+      - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
+    prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
+      /include(":wearApp")/d' ../settings.gradle.kts
+    gradleprops:
+      - appVersion=$$VERSION$$
+      - abiFilter=arm64-v8a
+
+  - versionName: 0.21.0
+    versionCode: 21003
+    commit: v0.21.0
+    subdir: androidApp
+    gradle:
+      - foss
+    rm:
+      - desktopApp
+      - wearApp
+      - pebbleApp
+      - packaging
+      - gradle/gradle-daemon-jvm.properties
+      - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
+    prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
+      /include(":wearApp")/d' ../settings.gradle.kts
+    gradleprops:
+      - appVersion=$$VERSION$$
+      - abiFilter=x86
+
+  - versionName: 0.21.0
+    versionCode: 21004
+    commit: v0.21.0
+    subdir: androidApp
+    gradle:
+      - foss
+    rm:
+      - desktopApp
+      - wearApp
+      - pebbleApp
+      - packaging
+      - gradle/gradle-daemon-jvm.properties
+      - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
+    prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
+      /include(":wearApp")/d' ../settings.gradle.kts
+    gradleprops:
+      - appVersion=$$VERSION$$
+      - abiFilter=x86_64
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v[0-9]+\.[0-9]+\.[0-9]+$
+VercodeOperation:
+  - '%c * 10 + 1'
+  - '%c * 10 + 2'
+  - '%c * 10 + 3'
+  - '%c * 10 + 4'
+UpdateCheckData: version.properties|versionCode=(\d+)|.|versionName=([0-9]+\.[0-9]+\.[0-9]+)
+CurrentVersion: 0.21.0
+CurrentVersionCode: 21004

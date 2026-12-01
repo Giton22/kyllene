@@ -85,7 +85,6 @@
     <string name="notification_answer_not_connected">未连接到网关。打开 Kyllene 来回答。</string>
 
     <string name="call_needs_microphone">Kyllene 需要麦克风才能通话。问题在对话里。</string>
-    <string name="call_new_session">新会话</string>
 
     <string name="phone_allow">允许</string>
     <string name="phone_deny">拒绝</string>
