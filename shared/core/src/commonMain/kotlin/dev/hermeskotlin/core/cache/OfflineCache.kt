@@ -72,7 +72,7 @@ class OfflineCache(
         rows: List<SessionMessage>,
         rowsSessionId: String?,
     ) = quietly {
-        val newest = if (rows.size > MAX_TRANSCRIPT_ROWS) rows.takeLast(MAX_TRANSCRIPT_ROWS).fromFirstTurn() else rows
+        val newest = transcriptWindow(rows)
         val sealed = newest.map { row ->
             seal(row, SessionMessage.serializer()).takeIf { it.size <= MAX_ROW_BYTES }
                 // Too big to read back (a huge tool output): kept without its text, which says so.
@@ -131,6 +131,9 @@ class OfflineCache(
 
         /** Rows kept per chat: a few pages, enough to read back over the last turns. */
         const val MAX_TRANSCRIPT_ROWS = 200
+
+        internal fun transcriptWindow(rows: List<SessionMessage>): List<SessionMessage> =
+            if (rows.size > MAX_TRANSCRIPT_ROWS) rows.takeLast(MAX_TRANSCRIPT_ROWS).fromFirstTurn() else rows
 
         /** Rows kept per list: what one refresh of the list reads at most. */
         const val MAX_LIST_ROWS = 100

@@ -28,12 +28,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LinuxSpeechPlayerTest {
-    @Test fun platformGraphProvidesPlaybackOnlyForSupportedLinuxArchitectures() {
+    @Test fun platformGraphProvidesPlaybackOnlyWithNativeAudioAndFfmpeg() {
         val app = koinApplication { modules(platformModule) }
         try {
             val player = app.koin.get<SpeechPlayer>()
-            if (System.getProperty("os.name") == "Linux" && System.getProperty("os.arch") in setOf("amd64", "x86_64", "aarch64") &&
-                java.io.File("/usr/bin/ffmpeg").canExecute()) {
+            // Linux or Windows on a supported CPU, with the same ffmpeg the voice buttons check for.
+            if (nativeDesktopAudio() && desktopSpeechDecoder()) {
                 assertIs<LinuxSpeechPlayer>(player)
             } else assertTrue(player === NoSpeechPlayer)
         } finally { app.close() }

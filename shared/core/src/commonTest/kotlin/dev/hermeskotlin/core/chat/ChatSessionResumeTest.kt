@@ -1,7 +1,11 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.cache.InMemoryOfflineDao
+import dev.hermeskotlin.core.cache.OfflineCache
+import dev.hermeskotlin.core.cache.PlainSealer
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import kotlin.coroutines.EmptyCoroutineContext
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.isCall
@@ -17,6 +21,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -1118,5 +1123,172 @@ class ChatSessionResumeTest {
         val state = chat.state.first { it.messages.any { m -> m.key == "row-161" } }
         assertEquals("row-21", state.messages.first().key)
         assertTrue(state.olderMessages)
+    }
+
+    @Test
+    fun switchingAwayAndBackPreservesRunningTurnStartOnSessionAuthority() = runTest {
+        val gateway = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            http = { req ->
+                val sid = req.url.encodedPath.substringAfter("/api/sessions/").substringBefore("/")
+                if (sid == "s1") {
+                    json("""{"session_id":"s1","messages":[{"id":1,"role":"user","content":"count","timestamp":1000.0}]}""")
+                } else {
+                    json("""{"session_id":"$sid","messages":[]}""")
+                }
+            }
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        val id = call.param("session_id").orEmpty()
+                        """{"session_id":"$id","stored_session_id":"$id","running":true}"""
+                    }
+                    else -> "{}"
+                }
+            }
+        }
+        val connection = gateway.start()
+        val host = ChatHost(connection, SessionsApi(gateway.client), backgroundScope)
+
+        val first = host.open(FakeGateway.URL, "s1", "Chat 1", profile = "work")
+        val firstReady = first.state.first { it.running && it.historyLoaded && it.turnStartedAtMillis != null }
+        assertEquals(1_000_000L, firstReady.turnStartedAtMillis)
+
+        // Switch away to another running chat (whose history has no prompt timestamp), then come back to s1.
+        val second = host.open(FakeGateway.URL, "s2", "Chat 2", profile = "work")
+        val secondStart = second.state.first { it.running && it.turnStartedAtMillis != null }.turnStartedAtMillis
+        val reopened = host.open(FakeGateway.URL, "s1", "Chat 1", profile = "work")
+        val reopenedState = reopened.state.first { it.running && it.turnStartedAtMillis != null }
+        assertEquals(1_000_000L, reopenedState.turnStartedAtMillis)
+
+        // Switching back to s2 restores the stashed turn start from ChatHost even with an empty transcript.
+        val reopenedSecond = host.open(FakeGateway.URL, "s2", "Chat 2", profile = "work")
+        val reopenedSecondState = reopenedSecond.state.first { it.running && it.turnStartedAtMillis != null }
+        assertEquals(secondStart, reopenedSecondState.turnStartedAtMillis)
+    }
+
+    @Test
+    fun inferredTurnStartWalksPastSavedToolStepsButStopsAtCompletedReply() {
+        val runningTurn = listOf(
+            ChatMessage.User(key = "u1", text = "old", timestamp = 100.0),
+            ChatMessage.Assistant(key = "a1", text = "done", timestamp = 110.0),
+            ChatMessage.User(key = "u2", text = "count to 120", timestamp = 200.0),
+            ChatMessage.Assistant(
+                key = "a2",
+                text = "",
+                tools = listOf(ToolActivity(id = "t1", name = "terminal", running = false)),
+                streaming = false,
+                timestamp = 205.0,
+            ),
+            ChatMessage.Assistant(key = "live-1", text = "", streaming = true),
+        )
+        assertEquals(200_000L, inferredTurnStartedAtMillis(runningTurn, maxMillis = 300_000L))
+
+        val afterCompletedReply = listOf(
+            ChatMessage.User(key = "u1", text = "old", timestamp = 100.0),
+            ChatMessage.Assistant(key = "a1", text = "final answer", streaming = false, timestamp = 110.0),
+            ChatMessage.Assistant(key = "live-1", text = "", streaming = true),
+        )
+        assertEquals(null, inferredTurnStartedAtMillis(afterCompletedReply, maxMillis = 300_000L))
+
+        val stepWithInterimTextAndTools = listOf(
+            ChatMessage.User(key = "u1", text = "old", timestamp = 100.0),
+            ChatMessage.Assistant(key = "a1", text = "done", timestamp = 110.0),
+            ChatMessage.User(key = "u2", text = "check status", timestamp = 200.0),
+            ChatMessage.Assistant(
+                key = "a2",
+                text = "Let me check that for you.",
+                tools = listOf(ToolActivity(id = "t1", name = "terminal", running = false)),
+                streaming = false,
+                timestamp = 205.0,
+            ),
+            ChatMessage.Assistant(key = "live-1", text = "", streaming = true),
+        )
+        assertEquals(200_000L, inferredTurnStartedAtMillis(stepWithInterimTextAndTools, maxMillis = 300_000L))
+    }
+
+    @Test
+    fun stashedTurnStartIsConsumedWhenTurnEndsAndDoesNotPoisonLaterReconnect() = runTest {
+        var resumes = 0
+        answer = { _, method, _ ->
+            when (method) {
+                "session.resume" -> if (resumes++ == 0) {
+                    """{"session_id":"rt1","running":true}"""
+                } else {
+                    """{"session_id":"rt2","running":true}"""
+                }
+                else -> "{}"
+            }
+        }
+        transcript = emptyList()
+        val (connection, transports) = connect(backgroundScope)
+        val chat = ChatSession(
+            url, "stored-1", "Chat", connection, SessionsApi(backgroundScope.client()), backgroundScope,
+            initialTurnStartedAtMillis = 50_000L,
+        )
+        chat.start()
+        val firstTurn = chat.state.first { it.runtimeSessionId == "rt1" && it.running }
+        assertEquals(50_000L, firstTurn.turnStartedAtMillis)
+
+        // Turn 1 ends cleanly; the stashed start must be consumed.
+        transports.last().push(event("message.complete", 1, """{"text":"done"}"""))
+        chat.state.first { !it.running }
+
+        // Socket drops and reconnects into a brand-new Turn 2 (no server timestamp, no transcript timestamp).
+        epoch = "e2"
+        transports.last().serverClose(1006)
+        val secondTurn = chat.state.first { it.runtimeSessionId == "rt2" && it.running }
+        assertTrue(secondTurn.turnStartedAtMillis != null && secondTurn.turnStartedAtMillis != 50_000L)
+    }
+
+    @Test
+    fun staleOfflineCacheDoesNotLockTurnStartBeforeFreshTranscriptArrives() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 90_000L }
+        cache.saveTranscript(
+            url, null, "stored-1",
+            listOf(SessionMessage(id = 1, role = "user", content = JsonPrimitive("old prompt"), timestamp = 100.0)),
+            "Chat",
+        )
+        val gate = CompletableDeferred<Unit>()
+        beforeRead = { gate.await() }
+        transcript = listOf(
+            """{"id":1,"role":"user","content":"old prompt","timestamp":100.0}""",
+            """{"id":2,"role":"assistant","content":"old answer","timestamp":110.0}""",
+            """{"id":3,"role":"user","content":"new prompt","timestamp":200.0}""",
+        )
+        answer = { _, method, _ ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt1","running":true}"""
+                else -> "{}"
+            }
+        }
+        val (connection, _) = connect(backgroundScope)
+        val chat = ChatSession(url, "stored-1", "Chat", connection, SessionsApi(backgroundScope.client()), backgroundScope, cache = cache)
+        chat.start()
+        // Wait for cached transcript + resume before releasing fresh HTTP fetch.
+        chat.state.first { it.runtimeSessionId == "rt1" && it.running && it.savedCopyAt != null }
+        gate.complete(Unit)
+
+        val fresh = chat.state.first { it.savedCopyAt == null && it.messages.any { m -> m is ChatMessage.User && m.text == "new prompt" } }
+        assertEquals(200_000L, fresh.turnStartedAtMillis)
+    }
+
+    @Test
+    fun legacyTurnStartedAtTakesPrecedenceOverStashedAndInferredTimestamps() = runTest {
+        transcript = listOf("""{"id":1,"role":"user","content":"go","timestamp":100.0}""")
+        answer = { _, method, _ ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt1","running":true,"turn_started_at":150.0}"""
+                else -> "{}"
+            }
+        }
+        val (connection, _) = connect(backgroundScope)
+        val chat = ChatSession(
+            url, "stored-1", "Chat", connection, SessionsApi(backgroundScope.client()), backgroundScope,
+            initialTurnStartedAtMillis = 80_000L,
+        )
+        chat.start()
+        val ready = chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        assertEquals(150_000L, ready.turnStartedAtMillis)
     }
 }

@@ -36,6 +36,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +50,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -60,6 +62,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
 import dev.hermeskotlin.ui.resources.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -95,6 +99,16 @@ class SessionsViewModelTest {
         rows: String = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta"}""",
         /** The list's rows at each read, for a list that changes; [rows] by default. */
         rowsNow: () -> String = { rows },
+        /** The whole `/api/sessions` body for each read (its `archived`, `offset` and `limit`), in place of [rowsNow]. */
+        listPage: ((archived: String?, offset: Int, limit: Int) -> String)? = null,
+        /** The `archived` filter and `offset` of each `/api/sessions` read, in order. */
+        listRequests: MutableList<Pair<String?, Int>> = mutableListOf(),
+        /** The `limit` of each `/api/sessions` read, in order. */
+        listLimits: MutableList<Int> = mutableListOf(),
+        /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
+        beforeMutate: suspend () -> Unit = {},
+        /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
+        beforeList: suspend () -> Unit = {},
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -102,10 +116,18 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
-                request.url.encodedPath == "/api/sessions" -> respond(
-                    """{"sessions":[${rowsNow()}],"total":$total}""",
-                    if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
-                )
+                request.url.encodedPath == "/api/sessions" -> {
+                    beforeList()
+                    val offset = request.url.parameters["offset"]?.toInt() ?: 0
+                    val limit = request.url.parameters["limit"]?.toInt() ?: 20
+                    listRequests += request.url.parameters["archived"] to offset
+                    listLimits += limit
+                    respond(
+                        listPage?.invoke(request.url.parameters["archived"], offset, limit)
+                            ?: """{"sessions":[${rowsNow()}],"total":$total}""",
+                        if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
+                    )
+                }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
                     if (profilesFail()) respond("", HttpStatusCode.ServiceUnavailable)
@@ -116,8 +138,12 @@ class SessionsViewModelTest {
                     madeFolders += request.body.toByteArray().decodeToString()
                     respond("""{"ok":true}""", HttpStatusCode.OK, json)
                 }
-                request.method == HttpMethod.Delete -> respond("""{"detail":"Store is busy"}""", deleteStatus, json)
+                request.method == HttpMethod.Delete -> {
+                    beforeMutate()
+                    respond("""{"detail":"Store is busy"}""", deleteStatus, json)
+                }
                 request.method == HttpMethod.Patch -> {
+                    beforeMutate()
                     patches += request.body.toByteArray().decodeToString()
                     respond(if (patchStatus.isSuccess()) "{}" else """{"detail":"Store is busy"}""", patchStatus, json)
                 }
@@ -275,6 +301,10 @@ class SessionsViewModelTest {
 
         override suspend fun close(code: Short, reason: String) {
             inbound.close()
+        }
+
+        fun pushEvent(type: String) {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":{}}}""")
         }
     }
 
@@ -529,7 +559,7 @@ class SessionsViewModelTest {
         // "z" is only in the project's list, not in the loaded main list: Undo is still offered.
         vm.toggleArchived(older)
         assertTrue(vm.state.first { it.undo != null }.listed.isEmpty())
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         assertEquals(listOf("z"), vm.state.first { patches.size == 2 }.listed.map { it.id })
     }
 
@@ -657,7 +687,7 @@ class SessionsViewModelTest {
 
     @Test
     fun aPageWithNothingNewStopsLoadingMore() = runTest(dispatcher) {
-        val vm = viewModel(total = 5)
+        val vm = viewModel(total = 200)
         vm.bind(gateway)
         assertTrue(vm.awaitLoaded().canLoadMore)
 
@@ -670,7 +700,7 @@ class SessionsViewModelTest {
 
     @Test
     fun aRefreshDuringLoadMoreClearsItsSpinner() = runTest(dispatcher) {
-        val vm = viewModel(total = 5)
+        val vm = viewModel(total = 200)
         vm.bind(gateway)
         vm.awaitLoaded()
 
@@ -705,12 +735,76 @@ class SessionsViewModelTest {
         assertEquals(listOf("b"), archived.sessions.map { it.id })
         assertEquals(Res.string.sessions_archived, archived.undo!!.message)
 
-        vm.undoArchive()
+        vm.undoArchive(vm.state.value.undo!!)
         val restored = vm.state.first { patches.size == 2 }
         assertEquals(listOf("a", "b"), restored.sessions.map { it.id })
         assertEquals(null, restored.undo)
         assertTrue(""""archived":true""" in patches[0], patches[0])
         assertTrue(""""archived":false""" in patches[1], patches[1])
+    }
+
+    @Test
+    fun undoTappedWhileTheToastFadesOutStillPutsTheRowBack() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.bind(gateway)
+        val alpha = vm.awaitLoaded().sessions.first { it.id == "a" }
+
+        vm.toggleArchived(alpha)
+        val offer = vm.state.first { it.undo != null }.undo!!
+        // The time is up: the offer is cleared, but the toast still shows it while it fades out.
+        vm.dismissUndo()
+        vm.undoArchive(offer)
+        val restored = vm.state.first { patches.size == 2 }
+        assertEquals(listOf("a", "b"), restored.sessions.map { it.id })
+
+        // A second tap on the same fading toast takes nothing back twice.
+        vm.undoArchive(offer)
+        runCurrent()
+        assertEquals(2, patches.size)
+    }
+
+    @Test
+    fun undoOfAnOfferThatWasReplacedDoesNothing() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.toggleArchived(loaded.first { it.id == "a" })
+        val first = vm.state.first { it.undo != null }.undo!!
+        vm.toggleArchived(loaded.first { it.id == "b" })
+        vm.state.first { it.undo != null && it.undo !== first }
+
+        // The toast for "a" was still fading out when "b"'s replaced it.
+        vm.undoArchive(first)
+        runCurrent()
+        assertEquals(2, patches.size)
+        assertEquals(emptyList(), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun undoOfAnEqualOfferTheToastStillHoldsTakesTheNewOneBack() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(patches = patches)
+        vm.clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(1_000) }
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+
+        vm.toggleArchived(beta)
+        val first = vm.state.first { it.undo != null }.undo!!
+        vm.undoArchive(first)
+        vm.state.first { patches.size == 2 && it.sessions.any { row -> row.id == "b" } }
+
+        // The same row archived again in the same instant: the new offer equals the old one, and the toast's
+        // state keeps the old instance for an equal value, so that's the one its Undo passes.
+        vm.toggleArchived(vm.state.value.sessions.first { it.id == "b" })
+        val second = vm.state.first { patches.size == 3 && it.undo != null }.undo!!
+        assertEquals(first, second)
+        vm.undoArchive(first)
+        runCurrent()
+        assertEquals(4, patches.size)
+        assertEquals(listOf("a", "b"), vm.state.value.sessions.map { it.id })
     }
 
     @Test
@@ -760,5 +854,467 @@ class SessionsViewModelTest {
         vm.consumeSessionExpired()
 
         assertFalse(vm.state.value.sessionExpired)
+    }
+    /**
+     * A gateway's archive as `GET /api/sessions?archived=only` serves it (hermes-agent `_session_rows` with
+     * `include_pinned=True`): the page of [archived] rows at offset/limit, then every pinned row the page missed,
+     * archived or not, back-filled on every page. The total counts the archived rows only.
+     */
+    private fun archivePage(archived: List<String>, pinnedUnarchived: List<String> = emptyList(), pinnedArchived: Set<String> = emptySet()) =
+        { filter: String?, offset: Int, limit: Int ->
+            val page = archived.drop(offset).take(limit)
+            val backFilled = (archived.filter { it in pinnedArchived } - page.toSet()).map { """{"id":"$it","pinned":true,"archived":true}""" } +
+                pinnedUnarchived.map { """{"id":"$it","pinned":true,"archived":false}""" }
+            val rows = page.map { """{"id":"$it","pinned":${it in pinnedArchived},"archived":true}""" } + backFilled
+            if (filter == "only") """{"sessions":[${rows.joinToString(",")}],"total":${archived.size}}"""
+            else """{"sessions":[${pinnedUnarchived.joinToString(",") { """{"id":"$it","pinned":true}""" }}],"total":${pinnedUnarchived.size}}"""
+        }
+
+    @Test
+    fun theArchivedListLeavesOutPinnedChatsThatArentArchived() = runTest(dispatcher) {
+        val vm = viewModel(listPage = archivePage(listOf("old"), pinnedUnarchived = listOf("kept")))
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        vm.setFilter(SessionListFilter.Archived)
+
+        val state = vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        assertEquals(listOf("old"), state.sessions.map { it.id })
+        assertTrue(state.sessions.all { it.archived })
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun pinnedChatsBackFilledIntoTheArchiveDontSkipArchivedRowsOnTheNextPage() = runTest(dispatcher) {
+        val archived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = archivePage(archived, pinnedUnarchived = listOf("pin1", "pin2")), listRequests = reads)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        assertTrue(vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }.canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        // The second page starts after the 50 archived rows the first one held.
+        assertEquals(listOf<Pair<String?, Int>>("only" to 0, "only" to 50), reads.filter { it.first == "only" })
+        assertEquals(archived, state.sessions.map { it.id })
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun anArchivedPinBackFilledOntoTheFirstPageDoesntSkipArchivedRowsOnTheNextPage() = runTest(dispatcher) {
+        // An archived, pinned chat older than the first page comes back on it too, out of its place.
+        val archived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = archivePage(archived, pinnedArchived = setOf("arch57")), listRequests = reads)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        assertTrue(vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }.canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        assertEquals(archived.toSet(), state.sessions.map { it.id }.toSet())
+        assertEquals(60, state.sessions.size)
+        assertFalse(state.canLoadMore)
+    }
+
+    /**
+     * A gateway's recent list ([rows], newest first) as `GET /api/sessions?archived=exclude` serves it: the page at
+     * offset/limit, then every [pinned] row the page missed, on every page. The total counts [rows].
+     */
+    private fun recentPage(rows: List<String>, pinned: Set<String>) = { _: String?, offset: Int, limit: Int ->
+        val page = rows.drop(offset).take(limit)
+        val all = page + (rows.filter { it in pinned } - page.toSet())
+        """{"sessions":[${all.joinToString(",") { """{"id":"$it","pinned":${it in pinned}}""" }}],"total":${rows.size}}"""
+    }
+
+    private val sixtyArchived = (0 until 60).map { "arch" + it.toString().padStart(2, '0') }
+
+    /** The archive of [sixtyArchived] with two pinned chats that aren't archived back-filled, its first page loaded. */
+    private suspend fun archiveWithPins(
+        reads: MutableList<Pair<String?, Int>> = mutableListOf(),
+        limits: MutableList<Int> = mutableListOf(),
+        patches: MutableList<String> = mutableListOf(),
+    ): SessionsViewModel {
+        val vm = viewModel(
+            listPage = archivePage(sixtyArchived, pinnedUnarchived = listOf("pin1", "pin2")),
+            listRequests = reads, listLimits = limits, patches = patches,
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setFilter(SessionListFilter.Archived)
+        vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        return vm
+    }
+
+    @Test
+    fun pinsOlderThanTheFirstRecentPageDontSkipRowsOnTheNextPage() = runTest(dispatcher) {
+        val rows = (0 until 60).map { "r" + it.toString().padStart(2, '0') } + listOf("old1", "old2")
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = viewModel(listPage = recentPage(rows, pinned = setOf("old1", "old2")), listRequests = reads)
+        vm.bind(gateway)
+        assertTrue(vm.awaitLoaded().canLoadMore)
+
+        vm.loadMore()
+
+        val state = vm.state.first { !it.loadingMore }
+        // The pins stay on Recent, but the second page starts after the 50 rows the first one paged through.
+        assertEquals(listOf<Pair<String?, Int>>("exclude" to 0, "exclude" to 50), reads)
+        assertEquals(rows.toSet(), state.sessions.map { it.id }.toSet())
+        assertEquals(62, state.sessions.size)
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun aSavedArchiveLeavesOutPinnedChatsThatArentArchived() = runTest(dispatcher) {
+        // Saved before Kyllene left the back-filled pins out.
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl, null, SessionListFilter.Archived,
+            listOf(SessionSummary("old", archived = true), SessionSummary("kept", pinned = true)),
+        )
+        val vm = viewModel(listStatus = HttpStatusCode.InternalServerError, cache = cache)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        vm.setFilter(SessionListFilter.Archived)
+
+        val state = vm.state.first { !it.loading && it.filter == SessionListFilter.Archived }
+        assertEquals(listOf("old"), state.sessions.map { it.id })
+        assertEquals(7_000L, state.savedCopyAt)
+    }
+
+    @Test
+    fun deletingAnArchivedChatStartsTheNextPageOneSooner() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val vm = archiveWithPins(reads)
+
+        vm.delete(vm.state.value.sessions.first { it.id == "arch10" })
+        vm.loadMore()
+
+        vm.state.first { !it.loadingMore }
+        // The gateway's archive moved up one past the deleted chat, so the row after the first page is now its 49th.
+        assertEquals("only" to 49, reads.last())
+    }
+
+    @Test
+    fun anUndoneUnarchiveLeavesTheNextPageWhereItWas() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val patches = mutableListOf<String>()
+        val vm = archiveWithPins(reads, patches = patches)
+
+        vm.toggleArchived(vm.state.value.sessions.first { it.id == "arch10" })
+        vm.state.first { it.undo != null }
+        vm.undoArchive(vm.state.value.undo!!)
+        vm.state.first { patches.size == 2 }
+        vm.loadMore()
+
+        vm.state.first { !it.loadingMore }
+        assertEquals("only" to 50, reads.last())
+    }
+
+    @Test
+    fun aRefreshAfterTwoPagesAsksForBoth() = runTest(dispatcher) {
+        val reads = mutableListOf<Pair<String?, Int>>()
+        val limits = mutableListOf<Int>()
+        val vm = archiveWithPins(reads, limits)
+        vm.loadMore()
+        vm.state.first { !it.loadingMore }
+
+        vm.refresh()
+
+        val state = vm.state.first { !it.refreshing }
+        assertEquals("only" to 0, reads.last())
+        assertEquals(100, limits.last())
+        assertEquals(sixtyArchived, state.sessions.map { it.id })
+        assertFalse(state.canLoadMore)
+    }
+
+    @Test
+    fun bulkArchiveOffersMultiUndoAndRestoresAllRows() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(
+            patches = patches,
+            total = 3,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}""",
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+        val targets = loaded.filter { it.id == "a" || it.id == "c" }
+
+        vm.setArchivedMany(targets, archived = true)
+        val archived = vm.state.first { it.undo != null }
+        assertEquals(listOf("b"), archived.sessions.map { it.id })
+        assertEquals(2, archived.undo!!.count)
+        assertEquals(Res.string.sessions_archived, archived.undo!!.message)
+
+        vm.undoArchive(vm.state.value.undo!!)
+        val restored = vm.state.first { patches.size == 4 }
+        assertEquals(listOf("a", "b", "c"), restored.sessions.map { it.id })
+        assertEquals(null, restored.undo)
+    }
+
+    @Test
+    fun bulkPinUpdatesOnlyRowsThatNeedChanging() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        val vm = viewModel(
+            patches = patches,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta","pinned":false}""",
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setPinnedMany(loaded, pinned = true)
+        assertEquals(1, patches.size)
+        assertTrue(vm.state.value.sessions.all { it.pinned })
+
+        vm.setPinnedMany(vm.state.value.sessions, pinned = false)
+        assertEquals(3, patches.size)
+        assertTrue(vm.state.value.sessions.none { it.pinned })
+    }
+
+    @Test
+    fun bulkDeleteRemovesAllSelectedRowsAndRollsBackOnFailure() = runTest(dispatcher) {
+        val okVm = viewModel(
+            total = 3,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}""",
+        )
+        okVm.bind(gateway)
+        val loaded = okVm.awaitLoaded().sessions
+        okVm.deleteMany(loaded.filter { it.id != "b" })
+        assertEquals(listOf("b"), okVm.state.value.sessions.map { it.id })
+
+        val failVm = viewModel(
+            deleteStatus = HttpStatusCode.ServiceUnavailable,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}""",
+        )
+        failVm.bind(gateway)
+        failVm.deleteMany(failVm.awaitLoaded().sessions)
+        val failedState = failVm.state.first { it.message != null }
+        assertEquals(listOf("a", "b"), failedState.sessions.map { it.id })
+    }
+
+    @Test
+    fun bulkDeleteDefersMidBatchRefreshEventsUntilBatchCompletes() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        val socket = LiveGateway(emptyMap())
+        val vm = viewModel(
+            socket = socket,
+            total = 3,
+            rowsNow = { serverRows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.deleteMany(loaded.filter { it.id != "b" })
+        // Optimistically removed immediately.
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+
+        // Gateway emits sessions.changed while DELETEs are still in flight (server still has "c").
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        socket.pushEvent("sessions.changed")
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "mid-batch reload must be deferred")
+
+        // Finish the batch; the deferred reload runs against the settled server state.
+        serverRows = """{"id":"b","title":"Beta"}"""
+        gate.complete(Unit)
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun bulkArchiveSessionExpiredPropagatesEvenAfterFilterChanges() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.Unauthorized,
+            total = 2,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}""",
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setArchivedMany(loaded, archived = true)
+        // User switches filter before the unauthorized PATCH response lands.
+        vm.setFilter(SessionListFilter.Archived)
+        gate.complete(Unit)
+
+        assertTrue(vm.state.first { it.sessionExpired }.sessionExpired)
+    }
+
+    @Test
+    fun bulkActionDuringSlowRefreshClearsSpinnerAndReloadsAfterBatch() = runTest(dispatcher) {
+        var gate: CompletableDeferred<Unit>? = null
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(
+            total = 2,
+            rowsNow = { serverRows },
+            beforeList = { gate?.await() },
+        )
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        // Start a slow pull-to-refresh; then trigger a bulk action before the refresh answers.
+        gate = CompletableDeferred()
+        vm.refresh()
+        assertTrue(vm.state.value.refreshing)
+
+        // Release subsequent reloads (the deferred reload after the batch completes).
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        gate = null
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+
+        assertFalse(vm.state.value.refreshing, "refresh spinner must not stick when a bulk action cancels loadJob")
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun quietReloadDuringBulkArchiveWaitsForTheBatch() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var serverRows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta"}"""
+        val vm = viewModel(total = 2, rowsNow = { serverRows }, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val loaded = vm.awaitLoaded().sessions
+
+        vm.setArchivedMany(listOf(loaded.first()), archived = true)
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+        // The list shows again (or the socket comes back) while the PATCH is out: the gateway still lists "a".
+        vm.refreshQuietly()
+        runCurrent()
+        assertEquals(listOf("b"), vm.state.value.sessions.map { it.id }, "a reload mid-batch must not bring the archived row back")
+
+        // Once the batch is in, the held reload runs: the gateway's list (now with a new chat) shows.
+        serverRows = """{"id":"b","title":"Beta"},{"id":"c","title":"Gamma"}"""
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("b", "c"), vm.state.value.sessions.map { it.id })
+    }
+
+    private fun String.unreadSent() = Json.parseToJsonElement(this).jsonObject.getValue("unread").jsonPrimitive.content
+
+    @Test
+    fun markingAChatUnreadShowsItAsANewReplyAndTellsTheGateway() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val patches = mutableListOf<String>()
+        val vm = viewModel(socket = LiveGateway(emptyMap()), patches = patches, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+
+        vm.setUnread(beta, unread = true)
+        // A second tap while the gateway hasn't answered sends nothing more.
+        vm.setUnread(beta, unread = true)
+
+        assertEquals(RowStatus(unread = true), vm.statuses.first { "b" in it }.getValue("b"))
+        gate.complete(Unit)
+        vm.state.first { patches.isNotEmpty() }
+        runCurrent()
+        assertEquals(listOf("true"), patches.map { it.unreadSent() })
+        assertTrue(assertNotNull(vm.seen.value).isUnread(beta))
+    }
+
+    @Test
+    fun aChatMarkedUnreadHereIsReadOnceAnotherClientReadsIt() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        var readAt = "1200.0"
+        val vm = viewModel(
+            seen = seen,
+            rowsNow = { """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta","last_active":1100.0,"last_read_at":$readAt}""" },
+        )
+        vm.bind(gateway)
+        vm.setUnread(vm.awaitLoaded().sessions.first { it.id == "b" }, unread = true)
+        seen.seen(gateway.gatewayUrl).first { "b" in it.markedUnread }
+
+        // Hermes Desktop reads it: the gateway's watermark moves past the one the mark was made against.
+        readAt = "1500.0"
+        vm.refresh()
+        val row = vm.state.first { s -> s.sessions.any { it.id == "b" && it.lastReadAt == 1500.0 } }.sessions.first { it.id == "b" }
+        assertFalse(assertNotNull(vm.seen.value).isUnread(row))
+    }
+
+    @Test
+    fun markingAChatReadClearsTheGatewaysUnreadAtOnceAndTellsIt() = runTest(dispatcher) {
+        val patches = mutableListOf<String>()
+        // Marked unread from another client: the gateway's watermark is zero.
+        val vm = viewModel(
+            patches = patches,
+            rows = """{"id":"a","title":"Alpha"},{"id":"b","title":"Beta","last_active":1300.0,"unread":true,"last_read_at":0}""",
+        )
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        assertTrue(assertNotNull(vm.seen.value).isUnread(beta))
+
+        vm.setUnread(beta, unread = false)
+
+        val row = vm.state.value.sessions.first { it.id == "b" }
+        assertFalse(assertNotNull(vm.seen.value).isUnread(row))
+        vm.state.first { patches.isNotEmpty() }
+        assertEquals(listOf("false"), patches.map { it.unreadSent() })
+    }
+
+    @Test
+    fun aMarkTheGatewayTurnsDownGoesBackAndSaysWhy() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val vm = viewModel(seen = seen, patchStatus = HttpStatusCode.ServiceUnavailable)
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+
+        vm.setUnread(beta, unread = true)
+
+        val state = vm.state.first { it.message != null }
+        assertTrue("Store is busy" in assertIs<Said.Verbatim>(state.message).text)
+        assertFalse(seen.seen(gateway.gatewayUrl).first().isUnread(state.sessions.first { it.id == "b" }))
+        assertEquals(beta, state.sessions.first { it.id == "b" })
+    }
+
+    @Test
+    fun aRefusalThatComesInAfterAProfileSwitchLeavesTheNewListAlone() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val vm = viewModel(seen = seen, patchStatus = HttpStatusCode.ServiceUnavailable, beforeMutate = { gate.await() })
+        vm.bind(gateway)
+        val beta = vm.awaitLoaded().sessions.first { it.id == "b" }
+        vm.setUnread(beta, unread = true)
+
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        gate.complete(Unit)
+
+        // The mark goes back where it was made; the list now showing hears nothing of it.
+        seen.seen(gateway.gatewayUrl).first { "b" !in it.markedUnread }
+        runCurrent()
+        assertEquals(null, vm.state.value.message)
+        assertFalse(seen.seen(gateway.gatewayUrl, "work").first().isUnread(beta))
+        assertFalse(assertNotNull(vm.seen.value).isUnread(vm.state.value.sessions.first { it.id == "b" }))
+    }
+
+    @Test
+    fun aRowsMenuOffersMarkReadOrUnreadByWhatItShows() {
+        assertEquals(true, null.readMark(open = false))
+        assertEquals(false, RowStatus(unread = true).readMark(open = false))
+        assertEquals(true, RowStatus(waiting = dev.hermeskotlin.core.chat.Waiting.Approval).readMark(open = false))
+        // Nothing while a turn runs, and the open chat is being read.
+        assertEquals(null, RowStatus(unread = true, running = true).readMark(open = false))
+        assertEquals(null, null.readMark(open = true))
+        assertEquals(false, RowStatus(unread = true).readMark(open = true))
+    }
+
+    @Test
+    fun theOpenChatUnderAPageIsStillBeingReadSoItCantBeMarkedUnread() {
+        // A page (Scheduled, Config…) in the chat's place leaves no row selected, but going back to the chat doesn't
+        // read it again: marked unread meanwhile, it would stay unread while it's read.
+        assertEquals(setOf("open"), chatsBeingRead(openSessionId = "open", windowed = emptySet()))
+        assertEquals(null, RowStatus().readMark(open = "open" in chatsBeingRead("open", emptySet())))
+        assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
+        assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
     }
 }

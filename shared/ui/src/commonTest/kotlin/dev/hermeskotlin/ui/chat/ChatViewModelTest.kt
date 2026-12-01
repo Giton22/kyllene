@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
@@ -80,6 +81,99 @@ import kotlin.test.assertSame
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
+
+    @Test
+    fun dismissIgnoresRetiredOwnersAndCardsFromADifferentChat() = runTest(dispatcher) {
+        val (vm, host) = viewModel()
+        val target = ChatTarget(gateway, "first", "First")
+        vm.open(target)
+        val first = assertNotNull(host.session.value)
+        first.showCommandOutput("/btw sample question", "Sample answer.")
+        val oldCard = first.state.value.messages.filterIsInstance<ChatMessage.Command>().single()
+
+        host.invalidateOwner()
+        vm.dismissSideCard(oldCard)
+        assertTrue(oldCard in first.state.value.messages)
+
+        val other = target.copy(storedSessionId = "second", title = "Second")
+        host.open(gateway.gatewayUrl, "second", "Second")
+        vm.dismissSideCard(oldCard)
+        assertTrue(oldCard in first.state.value.messages)
+
+        vm.open(other)
+        val second = assertNotNull(host.session.value)
+        second.showCommandOutput("/btw sample question", "Sample answer.")
+        val newCard = second.state.value.messages.filterIsInstance<ChatMessage.Command>().single()
+        assertEquals(oldCard.key, newCard.key)
+        vm.dismissSideCard(oldCard)
+        assertTrue(newCard in second.state.value.messages)
+        vm.dismissSideCard(newCard)
+        assertTrue(second.state.value.messages.none { it is ChatMessage.Command })
+    }
+
+    @Test
+    fun aCardAnswerSteersWithOtherComposerModesSelected() = runTest(dispatcher) {
+        listOf(RunningSend.Queue, RunningSend.StopAndSend).forEach { mode ->
+            sent.clear()
+            val (vm, host) = viewModel(runningSend = mode) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    "session.steer", "prompt.submit" -> """{"status":"queued"}"""
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+            assertEquals(mode, vm.runningSend.value)
+
+            val chat = assertNotNull(host.session.value)
+            val from = chat.state.value
+            val result = CompletableDeferred<SendOutcome>()
+            vm.sendCardAnswer(chat, from, "Tapped salad", result::complete)
+            assertEquals(SendOutcome.Sent, result.await())
+            // The earlier rendered card has no new user row, so another tap with that snapshot is refused.
+            val refused = mutableListOf<SendOutcome>()
+            vm.sendCardAnswer(chat, from, "Tapped again", refused::add)
+            vm.open(target.copy(storedSessionId = "s2"))
+            vm.sendCardAnswer(chat, from, "Tapped after moving", refused::add)
+            runCurrent()
+            assertEquals(List(2) { SendOutcome.NotSent }, refused)
+            val calls = sent.map { Json.parseToJsonElement(it).jsonObject }
+                .map { it["method"]?.jsonPrimitive?.content }
+            assertEquals(listOf("session.steer"), calls.filter { it in setOf("session.steer", "prompt.submit", "session.interrupt") })
+        }
+    }
+
+    @Test
+    fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
+        val (vm, host) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":true}"""
+                "session.steer" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+
+        val result = CompletableDeferred<SendOutcome>()
+        vm.sendCardAnswer(chat, chat.state.value, "Tapped salad", result::complete)
+        val steer = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.steer" }
+        vm.open(target.copy(storedSessionId = "s2"))
+        assertNotSame(chat, host.session.value)
+        socket!!.push("""{"jsonrpc":"2.0","id":${steer["id"]},"result":{"status":"queued"}}""")
+        runCurrent()
+        // The card that sent it is told, so it doesn't stay "sending" on a send that settled.
+        assertTrue(result.isCompleted)
+        assertEquals(SendOutcome.Sent, result.await())
+    }
 
     private val dispatcher = UnconfinedTestDispatcher()
     private val gateway = SavedGateway("https://hermes.example.ts.net")
@@ -163,6 +257,7 @@ class ChatViewModelTest {
         seenStore: SeenStore? = null,
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
+        runningSend: RunningSend = RunningSend.Steer,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -185,7 +280,7 @@ class ChatViewModelTest {
         val vm = ChatViewModel(
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
-            SettingsStore(InMemoryKeyValueStore(), scope), PetApi(connection), JourneyApi(client), AudioApi(client),
+            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
             NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
             object : VoiceKeepAlive {
                 override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false
@@ -666,6 +761,36 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aShareIntoTheOpenChatJoinsItsComposerWithoutReopeningIt() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        runCurrent()
+        assertEquals(target, vm.readPosition.value?.target)
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.addAttachments(listOf(attachment("old")))
+        val key = "s1-list"
+        vm.saveViewport(TranscriptViewport(key, "m13", 0, pinned = false, readUpTo = null, savedCopy = false,
+            readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null, unreadPagesLoaded = 0))
+
+        // Picked in the share sheet while it's the chat on screen: the list stays where it was read to.
+        val shared = target.copy(draft = ComposeDraft(text = "shared", attachments = listOf(attachment("p"))))
+        vm.open(shared)
+
+        assertEquals("half typed\nshared", vm.composer.text.toString())
+        assertEquals(listOf("old", "p"), vm.attachments.value.map { it.id })
+        assertNotNull(vm.viewportFor(key, shared))
+        // The screen, now given the target with the share, still finds the chat's transcript and read position.
+        assertEquals(shared, vm.readPosition.value?.target)
+        assertEquals(shared, vm.transcript.first { it.owner == shared }.owner)
+
+        // The screen rebuilt (turned) opens the same target again: the share isn't added twice.
+        vm.open(shared)
+        assertEquals("half typed\nshared", vm.composer.text.toString())
+        assertEquals(listOf("old", "p"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
     fun theSameChatFromANotificationAfterTheHostClosedGetsAFreshSession() = runTest(dispatcher) {
         val (vm, host) = viewModel()
         val target = ChatTarget(gateway, "s1", "Chat")
@@ -919,9 +1044,12 @@ class ChatViewModelTest {
         // Something in the chat's place (a room) is enough, without the app leaving the screen.
         vm.onScreen(false)
         assertNull(seen.caughtUp.value)
+        // Marked unread meanwhile: leaving isn't reading, so the mark stays.
+        seen.markUnread(gateway.gatewayUrl, "s1", readAt = 1200.0, profile = "scribe")
         vm.markLooked()
         runCurrent()
         assertNull(seen.caughtUp.value)
+        assertTrue("s1" in seen.seen(gateway.gatewayUrl, "scribe").first().markedUnread)
         // Shown again on the same end: caught up again without another write.
         vm.onScreen(true)
         vm.readLatest(target, assertNotNull(host.session.value).state.value)
@@ -1047,6 +1175,21 @@ class ChatViewModelTest {
         assertEquals("adm-3", prompt.admissionId)
         assertNull(vm.editing.value)
         assertEquals("half-typed", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aSharePickedForTheOpenChatMidEditEndsTheEditFirst() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.composer.setTextAndPlaceCursorAtEnd("half-typed")
+        vm.startQueuedEdit(vm.queuedKey())
+        runCurrent()
+
+        // The share goes after what was typed, not into the prompt being edited.
+        vm.open(ChatTarget(gateway, "s1", "Chat", draft = ComposeDraft(text = "shared")))
+
+        assertNull(vm.editing.value)
+        assertEquals("half-typed\nshared", vm.composer.text.toString())
+        assertTrue("prompt.replace_queued" !in sentMethods())
     }
 
     @Test

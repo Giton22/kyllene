@@ -124,8 +124,11 @@ class ReplayGapTest {
             resumed,
             "no session.resume after session.replay_gap: the authority ended this socket's subscription, so the chat gets no more events",
         )
-        // A snapshot, as Desktop takes one: the hole is longer than session.events.since keeps.
-        assertTrue(gw.socket.sent.value.none { (it["method"] as? JsonPrimitive)?.content == "session.events.since" })
+        // A snapshot, as Desktop takes one: the hole is longer than session.events.since keeps. (The open before it
+        // read the ring to rebuild the turn's reply so far.)
+        val sent = gw.socket.sent.value
+        val reopened = sent.indices.filter { sent[it].isResume() }[1]
+        assertTrue(sent.drop(reopened).none { (it["method"] as? JsonPrimitive)?.content == "session.events.since" })
     }
 
     @Test

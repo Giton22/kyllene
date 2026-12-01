@@ -241,6 +241,38 @@ class SessionsApiTest {
     }
 
     @Test
+    fun markingUnreadSendsTheFlagWithTheRowsMutationIdentity() = runTest {
+        var body: String? = null
+        val api = writesApi { request ->
+            body = request.bodyText()
+            respond("""{"ok":true}""", HttpStatusCode.OK, json)
+        }
+
+        assertIs<ApiResult.Success<Unit>>(api.setUnread(url, "s1", unread = true, profile = "work"))
+
+        val sent = Json.parseToJsonElement(body!!).jsonObject
+        assertEquals(setOf("unread", "profile", "request_id", "expected_revision", "expected_generation"), sent.keys)
+        assertEquals("true", sent.getValue("unread").toString())
+        assertEquals("7", sent.getValue("expected_revision").jsonPrimitive.content)
+    }
+
+    @Test
+    fun markingUnreadOnAGatewayWithoutSnapshotsSendsTheFlagAlone() = runTest {
+        var body: String? = null
+        val api = api { request ->
+            if (request.url.encodedPath.endsWith("/mutation-snapshot")) {
+                return@api respond("""{"detail":"No such API endpoint: /api/sessions/s1/mutation-snapshot"}""", HttpStatusCode.NotFound, json)
+            }
+            body = request.bodyText()
+            respond("""{"ok":true}""", HttpStatusCode.OK, json)
+        }
+
+        assertIs<ApiResult.Success<Unit>>(api.setUnread(url, "s1", unread = true))
+
+        assertEquals("""{"unread":true}""", body)
+    }
+
+    @Test
     fun renameClashSurfacesServerMessage() = runTest {
         val api = writesApi { respond("""{"detail":"Title already in use"}""", HttpStatusCode.BadRequest, json) }
 

@@ -48,7 +48,8 @@ val notifyModule = module {
     single { ReadAloudKeeper(androidContext()) } bind ReadAloudKeepAlive::class
     single { ChatServiceKeeper(androidContext()) }
     single { SignInKeeper(androidContext(), get()) } bind SignInKeepAlive::class
-    single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
+    single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
+    single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
     single { WatchNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { RoomNotifier(get(), get(), get(), get(), get(), get()) }
@@ -56,9 +57,9 @@ val notifyModule = module {
     single { InboxApi(get(), get()) }
     single { PushListener(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { PushSetup(get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
-    single { PhoneConfirmations(androidContext()) }
+    single { PhoneConfirmations(androidContext(), get()) }
     single { Geofences(androidContext(), get(), get()) } bind WatchedPlaces::class
     single { ChatTargets(get(), get(), get(), get()) }
-    single { AndroidPhoneTools(androidContext(), get(), get(), get(), get(), get()) } bind PhoneToolRunner::class
+    single { AndroidPhoneTools(androidContext(), get(), get(), get(), get(), get(), get(), get()) } bind PhoneToolRunner::class
     single { PhoneToolsBridge(get(), get(), get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
 }

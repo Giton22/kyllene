@@ -126,6 +126,34 @@ class AgentScreenTest {
     }
 
     @Test
+    fun aCallTheLiveAgentNoLongerHoldsIsEarlier() {
+        fun call(id: String) = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("id", id)
+                    put("function", buildJsonObject { put("name", SHOW_UI_TOOL); put("arguments", """{"messages":[$create]}""") })
+                },
+            )
+        }
+        fun stored(id: Long, sessionId: String, active: Boolean = true, compacted: Boolean = false) = SessionMessage(
+            id = id, role = "assistant", content = JsonPrimitive(""), toolCalls = call("c$id"),
+            sessionId = sessionId, active = active, compacted = compacted,
+        )
+        val messages = historyToMessages(
+            listOf(
+                stored(1, "old"),
+                SessionMessage(id = 2, role = "user", content = JsonPrimitive("next"), sessionId = "live"),
+                stored(3, "live", active = false, compacted = true),
+                SessionMessage(id = 4, role = "user", content = JsonPrimitive("and"), sessionId = "live"),
+                stored(5, "live"),
+            ),
+            liveSessionId = "live",
+        )
+        val tools = messages.filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }.associate { it.id to it.earlier }
+        assertEquals(mapOf("c1" to true, "c3" to true, "c5" to false), tools)
+    }
+
+    @Test
     fun aLiveCallCarriesItsScreen() {
         val state = ChatState().reduce(
             GatewayEvent(

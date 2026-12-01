@@ -24,6 +24,7 @@ import dev.hermeskotlin.core.voice.NoSpeechPlayer
 import dev.hermeskotlin.core.voice.NoVoiceRecorder
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.VoiceRecorder
+import dev.hermeskotlin.core.voice.desktopFfmpegFile
 import dev.hermeskotlin.core.voice.desktopSpeechDecoder
 import dev.hermeskotlin.core.voice.nativeDesktopAudio
 import org.koin.core.module.Module
@@ -35,13 +36,14 @@ actual val platformModule: Module = module {
     // No app link to send the browser back to: its tab says it's done.
     single<LoopbackReceiver> { LoopbackHttpReceiver(returnUri = null) }
     single { WallpaperStore(FileBlobFile(File(appDataDir, "wallpaper.jpg")), get()) }
-    // Native recording and playback are Linux backends; live calls remain separate.
+    // Native recording and playback are Linux and Windows backends; live calls remain separate.
     single<VoiceRecorder> {
         if (nativeDesktopAudio()) LinuxVoiceRecorder(::WebRtcMicrophone) else NoVoiceRecorder
     }
     // Decoding needs ffmpeg; voice chat and Read aloud check the same two things (hasSpeechPlayback in shared/ui).
     single<SpeechPlayer> {
-        if (nativeDesktopAudio() && desktopSpeechDecoder()) LinuxSpeechPlayer(FfmpegSpeechDecoder(), ::WebRtcSpeaker)
+        val ffmpeg = desktopFfmpegFile?.takeIf { nativeDesktopAudio() && desktopSpeechDecoder(it) }
+        if (ffmpeg != null) LinuxSpeechPlayer(FfmpegSpeechDecoder(ffmpeg.absolutePath), ::WebRtcSpeaker)
         else NoSpeechPlayer
     }
     single<DeviceDictation> { NoDeviceDictation }

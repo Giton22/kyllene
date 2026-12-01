@@ -4,8 +4,10 @@
 
 # Kyllene
 
-**A native Android client for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
-Chat with your own agent, approve what it wants to do, and follow its work from your phone.
+**A free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
+Chat with your own Hermes agent, approve what it wants to do, and follow its work from your Android phone, Wear OS or Pebble watch.
+
+Website: **[kyllene.app](https://kyllene.app)**
 
 [![Website](https://img.shields.io/badge/website-kyllene.app-1F5CF2?style=flat)](https://kyllene.app)
 [![Latest release](https://img.shields.io/github/v/release/Giton22/kyllene?style=flat&label=release)](https://github.com/Giton22/kyllene/releases/latest)
@@ -204,8 +206,6 @@ Run the experimental desktop app, or package it (an MSI on Windows, a DMG on mac
 ./gradlew :desktopApp:packageReleaseDistributionForCurrentOS
 ```
 
-The release package goes through ProGuard, which takes a few minutes; `packageDistributionForCurrentOS` skips it.
-
 ### Project layout
 
 ```
@@ -257,7 +257,7 @@ the same values from an untracked `keystore.properties` at the repository root.
 
 ## Star history
 
-<a href="https://www.star-history.com/?type=date&repos=Giton22%2Fherald">
+<a href="https://www.star-history.com/?type=date&repos=Giton22%2Fkyllene">
  <picture>
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Giton22/kyllene&type=date&theme=dark&legend=top-left" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Giton22/kyllene&type=date&legend=top-left" />
