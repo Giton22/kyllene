@@ -6,9 +6,40 @@ plugins {
 }
 
 // A release sets these from its tag (-PappVersion=0.2.0) and repo (-PreleasesRepo=owner/name); see
-// .github/workflows/release.yml. A local build is 0.1.0 and never looks for updates.
-val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: "0.1.0"
+// .github/workflows/release.yml. Without -PappVersion, version.properties provides the default version
+// (also read by F-Droid's AutoUpdate). A local or F-Droid build has no releasesRepo and never looks for updates.
+// F-Droid ABI split builds pass -PabiFilter=<abi> (armeabi-v7a, arm64-v8a, x86, x86_64) to emit a single-ABI
+// APK with versionCode = base * 10 + offset.
+fun computeBaseVersionCode(version: String): Int {
+    val (major, minor, patch) = version.substringBefore('-').split('.').map { it.toInt() }.plus(listOf(0, 0)).take(3)
+    require(minor < 100 && patch < 100) { "appVersion $version: minor and patch must stay under 100" }
+    return major * 10_000 + minor * 100 + patch
+}
+
+val versionProps = rootProject.file("version.properties").takeIf { it.exists() }?.let { file ->
+    Properties().apply { file.inputStream().use(::load) }
+}
+val defaultAppVersion = versionProps?.getProperty("versionName")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.1.0"
+versionProps?.getProperty("versionCode")?.trim()?.toIntOrNull()?.let { declaredCode ->
+    val expectedCode = computeBaseVersionCode(defaultAppVersion)
+    require(declaredCode == expectedCode) {
+        "version.properties has versionCode=$declaredCode but versionName=$defaultAppVersion expects $expectedCode"
+    }
+}
+val appVersion = (findProperty("appVersion") as String?)?.removePrefix("v") ?: defaultAppVersion
 val releasesRepo = (findProperty("releasesRepo") as String?).orEmpty()
+val abiFilter = (findProperty("abiFilter") as String?)?.takeIf { it.isNotBlank() }
+val abiVersionOffset = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2,
+    "x86" to 3,
+    "x86_64" to 4,
+)
+if (abiFilter != null) {
+    require(abiFilter in abiVersionOffset) {
+        "Unknown abiFilter '$abiFilter' (expected one of ${abiVersionOffset.keys.joinToString()})"
+    }
+}
 
 android {
     namespace = "dev.hermeskotlin.android"
@@ -23,16 +54,34 @@ android {
         applicationId = "dev.herald.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        // 1.2.3 → 10203: each release installs over the last, as long as the tags only go up.
-        val (major, minor, patch) = appVersion.substringBefore('-').split('.').map { it.toInt() }.plus(listOf(0, 0)).take(3)
-        require(minor < 100 && patch < 100) { "appVersion $appVersion: minor and patch must stay under 100" }
-        versionCode = major * 10_000 + minor * 100 + patch
+        // 1.2.3 -> 10203: each release installs over the last, as long as the tags only go up.
+        val baseVersionCode = computeBaseVersionCode(appVersion)
+        versionCode = abiFilter?.let { baseVersionCode * 10 + abiVersionOffset.getValue(it) } ?: baseVersionCode
         versionName = appVersion
         buildConfigField("String", "RELEASES_REPO", "\"$releasesRepo\"")
     }
 
+    // Two distribution flavors: `full` includes the Wear OS Data Layer (Google Play Services Wearable), while
+    // `foss` omits Google Play Services entirely for F-Droid (Pebble watch support stays enabled in both).
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+            isDefault = true
+        }
+        create("foss") {
+            dimension = "distribution"
+        }
+    }
+
+    // Omit Google Play's encrypted dependency metadata block from APKs and bundles (required by F-Droid).
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     // Release signing comes from an untracked keystore.properties at the repo root
-    // (storeFile, storePassword, keyAlias, keyPassword); without it release builds use the debug key.
+    // (storeFile, storePassword, keyAlias, keyPassword); without it release builds stay unsigned for F-Droid.
     val keystore = rootProject.file("keystore.properties").takeIf { it.exists() }?.let { file ->
         Properties().apply { file.inputStream().use(::load) }
     }
@@ -55,14 +104,19 @@ android {
     // WebRTC's native library is 7–16 MB per ABI; compressed in the APK it is about a third of that.
     packaging { jniLibs.useLegacyPackaging = true }
 
-    // A published release also gets one APK per ABI, each with only its own WebRTC library, beside the
-    // universal one; the in-app update offers the one for the device. Other builds stay one APK.
+    // A published GitHub release gets one APK per ABI beside the universal one; an F-Droid ABI split build
+    // (-PabiFilter=...) emits only that ABI; other builds stay a single universal APK.
     splits {
         abi {
-            isEnable = releasesRepo.isNotEmpty()
+            isEnable = releasesRepo.isNotEmpty() || abiFilter != null
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-            isUniversalApk = true
+            if (abiFilter != null) {
+                include(abiFilter)
+                isUniversalApk = false
+            } else {
+                include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -96,7 +150,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         // "Kyllene Dev": a build that installs beside the real app, with its own data and sign-in, for trying work
@@ -124,9 +178,9 @@ dependencies {
     implementation(libs.androidx.fragment)
     implementation(libs.koin.android)
     implementation(libs.androidx.health.connect)
-    // The watch companion's link to Herald's Wear OS app (wearApp).
-    implementation(libs.play.services.wearable)
-    implementation(libs.kotlinx.coroutines.play.services)
+    // The Wear OS companion's link to Kyllene's Wear OS app (wearApp), kept out of the `foss` flavor for F-Droid.
+    "fullImplementation"(libs.play.services.wearable)
+    "fullImplementation"(libs.kotlinx.coroutines.play.services)
     // The Pebble companion's link to Kyllene's Pebble watchapp (pebbleApp), through the Pebble phone app.
     implementation(libs.pebblekit2.client)
     debugImplementation(libs.compose.ui.tooling)
