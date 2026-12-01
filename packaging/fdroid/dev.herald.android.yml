@@ -25,7 +25,6 @@ Builds:
       - packaging
       - gradle/gradle-daemon-jvm.properties
       - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
-      - .github/scripts/__pycache__
     prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
       /include(":wearApp")/d' ../settings.gradle.kts
     gradleprops:
@@ -45,7 +44,6 @@ Builds:
       - packaging
       - gradle/gradle-daemon-jvm.properties
       - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
-      - .github/scripts/__pycache__
     prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
       /include(":wearApp")/d' ../settings.gradle.kts
     gradleprops:
@@ -65,7 +63,6 @@ Builds:
       - packaging
       - gradle/gradle-daemon-jvm.properties
       - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
-      - .github/scripts/__pycache__
     prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
       /include(":wearApp")/d' ../settings.gradle.kts
     gradleprops:
@@ -85,7 +82,6 @@ Builds:
       - packaging
       - gradle/gradle-daemon-jvm.properties
       - shared/core/src/jvmTest/resources/client-cert-fixture.p12.b64
-      - .github/scripts/__pycache__
     prebuild: sed -i '/exclusiveContent/,/^        }/d; /include(":desktopApp")/d;
       /include(":wearApp")/d' ../settings.gradle.kts
     gradleprops:
