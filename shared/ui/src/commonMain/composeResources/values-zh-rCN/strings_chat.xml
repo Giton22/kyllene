@@ -407,6 +407,7 @@
     <string name="chat_wont_fire_again">它不会再触发。对话会保留。</string>
 
     <string name="chat_new_chat">新对话</string>
+    <string name="chat_share_title">分享到对话</string>
     <string name="chat_options">对话选项</string>
     <string name="chat_status_needs_answer">需要你的回答</string>
     <string name="chat_status_working">进行中</string>

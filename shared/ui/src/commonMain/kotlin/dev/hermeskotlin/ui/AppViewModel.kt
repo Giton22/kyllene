@@ -171,6 +171,28 @@ class AppViewModel(
     val callError: StateFlow<CallError?> = _callError.asStateFlow()
     private val _openingCall = MutableStateFlow(false)
     val openingCall: StateFlow<Boolean> = _openingCall.asStateFlow()
+
+    /** A share from another app waiting for its chat: the screen offers the open chats and a new one. */
+    private val _sharePicker = MutableStateFlow<ComposeDraft?>(null)
+    val sharePicker: StateFlow<ComposeDraft?> = _sharePicker.asStateFlow()
+
+    /** Sends the waiting share into the chat [storedSessionId], opened with it in the composer. */
+    fun shareInto(storedSessionId: String, title: String?, draft: ComposeDraft) {
+        _sharePicker.value = null
+        openSession(storedSessionId, title, draft = draft)
+    }
+
+    /** Sends the waiting share into a new chat. */
+    fun shareToNewChat(draft: ComposeDraft) {
+        _sharePicker.value = null
+        newChat(draft)
+    }
+
+    /** Drops the waiting share: nothing opens, as a share cancelled in the share sheet. */
+    fun dismissShare() {
+        _sharePicker.value = null
+    }
+
     fun dismissCallError() { _callError.value = null }
     /** Cancels target resolution before any voice request is handed to the chat. */
     fun cancelPendingCall() {
@@ -220,7 +242,7 @@ class AppViewModel(
                             val readUpTo = stored?.let { lastLook(it, profile = bot) }
                             if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
                         }
-                        stored == null -> newChat(link.draft)
+                        stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
                         open != stored -> openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), lastLook(stored, currentProfile()))
                         // Usually the notification is for the chat left open: the reply came in while away.
                         // It stays open, with the line placed from the last look.
@@ -398,10 +420,10 @@ class AppViewModel(
     }
 
     /** Opens a stored chat; [readUpTo] is how far it had been read, when it has new messages since. */
-    fun openSession(sessionId: String, title: String?, readUpTo: Double? = null) {
+    fun openSession(sessionId: String, title: String?, readUpTo: Double? = null, draft: ComposeDraft? = null) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo))
+        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo, draft = draft))
     }
 
     /**

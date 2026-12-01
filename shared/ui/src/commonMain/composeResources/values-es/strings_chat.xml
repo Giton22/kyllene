@@ -419,6 +419,7 @@
     <string name="chat_wont_fire_again">No volverá a dispararse. El chat se queda.</string>
 
     <string name="chat_new_chat">Chat nuevo</string>
+    <string name="chat_share_title">Compartir en un chat</string>
     <string name="chat_options">Opciones del chat</string>
     <string name="chat_status_needs_answer">Necesita tu respuesta</string>
     <string name="chat_status_working">Trabajando</string>

@@ -419,6 +419,7 @@
     <string name="chat_wont_fire_again">Não vai disparar de novo. A conversa continua.</string>
 
     <string name="chat_new_chat">Nova conversa</string>
+    <string name="chat_share_title">Compartilhar em uma conversa</string>
     <string name="chat_options">Opções da conversa</string>
     <string name="chat_status_needs_answer">Precisa da sua resposta</string>
     <string name="chat_status_working">Trabalhando</string>

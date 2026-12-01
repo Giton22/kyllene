@@ -206,7 +206,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Full-screen image viewer with pinch-zoom; Save (Pictures / Download `Kyllene`) and Share for pictures and files
 - [x] Chats open as the `desktop` surface (`source` on `session.create` / `session.resume`), so the agent knows Markdown and files render
 - [x] Run self-contained HTML `::preview` widgets inline (an isolated WebView with Desktop-compatible theme colors and the app's font; a scrollable panel, with Save and Share; requires Android System WebView 152+). External resources and widget-to-agent messages aren't supported yet
-- [x] Share sheet: text, links, pictures and files shared from other apps open a new chat with them as its draft (up to 10 files, through the composer's size limits); nothing sends until you do, and before sign-in the draft waits
+- [x] Share sheet: text, links, pictures and files shared from other apps ask which chat they join first, one already open or a new one, and land in its composer as its draft (up to 10 files, through the composer's size limits); nothing sends until you do, and before sign-in the draft waits
 
 ### Voice
 - [x] Dictation into the composer (phone mic → `POST /api/audio/transcribe`)
