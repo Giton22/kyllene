@@ -1537,6 +1537,7 @@ private fun ColumnScope.Dock(
                 tool = state.runningTool(),
                 todos = state.livePlan(),
                 turnKey = runningTurnKey(state),
+                turnStartedAtMillis = state.turnStartedAtMillis,
                 onStop = actions::interrupt,
                 // Not once it's over: the card fades out with the turn already ended.
                 canStop = connected && state.running,
@@ -4854,7 +4855,7 @@ private fun ModelPill(
     val selection = ModelSelection.of(state, picker.catalog)
     val model = selection.model ?: return
     val effort = state.effort(selection.option)
-    val fast = state.fast == true
+    val fast = state.fastShown(selection.option)
     val name = displayModelName(model)
     val interaction = remember { MutableInteractionSource() }
     val bounds = LocalModelPillBounds.current

@@ -88,6 +88,7 @@ import dev.hermeskotlin.ui.sessions.JobEditorPage
 import dev.hermeskotlin.designsystem.components.SidebarLayout
 import dev.hermeskotlin.designsystem.components.rememberSidebarState
 import dev.hermeskotlin.core.settings.ThemeMode
+import dev.hermeskotlin.ui.sessions.MobileSidebarTab
 import dev.hermeskotlin.ui.sessions.SessionsSidebarSample
 import dev.hermeskotlin.ui.sessions.BotsSidebarSample
 import dev.hermeskotlin.core.rooms.Room
@@ -162,6 +163,8 @@ enum class PreviewScene(val label: String) {
     ReadAloudFailed("A reply the gateway couldn't voice"),
     NewChat("A new chat"),
     Sidebar("The sessions sidebar"),
+    SidebarHub("The sessions sidebar on the Hub tab"),
+    SidebarMultiSelect("The sessions sidebar in multi-select mode"),
     SidebarProfiles("The sidebar's profile menu"),
     SupportCard("The sidebar asking once for a star or a tip"),
     Bots("The bots and rooms"),
@@ -280,6 +283,28 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
+                    )
+                }
+                PreviewScene.SidebarHub -> OpenSidebar {
+                    SessionsSidebarSample(
+                        ChatSamples.sessions(),
+                        selectedId = "s1",
+                        userLabel = ChatSamples.USER,
+                        statuses = ChatSamples.sessionStatuses,
+                        drafts = ChatSamples.sessionDrafts,
+                        projects = ChatSamples.projects,
+                        initialTab = MobileSidebarTab.Hub,
+                    )
+                }
+                PreviewScene.SidebarMultiSelect -> OpenSidebar {
+                    SessionsSidebarSample(
+                        ChatSamples.sessions(),
+                        selectedId = "s1",
+                        userLabel = ChatSamples.USER,
+                        statuses = ChatSamples.sessionStatuses,
+                        drafts = ChatSamples.sessionDrafts,
+                        projects = ChatSamples.projects,
+                        initialSelection = setOf("s2", "s3", "s5"),
                     )
                 }
                 PreviewScene.SupportCard -> OpenSidebar {
@@ -880,6 +905,30 @@ private fun NewChatNarrowLightPreview() = HeraldPreview(PreviewScene.NewChat, da
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun SidebarPreview() = HeraldPreview(PreviewScene.Sidebar)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarLightPreview() = HeraldPreview(PreviewScene.Sidebar, dark = false)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarHubPreview() = HeraldPreview(PreviewScene.SidebarHub)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarBotsPreview() = HeraldPreview(PreviewScene.Bots)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarBotsLightPreview() = HeraldPreview(PreviewScene.Bots, dark = false)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarMultiSelectPreview() = HeraldPreview(PreviewScene.SidebarMultiSelect)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarMultiSelectLightPreview() = HeraldPreview(PreviewScene.SidebarMultiSelect, dark = false)
 
 @Preview(widthDp = 360, heightDp = 800)
 @Composable

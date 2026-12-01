@@ -480,4 +480,44 @@
     <string name="sessions_config_refresh_failed">No se pudo actualizar</string>
     <string name="sessions_config_save_failed">No se pudo guardar %1$s</string>
     <string name="sessions_config_yaml_saved">config.yaml guardado</string>
+
+    <!-- Sidebar redesign: Hub, date groups, and multi-select -->
+    <string name="sessions_tab_hub">Centro</string>
+    <string name="sessions_hub_activity">Actividad</string>
+    <string name="sessions_hub_agent">Agente</string>
+    <string name="sessions_hub_inbox_detail">Informes de tareas programadas</string>
+    <string name="sessions_hub_scheduled_detail">Ejecuciones y rutinas automáticas</string>
+    <string name="sessions_hub_archived_detail">Chats ocultos que puedes retomar</string>
+    <string name="sessions_hub_capabilities_detail">Habilidades, herramientas y MCP</string>
+    <string name="sessions_hub_plugins_detail">Extensiones y páginas del gateway</string>
+    <string name="sessions_hub_insights_detail">Uso, coste y herramientas frecuentes</string>
+    <string name="sessions_hub_config_detail">Ajustes de Hermes y config.yaml</string>
+    <string name="sessions_group_today">Hoy</string>
+    <string name="sessions_group_yesterday">Ayer</string>
+    <string name="sessions_group_previous_week">Últimos 7 días</string>
+    <string name="sessions_group_older">Anteriores</string>
+    <string name="sessions_select">Seleccionar</string>
+    <string name="sessions_select_chat">Seleccionar %1$s</string>
+    <string name="sessions_select_chats">Seleccionar chats</string>
+    <string name="sessions_select_all">Seleccionar todo</string>
+    <string name="sessions_deselect_all">Limpiar</string>
+    <string name="sessions_cancel_selection">Cancelar selección</string>
+    <plurals name="sessions_selected_count">
+        <item quantity="one">%1$d seleccionado</item>
+        <item quantity="other">%1$d seleccionados</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_title">
+        <item quantity="one">¿Eliminar %1$d chat?</item>
+        <item quantity="other">¿Eliminar %1$d chats?</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_detail">
+        <item quantity="one">Este chat y sus mensajes se eliminan del gateway. Esto no se puede deshacer.</item>
+        <item quantity="other">Estos %1$d chats y sus mensajes se eliminan del gateway. Esto no se puede deshacer.</item>
+    </plurals>
+    <plurals name="sessions_undo_many_toast">
+        <item quantity="one">%1$s: %2$d chat</item>
+        <item quantity="other">%1$s: %2$d chats</item>
+    </plurals>
+    <string name="sessions_row_selected">Seleccionado</string>
+    <string name="sessions_row_not_selected">No seleccionado</string>
 </resources>

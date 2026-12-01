@@ -1,8 +1,10 @@
 package dev.hermeskotlin.core.sessions
 
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -172,5 +174,156 @@ class ActiveSessionsTest {
         assertTrue(first.belongsTo(newClient))
         assertFalse(old.belongsTo(newClient))
         assertFalse(first.belongsTo(oldClient))
+    }
+
+    @Test
+    fun sessionAuthorityPollsSelectedAndWatchedProfilesAndReactsToProfileSwitch() = runTest {
+        val byProfile = mutableMapOf<String?, String>(
+            null to """{"sessions":[${row("launch-1", "working")}]}""",
+            "work" to """{"sessions":[${row("work-1", "working")},${row("work-2", "waiting")}]}""",
+            "bot-a" to """{"sessions":[${row("bot-1", "working")}]}""",
+            "unserved" to "error:4001:profile_mismatch",
+        )
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                if (call.method == "session.active_list") byProfile[call.param("profile")] ?: """{"sessions":[]}""" else "{}"
+            }
+        }
+        val connection = fake.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore())
+        val active = ActiveSessions(
+            connection,
+            backgroundScope,
+            pollMs = 10_000,
+            settleMs = 500,
+            clock = { testScheduler.currentTime + 1 },
+            profiles = profiles,
+        )
+        backgroundScope.launch { active.live.collect {} }
+
+        // Starts on the launch profile.
+        val initial = active.live.first { "launch-1" in it.statuses }
+        assertEquals(mapOf("launch-1" to LiveStatus.Working), initial.statuses)
+        assertEquals(null, initial.rows["launch-1"]?.profile)
+
+        // Switching to a named profile wakes the poll immediately and tags rows with that profile.
+        profiles.set(FakeGateway.URL, "work")
+        val withWork = active.live.first { "work-1" in it.statuses }
+        assertEquals(LiveStatus.Working, withWork.statuses["work-1"])
+        assertEquals(LiveStatus.Waiting, withWork.statuses["work-2"])
+        assertEquals("work", withWork.rows["work-1"]?.profile)
+        assertEquals(null, withWork.rows["launch-1"]?.profile)
+
+        // Watching bot profiles adds their live sessions even if one watched profile is unserved.
+        val owner = Any()
+        active.watchProfiles(owner, setOf("bot-a", "unserved"))
+        val withBots = active.live.first { "bot-1" in it.statuses }
+        assertEquals(LiveStatus.Working, withBots.statuses["bot-1"])
+        assertEquals("bot-a", withBots.rows["bot-1"]?.profile)
+        assertEquals(LiveStatus.Working, withBots.statuses["work-1"])
+
+        // Unwatching removes the profile on the next poll.
+        active.unwatchProfiles(owner)
+        val withoutBots = active.live.first { "bot-1" !in it.statuses }
+        assertEquals(LiveStatus.Working, withoutBots.statuses["work-1"])
+    }
+
+    @Test
+    fun partialTransientFailureKeepsStaleProfileAskedAtWithoutAdvancingFreshness() = runTest {
+        var workFails = false
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                if (call.method != "session.active_list") {
+                    "{}"
+                } else when (call.param("profile")) {
+                    null -> """{"sessions":[${row("launch-1", "working")}]}"""
+                    "work" -> if (workFails) call.error(5000, "store unavailable") else """{"sessions":[${row("work-1", "working")}]}"""
+                    else -> """{"sessions":[]}"""
+                }
+            }
+        }
+        val connection = fake.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(FakeGateway.URL, "work") }
+        val active = ActiveSessions(
+            connection,
+            backgroundScope,
+            pollMs = 10_000,
+            settleMs = 500,
+            clock = { testScheduler.currentTime + 1 },
+            profiles = profiles,
+        )
+        backgroundScope.launch { active.live.collect {} }
+
+        val first = active.live.first { "work-1" in it.statuses && "launch-1" in it.statuses }
+        val workFirstAsked = first.askedAtForSession("work-1", "work")
+        val launchFirstAsked = first.askedAtForSession("launch-1", null)
+        assertTrue(workFirstAsked > 0)
+
+        // Next poll: launch succeeds, work transiently fails. Work's cached row keeps its old askedAtMillis.
+        workFails = true
+        advanceTimeBy(10_001)
+        val second = active.live.first { it.askedAtForSession("launch-1", null) > launchFirstAsked }
+        assertEquals(LiveStatus.Working, second.statuses["work-1"])
+        assertEquals(workFirstAsked, second.askedAtForSession("work-1", "work"))
+        assertEquals(workFirstAsked, second.rows["work-1"]?.askedAtMillis)
+        assertTrue(second.askedAtForSession("launch-1", null) > workFirstAsked)
+    }
+
+    @Test
+    fun profileNoLongerServedDropsItsCachedRowsButBusyRefusalKeepsThem() = runTest {
+        var botReply = """{"sessions":[${row("bot-1", "working")}]}"""
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                if (call.method != "session.active_list") "{}"
+                else if (call.param("profile") == "bot-a") botReply
+                else """{"sessions":[]}"""
+            }
+        }
+        val connection = fake.start()
+        val active = ActiveSessions(connection, backgroundScope, pollMs = 10_000, settleMs = 500, clock = { testScheduler.currentTime + 1 })
+        active.watchProfiles(Any(), setOf("bot-a"))
+        backgroundScope.launch { active.live.collect {} }
+        val first = active.live.first { "bot-1" in it.statuses }
+        val firstAsked = first.askedAtForSession("bot-1", "bot-a")
+
+        // Still starting (hot-serve): retryable, so the last answer stands with its old time.
+        botReply = "error:4001:runtime_draining"
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(LiveStatus.Working, active.live.value.statuses["bot-1"])
+        assertEquals(firstAsked, active.live.value.askedAtForSession("bot-1", "bot-a"))
+
+        // No longer served (the bot was deleted): its rows go, and the profile counts as asked just now.
+        botReply = "error:4001:profile_mismatch"
+        advanceTimeBy(10_001)
+        val gone = active.live.first { "bot-1" !in it.statuses }
+        assertTrue(gone.askedAtForSession("bot-1", "bot-a") > firstAsked)
+    }
+
+    @Test
+    fun legacyGatewayIgnoresProfileStoreAndWatchedProfiles() = runTest {
+        val requestedProfiles = mutableListOf<String?>()
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call ->
+                if (call.method == "session.active_list") {
+                    requestedProfiles += call.param("profile")
+                    """{"sessions":[${row("a", "working")}]}"""
+                } else "{}"
+            }
+        }
+        val connection = fake.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(FakeGateway.URL, "work") }
+        val active = ActiveSessions(connection, backgroundScope, pollMs = 10_000, settleMs = 500, clock = { testScheduler.currentTime + 1 }, profiles = profiles)
+        active.watchProfiles(Any(), setOf("bot-a"))
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { "a" in it.statuses }
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertTrue(requestedProfiles.isNotEmpty())
+        assertTrue(requestedProfiles.all { it == null }, "legacy gateway must not receive profile params: $requestedProfiles")
     }
 }
