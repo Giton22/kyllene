@@ -1101,7 +1101,7 @@ class AppViewModelTest {
         assertEquals(draft, app.sharePicker.value)
         assertNull(app.target().draft)
 
-        app.shareInto("s1", "Planning", draft)
+        app.shareInto("s1", "Planning")
         runCurrent()
         val target = app.target()
         assertEquals("s1", target.storedSessionId)
@@ -1119,12 +1119,47 @@ class AppViewModelTest {
         links.share(draft)
         runCurrent()
 
-        app.shareToNewChat(draft)
+        app.shareToNewChat()
         runCurrent()
 
         val target = app.target()
         assertNull(target.storedSessionId)
         assertEquals("Look at this", target.draft?.text)
+        assertNull(app.sharePicker.value)
+    }
+
+    @Test
+    fun aSecondTapOnTheSharesChatOpensNothingMore() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        links.share(ComposeDraft(text = "Look at this"))
+        runCurrent()
+
+        // Tapped twice before the sheet went: the share went with the first tap, so there's no second new chat.
+        app.shareToNewChat()
+        runCurrent()
+        val first = app.target()
+        app.shareToNewChat()
+        app.shareInto("s1", "Planning")
+        runCurrent()
+
+        assertSame(first, app.target())
+    }
+
+    @Test
+    fun aWaitingShareGoesWithSigningOut() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        links.share(ComposeDraft(text = "Look at this"))
+        runCurrent()
+
+        app.signOut()
+        runCurrent()
+
         assertNull(app.sharePicker.value)
     }
 

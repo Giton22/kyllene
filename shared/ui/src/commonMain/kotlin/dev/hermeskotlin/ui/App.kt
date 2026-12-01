@@ -1014,8 +1014,15 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
         visible = pendingShare != null,
         chats = shareList?.sessions.orEmpty(),
         loading = shareList?.loading ?: false,
-        onPick = { chosen -> pendingShare?.let { app.shareInto(chosen.id, chosen.displayTitle, it) } },
-        onNewChat = { pendingShare?.let(app::shareToNewChat) },
+        // As from the list: the chat shows (not the drawer left open over it), with its "New messages" line.
+        onPick = { chosen ->
+            app.shareInto(chosen.id, chosen.displayTitle, sessions.readUpTo(chosen))
+            closeDrawerToChat()
+        },
+        onNewChat = {
+            app.shareToNewChat()
+            closeDrawerToChat()
+        },
         onDismiss = app::dismissShare,
     )
 

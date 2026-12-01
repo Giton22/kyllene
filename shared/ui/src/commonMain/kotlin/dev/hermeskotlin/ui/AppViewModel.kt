@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -176,15 +177,18 @@ class AppViewModel(
     private val _sharePicker = MutableStateFlow<ComposeDraft?>(null)
     val sharePicker: StateFlow<ComposeDraft?> = _sharePicker.asStateFlow()
 
-    /** Sends the waiting share into the chat [storedSessionId], opened with it in the composer. */
-    fun shareInto(storedSessionId: String, title: String?, draft: ComposeDraft) {
-        _sharePicker.value = null
-        openSession(storedSessionId, title, draft = draft)
+    /**
+     * Sends the waiting share into the chat [storedSessionId], opened with it in the composer; [readUpTo] places its
+     * "New messages" line, as from the list. The share goes once: a second tap finds none waiting.
+     */
+    fun shareInto(storedSessionId: String, title: String?, readUpTo: Double? = null) {
+        val draft = _sharePicker.getAndUpdate { null } ?: return
+        openSession(storedSessionId, title, readUpTo, draft = draft)
     }
 
-    /** Sends the waiting share into a new chat. */
-    fun shareToNewChat(draft: ComposeDraft) {
-        _sharePicker.value = null
+    /** Sends the waiting share into a new chat, once. */
+    fun shareToNewChat() {
+        val draft = _sharePicker.getAndUpdate { null } ?: return
         newChat(draft)
     }
 
@@ -618,6 +622,8 @@ class AppViewModel(
     fun signOut() {
         cancelPendingCall()
         val gateway = currentGateway() ?: return
+        // A share waiting for its chat was for this account's chats.
+        _sharePicker.value = null
         viewModelScope.launch {
             // First, so the chats go even if what follows waits on an unreachable gateway and the app is closed.
             cache?.forgetGateway(gateway.gatewayUrl)

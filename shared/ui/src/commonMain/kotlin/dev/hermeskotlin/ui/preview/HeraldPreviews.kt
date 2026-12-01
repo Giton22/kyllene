@@ -138,6 +138,7 @@ import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import dev.hermeskotlin.ui.chat.ModelSheet
+import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.voice.VoiceChatState
@@ -207,6 +208,7 @@ enum class PreviewScene(val label: String) {
     Comments("Comments on a reply"),
     MidTask("Typing while a task runs"),
     Attachments("Opening attachments with the keyboard up"),
+    ShareTarget("Picking the chat a share from another app goes to"),
     ConnectionCheck("The connection check"),
     LongChat("A chat to scroll back through"),
     Tables("Tables in an answer"),
@@ -416,6 +418,10 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     val picker = rememberAttachmentPicker(onPicked = {}, onError = {})
                     SampleChat(ChatSamples.reply, composerText = "Here is the file", onAttach = { open = true })
                     AttachSheet(visible = open, onDismiss = { open = false }, picker = picker)
+                }
+                PreviewScene.ShareTarget -> {
+                    SampleChat(ChatSamples.reply)
+                    ShareTargetSheet(visible = true, chats = ChatSamples.sessions(), loading = false, onPick = {}, onNewChat = {}, onDismiss = {})
                 }
                 PreviewScene.Offline -> SampleChat(ChatSamples.reply, offline = true)
                 PreviewScene.EmptyPage -> OpenSidebar {

@@ -39,7 +39,7 @@ fun ShareTargetSheet(
         Column(Modifier.fillMaxWidth().heightIn(max = MAX_SHEET_HEIGHT).verticalScrollWithBar()) {
             SheetAction(stringResource(Res.string.chat_new_chat), Lucide.MessageSquarePlus, onClick = onNewChat)
             chats.take(MAX_CHATS).forEach { chat ->
-                SheetAction(chat.displayTitle, Lucide.MessageSquare, onClick = { onPick(chat) })
+                SheetAction(chat.displayTitle, Lucide.MessageSquare, onClick = { onPick(chat) }, maxLines = 1)
             }
             if (loading && chats.isEmpty()) {
                 Column(
