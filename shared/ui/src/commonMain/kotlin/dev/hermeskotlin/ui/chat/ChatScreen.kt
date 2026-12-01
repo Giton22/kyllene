@@ -1001,7 +1001,7 @@ internal fun ChatView(
     } else 0.dp
     val fullTranscriptOpen = !isDesktop && (subagentInspector != null || preview != null)
     if (!isDesktop && preview != null) key(preview) {
-        TranscriptPreviewViewer(preview, docked = false) { transcriptPreview = null }
+        TranscriptPreviewViewer(preview, docked = false, onOpenFile = onOpenFile) { transcriptPreview = null }
     }
     if (!isDesktop && subagentInspector != null) {
         WindowDialog(onDismissRequest = ::closeSubagents, properties = fullScreenDialogProperties()) {
@@ -1057,7 +1057,7 @@ internal fun ChatView(
             ) {
                 if (desktopRail != null) desktopRail()
                 else if (previewInRail && preview != null) key(preview) {
-                    TranscriptPreviewViewer(preview, docked = true) { transcriptPreview = null }
+                    TranscriptPreviewViewer(preview, docked = true, onOpenFile = onOpenFile) { transcriptPreview = null }
                 }
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
                     CompositionLocalProvider(LocalCommentHost provides commentHost) {

@@ -40,9 +40,11 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.LocalFileLinks
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusMedium
@@ -120,7 +122,12 @@ internal fun AdaptiveTranscriptDisclosure(
 }
 
 @Composable
-internal fun TranscriptPreviewViewer(preview: TranscriptPreview, docked: Boolean, onDismiss: () -> Unit) {
+internal fun TranscriptPreviewViewer(
+    preview: TranscriptPreview,
+    docked: Boolean,
+    onOpenFile: (GatewayFile) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     PlatformBackHandler(enabled = docked, onBack = onDismiss)
     LaunchedEffect(docked) { if (docked) focus.requestFocus() }
@@ -140,7 +147,10 @@ internal fun TranscriptPreviewViewer(preview: TranscriptPreview, docked: Boolean
             }
             Column(Modifier.fillMaxWidth().weight(1f).verticalScrollWithBar().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 // Keep any nested disclosures in the preview the reader already opened.
-                CompositionLocalProvider(LocalOpenTranscriptPreview provides null) { preview.content() }
+                CompositionLocalProvider(
+                    LocalOpenTranscriptPreview provides null,
+                    LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
+                ) { preview.content() }
             }
         }
     }

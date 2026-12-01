@@ -6,13 +6,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.Dp
@@ -21,6 +25,7 @@ import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.TranscriptEvent
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.preview.PreviewChatActions
@@ -68,6 +73,21 @@ class TranscriptPreviewTest {
     }
 
     @Test
+    fun gatewayFileLinksStillOpenFromTheDesktopPreview() = runComposeUiTest {
+        val body = "[Open report](file:///workspace/report.md#L12)\n\n$longOutput"
+        val routine = ChatMessage.Event("routine", TranscriptEvent.Routine(null, body, result = true))
+        var opened: GatewayFile? = null
+        setContent { TranscriptPreviewFixture(true, listOf(routine), onOpenFile = { opened = it }) }
+        onNodeWithText("A routine ran").performClick()
+        val reports = onAllNodesWithText("Open report", useUnmergedTree = true)
+        val railLink = reports.fetchSemanticsNodes().withIndex().maxBy { it.value.boundsInRoot.left }.index
+        reports[railLink].assertIsDisplayed().performMouseInput {
+            click(Offset(8f, center.y))
+        }
+        runOnIdle { assertEquals(GatewayFile("/workspace/report.md", 12), opened) }
+    }
+
+    @Test
     fun manySystemMessagesOpenInTheDesktopRail() = runComposeUiTest {
         val events = List(18) { TranscriptEvent.Process("Process ${it + 1}", "", failed = false) }
         val system = ChatMessage.Event("system", TranscriptEvent.SystemMessages(events, "process-1"))
@@ -108,6 +128,7 @@ private fun TranscriptPreviewFixture(
     desktop: Boolean,
     messages: List<ChatMessage>,
     width: Dp = if (desktop) 850.dp else 360.dp,
+    onOpenFile: (GatewayFile) -> Unit = {},
 ) {
     HermesTheme(ColorScheme.Dark) {
         CompositionLocalProvider(LocalDesktopLayout provides desktop) {
@@ -119,7 +140,7 @@ private fun TranscriptPreviewFixture(
                     voiceChat = VoiceChatState(), dictation = DictationState(), suggestions = emptyList(), sprite = null,
                     placeholder = "Message", notice = null, actions = PreviewChatActions(), readUpTo = null, onReadLatest = null,
                     onOpenSidebar = {}, onNewChat = null, onOpenMenu = null, onOpenModels = {},
-                    onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {},
+                    onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onOpenFile = onOpenFile, onNotice = {},
                 )
             }
         }
