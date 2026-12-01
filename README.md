@@ -193,7 +193,7 @@ Build, test and install a debug build:
 ```
 
 ```bash
-./gradlew :androidApp:installDebug
+./gradlew :androidApp:installFullDebug
 ```
 
 Run the experimental desktop app, or package it (an MSI on Windows, a DMG on macOS, a DEB on Linux):
