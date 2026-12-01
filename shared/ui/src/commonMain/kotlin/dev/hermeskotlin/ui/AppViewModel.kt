@@ -158,7 +158,8 @@ class AppViewModel(
 
     /** The last move to another address for the same machine, until it's been shown. */
     val failedOver: StateFlow<FailoverNotice?> = _failedOver.asStateFlow()
-    private var failingOver: Job? = null
+    // A move to another gateway under way, the user's or the app's own: the latest one wins.
+    private var switching: Job? = null
     private var failovers = 0L
 
     fun dismissFailover() {
@@ -243,11 +244,11 @@ class AppViewModel(
             connection.state.collect { state ->
                 if (state is ConnectionState.SessionExpired) onSessionExpired()
                 // One move at a time; the next waits for the new address's own misses.
-                if (failingOver?.isActive == true) return@collect
+                if (switching?.isActive == true) return@collect
                 val current = signedInGateway()
                 val choices = gatewayChoices.value
                 val target = failover.next(state, current, choices.list) { it.url in choices.signedIn } ?: return@collect
-                if (current != null) failingOver = viewModelScope.launch { failOver(current, target) }
+                if (current != null) switching = viewModelScope.launch { failOver(current, target) }
             }
         }
         viewModelScope.launch {
@@ -335,6 +336,7 @@ class AppViewModel(
     /** An address entered on [Route.Connect]: a saved gateway that still holds a session opens right away. */
     fun onGatewayChosen(gateway: SavedGateway) {
         cancelPendingCall()
+        userMoved()
         viewModelScope.launch {
             val saved = gateways.all().find(gateway.url)
             if (saved != null && auth.hasStoredSession(saved.gatewayUrl)) open(saved)
@@ -345,6 +347,7 @@ class AppViewModel(
     /** Saves [gateway] (adding it, if new) as the current one and opens its chats. */
     fun onSignedIn(gateway: SavedGateway) {
         cancelPendingCall()
+        userMoved()
         viewModelScope.launch {
             if (signedInGateway()?.url != gateway.url) host.close()
             val saved = gateways.save(gateway)
@@ -361,6 +364,7 @@ class AppViewModel(
     /** Leaves for [Route.Connect] to enter another gateway; the current one stays saved and signed in. */
     fun addGateway() {
         cancelPendingCall()
+        userMoved()
         viewModelScope.launch { _route.value = Route.Connect(canCancel = gateways.current() != null) }
     }
 
@@ -394,10 +398,11 @@ class AppViewModel(
      */
     fun switchGateway(gateway: SavedGateway, fresh: Boolean = false) {
         cancelPendingCall()
+        userMoved()
         if (gateway.url == signedInGateway()?.url) return
         // The user's own pick: addresses the app moved away from may be moved to again.
         failover.reset()
-        viewModelScope.launch { open(gateway, fresh) }
+        switching = viewModelScope.launch { open(gateway, fresh) }
     }
 
     fun setPrimaryGateway(gateway: SavedGateway) {
@@ -425,7 +430,10 @@ class AppViewModel(
 
     /** Signs out of [gateway] and forgets it; removing the current one moves to the primary (or to [Route.Connect]). */
     fun removeGateway(gateway: SavedGateway) {
-        if (gateway.url == currentGateway()?.url) cancelPendingCall()
+        if (gateway.url == currentGateway()?.url) {
+            cancelPendingCall()
+            userMoved()
+        }
         viewModelScope.launch {
             // First, so the chats go even if what follows waits on an unreachable gateway and the app is closed.
             cache?.forgetGateway(gateway.gatewayUrl)
@@ -634,6 +642,7 @@ class AppViewModel(
      */
     fun switchProfile(profile: String?, fresh: Boolean = false) {
         cancelPendingCall()
+        userMoved()
         val gateway = signedInGateway() ?: return
         if (profile == currentProfile()) return
         viewModelScope.launch {
@@ -646,6 +655,7 @@ class AppViewModel(
     /** The dashboard rejected our cookies (socket or REST): back to sign-in with a notice. */
     fun onSessionExpired() {
         cancelPendingCall()
+        userMoved()
         val gateway = signedInGateway() ?: return
         connection.stop()
         host.close()
@@ -655,6 +665,7 @@ class AppViewModel(
     /** Signs out of the current gateway; it stays saved, so signing in again (or switching away) is one step. */
     fun signOut() {
         cancelPendingCall()
+        userMoved()
         val gateway = currentGateway() ?: return
         // A share waiting for its chat was for this account's chats.
         _sharePicker.value = null
@@ -684,27 +695,41 @@ class AppViewModel(
         return true
     }
 
+    /** The user went somewhere themselves: a move to another gateway the app had begun on its own goes no further. */
+    private fun userMoved() {
+        switching?.cancel()
+    }
+
     /**
      * [from] stopped answering: moves to [to], an address for the same machine, through the same path as a switch, so
      * late answers from [from] go as they do then. The machine is the same, so are its profiles and chats: the user
-     * stays in the profile and chat they were in, which [home] then opens there.
+     * stays in the chat on screen, in its own profile, and the chat list stays on the profile it was on.
      */
     private suspend fun failOver(from: SavedGateway, to: SavedGateway) {
         cancelPendingCall()
         val open = (_route.value as? Route.Chat)?.target?.takeIf { it.gateway.url == from.url } ?: return
+        // The chat as it is now: a new chat has its id once its first prompt went, while the route still names none.
+        val live = host.session.value
+            ?.takeIf { it.gateway == from.gatewayUrl && it.profile == open.profile && it.ownerVersion == host.ownerVersion.value }
+            ?.state?.value?.takeIf { open.storedSessionId != null || it.hasConversation }
+        val stored = live?.storedSessionId ?: open.storedSessionId
+        val title = live?.title ?: open.title
         profiles.set(to.gatewayUrl, currentProfile())
-        val stored = open.storedSessionId
-        if (stored != null) lastChats.set(to.gatewayUrl, LastChat(stored, open.title, open.bot?.name, open.bot?.label), open.rememberedIn)
-        open(to, fresh = stored == null)
+        if (stored != null) lastChats.set(to.gatewayUrl, LastChat(stored, title, open.bot?.name, open.bot?.label), open.rememberedIn)
+        // Those may have waited: a gateway the user picked meanwhile stays picked.
+        if (signedInGateway()?.url != from.url) return
+        open(to, target = open.copy(gateway = to, storedSessionId = stored, title = title, nonce = ++newChatCount, draft = null, readUpTo = null))
         if (signedInGateway()?.url == to.url) _failedOver.value = FailoverNotice(from.label, to.label, ++failovers)
     }
 
-    private suspend fun open(gateway: SavedGateway, fresh: Boolean = false) {
+    /** Opens [gateway]: [target] there when given, else what [home] picks. */
+    private suspend fun open(gateway: SavedGateway, fresh: Boolean = false, target: ChatTarget? = null) {
         connection.stop()
         host.close()
         gateways.select(gateway.url)
-        _route.value = if (auth.hasStoredSession(gateway.gatewayUrl)) home(gateway, fresh).also { connection.start(gateway.gatewayUrl) }
-        else Route.SignIn(gateway)
+        _route.value = if (auth.hasStoredSession(gateway.gatewayUrl)) {
+            (target?.let { Route.Chat(it.also(::followBotChat)) } ?: home(gateway, fresh)).also { connection.start(gateway.gatewayUrl) }
+        } else Route.SignIn(gateway)
     }
 
     /** The last chat the user had open on [gateway] in its picked profile, or a fresh one (always, with [fresh]). */

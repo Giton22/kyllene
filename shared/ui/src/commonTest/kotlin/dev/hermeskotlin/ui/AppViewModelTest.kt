@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.BotChatBackend
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotSession
@@ -124,7 +125,7 @@ class AppViewModelTest {
                     }
                     if (request.url.encodedPath == "/api/sessions/s1/messages") {
                         sessionGate?.await()
-                        respond("""{"session_id":"s1","messages":[]}""", sessionStatus, headersOf(HttpHeaders.ContentType, "application/json"))
+                        respond(sessionHistory, sessionStatus, headersOf(HttpHeaders.ContentType, "application/json"))
                     } else respond("", HttpStatusCode.ServiceUnavailable)
                 }
             },
@@ -135,6 +136,7 @@ class AppViewModelTest {
     private lateinit var callSettings: SettingsStore
     private var sessionStatus = HttpStatusCode.OK
     private var sessionGate: CompletableDeferred<Unit>? = null
+    private var sessionHistory = """{"session_id":"s1","messages":[]}"""
     private val unreachable = mutableSetOf<String>()
 
     @BeforeTest fun setUp() = Dispatchers.setMain(dispatcher)
@@ -1417,5 +1419,67 @@ class AppViewModelTest {
         assertNull(moved.target.draft)
         assertNull(vm.callError.value)
         assertFalse(vm.openingCall.value)
+    }
+
+    @Test
+    fun aNewChatMovesAsTheChatItBecameWithItsFirstPrompt() = runTest {
+        oneMachine()
+        // The other address was last left on another chat.
+        lastChats.set(wifi.gatewayUrl, LastChat("w9", "Elsewhere"))
+        sessionHistory = """{"session_id":"s1","messages":[{"id":1,"role":"user","content":"Hello","timestamp":1100},{"id":2,"role":"assistant","content":"Reply","timestamp":1300}]}"""
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        // Opened as a new chat; its first prompt gave it an id the route doesn't name.
+        assertNull(vm.awaitChat(tailnet).target.storedSessionId)
+        val session = chatHost.open(tailnet.gatewayUrl, "s1", null)
+        session.state.first { it.hasConversation }
+
+        val moved = vm.awaitChat(wifi).target
+
+        assertEquals("s1", moved.storedSessionId)
+    }
+
+    @Test
+    fun aChatInAnotherProfileMovesAsItIsAndTheChatListStaysOnItsProfile() = runTest {
+        oneMachine()
+        ProfileStore(store).set(tailnet.gatewayUrl, "work")
+        // The other address was last left on its Work chat.
+        lastChats.set(wifi.gatewayUrl, LastChat("w9", "Elsewhere"), "work")
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // A bot's other chat, opened from the list while it shows Work.
+        vm.openBotSession(Bot(name = "sample_bot"), "b1", "Notes")
+
+        val moved = vm.awaitChat(wifi).target
+
+        assertEquals("b1" to "sample_bot", moved.storedSessionId to moved.profile)
+        assertEquals("work", vm.chatsProfile.value)
+    }
+
+    @Test
+    fun aGatewayPickedWhileAMoveWaitsStaysPicked() = runTest {
+        gateways.save(work)
+        signedIn(work)
+        oneMachine()
+        ProfileStore(store).set(tailnet.gatewayUrl, "work")
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // The move to the other address holds on its first write.
+        val gate = CompletableDeferred<Unit>()
+        profileGate = gate
+        testScheduler.advanceTimeBy(3 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+        assertEquals(tailnet.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+
+        vm.switchGateway(work)
+        vm.awaitChat(work)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(work.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+        assertEquals(work.url, gateways.current()?.url)
+        assertNull(vm.failedOver.value)
     }
 }
