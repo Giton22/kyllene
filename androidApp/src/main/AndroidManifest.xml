@@ -163,7 +163,8 @@
                 <data android:scheme="${applicationId}" />
             </intent-filter>
             <!--
-                Text, links, pictures and files shared from other apps start a new chat with them as its draft.
+                Text, links, pictures and files shared from other apps ask which chat they go to first: one already
+                open, or a new one, with the share as its draft.
                 Any type: the composer attaches any file, within its size limits.
             -->
             <intent-filter>

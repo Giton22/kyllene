@@ -676,6 +676,36 @@ class ChatViewModel(
     }
 
     /**
+     * [target] is the stored chat already open, bringing a share picked for it: the share joins its composer after
+     * what's typed, its files join the tray, and the chat itself (its place in the list, a voice chat) carries on.
+     * False when it's another chat, brings nothing new, or its draft starts something.
+     */
+    private fun joinDraft(target: ChatTarget): Boolean {
+        val open = this.target ?: return false
+        val draft = target.draft ?: return false
+        // A shortcut's draft that starts something (a call, a send) opens as before, which starts it.
+        if (target.storedSessionId == null || draft === open.draft || draft.start != null) return false
+        if (open.copy(draft = null, readUpTo = null) != target.copy(draft = null, readUpTo = null)) return false
+        val chat = session.value ?: return false
+        if (chat !== host.session.value) return false
+        // The screen shows the transcript once its owner and read position name the target it was given; one still
+        // being read would answer for the old target, so that opening goes the long way.
+        val position = _readPosition.value?.takeIf { it.target == open && readResolved } ?: return false
+        // An edit in progress holds an earlier prompt in the composer; the long way ends it first.
+        if (_editing.value != null) return false
+        this.target = target
+        if (draftOf == open) draftOf = target
+        widgetSession.value = chat to target
+        _readPosition.value = position.copy(target = target)
+        draft.text?.takeIf { it.isNotBlank() }?.let { shared ->
+            val typed = composer.text.toString().takeIf { it.isNotBlank() }
+            composer.setTextAndPlaceCursorAtEnd(listOfNotNull(typed, shared).joinToString("\n"))
+        }
+        takeDraft(draft)
+        return true
+    }
+
+    /**
      * The same chat as [other], whatever its read position. A new chat stays itself when it moves to another project,
      * which also drops the draft it came with (already in the composer).
      */
@@ -710,6 +740,7 @@ class ChatViewModel(
             return
         }
         if (moveNewChat(target)) return
+        if (joinDraft(target)) return
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()
