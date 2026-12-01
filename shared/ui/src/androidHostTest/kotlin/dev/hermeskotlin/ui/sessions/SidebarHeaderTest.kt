@@ -225,7 +225,8 @@ class SidebarHeaderTest {
         assertTrue(first.bottom <= second.top, "The next bot should be on its own row")
 
         val needsYou = composeRule.onNodeWithText("Research needs you").assertIsDisplayed()
-        assertTrue(needsYou.getUnclippedBoundsInRoot().height <= 52.dp, "The alert should fit one compact row")
+        val alertBounds = needsYou.getUnclippedBoundsInRoot()
+        assertTrue(alertBounds.bottom - alertBounds.top <= 52.dp, "The alert should fit one compact row")
         needsYou.performClick()
         assertEquals(research, opened)
     }
