@@ -1,0 +1,9 @@
+- Live Updates notifications show what a running chat is doing
+- Watch can read saved and bot chats
+- Pick a bot's picture from the photo picker
+- Mark chats read or unread
+- Choose the chat a share goes to before it opens
+- A turn running on another device streams live into the open chat
+- Redesigned chat list with a Hub tab, date groups and multi-select
+- Agent reactions now show on your messages
+- Fixed answering cards mid-turn and typed /undo
