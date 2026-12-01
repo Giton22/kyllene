@@ -690,7 +690,9 @@ class ChatViewModel(
         if (chat !== host.session.value) return false
         // The screen shows the transcript once its owner and read position name the target it was given; one still
         // being read would answer for the old target, so that opening goes the long way.
-        val position = _readPosition.value?.takeIf { it.target == open } ?: return false
+        val position = _readPosition.value?.takeIf { it.target == open && readResolved } ?: return false
+        // An edit in progress holds an earlier prompt in the composer; the long way ends it first.
+        if (_editing.value != null) return false
         this.target = target
         if (draftOf == open) draftOf = target
         widgetSession.value = chat to target

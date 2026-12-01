@@ -1171,6 +1171,21 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aSharePickedForTheOpenChatMidEditEndsTheEditFirst() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.composer.setTextAndPlaceCursorAtEnd("half-typed")
+        vm.startQueuedEdit(vm.queuedKey())
+        runCurrent()
+
+        // The share goes after what was typed, not into the prompt being edited.
+        vm.open(ChatTarget(gateway, "s1", "Chat", draft = ComposeDraft(text = "shared")))
+
+        assertNull(vm.editing.value)
+        assertEquals("half-typed\nshared", vm.composer.text.toString())
+        assertTrue("prompt.replace_queued" !in sentMethods())
+    }
+
+    @Test
     fun cancellingAQueuedPromptsEditLeavesItAsItWas() = runTest(dispatcher) {
         val vm = queuedChat()
         val key = vm.queuedKey()
