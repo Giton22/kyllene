@@ -43,8 +43,16 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
         "message.start" -> releaseQueued(event.admissionId).let { before ->
             // A reply this opens is a new turn's, which carries nothing from a corrected one whose end went unseen.
             val fresh = if (before.messages.openReplyIndex() >= 0) before else before.copy(responseStart = null)
+            val keepExistingStart = before.running && before.turnStartedAtMillis != null
+            val stampedStart = now?.let { (it * 1000.0).toLong() }
             fresh.withOpenReply { it }.copy(
                 running = true,
+                turnStartedAtMillis = if (keepExistingStart) before.turnStartedAtMillis else stampedStart,
+                turnStartSource = when {
+                    keepExistingStart -> before.turnStartSource
+                    stampedStart != null -> TurnStartSource.Authoritative
+                    else -> TurnStartSource.None
+                },
                 error = null,
                 // A new turn hasn't planned yet; the last plan is from before (a correction keeps its turn's plan).
                 todosLive = before.todosLive && before.running,
@@ -53,7 +61,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             )
         }
         "session.usage" -> copy(usage = SessionUsage.parse(payload?.get("usage") as? JsonObject) ?: usage)
-        "message.delta" -> appendText(payload.string("text"))
+        "message.delta" -> appendText(payload.string("text"), now)
         "message.interim" ->
             // Text next to tool calls; when already streamed it is in the text already. The event doesn't say whether
             // it's Codex commentary or a step's own text, so it stays text.
@@ -62,7 +70,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 this
             } else {
                 val atResponseStart = atResponseStart()
-                appendText(payload.string("text")?.let { "$it\n\n" }).let { if (atResponseStart) it.markResponseStart(afterTool = false) else it }
+                appendText(payload.string("text")?.let { "$it\n\n" }, now).let { if (atResponseStart) it.markResponseStart(afterTool = false) else it }
             }
         "reasoning.delta", "reasoning.available" -> payload.string("text")?.let { chunk ->
             withOpenReply { it.copy(reasoning = it.reasoning + chunk) }
@@ -82,8 +90,10 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 input = ToolDetails.input(payload?.get("args"), payload.string("args_text")),
                 agentScreen = AgentScreen.from(payload.string("name") ?: "", payload?.get("args")),
             ).let { if (it.name == DELEGATE_TOOL) it.copy(tasks = delegatedTasks(payload?.get("args"), null)) else it }
+            val stampedStart = turnStartedAtMillis ?: now?.let { (it * 1000.0).toLong() }
+            val nextSource = if (turnStartedAtMillis != null) turnStartSource else if (stampedStart != null) TurnStartSource.Authoritative else TurnStartSource.None
             withOpenReply { reply -> reply.copy(tools = reply.tools.filterNot { it.id == id } + tool) }
-                .copy(running = true, thinkingFrame = null)
+                .copy(running = true, turnStartedAtMillis = stampedStart, turnStartSource = nextSource, thinkingFrame = null)
                 .markResponseStart(afterTool = true)
         }
         // The model is still writing the call's arguments; say what's coming.
@@ -138,6 +148,19 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             this
         } else {
             complete(payload, now).withPromptRow(payload?.get("persisted_turn") as? JsonObject).withoutAgentNotices()
+        }
+        "message.reaction" -> {
+            if (payload.string("role") != "user") return this
+            val rowId = payload.long("row_id") ?: return this
+            val reactions = payload?.get("reactions") as? JsonArray ?: return this
+            val index = messages.indexOfLast { it is ChatMessage.User && it.agentReactionRowId == rowId }
+            if (index < 0) return this
+            val user = messages[index] as ChatMessage.User
+            val emoji = reactionEmoji(reactions, "agent")
+            if (user.agentReaction == emoji) return this
+            copy(messages = messages.toMutableList().apply {
+                set(index, user.copy(agentReaction = emoji, agentReactionRevision = user.agentReactionRevision + 1))
+            })
         }
         "notification.show" -> showNotice(payload)
         "notification.clear" -> withoutNotice(payload.string("key"))
@@ -211,6 +234,7 @@ private fun ChatState.answerSideTask(payload: JsonObject?, command: String): Cha
 
 /** Puts [text] on the card for [taskId], or on a new one under [command]; [asked] is a `/btw`'s question. */
 internal fun ChatState.answerSideTask(taskId: String?, text: String, command: String, failed: Boolean = false, asked: String? = null): ChatState {
+    if (taskId in dismissedSideTaskIds) return this
     val index = messages.indexOfFirst { it is ChatMessage.Command && it.taskId != null && it.taskId == taskId }
     if (index >= 0) {
         val card = messages[index] as ChatMessage.Command
@@ -245,9 +269,12 @@ internal fun ChatState.withInfo(info: JsonObject?): ChatState {
     )
 }
 
-private fun ChatState.appendText(chunk: String?): ChatState {
+private fun ChatState.appendText(chunk: String?, now: Double?): ChatState {
     if (chunk.isNullOrEmpty()) return this
-    return withOpenReply { it.copy(text = it.text + chunk) }.copy(running = true)
+    val stampedStart = turnStartedAtMillis ?: now?.let { (it * 1000.0).toLong() }
+    val nextSource = if (turnStartedAtMillis != null) turnStartSource else if (stampedStart != null) TurnStartSource.Authoritative else TurnStartSource.None
+    return withOpenReply { it.copy(text = it.text + chunk) }
+        .copy(running = true, turnStartedAtMillis = stampedStart, turnStartSource = nextSource)
 }
 
 private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
@@ -344,6 +371,8 @@ private fun ChatState.withPromptRow(persisted: JsonObject?): ChatState {
 
 private fun ChatState.endTurn(messages: List<ChatMessage>, finalUsage: SessionUsage?) = copy(
     running = false,
+    turnStartedAtMillis = null,
+    turnStartSource = TurnStartSource.None,
     status = null,
     statusKind = null,
     thinkingFrame = null,
@@ -693,6 +722,8 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         text,
                         attachments = attachments,
                         rowId = row.id?.takeIf { cuttable },
+                        reactionRowId = row.id?.takeIf { !cuttable && restated == null },
+                        agentReaction = row.agentReaction.takeIf { restated == null },
                         // Pictures and files went up once and can't be sent again with the text.
                         sentText = raw.takeIf { attachments.isEmpty() && raw.isNotEmpty() },
                         timestamp = row.timestamp,
@@ -712,6 +743,8 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 }
                 // A step of the running turn is saved before its calls end: one with no result row yet still runs.
                 val runningTurn = turnStartedAt != null && row.timestamp != null && row.timestamp >= turnStartedAt
+                val earlier = !row.active || row.compacted ||
+                    (liveSessionId != null && row.sessionId != null && row.sessionId != liveSessionId)
                 val tools = row.storedToolCalls.mapIndexed { i, call ->
                     val result = call.id?.let(results::get)?.content
                     ToolActivity(
@@ -725,6 +758,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,
                         agentScreen = AgentScreen.from(call.name, call.arguments),
+                        earlier = earlier,
                     )
                 }
                 val reasoning = row.reasoningText

@@ -15,6 +15,11 @@ data class ChatLink(
     val title: String?,
     val draft: ComposeDraft? = null,
     val bot: String? = null,
+    /**
+     * Which chat [draft] goes to is the user's to pick, not this link's: a share from another app asks first,
+     * with the open chats on offer beside a new one.
+     */
+    val chooseTarget: Boolean = false,
     /** Optional notification ownership, checked again after deferred UI/storage work. */
     val current: () -> Boolean = { true },
 )
@@ -80,6 +85,14 @@ class ChatLinks {
     /** Opens [bot]'s permanent chat with [draft] (shared from another app) added to its composer. */
     fun shareToBot(bot: String, draft: ComposeDraft) {
         _pending.value = ChatLink(storedSessionId = null, title = null, draft = draft, bot = bot)
+    }
+
+    /**
+     * A share from another app with no chat named: the user picks the chat it goes to first, an open one or a new
+     * one, so nothing opens with the draft before they choose.
+     */
+    fun share(draft: ComposeDraft) {
+        _pending.value = ChatLink(storedSessionId = null, title = null, draft = draft, chooseTarget = true)
     }
 
     /** Opens what a `hermes://` [link] names. */

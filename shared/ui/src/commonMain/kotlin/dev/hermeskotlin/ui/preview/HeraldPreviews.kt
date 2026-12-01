@@ -88,6 +88,7 @@ import dev.hermeskotlin.ui.sessions.JobEditorPage
 import dev.hermeskotlin.designsystem.components.SidebarLayout
 import dev.hermeskotlin.designsystem.components.rememberSidebarState
 import dev.hermeskotlin.core.settings.ThemeMode
+import dev.hermeskotlin.ui.sessions.MobileSidebarTab
 import dev.hermeskotlin.ui.sessions.SessionsSidebarSample
 import dev.hermeskotlin.ui.sessions.BotsSidebarSample
 import dev.hermeskotlin.core.rooms.Room
@@ -137,6 +138,7 @@ import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import dev.hermeskotlin.ui.chat.ModelSheet
+import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.voice.VoiceChatState
@@ -144,6 +146,7 @@ import dev.hermeskotlin.ui.voice.VoiceChatState
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    AgentReactions("Agent reactions"),
     Working("A turn at work"),
     Approval("An approval"),
     LongApproval("An approval for a long command"),
@@ -161,6 +164,8 @@ enum class PreviewScene(val label: String) {
     ReadAloudFailed("A reply the gateway couldn't voice"),
     NewChat("A new chat"),
     Sidebar("The sessions sidebar"),
+    SidebarHub("The sessions sidebar on the Hub tab"),
+    SidebarMultiSelect("The sessions sidebar in multi-select mode"),
     SidebarProfiles("The sidebar's profile menu"),
     SupportCard("The sidebar asking once for a star or a tip"),
     Bots("The bots and rooms"),
@@ -203,6 +208,7 @@ enum class PreviewScene(val label: String) {
     Comments("Comments on a reply"),
     MidTask("Typing while a task runs"),
     Attachments("Opening attachments with the keyboard up"),
+    ShareTarget("Picking the chat a share from another app goes to"),
     ConnectionCheck("The connection check"),
     LongChat("A chat to scroll back through"),
     Tables("Tables in an answer"),
@@ -245,6 +251,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.AgentReactions -> SampleChat(ChatSamples.agentReactions)
                 PreviewScene.Tables -> SampleChat(ChatSamples.tables)
                 PreviewScene.Notices -> SampleChat(ChatSamples.notices)
                 PreviewScene.Working -> SampleChat(ChatSamples.working)
@@ -259,9 +266,9 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 PreviewScene.AgentScreen -> CompositionLocalProvider(
                     LocalAgentScreens provides AgentScreenContext(
                         live = listOf(AgentScreens.Live(null, setOf(ChatSamples.SCREEN_SURFACE))),
-                        onShown = { _, _ -> },
-                        onAnswer = { _, _, _ -> true },
-                        onFail = { _, _, _ -> },
+                        onShown = { _, _, _ -> },
+                        onAnswer = { _, _, _, _ -> true },
+                        onFail = { _, _, _, _ -> },
                     ),
                 ) { SampleChat(ChatSamples.agentScreen) }
                 PreviewScene.Voice -> SampleChat(ChatSamples.voice, voiceChat = ChatSamples.listening)
@@ -278,6 +285,28 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
+                    )
+                }
+                PreviewScene.SidebarHub -> OpenSidebar {
+                    SessionsSidebarSample(
+                        ChatSamples.sessions(),
+                        selectedId = "s1",
+                        userLabel = ChatSamples.USER,
+                        statuses = ChatSamples.sessionStatuses,
+                        drafts = ChatSamples.sessionDrafts,
+                        projects = ChatSamples.projects,
+                        initialTab = MobileSidebarTab.Hub,
+                    )
+                }
+                PreviewScene.SidebarMultiSelect -> OpenSidebar {
+                    SessionsSidebarSample(
+                        ChatSamples.sessions(),
+                        selectedId = "s1",
+                        userLabel = ChatSamples.USER,
+                        statuses = ChatSamples.sessionStatuses,
+                        drafts = ChatSamples.sessionDrafts,
+                        projects = ChatSamples.projects,
+                        initialSelection = setOf("s2", "s3", "s5"),
                     )
                 }
                 PreviewScene.SupportCard -> OpenSidebar {
@@ -389,6 +418,10 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     val picker = rememberAttachmentPicker(onPicked = {}, onError = {})
                     SampleChat(ChatSamples.reply, composerText = "Here is the file", onAttach = { open = true })
                     AttachSheet(visible = open, onDismiss = { open = false }, picker = picker)
+                }
+                PreviewScene.ShareTarget -> {
+                    SampleChat(ChatSamples.reply)
+                    ShareTargetSheet(visible = true, chats = ChatSamples.sessions(), loading = false, onPick = {}, onNewChat = {}, onDismiss = {})
                 }
                 PreviewScene.Offline -> SampleChat(ChatSamples.reply, offline = true)
                 PreviewScene.EmptyPage -> OpenSidebar {
@@ -518,7 +551,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     },
                     onBack = {},
                     onCreate = {},
-                    onSave = { _, _, _ -> },
+                    onSave = { _, _, _, _ -> },
                 )
                 PreviewScene.NewRoom -> Box(Modifier.fillMaxSize()) {
                     OpenSidebar {
@@ -676,6 +709,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     settings = AppSettings(sidebarNavHidden = listOf(SidebarPage.Insights.name, SidebarPage.Config.name)),
                     onUpdate = {},
                     onBack = {},
+                    pushAvailable = true,
                 )
                 PreviewScene.ConnectionCheck -> Box(Modifier.fillMaxSize()) {
                     SettingsView(
@@ -877,6 +911,30 @@ private fun NewChatNarrowLightPreview() = HeraldPreview(PreviewScene.NewChat, da
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun SidebarPreview() = HeraldPreview(PreviewScene.Sidebar)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarLightPreview() = HeraldPreview(PreviewScene.Sidebar, dark = false)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarHubPreview() = HeraldPreview(PreviewScene.SidebarHub)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarBotsPreview() = HeraldPreview(PreviewScene.Bots)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarBotsLightPreview() = HeraldPreview(PreviewScene.Bots, dark = false)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarMultiSelectPreview() = HeraldPreview(PreviewScene.SidebarMultiSelect)
+
+@Preview(widthDp = 360, heightDp = 800)
+@Composable
+private fun SidebarMultiSelectLightPreview() = HeraldPreview(PreviewScene.SidebarMultiSelect, dark = false)
 
 @Preview(widthDp = 360, heightDp = 800)
 @Composable

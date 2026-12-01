@@ -154,6 +154,12 @@ internal fun ChatState.effort(option: ModelOption?): ReasoningEffort? {
 }
 
 /**
+ * Whether a chat runs on the priority tier, for the Fast switch and the pill's bolt: its own setting, else the
+ * profile's on a model that has fast mode (one without it runs normal whatever the profile says).
+ */
+internal fun ChatState.fastShown(option: ModelOption?): Boolean = fast ?: (profileFast == true && option?.fast == true)
+
+/**
  * Model, thinking level and fast mode for the open chat. With [modelOnly] it picks just a model, e.g. a
  * bot's own, which carries no thinking level or fast mode; [note] says what a pick changes.
  */
@@ -301,7 +307,7 @@ internal fun ModelSheet(
             }
         }
         if (option?.fast == true && !modelOnly) {
-            FastModeCard(state.fast == true, onFast, Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp))
+            FastModeCard(state.fastShown(option), onFast, Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp))
         }
         if (efforts.isNotEmpty() || (option?.fast == true && !modelOnly)) {
             // A hairline after the chat's settings, so the model chips below don't read as more thinking levels.

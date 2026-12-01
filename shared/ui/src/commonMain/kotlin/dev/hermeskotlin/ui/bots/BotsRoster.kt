@@ -181,6 +181,8 @@ fun BotsRoster(
     selectedId: String?,
     /** The open chat has a turn running, so its bot is thinking. */
     selectedRunning: Boolean,
+    /** Bots whose chat has a turn running on the gateway (whether or not it is the open chat), by profile name. */
+    runningBots: Set<String> = emptySet(),
     nowSeconds: Double,
     actions: BotActions,
     onRetry: () -> Unit,
@@ -231,7 +233,7 @@ fun BotsRoster(
             picture = avatars[bot.name]?.takeIf { showsPicture(bot, it) },
             selected = selected,
             unread = bot.name in state.unread,
-            thinking = selected && selectedRunning,
+            thinking = (selected && selectedRunning) || bot.name in runningBots,
             working = bot.isWorking(nowSeconds),
             opening = state.opening == bot.name,
             hidden = hidden,

@@ -71,6 +71,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
@@ -616,13 +617,15 @@ internal fun SettingsView(
                             )
                         }
                     }
-                    Divider()
-                    SwitchRow(
-                        title = stringResource(Res.string.settings_projects_as_list),
-                        detail = stringResource(Res.string.settings_projects_as_list_detail),
-                        checked = settings.projectsAsDropdown,
-                        onCheckedChange = { on -> onUpdate { it.copy(projectsAsDropdown = on) } },
-                    )
+                    if (isDesktop) {
+                        Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_projects_as_list),
+                            detail = stringResource(Res.string.settings_projects_as_list_detail),
+                            checked = settings.projectsAsDropdown,
+                            onCheckedChange = { on -> onUpdate { it.copy(projectsAsDropdown = on) } },
+                        )
+                    }
                     Divider()
                     SwitchRow(
                         title = stringResource(Res.string.settings_sidebar_switch),
@@ -648,7 +651,7 @@ internal fun SettingsView(
                     Divider()
                     NavRow(
                         title = stringResource(Res.string.settings_sidebar_pages),
-                        detail = sidebarPagesSummary(settings),
+                        detail = sidebarPagesSummary(settings, pushAvailable),
                         icon = Lucide.LayoutList,
                         onClick = onOpenSidebarPages,
                     )
@@ -902,6 +905,16 @@ internal fun SettingsView(
                         icon = Lucide.MessageCircle,
                     )
                     Divider()
+                    if (!isDesktop) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_live_updates),
+                            detail = stringResource(Res.string.settings_live_updates_detail),
+                            checked = settings.liveUpdates,
+                            onCheckedChange = { on -> onUpdate { it.copy(liveUpdates = on) } },
+                            icon = Lucide.BellRing,
+                        )
+                        Divider()
+                    }
                     SwitchRow(
                         title = stringResource(Res.string.settings_notify_other_in_app),
                         detail = stringResource(Res.string.settings_notify_other_in_app_detail),
@@ -1011,6 +1024,18 @@ internal fun SettingsView(
                 }
 
                 Section(stringResource(Res.string.settings_section_about)) {
+                    if (isDesktop) {
+                        val description = stringResource(Res.string.desktop_product_description)
+                        if (settingShown(description)) {
+                            Text(
+                                description,
+                                modifier = Modifier.padding(14.dp),
+                                style = Theme[typography][body],
+                                color = Theme[colors][textSecondary],
+                            )
+                            Divider()
+                        }
+                    }
                     InfoRow(stringResource(Res.string.settings_app_version), LocalAppVersion.current ?: stringResource(Res.string.common_unknown))
                     Divider()
                     SwitchRow(
@@ -1413,20 +1438,21 @@ private fun Field(title: String, detail: String? = null, control: @Composable ()
 
 /** A setting that's on or off: the whole row toggles. An [icon] sits on a small tile before the title. */
 @Composable
-internal fun SwitchRow(title: String, detail: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit, icon: ImageVector? = null) {
+internal fun SwitchRow(title: String, detail: String?, checked: Boolean, onCheckedChange: (Boolean) -> Unit, icon: ImageVector? = null, enabled: Boolean = true, titleColor: Color? = null) {
     if (!settingShown(title, detail)) return
     Row(
         Modifier
             .fillMaxWidth()
             .handCursor()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .alpha(if (enabled) 1f else 0.45f)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) IconTile(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(title, style = Theme[typography][body], color = Theme[colors][text])
+            Text(title, style = Theme[typography][body], color = titleColor ?: Theme[colors][text])
             if (detail != null) Text(detail, style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
         }
         Switch(checked)

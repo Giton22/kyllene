@@ -15,6 +15,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -37,6 +38,24 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
         if ((reply["found"] as? JsonPrimitive)?.booleanOrNull != true) return null
         val data = (reply["data"] as? JsonPrimitive)?.contentOrNull ?: return null
         return runCatching { Base64.decode(data.substringAfter("base64,")) }.getOrNull()
+    }
+
+    /**
+     * Sets [name]'s picture (`profiles.set_asset`): [png] as the bot's face on every client, Desktop's included,
+     * or null to take it away so its shape is drawn again. The gateway keeps one PNG, JPEG or WebP of up to 2 MB.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun setAvatar(name: String, png: ByteArray?) {
+        val reply = client().request(
+            "profiles.set_asset",
+            buildJsonObject {
+                put("name", name)
+                put("asset", "avatar")
+                if (png == null) put("clear", true) else put("data", "data:image/png;base64," + Base64.encode(png))
+            },
+            timeoutMs = SLOW_MS,
+        ) as? JsonObject
+        if ((reply?.get("ok") as? JsonPrimitive)?.booleanOrNull != true) throw RpcException(0, "The gateway didn't keep the picture.")
     }
 
     /**
@@ -187,6 +206,33 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
             )
         }
         if (look.isNotEmpty()) updateMeta(name, look)
+    }
+
+    /**
+     * Saves an edit with a new picture ([png]), or with the picture taken away (null), in the order that never
+     * tells a client to draw a picture that isn't there: a new one goes up before the look that says
+     * `imageKind: photo`, and one taken away goes once the look no longer says so. When the gateway doesn't keep
+     * the picture, the rest is still saved (without the `imageKind` that would name it) and what went wrong comes
+     * back; null when all of it was kept. When the rest fails it throws, as [editBot] does, and a picture to take
+     * away is left in place.
+     */
+    suspend fun editBotWithAvatar(name: String, description: String?, soul: String?, look: Map<String, JsonElement?>, png: ByteArray?): Exception? {
+        if (png == null) {
+            editBot(name, description, soul, look)
+            return avatarProblem { setAvatar(name, null) }
+        }
+        val problem = avatarProblem { setAvatar(name, png) }
+        editBot(name, description, soul, if (problem == null) look else look - "imageKind")
+        return problem
+    }
+
+    private suspend fun avatarProblem(write: suspend () -> Unit): Exception? = try {
+        write()
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e
     }
 
     /**

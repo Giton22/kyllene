@@ -29,6 +29,8 @@ data class ToolActivity(
     val generatedImage: GeneratedImage? = null,
     /** For `phone_show_ui`: the screen the agent drew in the chat. */
     val agentScreen: AgentScreen? = null,
+    /** Stored before a compression, or under a session the chat moved on from: the live agent no longer holds it. */
+    val earlier: Boolean = false,
 )
 
 /** Why a tool's output was flagged (`tool.output_risk`): the scanner's finding ids. Advisory; nothing was blocked. */
@@ -119,7 +121,13 @@ sealed interface ChatMessage {
         val submissionId: String? = null,
         /** The `admission_id` the session authority gave it, which its turn's events carry; null elsewhere. */
         val admissionId: String? = null,
-    ) : ChatMessage
+        val agentReaction: String? = null,
+        val agentReactionRevision: Int = 0,
+        /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
+        val reactionRowId: Long? = null,
+    ) : ChatMessage {
+        internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
+    }
 
     /** One reply: streamed text, reasoning and the tools it ran. [streaming] until `message.complete`. */
     data class Assistant(
@@ -170,7 +178,14 @@ sealed interface ChatMessage {
         val failed: Boolean = false,
         /** The side task answering a `/btw` or `/bg`, whose `btw.complete` / `background.complete` fills [output] in. */
         val taskId: String? = null,
-    ) : ChatMessage
+        /** Identifies the same row across updates to its answer, within its current chat session. */
+        internal val rowIdentity: Any = Any(),
+    ) : ChatMessage {
+        val isSideTask: Boolean
+            get() = taskId != null || key.startsWith("side-") || command.startsWith("/btw ") || command.startsWith("/bg ")
+
+        val canDismiss: Boolean get() = !running && isSideTask
+    }
 }
 
 sealed interface Attachment {
@@ -193,6 +208,9 @@ sealed interface Attachment {
  */
 data class ResponseStart(val replyKey: String, val offset: Int, val carried: String = "", val toolOffset: Int = 0)
 
+/** How trustworthy [ChatState.turnStartedAtMillis] currently is, so loaded history refines a fallback without overriding a real start. */
+enum class TurnStartSource { None, Fallback, Stashed, Authoritative }
+
 data class ChatState(
     /** The durable `sessions` row id; null for a new chat until `session.create` answers. */
     val storedSessionId: String? = null,
@@ -208,6 +226,11 @@ data class ChatState(
     val reasoningRevision: Long = 0,
     /** Priority tier on; null until the gateway reports it. */
     val fast: Boolean? = null,
+    /**
+     * The profile's tier (`config.get fast` without a session): priority on or off, shown until the chat has its own
+     * [fast]. Never sent: a new session that isn't told a tier inherits the profile's.
+     */
+    val profileFast: Boolean? = null,
     /** Tool approvals skipped for this chat (`/yolo`); null until the gateway reports it. */
     val yolo: Boolean? = null,
     val historyLoaded: Boolean = false,
@@ -222,10 +245,14 @@ data class ChatState(
     /** An older page is being read. */
     val loadingOlder: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
+    internal val dismissedSideTaskIds: Set<String> = emptySet(),
     val attachment: Attachment = Attachment.Detached,
     val replyReactionsSupported: Boolean = true,
     /** A turn is running on the gateway (ours or one started elsewhere). */
     val running: Boolean = false,
+    /** When the currently running turn began (epoch ms), for the live elapsed clock; null when idle or unknown. */
+    val turnStartedAtMillis: Long? = null,
+    internal val turnStartSource: TurnStartSource = TurnStartSource.None,
     /** Transient `status.update` line while a turn runs. */
     val status: String? = null,
     /** The `status.update` kind of [status] ("compacted", "process", …); null when the line came from elsewhere. */

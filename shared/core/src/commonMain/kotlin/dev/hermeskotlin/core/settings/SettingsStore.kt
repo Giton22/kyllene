@@ -144,10 +144,13 @@ data class AppSettings(
      * The one thing that keeps Herald up in the background, with a quiet notification.
      */
     val pushAnywhere: Boolean = false,
+    val liveUpdates: Boolean = false,
     /** The agent may use tools on this phone ([phoneToolsOn]); off, none of them, whatever their own switches say. */
     val phoneTools: Boolean = false,
     /** The phone tools switched on, by gateway name (`PhoneTool.id`). Each starts off. */
     val phoneToolsOn: List<String> = emptyList(),
+    /** Per-tool write/action confirmation preferences, keyed by `PhoneTool.id`; does not enable a tool or grant Android access. */
+    val phoneToolsAsk: Map<String, Boolean> = emptyMap(),
     /**
      * An approval or a question from a chat out of sight rings like an incoming call instead of a plain notification.
      * Only with [phoneTools] on (see [ringsForAnswers]). It only ever rings this phone: the agent never calls anyone.

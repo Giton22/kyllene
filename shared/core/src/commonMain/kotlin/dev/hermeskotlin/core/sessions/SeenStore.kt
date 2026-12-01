@@ -26,6 +26,11 @@ data class SeenChats(
     val chats: Map<String, Double> = emptyMap(),
     /** Chats the user left on this phone while a turn still ran in them, until they look at them again. */
     val leftRunning: Set<String> = emptySet(),
+    /**
+     * Chats the user marked unread on this phone, oldest first, until they read them or mark them read: each with
+     * the gateway's read watermark ([SessionSummary.lastReadAt]) when it was marked, -1 for none.
+     */
+    val markedUnread: Map<String, Double> = emptyMap(),
 ) {
 
     /**
@@ -35,10 +40,13 @@ data class SeenChats(
      * A compressed chat may also have a local look under [resolvedId], its current stored transcript.
      * A chat from outside the gateway's clients ([isExternalSource]: Telegram, Discord, a plugin's bridge) is read
      * where it came in, so as in Hermes Desktop its activity alone doesn't count: only the gateway's read state
-     * ([SessionSummary.unread]) or a turn the user left running here does.
+     * ([SessionSummary.unread]) or a turn the user left running here does. A chat the user marked unread
+     * ([markedUnread]) is unread, as they asked, until it's read on another client: the gateway's watermark moving
+     * past the one it had then ends the mark. A list read before that still has the old one.
      */
     fun isUnread(session: SessionSummary, resolvedId: String? = null): Boolean {
         val shared = session.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
+        markedUnread[session.id]?.let { markedAt -> if (shared == null || shared <= markedAt) return true }
         if (shared != null) {
             val activity = session.activityAt ?: 0.0
             // A read here outranks the watermark until the gateway's catches up with it (or its write fails). Zero is
@@ -103,27 +111,71 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
     suspend fun lastLook(gateway: GatewayUrl, sessionId: String, profile: String? = null): Double =
         mutex.withLock { scopeLocked(key(gateway, profile)) }.lastLook(sessionId)
 
-    /** Records that the user has seen [session] as it is now. */
+    /** Records that the user has seen [session] as it is now, which ends a Mark unread too (Mark read). */
     suspend fun markSeen(gateway: GatewayUrl, session: SessionSummary, profile: String? = null) {
-        val activity = session.activityAt ?: return
+        val activity = session.activityAt
+            ?: return edit(key(gateway, profile)) { it.copy(markedUnread = it.markedUnread - session.id) }
         markLooked(gateway, session.id, activity, profile)
     }
 
     /**
      * Records that the user had the chat [sessionId] open with everything up to [at] (epoch seconds) in it,
      * e.g. when they leave the app on it, and whether a turn was [running] in it then. Never moves a last look back.
+     * Unless they only left it without reading it to its end ([read] false), it ends a Mark unread.
      */
-    suspend fun markLooked(gateway: GatewayUrl, sessionId: String, at: Double, profile: String? = null, running: Boolean = false) {
-        val key = key(gateway, profile)
+    suspend fun markLooked(
+        gateway: GatewayUrl,
+        sessionId: String,
+        at: Double,
+        profile: String? = null,
+        running: Boolean = false,
+        read: Boolean = true,
+    ) = edit(key(gateway, profile)) { current ->
+        val leftRunning = if (running) current.leftRunning + sessionId else current.leftRunning - sessionId
+        val newer = (current.chats[sessionId] ?: Double.MIN_VALUE) < at
+        // The oldest entries go first; anything dropped counts as read up to `since`, which is fine.
+        val chats = if (!newer) current.chats else (current.chats + (sessionId to at)).entries.sortedByDescending { it.value }
+            .take(MAX_REMEMBERED).associate { it.key to it.value }
+        current.copy(
+            chats = chats,
+            leftRunning = leftRunning.filterTo(mutableSetOf()) { it in chats },
+            markedUnread = if (read) current.markedUnread - sessionId else current.markedUnread,
+        )
+    }
+
+    /**
+     * Marks the chat [sessionId] unread, until the user reads it or marks it read ([markSeen]), or another client
+     * reads it: [readAt] is the gateway's read watermark for it now ([SessionSummary.lastReadAt]).
+     */
+    suspend fun markUnread(gateway: GatewayUrl, sessionId: String, readAt: Double?, profile: String? = null) =
+        edit(key(gateway, profile)) { current ->
+            // Zero is the gateway's own mark-unread, not a read.
+            val markedAt = readAt?.takeIf { it.isFinite() && it > 0 } ?: -1.0
+            // Past the limit the oldest marks go first; those chats go back to what their activity says.
+            val marks = (current.markedUnread - sessionId + (sessionId to markedAt)).entries.toList().takeLast(MAX_REMEMBERED)
+            current.copy(markedUnread = marks.associate { it.key to it.value })
+        }
+
+    /**
+     * Puts the chat [sessionId]'s read state back as [before] had it: its last look, Mark unread and turn left
+     * running. For a Mark read or Mark unread the gateway turned down; the one change that can move a look back.
+     */
+    suspend fun restore(gateway: GatewayUrl, sessionId: String, before: SeenChats, profile: String? = null) =
+        edit(key(gateway, profile)) { current ->
+            fun <T> Map<String, T>.like(was: Map<String, T>) = was[sessionId]?.let { this + (sessionId to it) } ?: (this - sessionId)
+            current.copy(
+                chats = current.chats.like(before.chats),
+                leftRunning = if (sessionId in before.leftRunning) current.leftRunning + sessionId else current.leftRunning - sessionId,
+                markedUnread = current.markedUnread.like(before.markedUnread),
+            )
+        }
+
+    /** Changes what is kept for [key] and saves it, when that changes anything. */
+    private suspend fun edit(key: String, change: (SeenChats) -> SeenChats) {
         mutex.withLock {
             val current = scopeLocked(key)
-            val leftRunning = if (running) current.leftRunning + sessionId else current.leftRunning - sessionId
-            val newer = (current.chats[sessionId] ?: Double.MIN_VALUE) < at
-            if (!newer && leftRunning == current.leftRunning) return
-            // The oldest entries go first; anything dropped counts as read up to `since`, which is fine.
-            val chats = if (!newer) current.chats else (current.chats + (sessionId to at)).entries.sortedByDescending { it.value }
-                .take(MAX_REMEMBERED).associate { it.key to it.value }
-            val next = current.copy(chats = chats, leftRunning = leftRunning.filterTo(mutableSetOf()) { it in chats })
+            val next = change(current)
+            if (next == current) return
             store.put(key, HermesJson.encodeToString(SeenChats.serializer(), next))
             loaded.update { it + (key to next) }
         }
