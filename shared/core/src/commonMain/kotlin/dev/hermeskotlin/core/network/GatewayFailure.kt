@@ -67,6 +67,12 @@ sealed interface GatewayFailure {
     /** The dashboard has no chat endpoint: a 404 on `/api/ws`. */
     data object NoWebSocketRoute : GatewayFailure
 
+    /**
+     * Cloudflare Access stopped the request (answering [status]) before it reached Hermes; [tokenSent] when it carried
+     * a service token, which Access then didn't take.
+     */
+    data class AccessBlocked(val status: Int, val tokenSent: Boolean) : GatewayFailure
+
     /** Turned away: a 403, or the dashboard's Host/Origin guard (4403). */
     data object Forbidden : GatewayFailure
 

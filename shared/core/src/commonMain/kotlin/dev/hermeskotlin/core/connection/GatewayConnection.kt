@@ -136,7 +136,8 @@ class GatewayConnection(
                 ApiResult.RateLimited -> null.also { backoff(attempt, "Rate limited by gateway", GatewayFailure.Other) }
                 // Status 0: a reply that wasn't a ticket (a captive portal, or another server on the port).
                 is ApiResult.Failed -> null.also {
-                    backoff(attempt, result.message, if (result.status == 0) GatewayFailure.UnexpectedReply else httpFailure(result.status))
+                    val failure = result.failure ?: if (result.status == 0) GatewayFailure.UnexpectedReply else httpFailure(result.status)
+                    backoff(attempt, result.message, failure)
                 }
                 ApiResult.InvalidCredentials -> null.also { backoff(attempt, "Not signed in", GatewayFailure.SessionExpired) }
             } ?: continue

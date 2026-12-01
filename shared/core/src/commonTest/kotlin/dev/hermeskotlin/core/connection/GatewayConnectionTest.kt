@@ -27,6 +27,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import io.ktor.http.Headers
+import kotlinx.coroutines.test.TestScope
 
 class GatewayConnectionTest {
 
@@ -205,6 +207,23 @@ class GatewayConnectionTest {
         val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
         assertEquals(GatewayFailure.ServerError(502), reconnecting.failure)
         connection.stop()
+    }
+
+    private suspend fun TestScope.ticketTurnedDown(body: String, headers: Headers): GatewayFailure {
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val engine = MockEngine { respond(body, HttpStatusCode.Forbidden, headers) }
+        val connection = GatewayConnection(AuthApi(createHttpClient(engine, cookies), cookies), { _, _ -> error("must not open") }, backgroundScope)
+        connection.start(url)
+        return assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting }).failure
+            .also { connection.stop() }
+    }
+
+    @Test
+    fun aTicketCloudflareAccessTurnedDownSaysSoAndHermesOwnRefusalStaysForbidden() = runTest {
+        val cloudflare = headersOf(HttpHeaders.ContentType to listOf("text/html"), HttpHeaders.Server to listOf("cloudflare"))
+        assertEquals(GatewayFailure.AccessBlocked(403, tokenSent = false), ticketTurnedDown("<html>Forbidden</html>", cloudflare))
+        // The dashboard's own Host/Origin guard answers JSON.
+        assertEquals(GatewayFailure.Forbidden, ticketTurnedDown("""{"detail":"Invalid host header"}""", json))
     }
 
     @Test

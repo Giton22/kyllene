@@ -1,9 +1,11 @@
 package dev.hermeskotlin.core.network
 
+import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
 import dev.hermeskotlin.core.gateway.isAccessLoginRedirect
 import dev.hermeskotlin.core.gateway.isCloudflareRefusal
 import io.ktor.client.call.body
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -28,8 +30,8 @@ sealed interface ApiResult<out T> {
     /** Network failure or 5xx: worth retrying. [failure] says which, for the words the user sees; [message] is for logs. */
     data class Unavailable(val message: String, val failure: GatewayFailure = GatewayFailure.Other) : ApiResult<Nothing>
 
-    /** Anything else (4xx with a message). */
-    data class Failed(val status: Int, val message: String) : ApiResult<Nothing>
+    /** Anything else (4xx with a message); [failure] when it says more than its status does. */
+    data class Failed(val status: Int, val message: String, val failure: GatewayFailure? = null) : ApiResult<Nothing>
 }
 
 @Serializable
@@ -47,7 +49,10 @@ internal suspend fun apiCall(isLogin: Boolean = false, block: suspend () -> Http
             status == HttpStatusCode.TooManyRequests -> ApiResult.RateLimited
             isAccessLoginRedirect(status.value, response.headers[HttpHeaders.Location]) ||
                 isCloudflareRefusal(status.value, response.headers[HttpHeaders.Server], response.isJson) ->
-                ApiResult.Failed(status.value, ACCESS_BLOCKED)
+                ApiResult.Failed(
+                    status.value, ACCESS_BLOCKED,
+                    GatewayFailure.AccessBlocked(status.value, tokenSent = response.request.headers[CF_ACCESS_CLIENT_ID] != null),
+                )
             status.value >= 500 -> ApiResult.Unavailable(response.errorMessage(), GatewayFailure.ServerError(status.value))
             else -> ApiResult.Failed(status.value, response.errorMessage())
         }

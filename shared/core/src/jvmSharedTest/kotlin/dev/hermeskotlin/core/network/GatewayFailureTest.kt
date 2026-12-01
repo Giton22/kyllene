@@ -31,6 +31,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import io.ktor.client.request.header
+import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
+import kotlin.test.assertNull
 
 class GatewayFailureTest {
 
@@ -117,5 +120,20 @@ class GatewayFailureTest {
         // Answers that aren't outages stay what they were.
         assertEquals(ApiResult.SessionExpired, call(MockEngine { respond("", HttpStatusCode.Unauthorized) }))
         assertIs<ApiResult.Failed>(call(MockEngine { respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://login.example.com/")) }))
+    }
+
+    @Test
+    fun cloudflareAccessTurningACallDownSaysWhetherItHadAToken() = runTest {
+        val page = headersOf(HttpHeaders.ContentType to listOf("text/html"), HttpHeaders.Server to listOf("cloudflare"))
+        val engine = MockEngine { respond("<html>Forbidden</html>", HttpStatusCode.Forbidden, page) }
+        val without = assertIs<ApiResult.Failed>(call(engine))
+        assertEquals(GatewayFailure.AccessBlocked(403, tokenSent = false), without.failure)
+        val with = apiCall {
+            createHttpClient(engine).get("https://home.example.ts.net/api/status") { header(CF_ACCESS_CLIENT_ID, "id.access") }
+        }
+        assertEquals(GatewayFailure.AccessBlocked(403, tokenSent = true), assertIs<ApiResult.Failed>(with).failure)
+        // A 403 from Hermes itself says no more than its status.
+        val hermes = call(MockEngine { respond("""{"detail":"Invalid host header"}""", HttpStatusCode.Forbidden, headersOf(HttpHeaders.ContentType, "application/json")) })
+        assertNull(assertIs<ApiResult.Failed>(hermes).failure)
     }
 }

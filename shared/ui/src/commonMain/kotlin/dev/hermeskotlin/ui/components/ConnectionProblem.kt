@@ -34,6 +34,7 @@ internal fun failureWords(failure: GatewayFailure, host: String): Words? = when 
         words(if (failure.gatewayDown) Res.string.app_failure_gateway_down else Res.string.app_failure_server_error, host, failure.status)
     GatewayFailure.LoginRedirect -> words(Res.string.app_failure_login_redirect, host)
     GatewayFailure.NoWebSocketRoute -> words(Res.string.app_failure_no_chat_route, host)
+    is GatewayFailure.AccessBlocked -> words(Res.string.check_access_blocked, failure.status.toString())
     GatewayFailure.Forbidden -> words(Res.string.app_failure_forbidden, host)
     GatewayFailure.TicketRejected -> words(Res.string.app_failure_ticket_rejected, host)
     GatewayFailure.SessionExpired -> words(Res.string.app_failure_session_expired, host)
@@ -56,6 +57,7 @@ internal fun fixHint(failure: GatewayFailure, gateway: GatewayUrl): CheckNote? =
     is GatewayFailure.ServerError -> CheckNote(CheckNote.Kind.FixAgentRunning).takeIf { failure.gatewayDown }
     GatewayFailure.NoResponse -> CheckNote(CheckNote.Kind.FixAgentRunning)
     GatewayFailure.NoWebSocketRoute -> CheckNote(CheckNote.Kind.FixProxyForwardsWs)
+    is GatewayFailure.AccessBlocked -> CheckNote(if (failure.tokenSent) CheckNote.Kind.FixCheckAccessToken else CheckNote.Kind.FixAddAccessToken)
     GatewayFailure.Forbidden -> CheckNote(CheckNote.Kind.FixExactAddress)
     GatewayFailure.LoginRedirect -> CheckNote(CheckNote.Kind.FixAccessTokenOrProxy)
     GatewayFailure.TicketRejected -> CheckNote(CheckNote.Kind.FixSignInAgain)
