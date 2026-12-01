@@ -175,4 +175,11 @@
     <string name="phone_place_not_accepted">no se aceptó</string>
     <string name="phone_place_no_reach">Kyllene no pudo llegar al Gateway</string>
     <string name="phone_place_refused">el Gateway lo rechazó</string>
+    <string name="channel_live_update_name">Actualizaciones en directo</string>
+    <string name="notification_live_idle">En reposo</string>
+    <string name="notification_live_working">En curso</string>
+    <string name="notification_live_approval">En espera de aprobación</string>
+    <string name="notification_live_waiting">Te necesita</string>
+    <string name="notification_live_open">Abrir</string>
+    <string name="notification_live_review">Revisar en la conversación</string>
 </resources>

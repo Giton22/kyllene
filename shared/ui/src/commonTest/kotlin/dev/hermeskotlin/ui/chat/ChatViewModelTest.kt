@@ -757,6 +757,36 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aShareIntoTheOpenChatJoinsItsComposerWithoutReopeningIt() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        runCurrent()
+        assertEquals(target, vm.readPosition.value?.target)
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+        vm.addAttachments(listOf(attachment("old")))
+        val key = "s1-list"
+        vm.saveViewport(TranscriptViewport(key, "m13", 0, pinned = false, readUpTo = null, savedCopy = false,
+            readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null, unreadPagesLoaded = 0))
+
+        // Picked in the share sheet while it's the chat on screen: the list stays where it was read to.
+        val shared = target.copy(draft = ComposeDraft(text = "shared", attachments = listOf(attachment("p"))))
+        vm.open(shared)
+
+        assertEquals("half typed\nshared", vm.composer.text.toString())
+        assertEquals(listOf("old", "p"), vm.attachments.value.map { it.id })
+        assertNotNull(vm.viewportFor(key, shared))
+        // The screen, now given the target with the share, still finds the chat's transcript and read position.
+        assertEquals(shared, vm.readPosition.value?.target)
+        assertEquals(shared, vm.transcript.first { it.owner == shared }.owner)
+
+        // The screen rebuilt (turned) opens the same target again: the share isn't added twice.
+        vm.open(shared)
+        assertEquals("half typed\nshared", vm.composer.text.toString())
+        assertEquals(listOf("old", "p"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
     fun theSameChatFromANotificationAfterTheHostClosedGetsAFreshSession() = runTest(dispatcher) {
         val (vm, host) = viewModel()
         val target = ChatTarget(gateway, "s1", "Chat")
@@ -1010,9 +1040,12 @@ class ChatViewModelTest {
         // Something in the chat's place (a room) is enough, without the app leaving the screen.
         vm.onScreen(false)
         assertNull(seen.caughtUp.value)
+        // Marked unread meanwhile: leaving isn't reading, so the mark stays.
+        seen.markUnread(gateway.gatewayUrl, "s1", readAt = 1200.0, profile = "scribe")
         vm.markLooked()
         runCurrent()
         assertNull(seen.caughtUp.value)
+        assertTrue("s1" in seen.seen(gateway.gatewayUrl, "scribe").first().markedUnread)
         // Shown again on the same end: caught up again without another write.
         vm.onScreen(true)
         vm.readLatest(target, assertNotNull(host.session.value).state.value)
@@ -1138,6 +1171,21 @@ class ChatViewModelTest {
         assertEquals("adm-3", prompt.admissionId)
         assertNull(vm.editing.value)
         assertEquals("half-typed", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aSharePickedForTheOpenChatMidEditEndsTheEditFirst() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.composer.setTextAndPlaceCursorAtEnd("half-typed")
+        vm.startQueuedEdit(vm.queuedKey())
+        runCurrent()
+
+        // The share goes after what was typed, not into the prompt being edited.
+        vm.open(ChatTarget(gateway, "s1", "Chat", draft = ComposeDraft(text = "shared")))
+
+        assertNull(vm.editing.value)
+        assertEquals("half-typed\nshared", vm.composer.text.toString())
+        assertTrue("prompt.replace_queued" !in sentMethods())
     }
 
     @Test

@@ -107,6 +107,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Épingler</string>
     <string name="sessions_unpin">Désépingler</string>
+    <string name="sessions_mark_read">Marquer comme lu</string>
+    <string name="sessions_mark_unread">Marquer comme non lu</string>
     <string name="sessions_archive">Archiver</string>
     <string name="sessions_unarchive">Désarchiver</string>
     <string name="sessions_archived">Archivée</string>

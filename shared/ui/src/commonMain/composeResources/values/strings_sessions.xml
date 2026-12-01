@@ -110,6 +110,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Pin</string>
     <string name="sessions_unpin">Unpin</string>
+    <string name="sessions_mark_read">Mark read</string>
+    <string name="sessions_mark_unread">Mark unread</string>
     <string name="sessions_archive">Archive</string>
     <string name="sessions_unarchive">Unarchive</string>
     <string name="sessions_archived">Archived</string>

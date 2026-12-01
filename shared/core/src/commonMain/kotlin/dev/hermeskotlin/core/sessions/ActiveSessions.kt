@@ -45,8 +45,9 @@ enum class LiveStatus {
     Idle,
 
     /**
-     * The agent is still being built. Not a turn: every cold `session.resume` builds one straight away (a chat
-     * opened here, on Desktop, a bot chat watched), and the gateway reports this over a turn's own `running`.
+     * The agent is still being built (a cold `session.resume` builds one straight away: a chat opened here, on
+     * Desktop, a bot chat watched) or, on the session authority, a turn is admitted and queued but not yet
+     * claimed. Neither has started producing a reply yet, so it counts as none for [running].
      */
     Starting,
 
@@ -62,7 +63,7 @@ enum class LiveStatus {
     val running: Boolean get() = this == Working || this == Waiting
 
     companion object {
-        /** `streaming` and `resuming` are in the contract but no handler sets them yet; both are a turn going. */
+        /** `streaming` and `resuming` appear only in `session.resume`'s own status, never in `session.active_list`; both are a turn going. */
         fun parse(value: String?): LiveStatus = when (value) {
             "starting" -> Starting
             "waiting" -> Waiting
@@ -94,8 +95,12 @@ data class LiveSessions(
     val rows: Map<String, LiveSession> = emptyMap(),
     val askedAtMillis: Long = 0,
     val profileAskedAt: Map<String?, Long> = emptyMap(),
+    private val client: JsonRpcClient? = null,
 ) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
+
+    /** A cached answer is valid only for the socket that supplied it. */
+    fun belongsTo(client: JsonRpcClient): Boolean = this.client === client
 
     /** When [storedId] (in [knownProfile], when known) was last answered for by the gateway (epoch ms; 0 if never). */
     fun askedAtForSession(storedId: String, knownProfile: String? = null): Long {
@@ -213,7 +218,7 @@ class ActiveSessions(
         if (!client.sessionAuthority) {
             return try {
                 val rows = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
-                LiveSessions(rows, askedAt)
+                LiveSessions(rows, askedAt, client = client)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -278,7 +283,7 @@ class ActiveSessions(
             // Launch profile is queried first, so its sessions keep profile = null even if also queried by name.
             effective.rows.forEach { (key, session) -> if (key !in merged) merged[key] = session }
         }
-        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile) else null
+        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client) else null
     }
 
     private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): Map<String, LiveSession> =

@@ -1,7 +1,9 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.LiveSessions
 import dev.hermeskotlin.core.sessions.LiveStatus
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +45,14 @@ private data class OpenRequest(val runtimeId: String, val request: InputRequest,
 /** Whether a runtime session's turn is running, as of [atMillis] (epoch ms). */
 private data class Turn(val running: Boolean, val atMillis: Long)
 
+/** Running and waiting derived from one active-session answer. */
+data class LiveAttention(
+    val sessions: LiveSessions = LiveSessions(),
+    val openChat: ChatState? = null,
+    val running: Map<String, Boolean> = emptyMap(),
+    val waiting: Map<String, Waiting> = emptyMap(),
+)
+
 /**
  * The chats waiting on the user, and the chats with a turn running, by stored session id. Two sources feed
  * it. The first is what this phone hears itself: requests and turn events arrive by runtime session id, so
@@ -81,9 +91,31 @@ class AttentionTracker(
     /** [links] with each runtime id's profile, so a profile learned after its link still recomputes what reads it. */
     private val linkedProfiles = combine(links, runtimeProfiles, ::Pair)
 
-    val waiting: StateFlow<Map<String, Waiting>> = combine(linkedProfiles, requests, open, turns, active.live) { linked, requests, openPair, turns, live ->
+    val liveAttention: StateFlow<LiveAttention> = combine(linkedProfiles, turns, requests, open, active.live) { linked, turns, requests, openPair, live ->
         val (links, profiles) = linked
         val open = openPair?.second
+        val client = (connection.state.value as? ConnectionState.Connected)?.client
+        val session = host.session.value
+        // A detached chat retains its last state while resume catches up on the new socket.
+        val attached = open?.takeIf {
+            client != null && live.belongsTo(client) && session != null && session.state.value == it && session.isAttachedTo(client)
+        }
+        LiveAttention(
+            live, open,
+            running(links, profiles, turns, attached, live),
+            waiting(links, profiles, requests, attached, turns, live),
+        )
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), LiveAttention())
+
+    val waiting: StateFlow<Map<String, Waiting>> = combine(linkedProfiles, requests, open, turns, active.live) { linked, requests, openPair, turns, live ->
+        val (links, profiles) = linked
+        waiting(links, profiles, requests, openPair?.second, turns, live)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    private fun waiting(
+        links: Map<String, String>, profiles: Map<String, String?>, requests: Map<String, OpenRequest>,
+        open: ChatState?, turns: Map<String, Turn>, live: LiveSessions,
+    ): Map<String, Waiting> {
         val openId = open?.storedSessionId
         val endedAt = buildMap<String, Long> {
             turns.forEach { (runtimeId, turn) ->
@@ -94,7 +126,7 @@ class AttentionTracker(
                 }
             }
         }
-        buildMap {
+        return buildMap {
             // Newest first: an answer from another client sends no `request.cancel`, so an older request for the
             // same chat may be one already answered (an approval, then the question that followed it).
             requests.values.reversed().forEach { (runtimeId, request, at) ->
@@ -113,7 +145,7 @@ class AttentionTracker(
             }
             if (openId != null) open.inputRequests.firstOrNull()?.let { put(openId, Waiting.of(it)) }
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+    }
 
     /**
      * The newest open request of each other chat this phone heard, by stored session id: what [waiting] says it
@@ -139,7 +171,13 @@ class AttentionTracker(
      */
     val running: StateFlow<Map<String, Boolean>> = combine(linkedProfiles, turns, open, active.live) { linked, turns, openPair, live ->
         val (links, profiles) = linked
-        val open = openPair?.second
+        running(links, profiles, turns, openPair?.second, live)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
+
+    private fun running(
+        links: Map<String, String>, profiles: Map<String, String?>, turns: Map<String, Turn>,
+        open: ChatState?, live: LiveSessions,
+    ): Map<String, Boolean> =
         buildMap {
             live.statuses.forEach { (storedId, status) -> put(storedId, status.running) }
             turns.forEach { (runtimeId, turn) ->
@@ -151,7 +189,6 @@ class AttentionTracker(
             }
             open?.storedSessionId?.let { put(it, open.running) }
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(), emptyMap())
 
     /**
      * A chat this phone attached to without opening it ([SessionWatcher]): its requests and turns now count

@@ -419,6 +419,7 @@
     <string name="chat_wont_fire_again">Il ne se déclenchera plus. La conversation reste.</string>
 
     <string name="chat_new_chat">Nouvelle conversation</string>
+    <string name="chat_share_title">Partager dans une conversation</string>
     <string name="chat_options">Options de la conversation</string>
     <string name="chat_status_needs_answer">Attend votre réponse</string>
     <string name="chat_status_working">Au travail</string>

@@ -4865,7 +4865,7 @@ private fun ModelPill(
     val selection = ModelSelection.of(state, picker.catalog)
     val model = selection.model ?: return
     val effort = state.effort(selection.option)
-    val fast = state.fast == true
+    val fast = state.fastShown(selection.option)
     val name = displayModelName(model)
     val interaction = remember { MutableInteractionSource() }
     val bounds = LocalModelPillBounds.current

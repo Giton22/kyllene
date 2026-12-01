@@ -32,6 +32,7 @@ import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.MenuChoice
 import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.designsystem.components.MenuSeparator
+import com.composables.icons.lucide.CircleDot
 import com.composables.icons.lucide.CircleUserRound
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -331,6 +332,8 @@ fun SessionsSidebar(
     profile: String?,
     selectedId: String?,
     visible: Boolean,
+    /** The chat open in the chat's place, also while a page covers it; [selectedId] is null then. */
+    openSessionId: String? = selectedId,
     /** Opens a chat, with how far it had been read when it has new messages since (null otherwise). */
     onOpenSession: (session: SessionSummary, readUpTo: Double?) -> Unit,
     /** A new chat, in the project the list shows when one is picked (Home among them); null when none is. */
@@ -466,6 +469,8 @@ fun SessionsSidebar(
     // (left), which asks first, as the actions sheet's Delete does.
     val pinWord = stringResource(Res.string.sessions_pin)
     val unpinWord = stringResource(Res.string.sessions_unpin)
+    val markReadWord = stringResource(Res.string.sessions_mark_read)
+    val markUnreadWord = stringResource(Res.string.sessions_mark_unread)
     val archiveWord = stringResource(Res.string.sessions_archive)
     val unarchiveWord = stringResource(Res.string.sessions_unarchive)
     val deleteWord = stringResource(Res.string.sessions_delete)
@@ -623,6 +628,10 @@ fun SessionsSidebar(
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
     val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
+    // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
+    val readMarkOf: (SessionSummary) -> Boolean? = { s ->
+        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
+    }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
         val keys = windowInfo.keyboardModifiers
@@ -708,6 +717,11 @@ fun SessionsSidebar(
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
                 .takeIf { !s.archived },
+            readMarkOf(s)?.let { unread ->
+                RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
+                    viewModel.setUnread(s, unread)
+                }
+            },
             RowMenuItem(renameWord, Lucide.Pencil, key = Key.F2) { renameTarget = s },
             RowMenuItem(makeThreadWord, Lucide.Hash) { viewModel.makeThread(s) }
                 .takeIf { !s.archived && threads.none { t -> t.holds(s) } },
@@ -1283,6 +1297,8 @@ fun SessionsSidebar(
         onDismiss = { actionTarget = null },
         onSelect = { selection = selection.start(it.id) },
         onTogglePinned = { viewModel.togglePinned(it) },
+        onSetUnread = viewModel::setUnread,
+        readMark = actionTarget?.let(readMarkOf),
         onRename = { renameTarget = it },
         onToggleArchived = { viewModel.toggleArchived(it) },
         onDelete = { deleteTarget = it },
@@ -3886,12 +3902,20 @@ internal fun SessionActionsSheet(
     onMakeThread: ((SessionSummary) -> Unit)? = null,
     /** Enters multi-select mode with this chat ticked; null from inside an open chat's menu. */
     onSelect: ((SessionSummary) -> Unit)? = null,
+    /** Marks the chat unread (true) or read (false); null from inside an open chat's menu, which is being read. */
+    onSetUnread: ((SessionSummary, Boolean) -> Unit)? = null,
+    /** Which of those the chat gets, by what its row shows: Mark unread (true), Mark read (false) or neither (null). */
+    readMark: Boolean? = null,
     /** The button it opened from, on the desktop; null opens it at the pointer, as a right-click's menu. */
     anchor: Rect? = null,
 ) {
     // Keep the last target while the sheet animates out.
     var shown by remember { mutableStateOf(session) }
-    if (session != null) shown = session
+    var shownMark by remember { mutableStateOf(readMark) }
+    if (session != null) {
+        shown = session
+        shownMark = readMark
+    }
     ActionSheet(visible = session != null, onDismiss = onDismiss, anchor = anchor) {
         val s = shown ?: return@ActionSheet
         val age = ageOf(s.activityAt)?.let { stringResource(Res.string.sessions_active_ago, agoPhrase(it)) }
@@ -3907,6 +3931,15 @@ internal fun SessionActionsSheet(
                 if (s.pinned) Lucide.PinOff else Lucide.Pin,
                 act(it),
             )
+        }
+        onSetUnread?.let { set ->
+            shownMark?.let { unread ->
+                SheetAction(
+                    stringResource(if (unread) Res.string.sessions_mark_unread else Res.string.sessions_mark_read),
+                    if (unread) Lucide.CircleDot else Lucide.Check,
+                    act { chat -> set(chat, unread) },
+                )
+            }
         }
         onUsage?.let { SheetAction(stringResource(Res.string.sessions_usage_and_cost), Lucide.Gauge, act(it)) }
         onProcesses?.let { SheetAction(stringResource(Res.string.sessions_background_processes), Lucide.SquareTerminal, act(it)) }

@@ -100,6 +100,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">置顶</string>
     <string name="sessions_unpin">取消置顶</string>
+    <string name="sessions_mark_read">标为已读</string>
+    <string name="sessions_mark_unread">标为未读</string>
     <string name="sessions_archive">归档</string>
     <string name="sessions_unarchive">取消归档</string>
     <string name="sessions_archived">已归档</string>

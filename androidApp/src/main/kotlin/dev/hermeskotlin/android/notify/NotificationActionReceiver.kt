@@ -77,6 +77,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
                 val gateway = intent.getStringExtra(ChatNotifications.EXTRA_INBOX_GATEWAY) ?: return
                 if (inbox.markNoticeRead(gateway, key)) notifications.runsRead(gateway, listOf(key))
             }
+            ACTION_LIVE_UPDATE_CLEARED -> notifications.dismissLiveUpdate(intent.getIntExtra(EXTRA_LIVE_UPDATE, -1))
             ACTION_BOT_CLEARED -> intent.getStringExtra(EXTRA_BOT)?.let(notifications::forgetBot)
             ACTION_ROOM_CLEARED -> intent.getStringExtra(ChatNotifications.EXTRA_OPEN_ROOM)?.let(notifications::forgetRoom)
             ACTION_BOT_REPLY -> {
@@ -157,6 +158,8 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
         const val ACTION_REPLY = "dev.hermeskotlin.action.REPLY"
         const val ACTION_DISCONNECT = "dev.hermeskotlin.action.DISCONNECT"
         const val ACTION_BOT_REPLY = "dev.hermeskotlin.action.BOT_REPLY"
+        const val ACTION_LIVE_UPDATE_CLEARED = "dev.hermeskotlin.action.LIVE_UPDATE_CLEARED"
+        const val EXTRA_LIVE_UPDATE = "live_update"
         const val ACTION_BOT_CLEARED = "dev.hermeskotlin.action.BOT_CLEARED"
         const val ACTION_ROOM_CLEARED = "dev.hermeskotlin.action.ROOM_CLEARED"
         const val ACTION_DECLINE_CALL = "dev.hermeskotlin.action.DECLINE_CALL"

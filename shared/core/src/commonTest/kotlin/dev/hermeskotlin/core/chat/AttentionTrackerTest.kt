@@ -24,15 +24,17 @@ class AttentionTrackerTest {
 
     /** The rows `session.active_list` answers with, as `stored id to status`. */
     private var live: Map<String, String> = emptyMap()
+    private var holdResume = false
 
     /** Resumes `stored-N` as runtime `rtN` and lists [live]; everything else answers `{}`. */
-    private suspend fun TestScope.setup(scope: CoroutineScope): Triple<ChatHost, AttentionTracker, FakeTransport> {
-        val gateway = FakeGateway(scope, reconnects = false).apply {
+    private suspend fun TestScope.setup(scope: CoroutineScope, reconnects: Boolean = false): Triple<ChatHost, AttentionTracker, FakeTransport> {
+        val gateway = FakeGateway(scope, reconnects).apply {
             ready = { FakeGateway.QUIET_READY }
             http = { json("""{"messages":[]}""") }
             answer = { call ->
                 when (call.method) {
-                    "session.resume" -> """{"session_id":"rt${call.param("session_id").orEmpty().removePrefix("stored-")}","running":true}"""
+                    "session.resume" -> if (holdResume) null else
+                        """{"session_id":"rt${call.param("session_id").orEmpty().removePrefix("stored-")}","running":true}"""
                     "session.active_list" -> live.entries.joinToString(",", """{"sessions":[""", "]}") { (key, status) ->
                         """{"id":"live-$key","session_key":"$key","status":"$status"}"""
                     }
@@ -116,6 +118,40 @@ class AttentionTrackerTest {
         live = mapOf("stored-9" to "waiting")
         val (_, tracker, _) = setup(backgroundScope)
         assertEquals(mapOf("stored-9" to Waiting.Unknown), tracker.waiting.first { it.isNotEmpty() })
+    }
+
+    @Test
+    fun aNewEmptySnapshotClearsBothAttentionMapsInTheSameUpdate() = runTest {
+        live = mapOf("stored-9" to "waiting")
+        val (_, tracker, _) = setup(backgroundScope)
+        backgroundScope.launch { tracker.liveAttention.collect {} }
+        val waiting = tracker.liveAttention.first { it.sessions.rows.isNotEmpty() }
+        assertEquals(mapOf("stored-9" to true), waiting.running)
+        assertEquals(mapOf("stored-9" to Waiting.Unknown), waiting.waiting)
+
+        live = emptyMap()
+        val done = tracker.liveAttention.first { it.sessions.askedAtMillis > waiting.sessions.askedAtMillis }
+        assertEquals(emptyMap<String, Boolean>(), done.running)
+        assertEquals(emptyMap<String, Waiting>(), done.waiting)
+    }
+
+    @Test
+    fun aDetachedChatCannotOverrideTheFirstAnswerOnTheNewSocket() = runTest {
+        live = mapOf("stored-1" to "working")
+        val (host, tracker, transport) = setup(backgroundScope, reconnects = true)
+        val chat = host.open(url, "stored-1", null)
+        chat.state.first { it.runtimeSessionId == "rt1" && it.running }
+        backgroundScope.launch { tracker.liveAttention.collect {} }
+        val old = tracker.liveAttention.first { it.sessions.rows.isNotEmpty() && it.running["stored-1"] == true }
+
+        holdResume = true
+        live = emptyMap()
+        transport.serverClose(1006, "gone")
+        val first = tracker.liveAttention.first { it.sessions.askedAtMillis > old.sessions.askedAtMillis }
+
+        assertEquals(true, chat.state.value.running)
+        assertEquals(false, first.running["stored-1"])
+        assertEquals(emptyMap<String, Waiting>(), first.waiting)
     }
 
     @Test

@@ -63,6 +63,7 @@ import dev.hermeskotlin.ui.bots.StartOverDialog
 import dev.hermeskotlin.ui.bots.BotsViewModel
 import dev.hermeskotlin.ui.bots.LocalBotFaces
 import dev.hermeskotlin.ui.chat.ChatScreen
+import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.ui.chat.GreetingPlaces
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -813,6 +814,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                 profile = chatsProfile,
                 // A page in the chat's place: no chat is showing, so none is marked.
                 selectedId = openSessionId.takeIf { mainPage.content == null },
+                openSessionId = openSessionId,
                 visible = sidebar.isOpen,
                 // Over the chat, the drawer shows the archive's Undo itself (ArchiveUndoToast waits): the window's
                 // would reach past its edge.
@@ -1010,6 +1012,26 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     )
     ShortcutsDialog(visible = shortcutsOpen, onDismiss = { shortcutsOpen = false })
 
+    // Something shared from another app waits here for its chat: one already open, or a new one. The list is read
+    // only while the sheet is up, as the palette's is: it changes on every status poll.
+    val pendingShare by app.sharePicker.collectAsStateWithLifecycle()
+    val shareList = if (pendingShare != null) sessions.state.collectAsStateWithLifecycle().value else null
+    ShareTargetSheet(
+        visible = pendingShare != null,
+        chats = shareList?.sessions.orEmpty(),
+        loading = shareList?.loading ?: false,
+        // As from the list: the chat shows (not the drawer left open over it), with its "New messages" line.
+        onPick = { chosen ->
+            app.shareInto(chosen.id, chosen.displayTitle, sessions.readUpTo(chosen))
+            closeDrawerToChat()
+        },
+        onNewChat = {
+            app.shareToNewChat()
+            closeDrawerToChat()
+        },
+        onDismiss = app::dismissShare,
+    )
+
     ChatMenu(
         visible = menuOpen && openSessionId != null,
         anchor = menuAnchor.takeIf { isDesktop },
@@ -1052,13 +1074,14 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                     closeDrawer()
                 }
             },
-            onSave = { description, soul, look ->
-                target.bot?.let { bot -> bots.save(bot, description, soul, look) { editing = null } }
+            onSave = { description, soul, look, photo ->
+                target.bot?.let { bot -> bots.save(bot, description, soul, look, photo) { editing = null } }
             },
             live = live,
             onPickModel = { pickingModel = true },
             onCapabilities = { capabilitiesOpen = true },
             onConfig = { configOpen = true },
+            picture = target.bot?.let { edited -> faces.picture(live ?: edited) },
         )
         live?.let { bot ->
             ModelSheet(

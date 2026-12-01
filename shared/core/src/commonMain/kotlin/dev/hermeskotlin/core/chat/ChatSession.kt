@@ -11,6 +11,9 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.ResumeBoundary
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.RpcTimeoutException
+import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.LiveSessions
+import dev.hermeskotlin.core.sessions.LiveStatus
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.sessions.distinctCommentary
@@ -22,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
@@ -37,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -93,6 +98,12 @@ class ChatSession(
     /** The host's account/profile lifetime when this source was created, even if a collector starts later. */
     val ownerVersion: Long = 0,
     dismissedSideTaskIds: Set<String> = emptySet(),
+    /**
+     * What the gateway lists as live ([ActiveSessions]); the open chat attaches while its session
+     * runs, so a turn started on another client streams in live. Null where no such list is kept
+     * (the watch's side chats): those attach on their own sends.
+     */
+    private val active: ActiveSessions? = null,
     /** When a running turn left behind on this device began (epoch ms), kept by [ChatHost] across chat switches. */
     initialTurnStartedAtMillis: Long? = null,
 ) {
@@ -157,6 +168,22 @@ class ChatSession(
      */
     private var ownTurnsPending = 0
     private var foreignTurn = false
+
+    /** Authority refusals a status transition cannot clear: a missing capability, a gone session, another profile. */
+    private val durableRefusals = setOf("permission_denied", "not_found", "profile_mismatch")
+
+    private data class ConnectionAttach(
+        val client: JsonRpcClient,
+        val outcome: AttachOutcome,
+        val liveAtFailure: LiveSessions?,
+    )
+
+    /** Set once [followConnection] finishes its initial step on a socket, so [followLiveSessions] doesn't race it. */
+    private val connectionAttach = MutableStateFlow<ConnectionAttach?>(null)
+
+    /** Incremented whenever an attach succeeds on any path, so [followLiveSessions] drops stale failure suppression. */
+    @kotlin.concurrent.Volatile
+    private var attachSuccessSeq = 0L
 
     /** A [rewind] cut the transcript; the stored rows replace the live copy once its turn ends. */
     private var rewound = false
@@ -246,6 +273,7 @@ class ChatSession(
         if (jobs.isNotEmpty()) return
         jobs = listOf(
             scope.launch { if (rowExists) loadHistory() else _state.update { it.copy(historyLoaded = true) } },
+            scope.launch { followLiveSessions() },
             scope.launch { followConnection() },
             scope.launch { followReactionSupport() },
             scope.launch { followEvents() },
@@ -840,9 +868,9 @@ class ChatSession(
      * `session.mutate` at the prompt's row [rowId], fenced by the session's revision and execution generation as
      * Hermes Desktop sends it. The prompt goes after, in a plain `prompt.submit`. A refusal wrote nothing; one for
      * stale fences carries the current ones, kept for the next try rather than sent again here, since the chat it
-     * would cut is no longer the one shown.
+     * would cut is no longer the one shown. Returns the receipt.
      */
-    private suspend fun mutateRewind(client: JsonRpcClient, runtimeId: String, rowId: Long) {
+    private suspend fun mutateRewind(client: JsonRpcClient, runtimeId: String, rowId: Long): JsonObject? {
         val receipt = try {
             client.request(
                 "session.mutate",
@@ -865,6 +893,7 @@ class ChatSession(
         }
         receipt.long("revision")?.let { seen -> revision = maxOf(revision ?: seen, seen) }
         receipt.long("execution_generation")?.let { executionGeneration = it }
+        return receipt
     }
 
     /**
@@ -1061,6 +1090,10 @@ class ChatSession(
             finishCommand(key, e.message ?: "Couldn't open the session.", failed = true)
             return null
         }
+        // The session authority refuses `/undo` as a slash command (`unsupported_command`); it has `session.mutate`.
+        if (command.name == "undo" && client.sessionAuthority) {
+            undoOnAuthority(client, runtimeId, key, command.arg)?.let { return it.prefill }
+        }
         var execError: Exception? = null
         val exec = try {
             val reply = client.request(
@@ -1127,6 +1160,68 @@ class ChatSession(
             }
         }
     }
+
+    /** What a command left for the composer, once the command is done with ([prefill] null: nothing). */
+    private class Handled(val prefill: String?)
+
+    /**
+     * `/undo [N]` on the session authority, as Desktop runs it (slash-session-commands.ts): a fenced `session.mutate`
+     * `rewind` at the Nth newest prompt of the stored transcript, which takes it and everything after it. The
+     * receipt's prompt goes back in the composer. Not sent again at fresh fences by itself, as for [rewind]: what
+     * changed elsewhere may be the very turn it would take. Null when the gateway has no `session.mutate`, so the
+     * slash worker's `/undo` is tried instead.
+     */
+    private suspend fun undoOnAuthority(client: JsonRpcClient, runtimeId: String, key: String, arg: String): Handled? {
+        fun done(output: String, failed: Boolean = false) = Handled(null).also { finishCommand(key, output, failed) }
+        val turns = if (arg.isEmpty()) 1 else arg.takeIf { UNDO_COUNT.matches(it) }?.toIntOrNull()
+            ?: return done("Usage: /undo [N], where N is how many of your messages to take back (1 if left out).", failed = true)
+        val rows = currentRows() ?: return done("Couldn't read the chat to find what to undo. Try again.", failed = true)
+        val live = _state.value.storedSessionId
+        val prompts = rows.filter { it.isUndoablePrompt(live) }
+        val target = prompts.getOrNull(prompts.size - turns)?.id ?: return done("Nothing to undo.")
+        val receipt = try {
+            mutateRewind(client, runtimeId, target)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val rpc = e as? RpcException
+            if (rpc?.code == METHOD_NOT_FOUND) return null
+            val fenced = rpc?.reason in FENCE_REFUSALS
+            val gone = rpc?.reason == "invalid_params" && rpc.data.string("field") == "target_message_id"
+            // A refusal wrote nothing; with no answer the cut may have happened. Either way, show the chat as it is.
+            if (rpc?.reason != "session_busy") loadHistory()
+            return done(
+                when {
+                    rpc?.reason == "session_busy" -> BUSY_MESSAGE
+                    fenced -> CHANGED_ELSEWHERE
+                    gone -> "That message can't be taken back any more."
+                    rpc == null -> "Lost the connection during /undo. The chat shows what Hermes has."
+                    else -> rpc.message
+                },
+                failed = true,
+            )
+        }
+        val count = receipt.int("rewound_count") ?: 0
+        if (receipt.string("status") == "nothing" || count <= 0) return done("Nothing to undo.")
+        // The authority hands back the prompt as typed (typed_prompt_content); a picture or file sent with it stays out.
+        val content = (receipt?.get("target_message") as? JsonObject)?.get("content")
+        val text = SessionMessage(role = "user", content = content).storedText
+        loadHistory()
+        val turnWord = if (turns == 1) "turn" else "turns"
+        val messageWord = if (count == 1) "message" else "messages"
+        return Handled(text.takeIf { it.isNotBlank() }).also {
+            finishCommand(key, "↶ Undid $turns $turnWord ($count $messageWord). Edit and resubmit, or send a new message.")
+        }
+    }
+
+    /**
+     * A prompt `/undo` counts, as Desktop's `isUserTurn`: a user row with an id in what the agent still holds, typed by
+     * the user (a `/steer` too), not a compaction's handoff. Like a prompt the chat lets you cut at, not one a
+     * compression archived or one stored under the [live] session's ancestor, which the authority won't take.
+     */
+    private fun SessionMessage.isUndoablePrompt(live: String?): Boolean =
+        role == "user" && id != null && active && !compacted && (displayKind.isNullOrEmpty() || displayKind == "steer") &&
+            (live == null || sessionId == null || sessionId == live) && COMPACTION_MARKERS.none { storedText.contains(it) }
 
     /**
      * `/compress`: summarizes older turns through `session.compress` (the slash worker times out on it). The
@@ -1437,6 +1532,33 @@ class ChatSession(
         }
         val value = result.string("value")
         if (ReasoningEffort.fromWire(value) != null) _state.update { it.copy(profileReasoningEffort = value) }
+    }
+
+    /**
+     * Reads the profile's tier for a chat with no session yet (`config.get fast` without a `session_id`: `fast`,
+     * `ultrafast` or `normal`), so its picker and pill show Fast as the first reply will run it. Best effort; kept
+     * apart from [ChatState.fast] so `session.create` still leaves the tier to the profile.
+     */
+    private suspend fun refreshProfileFast(client: JsonRpcClient) {
+        val result = try {
+            client.request(
+                "config.get",
+                buildJsonObject {
+                    put("key", "fast")
+                    profile?.let { put("profile", it) }
+                },
+            ) as? JsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        val fast = when (result.string("value")) {
+            "fast", "ultrafast" -> true
+            "normal" -> false
+            else -> return
+        }
+        _state.update { it.copy(profileFast = fast) }
     }
 
     /**
@@ -2349,7 +2471,7 @@ class ChatSession(
         return send(fresh, freshGeneration)
     }
 
-    /** A resume overtaken by a change of connection. */
+    /** A resume overtaken by a change of connection or a superseded live-list trigger. */
     private class StaleResume : Exception()
 
     /** A steer that never went out: the running turn's generation couldn't be read ([cause]). */
@@ -2599,7 +2721,7 @@ class ChatSession(
     fun retry() {
         scope.launch { if (rowExists) loadHistory() }
         val client = connectedClient() ?: return connection.retry()
-        if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client) }
+        if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client, reuse = true) }
     }
 
     fun dismissError() = _state.update { it.copy(error = null, refused = null) }
@@ -2676,11 +2798,16 @@ class ChatSession(
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
             if (connectionState !is ConnectionState.Connected) {
+                connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
                 return@collectLatest
             }
             if (!rowExists) { // a new chat attaches on first send
-                refreshProfileReasoning(connectionState.client)
+                connectionAttach.value = ConnectionAttach(connectionState.client, AttachOutcome.Stale, null)
+                coroutineScope {
+                    launch { refreshProfileReasoning(connectionState.client) }
+                    launch { refreshProfileFast(connectionState.client) }
+                }
                 return@collectLatest
             }
             // Load what couldn't be read before the link came up; after a drop, attaching catches up.
@@ -2689,7 +2816,115 @@ class ChatSession(
             // A chat created on this link was live too, though it never resumed: it catches up the same way.
             val reconnected = attachedBefore || streamMutex.withLock { seqRuntime != null }
             // A send on this link may have attached first; that runtime is kept, not resumed a second time.
-            if (runCatchingAttach(connectionState.client, reconnected = reconnected, reuse = true)) attachedBefore = true
+            val outcome = runCatchingAttach(connectionState.client, reconnected = reconnected, reuse = true)
+            if (outcome == AttachOutcome.Attached) attachedBefore = true
+            if (connectedClient() === connectionState.client) {
+                connectionAttach.value = ConnectionAttach(connectionState.client, outcome, active?.live?.value)
+            }
+        }
+    }
+
+    private suspend fun followLiveSessions() {
+        val active = active ?: return
+        // Compression can move the stored id while keeping the runtime.
+        fun LiveSessions.match(stored: String, runtime: String?) =
+            rows[stored] ?: rows.values.firstOrNull { it.runtimeId == runtime }
+
+        var attemptedClient: JsonRpcClient? = null
+        var attemptedRuntime: String? = null
+        var attemptedAttachSeq = -1L
+        var attemptedStatus: LiveStatus? = null
+        var failedAtStatus: LiveStatus? = null
+        var refusedForGood = false
+        var transientFailures = 0
+        var retryAfter = active.live.value
+        var seededClient: JsonRpcClient? = null
+        combine(active.live, connectionAttach) { live, conn -> live to conn }.collect { (live, conn) ->
+            val client = connectedClient() ?: return@collect
+            val stored = _state.value.storedSessionId ?: return@collect
+            // Wait for followConnection's initial attempt on this socket instead of racing it on open.
+            if (conn == null || conn.client !== client) return@collect
+            val lastRuntime = streamMutex.withLock { seqRuntime }
+            val row = live.match(stored, lastRuntime)
+            val alreadyAttached = liveRuntimeId(client) != null
+            val currentAttachSeq = attachSuccessSeq
+            if (attemptedClient !== client || attemptedRuntime != row?.runtimeId || alreadyAttached || attemptedAttachSeq != currentAttachSeq) {
+                attemptedClient = client
+                attemptedRuntime = row?.runtimeId
+                attemptedAttachSeq = currentAttachSeq
+                attemptedStatus = null
+                failedAtStatus = null
+                refusedForGood = false
+                transientFailures = 0
+            }
+            // Seed from followConnection's failure on this socket so an already-present live row does not
+            // fire a second session.resume back-to-back on open.
+            if (seededClient !== client && !alreadyAttached && row != null) {
+                seededClient = client
+                val liveAtFailure = conn.liveAtFailure
+                val hadRowAtFailure = liveAtFailure?.match(stored, lastRuntime)?.runtimeId == row.runtimeId
+                // Not answered yet when the attach failed (it races the open): the row may well have been there.
+                val unknownAtFailure = liveAtFailure == null || liveAtFailure.askedAtForSession(stored, profile) == 0L
+                when (val outcome = conn.outcome) {
+                    // A row the list had answered without, appearing since, is a new scope as after it unloads: one try.
+                    is AttachOutcome.Refused -> when {
+                        outcome.permanent && (hadRowAtFailure || unknownAtFailure) -> {
+                            refusedForGood = true
+                            failedAtStatus = row.status
+                            attemptedStatus = row.status
+                        }
+                        hadRowAtFailure -> {
+                            failedAtStatus = row.status
+                            attemptedStatus = row.status
+                        }
+                    }
+                    AttachOutcome.Transient -> if (hadRowAtFailure) {
+                        attemptedStatus = row.status
+                        transientFailures = 1
+                        retryAfter = requireNotNull(liveAtFailure)
+                    }
+                    AttachOutcome.Attached, AttachOutcome.Stale -> Unit
+                }
+            }
+            if (row == null || alreadyAttached || refusedForGood) return@collect
+            val status = row.status
+            // A status transition (e.g. Working -> Idle -> Working for a new turn) starts a fresh retry budget.
+            val hadFailure = failedAtStatus != null || transientFailures > 0
+            if (attemptedStatus != null && attemptedStatus != status) {
+                failedAtStatus = null
+                transientFailures = 0
+            }
+            if (failedAtStatus == status || transientFailures > LIVE_ATTACH_RETRIES) return@collect
+            // After a transient failure, wait for a poll newer than the one already available when it failed.
+            if (transientFailures > 0 && live === retryAfter) return@collect
+            if (!status.running && !hadFailure) return@collect
+            if (!_state.value.historyRead && !historyMutex.isLocked) loadHistory()
+            val reconnected = streamMutex.withLock { seqRuntime != null }
+            val outcome = runCatchingAttach(client, reconnected = reconnected, reuse = true) {
+                val latest = active.live.value.match(stored, lastRuntime)
+                latest != null && latest.runtimeId == row.runtimeId && latest.status == status
+            }
+            if (connectedClient() !== client) return@collect
+            when (outcome) {
+                AttachOutcome.Attached -> {
+                    attemptedStatus = null
+                    failedAtStatus = null
+                    transientFailures = 0
+                }
+                is AttachOutcome.Refused -> {
+                    attemptedStatus = status
+                    failedAtStatus = status
+                    refusedForGood = outcome.permanent
+                    transientFailures = 0
+                }
+                AttachOutcome.Transient -> {
+                    attemptedStatus = status
+                    failedAtStatus = null
+                    transientFailures++
+                    retryAfter = active.live.value
+                }
+                AttachOutcome.Stale -> Unit
+            }
         }
     }
 
@@ -2768,7 +3003,7 @@ class ChatSession(
             gapRuntime = runtimeId
             gapHeld = waiting
         }
-        val attached = runCatchingAttach(client, reconnected = true, afterGap = true)
+        val attached = runCatchingAttach(client, reconnected = true, afterGap = true) == AttachOutcome.Attached
         val again = streamMutex.withLock {
             // A later gap took over the holding; its resume lets them through.
             if (gapHeld !== waiting) return
@@ -3348,6 +3583,17 @@ class ChatSession(
         )
     }
 
+    /** What a [runCatchingAttach] run ended as. */
+    private sealed interface AttachOutcome {
+        data object Attached : AttachOutcome
+
+        /** A refusal that lasts until the live status changes, or until the row or socket changes if permanent. */
+        data class Refused(val permanent: Boolean) : AttachOutcome
+
+        data object Transient : AttachOutcome
+        data object Stale : AttachOutcome
+    }
+
     /**
      * Picks the running turn's start time (epoch ms) on `session.resume`, preferring the gateway's own
      * `turn_started_at`, then a live start already seen in this session (when still the same turn), then
@@ -3397,23 +3643,35 @@ class ChatSession(
             else -> current to source
         }
     }
+
     private suspend fun runCatchingAttach(
         client: JsonRpcClient,
         reconnected: Boolean = false,
         reuse: Boolean = false,
         afterGap: Boolean = false,
-    ): Boolean = try {
-        val runtimeId = attach(client, reconnected, reuse, afterGap)
+        canRetryLive: (() -> Boolean)? = null,
+    ): AttachOutcome = try {
+        val runtimeId = attach(client, reconnected, reuse, afterGap, canRetryLive)
         scope.launch { refreshSubagents(client, runtimeId) }
-        true
+        AttachOutcome.Attached
     } catch (e: CancellationException) {
         throw e
     } catch (e: StaleResume) {
-        false
+        AttachOutcome.Stale
     } catch (e: Exception) {
+        val permanent = e is RpcException && (
+            e.reason in durableRefusals || (e.code == 4007 && e.message == "session not found")
+        )
         _state.update {
-            if (connectedClient() !== client || it.attachment !is Attachment.Attaching) it else it.copy(
-                attachment = Attachment.Failed(e.message ?: "Couldn't open the session."),
+            val sameClient = connectedClient() === client
+            val keepBanner = canRetryLive != null && it.attachment is Attachment.Failed && !permanent
+            val canWrite = if (canRetryLive != null) {
+                sameClient && it.attachment !is Attachment.Attached
+            } else {
+                sameClient && it.attachment is Attachment.Attaching
+            }
+            if (!canWrite) it else it.copy(
+                attachment = if (keepBanner) it.attachment else Attachment.Failed(e.message ?: "Couldn't open the session."),
                 // The gateway itself turned the chat down (gone with its deleted bot, say): no turn of it can be
                 // followed, so none shows as running, nor keeps "Working…" in the shade. A lost link isn't that.
                 running = it.running && e !is RpcException,
@@ -3421,7 +3679,13 @@ class ChatSession(
                 turnStartSource = if (it.running && e !is RpcException) it.turnStartSource else TurnStartSource.None,
             )
         }
-        false
+        when {
+            connectedClient() !== client -> AttachOutcome.Stale
+            e is RpcTimeoutException -> AttachOutcome.Transient
+            e is RpcException && e.code == 4007 && e.message == "session no longer live; retry resume" -> AttachOutcome.Transient
+            e is RpcException -> AttachOutcome.Refused(permanent = permanent)
+            else -> AttachOutcome.Refused(permanent = false)
+        }
     }
 
     private suspend fun ensureAttached(client: JsonRpcClient): String {
@@ -3450,6 +3714,8 @@ class ChatSession(
     /** The runtime id, when it was attached on [client]; one from an earlier socket is null, since it's no good on this one. */
     private fun liveRuntimeId(client: JsonRpcClient): String? = _state.value.runtimeSessionId?.takeIf { attachedClient === client }
 
+    internal fun isAttachedTo(client: JsonRpcClient): Boolean = liveRuntimeId(client) != null
+
     /**
      * `session.resume` the stored id; the reply's `session_id` is the runtime id events carry. After a drop
      * ([reconnected]) the same runtime picks up from the last event applied (see [catchUp]); a new one, or one
@@ -3463,11 +3729,14 @@ class ChatSession(
         reconnected: Boolean = false,
         reuse: Boolean = false,
         afterGap: Boolean = false,
+        canRetryLive: (() -> Boolean)? = null,
     ): String = attachMutex.withLock {
         if (connectedClient() !== client || (afterGap && attachedClient !== client)) throw StaleResume()
         if (reuse) liveRuntimeId(client)?.let { return@withLock it }
+        // History and the attach mutex can both wait long enough for a newer live list to arrive.
+        if (canRetryLive?.invoke() == false) throw StaleResume()
         try {
-            resume(client, reconnected, afterGap)
+            resume(client, reconnected, afterGap, liveRetry = canRetryLive != null)
         } finally {
             if (reconnected && !afterGap) withContext(NonCancellable) {
                 streamMutex.withLock {
@@ -3478,9 +3747,15 @@ class ChatSession(
         }
     }
 
-    private suspend fun resume(client: JsonRpcClient, reconnected: Boolean, afterGap: Boolean): String {
+    private suspend fun resume(
+        client: JsonRpcClient,
+        reconnected: Boolean,
+        afterGap: Boolean,
+        liveRetry: Boolean = false,
+    ): String {
         val stored = _state.value.storedSessionId ?: error("No stored session to resume")
-        _state.update { it.copy(attachment = Attachment.Attaching) }
+        // A background retry keeps the last visible failure in place until an attach succeeds.
+        if (!liveRetry) _state.update { it.copy(attachment = Attachment.Attaching) }
         val params = buildJsonObject {
             put("session_id", stored)
             profile?.let { put("profile", it) }
@@ -3495,13 +3770,8 @@ class ChatSession(
             else client.request("session.resume", params)
         val result = response as? JsonObject ?: error("Empty session.resume reply")
         val runtimeId = result.string("session_id") ?: error("session.resume returned no session_id")
-        executionGeneration = result.long("execution_generation")
-        revision = result.long("revision")
         val running = result.boolean("running") == true
-        // A turn already running when we attach is someone else's; reconcile with the stored rows when it ends.
-        if (running && ownTurnsPending == 0) foreignTurn = true
         val inflight = result["inflight"] as? JsonObject
-        turnStartedAt = result.double("turn_started_at").takeIf { running }
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
         val open = InputRequest.parseResume(result)
         val streamed = inflight.string("assistant").orEmpty()
@@ -3510,6 +3780,11 @@ class ChatSession(
             if (connectedClient() !== client) throw StaleResume()
             if (!afterGap && (reconnected || attachedClient !== client)) resetReplayWork()
             if (attachedClient !== client) resumeReceiveOrder = 0
+            executionGeneration = result.long("execution_generation")
+            revision = result.long("revision")
+            // A turn already running when we attach is someone else's; reconcile with the stored rows when it ends.
+            if (running && ownTurnsPending == 0) foreignTurn = true
+            turnStartedAt = result.double("turn_started_at").takeIf { running }
             inflightText = streamed
             // Seqs count per runtime session and per epoch, so only the same of both can be picked up.
             val resumable = !afterGap && reconnected && lastSeq != null && runtimeId == seqRuntime && epoch != null && epoch == seqEpoch
@@ -3562,7 +3837,9 @@ class ChatSession(
         var replyKey: String? = null
         // Named with the id it goes with, so no reader ever pairs this socket with the old id or the old socket with this one.
         attachedClient = client
+        attachSuccessSeq++
         _state.update { state ->
+            if (connectedClient() !== client) throw StaleResume()
             val nextMessages = when {
                 resumable -> state.messages
                 running -> state.withInflight(streamed).messages
@@ -3601,6 +3878,7 @@ class ChatSession(
         // prompt doesn't show: lay them out again, now apart, so they fold into the live reply.
         if (running && !resumable && turnStartedAt != null && _state.value.historyLoaded) {
             historyMutex.withLock {
+                if (connectedClient() !== client) throw StaleResume()
                 if (rows.isNotEmpty() && rowsLaidOutFor != turnStartedAt) {
                     showRows(risks?.all().orEmpty(), _state.value.olderMessages, _state.value.savedCopyAt, relaid = true)
                 }
@@ -3811,6 +4089,7 @@ class ChatSession(
         val ranIn = (result["info"] as? JsonObject).string("cwd")
         val movedFrom = cwd?.takeIf { ranIn != null && ranIn.trimEnd('/', '\\') != it.trimEnd('/', '\\') }
         attachedClient = client
+        attachSuccessSeq++
         _state.update {
             it.copy(
                 attachment = Attachment.Attached(runtimeId),
@@ -3830,6 +4109,8 @@ class ChatSession(
     private fun connectedClient(): JsonRpcClient? = (connection.state.value as? ConnectionState.Connected)?.client
 
     private companion object {
+        const val LIVE_ATTACH_RETRIES = 2
+
         /** The session authority's notice that it ended this socket's subscription to a session. */
         const val REPLAY_GAP = "session.replay_gap"
 
@@ -3936,6 +4217,12 @@ class ChatSession(
 
         /** `session.mutate` refusals for a stale `expected_revision` or `expected_generation`; they carry the current ones. */
         val FENCE_REFUSALS = setOf("revision_conflict", "stale_generation")
+
+        /** `/undo`'s count, as Desktop takes it: a whole number from 1. */
+        val UNDO_COUNT = Regex("""[1-9]\d{0,5}""")
+
+        /** A compaction's handoff in a user row, which `/undo` never takes back (Desktop's `COMPACTION_MARKERS`). */
+        val COMPACTION_MARKERS = listOf("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:", "[END OF PRIOR CONTEXT")
 
         const val BRANCH_ROW_UNKNOWN = "Couldn't find this message in the saved chat. Open the chat again, then branch from it."
 

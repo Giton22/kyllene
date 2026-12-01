@@ -209,4 +209,11 @@
     <string name="phone_place_not_accepted">it wasn’t accepted</string>
     <string name="phone_place_no_reach">Kyllene couldn’t reach the gateway</string>
     <string name="phone_place_refused">the gateway refused it</string>
+    <string name="channel_live_update_name">Live updates</string>
+    <string name="notification_live_idle">Idle</string>
+    <string name="notification_live_working">Working</string>
+    <string name="notification_live_approval">Waiting for approval</string>
+    <string name="notification_live_waiting">Needs you</string>
+    <string name="notification_live_open">Open</string>
+    <string name="notification_live_review">Review in chat</string>
 </resources>

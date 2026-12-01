@@ -2,7 +2,9 @@ package dev.hermeskotlin.android.notify
 
 import android.content.Context
 import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.bots.BotLook
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.bots.botLook
 import dev.hermeskotlin.core.bots.forRoster
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.readableReplyText
@@ -21,6 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collectLatest
@@ -63,6 +67,9 @@ class BotNotifier(
     private val seen = mutableMapOf<String, String>()
     private val pictures = mutableMapOf<String, ByteArray>()
     private var roster: List<Bot> = emptyList()
+    private var liveUpdateAppearance = emptyMap<String, LiveUpdateAppearance>()
+    private val _liveUpdateAppearanceRevision = MutableStateFlow(0L)
+    internal val liveUpdateAppearanceRevision = _liveUpdateAppearanceRevision.asStateFlow()
 
     /** The bot whose permanent chat [storedSessionId] is, as the last roster read knew it. */
     fun botWithChat(storedSessionId: String): Bot? =
@@ -80,7 +87,26 @@ class BotNotifier(
 
     private fun savedRoster(): List<Bot> = rosterPrefs.getString(KEY_ROSTER, null)?.let {
         runCatching { HermesJson.decodeFromString(ListSerializer(Bot.serializer()), it) }.getOrNull()
-    }.orEmpty().also { if (it.isNotEmpty()) roster = it }
+    }.orEmpty().also { if (it.isNotEmpty()) updateRoster(it) }
+
+    private fun updateRoster(bots: List<Bot>) {
+        roster = bots
+        // Roster order and message activity can change without changing any Live Update portrait.
+        val appearance = buildMap {
+            for (bot in bots) {
+                val chat = bot.canonicalSession ?: continue
+                val meta = bot.meta
+                val ignoresFaceCopy = meta.imageKind != "photo" && meta.shape != null
+                val entry = LiveUpdateAppearance(bot.name, bot.label, botLook(bot), ignoresFaceCopy)
+                chat.id?.let { putIfAbsent(it, entry) }
+                chat.openId?.let { putIfAbsent(it, entry) }
+            }
+        }
+        if (appearance != liveUpdateAppearance) {
+            liveUpdateAppearance = appearance
+            _liveUpdateAppearanceRevision.value++
+        }
+    }
 
     private fun saveRoster(bots: List<Bot>) {
         // Only what notifications need: no session previews kept on disk.
@@ -187,7 +213,7 @@ class BotNotifier(
         } catch (_: Exception) {
             return@withLock
         }
-        roster = bots
+        updateRoster(bots)
         if (watch) {
             saveRoster(bots)
             bots.forEach { bot -> scope.launch { runCatching { api.watch(bot.name) } } }
@@ -231,9 +257,14 @@ class BotNotifier(
 
     private suspend fun loadPictures(bots: List<Bot>) {
         bots.filter { it.hasAvatar && it.name !in pictures }.forEach { bot ->
-            runCatching { api.avatar(bot.name) }.getOrNull()?.let { pictures[bot.name] = it }
+            runCatching { api.avatar(bot.name) }.getOrNull()?.let {
+                pictures[bot.name] = it
+                _liveUpdateAppearanceRevision.value++
+            }
         }
     }
+
+    private data class LiveUpdateAppearance(val botName: String, val label: String, val look: BotLook, val ignoresFaceCopy: Boolean)
 
     private companion object {
         const val DEBOUNCE_MS = 1_500L

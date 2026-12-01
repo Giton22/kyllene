@@ -445,6 +445,7 @@
 
     <!-- The top bar, its status line and the empty chat -->
     <string name="chat_new_chat">New chat</string>
+    <string name="chat_share_title">Share to a chat</string>
     <string name="chat_options">Chat options</string>
     <string name="chat_status_needs_answer">Needs your answer</string>
     <string name="chat_status_working">Working</string>
