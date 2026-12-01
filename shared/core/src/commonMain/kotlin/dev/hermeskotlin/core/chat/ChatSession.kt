@@ -868,9 +868,9 @@ class ChatSession(
      * `session.mutate` at the prompt's row [rowId], fenced by the session's revision and execution generation as
      * Hermes Desktop sends it. The prompt goes after, in a plain `prompt.submit`. A refusal wrote nothing; one for
      * stale fences carries the current ones, kept for the next try rather than sent again here, since the chat it
-     * would cut is no longer the one shown.
+     * would cut is no longer the one shown. Returns the receipt.
      */
-    private suspend fun mutateRewind(client: JsonRpcClient, runtimeId: String, rowId: Long) {
+    private suspend fun mutateRewind(client: JsonRpcClient, runtimeId: String, rowId: Long): JsonObject? {
         val receipt = try {
             client.request(
                 "session.mutate",
@@ -893,6 +893,7 @@ class ChatSession(
         }
         receipt.long("revision")?.let { seen -> revision = maxOf(revision ?: seen, seen) }
         receipt.long("execution_generation")?.let { executionGeneration = it }
+        return receipt
     }
 
     /**
@@ -1089,6 +1090,10 @@ class ChatSession(
             finishCommand(key, e.message ?: "Couldn't open the session.", failed = true)
             return null
         }
+        // The session authority refuses `/undo` as a slash command (`unsupported_command`); it has `session.mutate`.
+        if (command.name == "undo" && client.sessionAuthority) {
+            undoOnAuthority(client, runtimeId, key, command.arg)?.let { return it.prefill }
+        }
         var execError: Exception? = null
         val exec = try {
             val reply = client.request(
@@ -1155,6 +1160,66 @@ class ChatSession(
             }
         }
     }
+
+    /** What a command left for the composer, once the command is done with ([prefill] null: nothing). */
+    private class Handled(val prefill: String?)
+
+    /**
+     * `/undo [N]` on the session authority, as Desktop runs it (slash-session-commands.ts): a fenced `session.mutate`
+     * `rewind` at the Nth newest prompt of the stored transcript, which takes it and everything after it. The
+     * receipt's prompt goes back in the composer. Not sent again at fresh fences by itself, as for [rewind]: what
+     * changed elsewhere may be the very turn it would take. Null when the gateway has no `session.mutate`, so the
+     * slash worker's `/undo` is tried instead.
+     */
+    private suspend fun undoOnAuthority(client: JsonRpcClient, runtimeId: String, key: String, arg: String): Handled? {
+        fun done(output: String, failed: Boolean = false) = Handled(null).also { finishCommand(key, output, failed) }
+        val turns = if (arg.isEmpty()) 1 else arg.takeIf { UNDO_COUNT.matches(it) }?.toIntOrNull()
+            ?: return done("Usage: /undo [N], where N is how many of your messages to take back (1 if left out).", failed = true)
+        val rows = currentRows() ?: return done("Couldn't read the chat to find what to undo. Try again.", failed = true)
+        val prompts = rows.filter { it.isUndoablePrompt() }
+        val target = prompts.getOrNull(prompts.size - turns)?.id ?: return done("Nothing to undo.")
+        val receipt = try {
+            mutateRewind(client, runtimeId, target)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val rpc = e as? RpcException
+            if (rpc?.code == METHOD_NOT_FOUND) return null
+            val fenced = rpc?.reason in FENCE_REFUSALS
+            val gone = rpc?.reason == "invalid_params" && rpc.data.string("field") == "target_message_id"
+            // A refusal wrote nothing; with no answer the cut may have happened. Either way, show the chat as it is.
+            if (rpc?.reason != "session_busy") loadHistory()
+            return done(
+                when {
+                    rpc?.reason == "session_busy" -> BUSY_MESSAGE
+                    fenced -> CHANGED_ELSEWHERE
+                    gone -> "That message can't be taken back any more."
+                    rpc == null -> "Lost the connection during /undo. The chat shows what Hermes has."
+                    else -> rpc.message
+                },
+                failed = true,
+            )
+        }
+        val count = receipt.int("rewound_count") ?: 0
+        if (receipt.string("status") == "nothing" || count <= 0) return done("Nothing to undo.")
+        // The authority hands back the prompt as typed (typed_prompt_content); a picture or file sent with it stays out.
+        val content = (receipt?.get("target_message") as? JsonObject)?.get("content")
+        val text = SessionMessage(role = "user", content = content).storedText
+        loadHistory()
+        val turnWord = if (turns == 1) "turn" else "turns"
+        val messageWord = if (count == 1) "message" else "messages"
+        return Handled(text.takeIf { it.isNotBlank() }).also {
+            finishCommand(key, "↶ Undid $turns $turnWord ($count $messageWord). Edit and resubmit, or send a new message.")
+        }
+    }
+
+    /**
+     * A prompt `/undo` counts, as Desktop's `isUserTurn`: a user row with an id in what the agent still holds, typed by
+     * the user (a `/steer` too), not a compaction's handoff.
+     */
+    private fun SessionMessage.isUndoablePrompt(): Boolean =
+        role == "user" && id != null && active && (displayKind.isNullOrEmpty() || displayKind == "steer") &&
+            COMPACTION_MARKERS.none { storedText.contains(it) }
 
     /**
      * `/compress`: summarizes older turns through `session.compress` (the slash worker times out on it). The
@@ -4150,6 +4215,12 @@ class ChatSession(
 
         /** `session.mutate` refusals for a stale `expected_revision` or `expected_generation`; they carry the current ones. */
         val FENCE_REFUSALS = setOf("revision_conflict", "stale_generation")
+
+        /** `/undo`'s count, as Desktop takes it: a whole number from 1. */
+        val UNDO_COUNT = Regex("""[1-9]\d{0,5}""")
+
+        /** A compaction's handoff in a user row, which `/undo` never takes back (Desktop's `COMPACTION_MARKERS`). */
+        val COMPACTION_MARKERS = listOf("[CONTEXT COMPACTION", "[CONTEXT SUMMARY]:", "[END OF PRIOR CONTEXT")
 
         const val BRANCH_ROW_UNKNOWN = "Couldn't find this message in the saved chat. Open the chat again, then branch from it."
 
