@@ -263,9 +263,10 @@ class AuthorityReplayEpochTest {
         publish("message.delta", """{"text":"y"}""")
         socket.push(delta("z"))
 
-        socket.awaitSent { it.isCall("session.events.since") }
-        val ask = socket.sinceCalls().single()
-        assertEquals("2", ask.param("last_seen"))
+        // The first ask is the open's, which rebuilds the running reply from the ring's start; the gap's is the second.
+        socket.awaitSent { it.isCall("session.events.since") && it.param("last_seen") == "2" }
+        assertEquals(listOf("0", "2"), socket.sinceCalls().map { it.param("last_seen") })
+        val ask = socket.sinceCalls().last()
         assertEquals(sessionEpoch, ask.param("replay_epoch"))
     }
 

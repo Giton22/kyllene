@@ -30,7 +30,7 @@ class FfmpegSpeechDecoderTest {
     @Test fun pipeDecodePreservesInputAndUsesBoundedFramesWithoutInheritedEnvironment() = runBlocking {
         val pcm = ByteArray(1922) { (it % 127).toByte() }
         val process = FinishedProcess(pcm)
-        val decoder = FfmpegSpeechDecoder { builder ->
+        val decoder = FfmpegSpeechDecoder(ffmpeg = "/usr/bin/ffmpeg") { builder ->
             assertTrue(builder.environment().isEmpty())
             assertEquals("/usr/bin/ffmpeg", builder.command().first())
             assertEquals("pipe", builder.command()[builder.command().indexOf("-protocol_whitelist") + 1])
@@ -53,7 +53,7 @@ class FfmpegSpeechDecoderTest {
         val chunks = Channel<ByteArray>(1)
         val frames = Channel<ByteArray>(Channel.UNLIMITED)
         val job = launch(Dispatchers.IO) {
-            FfmpegSpeechDecoder { ProcessBuilder("/usr/bin/cat").start() }.decode(chunks, PcmFormat(48_000, 1)) { frames.send(it) }
+            FfmpegSpeechDecoder("/usr/bin/ffmpeg") { ProcessBuilder("/usr/bin/cat").start() }.decode(chunks, PcmFormat(48_000, 1)) { frames.send(it) }
         }
         chunks.send(ByteArray(960) { 3 })
         assertContentEquals(ByteArray(960) { 3 }, withTimeout(2_000) { frames.receive() })
@@ -76,7 +76,7 @@ class FfmpegSpeechDecoderTest {
         }
         val chunks = Channel<ByteArray>(1)
         chunks.send(byteArrayOf(1, 2, 3)); chunks.close()
-        val failure = assertFailsWith<IllegalStateException> { FfmpegSpeechDecoder { process }.decode(chunks, null) { } }
+        val failure = assertFailsWith<IllegalStateException> { FfmpegSpeechDecoder("/usr/bin/ffmpeg") { process }.decode(chunks, null) { } }
         assertEquals("The spoken reply couldn't be decoded.", failure.message)
     }
 
@@ -84,7 +84,7 @@ class FfmpegSpeechDecoderTest {
         val process = FinishedProcess(byteArrayOf(1, 2), 7)
         val chunks = Channel<ByteArray>(1); chunks.close()
         val failure = assertFailsWith<IllegalStateException> {
-            FfmpegSpeechDecoder { process }.decode(chunks, null) { }
+            FfmpegSpeechDecoder("/usr/bin/ffmpeg") { process }.decode(chunks, null) { }
         }
         assertEquals("The spoken reply couldn't be decoded.", failure.message)
         assertTrue(process.destroyed)
@@ -100,7 +100,7 @@ class FfmpegSpeechDecoderTest {
             val chunks = Channel<ByteArray>(1)
             chunks.send(ByteArray(8 * 1024 * 1024))
             val job = scope.launch {
-                FfmpegSpeechDecoder {
+                FfmpegSpeechDecoder("/usr/bin/ffmpeg") {
                     ProcessBuilder("/usr/bin/sleep", "300").apply { environment().clear() }.start()
                         .also { child = it; started.complete(it) }
                 }.decode(chunks, null) { }
@@ -123,7 +123,7 @@ class FfmpegSpeechDecoderTest {
         val cleanup = IllegalStateException("Synthetic pipe close failure")
         val process = FinishedProcess(byteArrayOf(), 7, cleanup)
         val chunks = Channel<ByteArray>(1); chunks.close()
-        val result = runCatching { withContext(Dispatchers.Default) { FfmpegSpeechDecoder { process }.decode(chunks, null) { } } }.exceptionOrNull()
+        val result = runCatching { withContext(Dispatchers.Default) { FfmpegSpeechDecoder("/usr/bin/ffmpeg") { process }.decode(chunks, null) { } } }.exceptionOrNull()
         assertTrue(generateSequence(result) { it.cause }.any { it.message == "The spoken reply couldn't be decoded." })
         assertTrue(generateSequence(result) { it.cause }.flatMap { it.suppressed.asSequence() }
             .any { suppressed -> generateSequence(suppressed) { it.cause }.any { it === cleanup } })
@@ -135,7 +135,7 @@ class FfmpegSpeechDecoderTest {
         val original = PipeFailure(1)
         val process = FinishedProcess(byteArrayOf(), 0, original)
         val chunks = Channel<ByteArray>(1); chunks.close()
-        val result = runCatching { FfmpegSpeechDecoder { process }.decode(chunks, null) { } }.exceptionOrNull()
+        val result = runCatching { FfmpegSpeechDecoder("/usr/bin/ffmpeg") { process }.decode(chunks, null) { } }.exceptionOrNull()
         assertEquals(original.message, result?.message)
         assertTrue(generateSequence(result) { it.cause }.any { it === original })
         assertTrue(process.outputClosed && process.errorClosed)
@@ -146,7 +146,7 @@ class FfmpegSpeechDecoderTest {
         val chunks = Channel<ByteArray>()
         try {
             val failure = runCatching {
-                withTimeout(4_000) { FfmpegSpeechDecoder { process }.decode(chunks, null) { } }
+                withTimeout(4_000) { FfmpegSpeechDecoder("/usr/bin/ffmpeg") { process }.decode(chunks, null) { } }
             }.exceptionOrNull()
             assertTrue(failure is IllegalStateException && failure !is CancellationException)
             assertTrue(process.destroyed && process.outputClosed && process.errorClosed)

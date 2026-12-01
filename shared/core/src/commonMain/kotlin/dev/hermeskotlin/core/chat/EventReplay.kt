@@ -52,6 +52,7 @@ internal object EventReplay {
                 sessionId = runtimeId,
                 seq = seq,
                 executionGeneration = (event["execution_generation"] as? JsonPrimitive)?.longOrNull,
+                admissionId = event.string("admission_id"),
                 replayEpoch = event.string("replay_epoch"),
             )
         }

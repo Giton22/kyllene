@@ -167,6 +167,179 @@ class ChatSessionTest {
     }
 
     @Test
+    fun agentReactionBeforeThePromptRowIsShownReloadsOnlyItsOwnChat() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        history = """{"session_id":"stored-1","messages":[
+            {"id":3,"role":"user","content":"New prompt","display_metadata":{
+            "reactions":[{"author":"agent","emoji":"👍"}]}}]}"""
+        val reaction = """{"row_id":3,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""
+
+        transport.push(event("message.reaction", "other-chat", reaction))
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.messages.none { it.key == "row-3" })
+
+        transport.push(event("message.reaction", "stored-1", reaction, seq = 42))
+        testScheduler.runCurrent()
+        val prompt = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.key == "row-3" }
+        assertEquals("👍", prompt.agentReaction)
+    }
+
+    @Test
+    fun liveAgentReactionUpdatesAnAlreadySavedPromptInTheOfflineCopy() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false}""",
+        ))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        testScheduler.runCurrent()
+
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reply = gateway.http
+        gateway.http = { request ->
+            if (started.complete(Unit)) release.await()
+            reply(this, request)
+        }
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","content":"New prompt"},
+            {"id":4,"role":"assistant","content":"New reply"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"New reply","status":"complete"}"""))
+        started.await()
+
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().first().agentReaction)
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        val saved = assertNotNull(cache.savedTranscript(url, null, "stored-1"))
+        assertEquals("👍", saved.rows.first().agentReaction)
+        assertEquals(listOf(1L, 2L, 3L, 4L), saved.rows.map { it.id })
+
+        transport.push(event("message.reaction", "stored-1", """{"row_id":1,"role":"user","reactions":[]}"""))
+        testScheduler.runCurrent()
+        assertNull(cache.savedTranscript(url, null, "stored-1")?.rows?.first()?.agentReaction)
+    }
+
+    @Test
+    fun legacyAgentReactionSequenceDoesNotConsumeRuntimeFrames() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        transport.push(event("message.start", "rt1", seq = 1))
+        testScheduler.runCurrent()
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}""", seq = 42))
+        transport.push(event("message.delta", "rt1", """{"text":"Still answering"}""", seq = 2))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().first().agentReaction)
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().any { it.text == "Still answering" })
+    }
+
+    @Test
+    fun reactionToAnOlderUnloadedPromptDoesNotReloadTheNewestPage() = runTest {
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"Recent prompt"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        val reply = gateway.http
+        var reads = 0
+        gateway.http = { request ->
+            reads++
+            reply(this, request)
+        }
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals(0, reads)
+        assertNull(chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+    }
+
+    @Test
+    fun earlyAgentReactionRefreshesAPromptUncoveredByAnInFlightHistoryRead() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reply = gateway.http
+        gateway.http = { request ->
+            val snapshot = reply(this, request)
+            if (started.complete(Unit)) release.await()
+            snapshot
+        }
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"New prompt"}]}"""
+        transport.push(authorityEvent("message.start", "turn"))
+        started.await()
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"New prompt",
+            "display_metadata":{"reactions":[{"author":"agent","emoji":"👍"}]}}]}"""
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+    }
+
+    @Test
+    fun agentReactionToTheRunningPromptWaitsForItsReceiptInsteadOfReadingMidTurn() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a1","status":"queued"}""")) { null }
+        testScheduler.runCurrent()
+        val replies = chat.state.value.messages.count { it is ChatMessage.Assistant }
+        assertTrue(chat.send("react to this"))
+        val submission = assertNotNull(transport.sent.value.single { it.isCall("prompt.submit") }.param("submission_id"))
+        val key = chat.state.value.messages.last().key
+        val reply = gateway.http
+        var reads = 0
+        gateway.http = { request ->
+            reads++
+            reply(this, request)
+        }
+        transport.push(event("message.start", "stored-1"))
+        transport.push(event("tool.complete", "stored-1", """{"tool_id":"t1","name":"react_to_message"}"""))
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        // A read now would lay the turn's saved tool step beside the live reply.
+        assertEquals(0, reads)
+        assertTrue(chat.state.value.running)
+        // A newer reaction to the same prompt replaces the held one.
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"🚀"}]}"""))
+        testScheduler.runCurrent()
+
+        transport.push(event("message.complete", "stored-1",
+            """{"text":"Done","status":"complete","persisted_turn":{"row_ids":[9,10],"complete":true,"user_row_id":9,"submission_id":"$submission"}}"""))
+        val done = chat.state.first { !it.running }
+        assertEquals("🚀", assertIs<ChatMessage.User>(done.messages.first { it.key == key }).agentReaction)
+        testScheduler.runCurrent()
+        assertEquals(0, reads)
+        assertEquals(replies + 1, chat.state.value.messages.count { it is ChatMessage.Assistant })
+    }
+
+    @Test
+    fun aHeldAgentReactionDoesNotOverwriteTheNewerOneAReadBrings() = runTest {
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        // Another client's turn: its prompt isn't shown yet, so the reaction is held while the turn's read runs.
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"},
+            {"id":8,"role":"user","content":"New prompt","display_metadata":{"reactions":[{"author":"agent","emoji":"🚀"}]}}]}"""
+        transport.push(authorityEvent("message.start", "turn"))
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        fun shown() = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.text == "New prompt" }
+        assertEquals("🚀", shown().agentReaction)
+
+        transport.push(authorityEvent("message.complete", "turn", """{"text":"Done","status":"complete"}"""))
+        testScheduler.runCurrent()
+        assertEquals("🚀", shown().agentReaction)
+    }
+
+    @Test
     fun clearingAReactionSurvivesLoadingEarlierHistory() = runTest {
         val rows = (3 until HISTORY_PAGE + 3).joinToString(",") { id ->
             val role = if (id % 2 != 0) "user" else "assistant"
@@ -1674,6 +1847,40 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aRefusedCardSteerDoesNotBecomeTheNextPrompt() = runTest {
+        val (chat, transport) = runningChat(
+            backgroundScope,
+            mapOf("session.steer" to """{"status":"rejected"}""", "prompt.submit" to """{"status":"queued"}"""),
+        )
+
+        assertEquals(SendOutcome.NotSent, chat.steer("Tapped salad", fallbackToPrompt = false))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertTrue(chat.state.value.error != null)
+    }
+
+    @Test
+    fun aCardSteerKeepsItsGenerationAndAnAmbiguousRefusalIsNotRetried() = runTest {
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"stored-1","running":true,"execution_generation":4}""",
+                "session.steer" to """{"status":"rejected"}""",
+            ),
+            ready = AUTHORITY_READY,
+        )
+        val chat = ChatSession(url, "stored-1", "Chat", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "stored-1" && it.running }
+
+        assertEquals(SendOutcome.Unsettled, chat.steer("Tapped salad", fallbackToPrompt = false))
+        val steer = transport.sent.value.single { it.isCall("session.steer") }
+        assertEquals("4", steer.param("execution_generation"))
+        assertEquals("Tapped salad", steer.param("text"))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertEquals(SendCheck.Unknown, chat.state.value.messages.filterIsInstance<ChatMessage.User>().last().check)
+    }
+
+    @Test
     fun aRejectedSteerRunsAsTheNextPrompt() = runTest {
         val (chat, transport) = runningChat(
             backgroundScope,
@@ -2171,8 +2378,7 @@ class ChatSessionTest {
 
         assertEquals("max", chat.state.first { it.profileReasoningEffort != null }.profileReasoningEffort)
         assertNull(chat.state.value.reasoningEffort)
-        val get = transport.awaitSent { it.isCall("config.get") }
-        assertEquals("reasoning", get.param("key"))
+        val get = transport.awaitSent { it.isCall("config.get") && it.param("key") == "reasoning" }
         assertEquals("work", get.param("profile"))
         assertNull(get.param("session_id"))
 

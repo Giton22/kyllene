@@ -121,7 +121,7 @@ val coreModule = module {
     }
     single { ToolRiskStore(get()) }
     single { OfflineCache(get<OfflineDatabase>().dao(), get()) { getTimeMillis() } }
-    single { ActiveSessions(get(), get()) }
+    single { ActiveSessions(get(), get(), profiles = get()) }
     single { ChatHost(get(), get(), get(), get(), get(), get(), active = get()) }
     single(createdAtStart = true) { AttentionTracker(get(), get(), get(), get()) }
     single(createdAtStart = true) { SessionWatcher(get(), get(), get(), get(), get()) }

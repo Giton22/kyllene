@@ -88,6 +88,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import dev.hermeskotlin.ui.connect.ConnectScreen
 import dev.hermeskotlin.ui.gateways.GatewaysSheet
 import dev.hermeskotlin.ui.sessions.ArchiveUndoToast
+import dev.hermeskotlin.ui.sessions.drawerOver
 import dev.hermeskotlin.ui.sessions.ChatMenu
 import dev.hermeskotlin.ui.sessions.SessionsSidebar
 import dev.hermeskotlin.ui.sessions.ShownChats
@@ -687,7 +688,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     LaunchedEffect(chatShown) { others.setChatShown(chatShown) }
     ChatListBackHandler(sidebar, chatShown)
     // The phone's drawer over the chat: the sidebar says it all there, so the banner waits until it closes.
-    val drawerOver by remember { derivedStateOf { sidebar.fraction > 0f && !sidebar.docked } }
+    val drawerOver by remember { derivedStateOf { sidebar.drawerOver } }
     DisposableEffect(others) { onDispose { others.setChatShown(false) } }
     // Every id the open chat goes by (a bot's chat moves on after /compress), so it never counts as another.
     val openIds = setOfNotNull(openSessionId, route.target.storedSessionId, openBot?.canonicalSession?.id, openBot?.canonicalSession?.openId)
@@ -811,6 +812,9 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                 // A page in the chat's place: no chat is showing, so none is marked.
                 selectedId = openSessionId.takeIf { mainPage.content == null },
                 visible = sidebar.isOpen,
+                // Over the chat, the drawer shows the archive's Undo itself (ArchiveUndoToast waits): the window's
+                // would reach past its edge.
+                undoToast = drawerOver,
                 onOpenSession = { session, readUpTo ->
                     if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
@@ -948,7 +952,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
         }
     }
 
-    ArchiveUndoToast()
+    ArchiveUndoToast(sidebar)
 
     val shortcutBus = LocalShortcuts.current
     val settingsStore = koinInject<SettingsStore>()

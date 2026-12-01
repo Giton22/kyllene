@@ -66,10 +66,11 @@
     </plurals>
     <string name="chat_table_more">more in the full file</string>
     <string name="chat_file_open_failed">Couldn’t open %1$s</string>
+    <string name="chat_file_open_timed_out">Opening %1$s timed out</string>
     <string name="chat_file_no_preview">No preview for this file</string>
     <string name="chat_file_no_preview_type">No preview for %1$s files</string>
     <string name="chat_file_save_hint">Save it to the phone, or share it to an app that opens it.</string>
-    <string name="chat_file_save_hint_desktop">Save it, then open it with an app that can.</string>
+    <string name="chat_file_save_hint_desktop">Open it in another app or save a copy.</string>
     <string name="chat_file_get_failed">Couldn’t get %1$s. %2$s</string>
     <string name="chat_get_failed_named">Couldn’t get %1$s from the gateway.</string>
 
@@ -146,6 +147,9 @@
     <string name="chat_screen_opening">Opening…</string>
     <string name="chat_screen_tap_answers">A tap answers in the chat</string>
     <string name="chat_screen_click_answers">A click answers in the chat</string>
+    <string name="chat_screen_asked_earlier_tap">Asked earlier: a tap still answers in the chat</string>
+    <string name="chat_screen_asked_earlier_click">Asked earlier: a click still answers in the chat</string>
+    <string name="chat_screen_held">Got your answer: it goes once the screen opens</string>
 
     <!-- Tool calls -->
     <string name="chat_tool_failed">Failed</string>
@@ -497,9 +501,9 @@
     <!-- Short notices over the composer -->
     <string name="chat_notice_voice_mic">Voice needs the microphone. Allow it in Android’s settings.</string>
     <string name="chat_notice_dictation_mic">Dictation needs the microphone. Allow it in Android’s settings.</string>
-    <string name="chat_notice_no_desktop_voice">Voice chat isn’t on the desktop yet.</string>
-    <string name="chat_notice_no_desktop_dictation">Dictation isn’t on the desktop yet.</string>
-    <string name="chat_notice_voice_needs_ffmpeg">Voice chat needs ffmpeg at /usr/bin/ffmpeg to speak its replies. Install it, then start the voice chat again.</string>
+    <string name="chat_notice_no_desktop_voice">Voice chat isn’t on macOS yet.</string>
+    <string name="chat_notice_no_desktop_dictation">Dictation isn’t on macOS yet.</string>
+    <string name="chat_notice_voice_needs_ffmpeg">Voice chat needs ffmpeg on the PATH to speak its replies (on Linux, the PATH or /usr/bin/ffmpeg). Install it, then restart Kyllene.</string>
     <string name="chat_notice_nothing_waiting">Nothing waiting</string>
     <string name="chat_notice_adopted">Adopted %1$s</string>
     <string name="chat_notice_prompt_not_sent">The prompt wasn’t sent: Kyllene couldn’t reach the gateway. It’s in the composer.</string>
@@ -530,6 +534,7 @@
     <string name="chat_react_acknowledge">Got it</string>
     <string name="chat_react_continue">Continue</string>
     <string name="chat_react_verify">Verify</string>
+    <string name="chat_agent_reaction">Agent reacted with %1$s</string>
     <string name="chat_react_explain">Explain</string>
     <string name="chat_reply_more">More</string>
     <string name="chat_message_actions">Message actions</string>

@@ -1,11 +1,13 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.event
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -161,6 +163,93 @@ class AttentionTrackerTest {
         live = mapOf("stored-1" to "idle")
         advanceTimeBy(10_001)
         runCurrent()
+        assertEquals(false, tracker.running.value["stored-1"])
+        collector.cancel()
+    }
+
+    @Test
+    fun switchingBetweenRunningChatsInNamedProfileOnSessionAuthorityKeepsBothRunning() = runTest {
+        val gateway = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            http = { json("""{"messages":[]}""") }
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        val id = call.param("session_id").orEmpty()
+                        """{"session_id":"$id","stored_session_id":"$id","running":true}"""
+                    }
+                    "session.active_list" -> when (call.param("profile")) {
+                        "work" -> """{"sessions":[""" +
+                            """{"id":"stored-1","session_key":"stored-1","status":"working"},""" +
+                            """{"id":"stored-2","session_key":"stored-2","status":"working"}]}"""
+                        else -> """{"sessions":[]}"""
+                    }
+                    else -> "{}"
+                }
+            }
+        }
+        val connection = gateway.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(url, "work") }
+        val clock = { testScheduler.currentTime + 1 }
+        val active = ActiveSessions(connection, backgroundScope, clock = clock, profiles = profiles)
+        val host = ChatHost(connection, SessionsApi(gateway.client), backgroundScope, active = active)
+        val tracker = AttentionTracker(connection, host, active, backgroundScope, clock)
+        val collector = backgroundScope.launch { tracker.running.collect {} }
+
+        host.open(url, "stored-1", null, profile = "work").state.first { it.runtimeSessionId == "stored-1" }
+        host.open(url, "stored-2", null, profile = "work").state.first { it.runtimeSessionId == "stored-2" }
+        advanceTimeBy(10_001)
+        runCurrent()
+
+        assertEquals(true, tracker.running.value["stored-1"])
+        assertEquals(true, tracker.running.value["stored-2"])
+        collector.cancel()
+    }
+
+    @Test
+    fun partialProfileFailureDoesNotResurrectCompletedTurnOrClearUnpolledRunningTurn() = runTest {
+        var workFails = false
+        val gateway = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            http = { json("""{"messages":[]}""") }
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        val id = call.param("session_id").orEmpty()
+                        """{"session_id":"$id","stored_session_id":"$id","running":true}"""
+                    }
+                    "session.active_list" -> when (call.param("profile")) {
+                        "work" -> if (workFails) call.error(5000, "store unavailable") else {
+                            """{"sessions":[{"id":"stored-1","session_key":"stored-1","status":"working"}]}"""
+                        }
+                        else -> """{"sessions":[]}"""
+                    }
+                    else -> "{}"
+                }
+            }
+        }
+        val connection = gateway.start()
+        val profiles = ProfileStore(InMemoryKeyValueStore()).apply { set(url, "work") }
+        val clock = { testScheduler.currentTime + 1 }
+        val active = ActiveSessions(connection, backgroundScope, clock = clock, profiles = profiles)
+        val host = ChatHost(connection, SessionsApi(gateway.client), backgroundScope, active = active)
+        val tracker = AttentionTracker(connection, host, active, backgroundScope, clock)
+        val collector = backgroundScope.launch { tracker.running.collect {} }
+
+        host.open(url, "stored-1", null, profile = "work").state.first { it.runtimeSessionId == "stored-1" }
+        active.live.first { "stored-1" in it.statuses }
+        assertEquals(true, tracker.running.value["stored-1"])
+
+        // Turn ends locally via WS event, then the next poll succeeds for launch (null) while "work" fails transiently.
+        advanceTimeBy(1_000)
+        gateway.socket.push(event("message.complete", "stored-1", """{"text":"done"}"""))
+        runCurrent()
+        assertEquals(false, tracker.running.value["stored-1"])
+
+        workFails = true
+        advanceTimeBy(10_001)
+        runCurrent()
+        // Stale cached "working" row from the earlier "work" poll must NOT resurrect Running.
         assertEquals(false, tracker.running.value["stored-1"])
         collector.cancel()
     }
