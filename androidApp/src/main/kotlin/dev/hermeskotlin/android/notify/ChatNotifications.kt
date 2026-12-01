@@ -78,16 +78,18 @@ class ChatNotifications(
      */
     fun createChannels() {
         manager.createNotificationChannelsCompat(
-            listOf(
+            listOfNotNull(
                 NotificationChannelCompat.Builder(CHANNEL_CONNECTION, NotificationManagerCompat.IMPORTANCE_MIN)
                     .setName(str(R.string.channel_connection_name))
                     .setDescription(str(R.string.channel_connection_description))
                     .setShowBadge(false)
                     .build(),
+                // Live Updates come with Android 16; before it the category would stay empty in the system settings.
                 NotificationChannelCompat.Builder(CHANNEL_LIVE_UPDATE, NotificationManagerCompat.IMPORTANCE_LOW)
                     .setName(str(R.string.channel_live_update_name))
                     .setShowBadge(false)
-                    .build(),
+                    .build()
+                    .takeIf { Build.VERSION.SDK_INT >= 36 },
                 NotificationChannelCompat.Builder(CHANNEL_REQUESTS, NotificationManagerCompat.IMPORTANCE_HIGH)
                     .setName(str(R.string.channel_requests_name))
                     .setDescription(str(R.string.channel_requests_description))

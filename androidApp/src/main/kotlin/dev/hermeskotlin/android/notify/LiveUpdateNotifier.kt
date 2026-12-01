@@ -26,23 +26,24 @@ class LiveUpdateNotifier(
     private val bots: BotNotifier,
 ) {
     private val selection = LiveUpdateSelection { bots.botWithChat(it) != null }
+    private val lifecycle = LiveUpdateLifecycle()
 
     internal fun start(scope: CoroutineScope) {
         if (Build.VERSION.SDK_INT < 36) return
         notifications.clearPreviousLiveUpdate()
         scope.launch {
-            var wasIdle = false
             val enabled = settings.settings.map { it?.liveUpdates == true && it.pushAnywhere }.distinctUntilChanged()
-            val connectedClient = connection.state
-                .map { (it as? ConnectionState.Connected)?.client }
+            val link = connection.state
+                .map { (it as? ConnectionState.Connected)?.let { connected -> connected.client to connected.gateway.value } }
                 .distinctUntilChanged()
-            combine(enabled, connectedClient) { on, client -> client?.takeIf { on } }
+            combine(enabled, link) { on, link -> link?.takeIf { on } }
                 .distinctUntilChanged()
-                .flatMapLatest { client ->
+                .flatMapLatest { link ->
                     selection.clear()
                     var lastActive: Update? = null
-                    if (client == null) flowOf(null)
+                    if (link == null) flowOf(null)
                     else combine(attention.liveAttention, bots.liveUpdateAppearanceRevision) { snapshot, appearanceRevision ->
+                        val (client, gateway) = link
                         val (live, chat, runs, waits) = snapshot
                         if (!live.belongsTo(client)) return@combine null
                         val state = selection.update(
@@ -52,27 +53,29 @@ class LiveUpdateNotifier(
                         val title = bots.botWithChat(state.chat)?.label
                             ?: chat?.takeIf { it.storedSessionId == state.chat }?.title?.takeIf { it.isNotBlank() }
                             ?: live.rows[state.chat]?.title?.takeIf { it.isNotBlank() }
-                        Update(state.chat, title, state, waits[state.chat] == Waiting.Approval, appearanceRevision)
+                        Update(gateway, state.chat, title, state, waits[state.chat] == Waiting.Approval, appearanceRevision)
                             .also { lastActive = it }
                     }.onStart { emit(null) }
                 }
                 .distinctUntilChanged()
                 .combine(visibility.visible) { update, visible -> update to visible }
                 .collect { (update, visible) ->
-                    val working = update?.state != null
-                    if (wasIdle && working) notifications.resetLiveUpdateDismissal()
-                    wasIdle = update != null && !working
-                    val permitted = notifications.canPost
-                    when {
-                        update == null -> notifications.endLiveUpdate()
-                        visible || !permitted -> notifications.hideLiveUpdate()
-                        else -> notifications.postLiveUpdate(update.state, update.chat, update.title, update.approval, bots)
+                    val phase = update?.let { if (it.state != null) LivePhase.Working else LivePhase.Idle }
+                    val step = lifecycle.step(phase, update?.gateway, visible, notifications.canPost)
+                    if (step.resetDismissal) notifications.resetLiveUpdateDismissal()
+                    when (step.action) {
+                        LiveAction.End -> notifications.endLiveUpdate()
+                        LiveAction.Hide -> notifications.hideLiveUpdate()
+                        LiveAction.Post -> update?.let {
+                            notifications.postLiveUpdate(it.state, it.chat, it.title, it.approval, bots)
+                        }
                     }
                 }
         }
     }
 
     private data class Update(
+        val gateway: String,
         val chat: String,
         val title: String?,
         val state: LiveUpdateState?,
