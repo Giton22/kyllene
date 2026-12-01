@@ -13,7 +13,7 @@ Thanks for helping. Bug fixes, missing gateway features and UI polish are all we
 You need JetBrains Runtime 25 (Android Studio's bundled JBR is one; Gradle downloads it when none is found) and the Android SDK with API 37.1. You also need a Hermes gateway to test against: your own, or a throwaway one.
 
 ```bash
-./gradlew :androidApp:installDebug
+./gradlew :androidApp:installFullDebug
 ```
 
 On Windows, if host tests fail with `Could not find or load main class Files\...`, your `PATH` contains a stray `"`. Remove it.
@@ -35,7 +35,7 @@ Add a test with every behaviour change. A bug fix should come with a test that f
 Before you push, run what CI runs:
 
 ```bash
-./gradlew --continue :shared:core:testAndroidHostTest :shared:designsystem:testAndroidHostTest :shared:ui:testAndroidHostTest :shared:wearlink:testAndroidHostTest :androidApp:testDebugUnitTest :androidApp:assembleDebug :androidApp:assembleDev :androidApp:lintDebug :wearApp:testDebugUnitTest :wearApp:assembleDebug :wearApp:lintDebug
+./gradlew --continue :shared:core:testAndroidHostTest :shared:designsystem:testAndroidHostTest :shared:ui:testAndroidHostTest :shared:wearlink:testAndroidHostTest :androidApp:testFullDebugUnitTest :androidApp:testFossDebugUnitTest :androidApp:assembleFullDebug :androidApp:assembleFossDebug :androidApp:assembleFullDev :androidApp:assembleFossDev :androidApp:lintFullDebug :androidApp:lintFossDebug :wearApp:testDebugUnitTest :wearApp:assembleDebug :wearApp:lintDebug
 ```
 
 Lint fails on any new issue. Fix it instead of adding it to `lint-baseline.xml`.
