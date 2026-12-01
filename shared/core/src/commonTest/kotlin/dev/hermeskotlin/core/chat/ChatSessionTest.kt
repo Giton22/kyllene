@@ -952,6 +952,42 @@ class ChatSessionTest {
         assertEquals(2, resumes)
     }
 
+    /** Refused for good on open while no row was listed: a row that appears later is a new scope, so it gets one try. */
+    @Test
+    fun aPermanentRefusalOnOpenWithoutALiveRowStillTriesARowThatAppears() = runTest {
+        var resumes = 0
+        var liveSessions = """{"sessions":[]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> if (resumes++ == 0) call.error(4007, "session not found")
+                    else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" -> liveSessions
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        // The list (the sidebar's, say) has answered without the session before the chat opens.
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.askedAtMillis > 0 }
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(1, resumes)
+
+        // Another client starts a turn in it: the row is new since the refusal, so the turn streams in.
+        liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(2, resumes)
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+    }
+
     @Test
     fun aLiveResumeRaceRetriesWhileTheSameTurnKeepsWorking() = runTest {
         var resumes = 0

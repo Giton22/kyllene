@@ -2796,9 +2796,12 @@ class ChatSession(
                 seededClient = client
                 val liveAtFailure = conn.liveAtFailure
                 val hadRowAtFailure = liveAtFailure?.match(stored, lastRuntime)?.runtimeId == row.runtimeId
+                // Not answered yet when the attach failed (it races the open): the row may well have been there.
+                val unknownAtFailure = liveAtFailure == null || liveAtFailure.askedAtForSession(stored, profile) == 0L
                 when (val outcome = conn.outcome) {
+                    // A row the list had answered without, appearing since, is a new scope as after it unloads: one try.
                     is AttachOutcome.Refused -> when {
-                        outcome.permanent -> {
+                        outcome.permanent && (hadRowAtFailure || unknownAtFailure) -> {
                             refusedForGood = true
                             failedAtStatus = row.status
                             attemptedStatus = row.status
