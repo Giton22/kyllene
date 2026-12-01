@@ -121,7 +121,7 @@ internal fun QuickEffortPanel(
         } else if (option != null) {
             Text(stringResource(Res.string.chat_quick_model_unsupported), style = Theme[typography][caption], color = Theme[colors][textSecondary])
         }
-        if (option?.fast == true) FastModeCard(state.fast == true, onFast)
+        if (option?.fast == true) FastModeCard(state.fastShown(option), onFast)
         PickerNavigationRow(
             text = selection.model?.let(::displayModelName) ?: stringResource(Res.string.chat_quick_model_title),
             detail = providerLabel,

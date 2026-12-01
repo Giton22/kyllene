@@ -3,8 +3,11 @@ package dev.hermeskotlin.ui.chat
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -92,6 +95,26 @@ class AndroidModelPickerTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("shared-openai")
         compose.onNodeWithText("Shared OpenAI").assertIsDisplayed()
         compose.onNodeWithText("OpenAI", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theQuickPickerShowsInheritedFastModeAndCanTurnItOff() {
+        val model = current.copy(fast = true)
+        val catalog = ModelCatalog(listOf(ModelProvider("openai", "OpenAI", listOf(model))), model.id, model.provider)
+        val fast = mutableStateOf<Boolean?>(null)
+        compose.setContent {
+            HermesTheme(ColorScheme.Dark) {
+                ModelSheet(
+                    visible = true, onDismiss = {}, state = ChatState(fast = fast.value, profileFast = true),
+                    picker = ModelPickerState(catalog), onRefresh = {}, onSelectModel = {},
+                    onSelectEffort = {}, onFast = { fast.value = it }, onSettings = {}, quickPicker = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1000)
+        val toggle = compose.onNodeWithText("Fast mode").assertIsDisplayed().assertIsOn()
+        toggle.performClick().assertIsOff()
     }
 
     private fun openModels(openAi: List<ModelOption>, anthropic: List<ModelOption>, stars: List<String> = emptyList()) {
