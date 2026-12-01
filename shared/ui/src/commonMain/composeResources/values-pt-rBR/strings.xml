@@ -40,6 +40,7 @@
     <string name="settings_section_privacy">Privacidade</string>
     <string name="settings_section_account">Conta</string>
     <string name="settings_section_about">Sobre</string>
+    <string name="desktop_product_description">Um cliente de desktop para o Hermes Agent.</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_theme_system">Sistema</string>
     <string name="settings_theme_light">Claro</string>
@@ -323,4 +324,6 @@
     <string name="voice_error_system_pickup_timeout">O tempo para conectar a chamada expirou. Tente novamente.</string>
     <string name="plugin_notifications_what_desktop">Ele acompanha as conversas dos seus bots e envia cada nova resposta a este computador enquanto o Kyllene estiver em execução, com criptografia de ponta a ponta pelo ntfy.sh.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Receba notícias dos seus bots mesmo fora da rede do seu Gateway, com criptografia de ponta a ponta pelo ntfy.sh. Instala o plugin herald-push no Gateway. Recebe mensagens enquanto o Kyllene estiver em execução.</string>
+    <string name="settings_live_updates">Atualizações ao vivo</string>
+    <string name="settings_live_updates_detail">Mostra conversas em andamento e solicitações na tela de bloqueio no Android 16 ou posterior. Requer Notificações em qualquer lugar.</string>
 </resources>

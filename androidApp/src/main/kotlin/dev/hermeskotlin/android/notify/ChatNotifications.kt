@@ -78,12 +78,18 @@ class ChatNotifications(
      */
     fun createChannels() {
         manager.createNotificationChannelsCompat(
-            listOf(
+            listOfNotNull(
                 NotificationChannelCompat.Builder(CHANNEL_CONNECTION, NotificationManagerCompat.IMPORTANCE_MIN)
                     .setName(str(R.string.channel_connection_name))
                     .setDescription(str(R.string.channel_connection_description))
                     .setShowBadge(false)
                     .build(),
+                // Live Updates come with Android 16; before it the category would stay empty in the system settings.
+                NotificationChannelCompat.Builder(CHANNEL_LIVE_UPDATE, NotificationManagerCompat.IMPORTANCE_LOW)
+                    .setName(str(R.string.channel_live_update_name))
+                    .setShowBadge(false)
+                    .build()
+                    .takeIf { Build.VERSION.SDK_INT >= 36 },
                 NotificationChannelCompat.Builder(CHANNEL_REQUESTS, NotificationManagerCompat.IMPORTANCE_HIGH)
                     .setName(str(R.string.channel_requests_name))
                     .setDescription(str(R.string.channel_requests_description))
@@ -232,12 +238,73 @@ class ChatNotifications(
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             )
 
-    /**
-     * The ongoing notification of [ChatService], which Android requires while it keeps Herald up: one
-     * constant, quiet line in the shade's silent section, no status-bar icon. It says only whether Herald
-     * is connected, never what a turn is doing (that's the app's to show), so there's nothing in it to
-     * go stale. "Turn off" turns off Notifications anywhere, which keeps it up between turns.
-     */
+    private var liveUpdateToken = 0
+    private var liveUpdateVisible = false
+    private var liveUpdatePosted = false
+    private var liveUpdateDismissed = false
+
+    internal fun postLiveUpdate(state: LiveUpdateState?, chat: String?, title: String?, approval: Boolean, bots: BotNotifier) {
+        if (liveUpdateDismissed) return
+        val status = str(when {
+            state == null -> R.string.notification_live_idle
+            approval -> R.string.notification_live_approval
+            state.needsYou -> R.string.notification_live_waiting
+            else -> R.string.notification_live_working
+        })
+        val builder = base(CHANNEL_LIVE_UPDATE, chat, title)
+            .setContentTitle(str(R.string.app_name))
+            .setContentText(title?.let { "$it · $status" } ?: status)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
+            .setOngoing(state != null)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setRequestPromotedOngoing(state != null)
+            .setDeleteIntent(action(NotificationActionReceiver.ACTION_LIVE_UPDATE_CLEARED, liveUpdateToken.toString()) {
+                putExtra(NotificationActionReceiver.EXTRA_LIVE_UPDATE, liveUpdateToken)
+            })
+        if (chat != null) {
+            val destination = bots.botWithChat(chat)?.let { openBot(it, chat) } ?: openApp(chat, title)
+            val actionLabel = str(if (state?.needsYou == true) R.string.notification_live_review else R.string.notification_live_open)
+            builder.setContentIntent(destination)
+                .addAction(0, actionLabel, destination)
+        }
+        if (state != null) {
+            val count = "%d".format(state.count)
+            builder.setLargeIcon(liveUpdateIcon(context, state.icons, count, state.needsYou, bots))
+                .setShortCriticalText(if (state.needsYou) "⚠" else count)
+        } else if (chat != null) {
+            builder.setLargeIcon(liveUpdateIcon(context, listOf(chat), null, false, bots))
+        }
+        liveUpdateVisible = post(null, LIVE_UPDATE_ID, builder.build())
+        liveUpdatePosted = liveUpdatePosted || liveUpdateVisible
+    }
+
+    internal fun dismissLiveUpdate(token: Int) {
+        if (token != liveUpdateToken) return
+        liveUpdateDismissed = true
+        liveUpdateVisible = false
+    }
+
+    internal fun hideLiveUpdate() {
+        if (!liveUpdateVisible) return
+        manager.cancel(null, LIVE_UPDATE_ID)
+        liveUpdateVisible = false
+    }
+
+    internal fun clearPreviousLiveUpdate() = manager.cancel(null, LIVE_UPDATE_ID)
+
+    internal fun endLiveUpdate() {
+        hideLiveUpdate()
+        resetLiveUpdateDismissal()
+    }
+
+    internal fun resetLiveUpdateDismissal() {
+        if (liveUpdatePosted) liveUpdateToken++
+        liveUpdatePosted = false
+        liveUpdateDismissed = false
+    }
+
+    /** The quiet notification Android requires while [ChatService] keeps the connection up. */
     fun ongoing(connection: ConnectionState, pushAnywhere: Boolean = false): Notification {
         val text = when {
             connection is ConnectionState.Connected -> str(R.string.notification_connected)
@@ -990,6 +1057,8 @@ class ChatNotifications(
         const val EXTRA_OPEN_BOT = "open_bot"
 
         private const val CHANNEL_WORKING_OLD = "working"
+        private const val LIVE_UPDATE_ID = 73
+        private const val CHANNEL_LIVE_UPDATE = "live_update"
         private const val CHANNEL_CONNECTION = "connection"
         private const val CHANNEL_REQUESTS = "requests"
         private const val CHANNEL_REPLIES = "replies"

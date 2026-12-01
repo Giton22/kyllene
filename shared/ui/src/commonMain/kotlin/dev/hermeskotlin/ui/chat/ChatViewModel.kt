@@ -652,7 +652,7 @@ class ChatViewModel(
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
             val at = seen?.lastLook(target.gateway.gatewayUrl, id, target.profile) ?: return@launch
-            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running)
+            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running, read = false)
         }
     }
 
@@ -672,6 +672,36 @@ class ChatViewModel(
         widgetSession.value = chat to target
         // A new chat's position is its end either way; it stays known, so the greeting doesn't blink to a spinner.
         _readPosition.value = _readPosition.value?.takeIf { it.target == open }?.copy(target = target) ?: ChatReadPosition(target, target.readUpTo)
+        return true
+    }
+
+    /**
+     * [target] is the stored chat already open, bringing a share picked for it: the share joins its composer after
+     * what's typed, its files join the tray, and the chat itself (its place in the list, a voice chat) carries on.
+     * False when it's another chat, brings nothing new, or its draft starts something.
+     */
+    private fun joinDraft(target: ChatTarget): Boolean {
+        val open = this.target ?: return false
+        val draft = target.draft ?: return false
+        // A shortcut's draft that starts something (a call, a send) opens as before, which starts it.
+        if (target.storedSessionId == null || draft === open.draft || draft.start != null) return false
+        if (open.copy(draft = null, readUpTo = null) != target.copy(draft = null, readUpTo = null)) return false
+        val chat = session.value ?: return false
+        if (chat !== host.session.value) return false
+        // The screen shows the transcript once its owner and read position name the target it was given; one still
+        // being read would answer for the old target, so that opening goes the long way.
+        val position = _readPosition.value?.takeIf { it.target == open && readResolved } ?: return false
+        // An edit in progress holds an earlier prompt in the composer; the long way ends it first.
+        if (_editing.value != null) return false
+        this.target = target
+        if (draftOf == open) draftOf = target
+        widgetSession.value = chat to target
+        _readPosition.value = position.copy(target = target)
+        draft.text?.takeIf { it.isNotBlank() }?.let { shared ->
+            val typed = composer.text.toString().takeIf { it.isNotBlank() }
+            composer.setTextAndPlaceCursorAtEnd(listOfNotNull(typed, shared).joinToString("\n"))
+        }
+        takeDraft(draft)
         return true
     }
 
@@ -710,6 +740,7 @@ class ChatViewModel(
             return
         }
         if (moveNewChat(target)) return
+        if (joinDraft(target)) return
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()

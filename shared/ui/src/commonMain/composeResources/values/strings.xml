@@ -40,6 +40,7 @@
     <string name="settings_section_privacy">Privacy</string>
     <string name="settings_section_account">Account</string>
     <string name="settings_section_about">About</string>
+    <string name="desktop_product_description">A desktop client for Hermes Agent.</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_light">Light</string>
@@ -325,4 +326,6 @@
     <!-- Desktop push reception. -->
     <string name="plugin_notifications_what_desktop">It watches your bots' chats and sends each new reply to this computer while Kyllene is running, end-to-end encrypted through ntfy.sh.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Hear from your bots even off your gateway's network, end-to-end encrypted through ntfy.sh. Installs the herald-push plugin on the gateway. Receives while Kyllene is running.</string>
+    <string name="settings_live_updates">Live updates</string>
+    <string name="settings_live_updates_detail">Show working chats and requests on your lock screen on Android 16 or later. Requires Notifications anywhere.</string>
 </resources>

@@ -132,9 +132,10 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     add("devImplementation", libs.androidx.car.app)
     testImplementation(libs.junit4)
-    testImplementation(libs.robolectric)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.ktor.client.mock)
 }
 
 apply(from = rootProject.file("gradle/robolectric.gradle.kts"))

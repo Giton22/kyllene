@@ -55,4 +55,19 @@ class NeedsYouTest {
     fun nothingNeededIsNothingShown() {
         assertTrue(needsYou(listOf(bot("scribe", chat = "c1")), mapOf("other" to Waiting.Approval), emptyMap(), emptyMap()).isEmpty())
     }
+
+    @Test
+    fun runningBotsMatchesEveryBotsActiveChatNotJustTheOpenOne() {
+        val scribe = bot("scribe", chat = "root", resolved = "tip")
+        val ops = bot("ops", chat = "c2")
+        val idle = bot("cadence", chat = "c3")
+        val withLast = Bot(name = "scout", lastSession = BotSession(id = "c4"))
+
+        val active = runningBots(
+            bots = listOf(scribe, ops, idle, withLast),
+            running = mapOf("tip" to true, "c2" to true, "c3" to false, "c4" to true),
+        )
+
+        assertEquals(setOf("scribe", "ops", "scout"), active)
+    }
 }

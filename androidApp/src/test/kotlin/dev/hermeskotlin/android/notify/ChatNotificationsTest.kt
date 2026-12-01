@@ -23,6 +23,12 @@ class ChatNotificationsTest {
     private val notifications = ChatNotifications(context)
 
     @Test
+    fun noLiveUpdateChannelBeforeAndroid16() {
+        assertEquals(null, posted.getNotificationChannel("live_update"))
+        assertEquals(true, posted.getNotificationChannel("requests") != null)
+    }
+
+    @Test
     fun blankSilentAndMarkupOnlyCompletionsDoNotPost() {
         listOf("", "  ", "[SILENT]", "[](/document)").forEachIndexed { index, text ->
             notifications.postReply("chat-$index", "Bot chat", text, failed = false)

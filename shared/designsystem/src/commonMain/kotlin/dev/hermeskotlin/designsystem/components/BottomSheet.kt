@@ -337,7 +337,7 @@ fun SheetHeader(title: String, subtitle: String? = null) {
 
 /**
  * One full-width row in a [BottomSheet]: its icon on a small tile, then the label. [destructive] tints both
- * with the danger color.
+ * with the danger color. [maxLines] cuts a long label (a chat's title) short with an ellipsis.
  */
 @Composable
 fun SheetAction(
@@ -345,6 +345,7 @@ fun SheetAction(
     icon: ImageVector,
     onClick: () -> Unit,
     destructive: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     if (LocalInMenu.current) return MenuRow(text, icon, onClick, destructive = destructive)
     val tint = if (destructive) Theme[colors][danger] else Theme[colors][textColor]
@@ -372,7 +373,7 @@ fun SheetAction(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            Text(text, style = Theme[typography][body].copy(fontWeight = FontWeight.Medium), color = tint)
+            Text(text, style = Theme[typography][body].copy(fontWeight = FontWeight.Medium), color = tint, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }

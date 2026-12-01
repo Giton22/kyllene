@@ -32,6 +32,7 @@ import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.MenuChoice
 import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.designsystem.components.MenuSeparator
+import com.composables.icons.lucide.CircleDot
 import com.composables.icons.lucide.CircleUserRound
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -122,6 +123,7 @@ import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import dev.hermeskotlin.core.settings.AppSettings
@@ -178,6 +180,7 @@ import com.composables.icons.lucide.Target
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.FolderPlus
+import com.composables.icons.lucide.ListChecks
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Hash
 import com.composables.icons.lucide.GripVertical
@@ -253,12 +256,14 @@ import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.Surface
 import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.danger
+import dev.hermeskotlin.designsystem.dangerSoft
 import dev.hermeskotlin.designsystem.heading
 import dev.hermeskotlin.designsystem.label
 import dev.hermeskotlin.designsystem.onAccent
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusMedium
 import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.strokeStrong
 import dev.hermeskotlin.designsystem.success
 import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.text
@@ -327,6 +332,8 @@ fun SessionsSidebar(
     profile: String?,
     selectedId: String?,
     visible: Boolean,
+    /** The chat open in the chat's place, also while a page covers it; [selectedId] is null then. */
+    openSessionId: String? = selectedId,
     /** Opens a chat, with how far it had been read when it has new messages since (null otherwise). */
     onOpenSession: (session: SessionSummary, readUpTo: Double?) -> Unit,
     /** A new chat, in the project the list shows when one is picked (Home among them); null when none is. */
@@ -365,6 +372,8 @@ fun SessionsSidebar(
     mainPage: MainPageSlot? = null,
     /** Kept up to date with the chats this list shows, for the chat options menu's Delete. */
     shownChats: ShownChats = remember { ShownChats() },
+    /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
+    undoToast: Boolean = false,
     viewModel: SessionsViewModel = koinViewModel(),
     bots: BotsViewModel = koinViewModel(),
     rooms: RoomsViewModel = koinViewModel(),
@@ -376,6 +385,7 @@ fun SessionsSidebar(
     val troubles by bots.troubles.collectAsStateWithLifecycle()
     val failingRoutines by bots.failingRoutines.collectAsStateWithLifecycle()
     val needsYou by bots.needsYou.collectAsStateWithLifecycle()
+    val runningBots by bots.runningBots.collectAsStateWithLifecycle()
     val roomsState by rooms.state.collectAsStateWithLifecycle()
     LaunchedEffect(gateway) {
         bots.bind(gateway.gatewayUrl)
@@ -383,7 +393,6 @@ fun SessionsSidebar(
     }
     // The sidebar stays composed while closed: the live statuses (a gateway poll) are worked out only while it shows.
     LaunchedEffect(visible) {
-        bots.setVisible(visible)
         viewModel.setVisible(visible)
         rooms.setVisible(visible)
     }
@@ -447,19 +456,26 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
+    /** Phone: the Hub tab in the bottom dock is showing instead of Chats or Bots. */
+    var hubOpen by remember { mutableStateOf(false) }
     /** The bot whose routines are showing. */
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
+    var selection by remember { mutableStateOf(SelectionState()) }
+    var deleteManyTarget by remember { mutableStateOf<List<SessionSummary>>(emptyList()) }
     // Row swipes: Recent and search pin (right) and archive (left); Archived unarchives (right) and deletes
     // (left), which asks first, as the actions sheet's Delete does.
     val pinWord = stringResource(Res.string.sessions_pin)
     val unpinWord = stringResource(Res.string.sessions_unpin)
+    val markReadWord = stringResource(Res.string.sessions_mark_read)
+    val markUnreadWord = stringResource(Res.string.sessions_mark_unread)
     val archiveWord = stringResource(Res.string.sessions_archive)
     val unarchiveWord = stringResource(Res.string.sessions_unarchive)
     val deleteWord = stringResource(Res.string.sessions_delete)
     val renameWord = stringResource(Res.string.sessions_rename)
+    val selectWord = stringResource(Res.string.sessions_select)
     val openInWindowWord = stringResource(Res.string.sessions_open_in_new_window)
     val makeThreadWord = stringResource(Res.string.sessions_make_a_thread)
     val pinSwipe = { s: SessionSummary ->
@@ -520,16 +536,49 @@ fun SessionsSidebar(
     }
     val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen
 
-    // Back steps out of search or the Scheduled / Archived pages before it leaves the list (on a phone, the app).
+    val showHubTab = !isDesktop && navPages.isNotEmpty()
+    // Don't poll the bots roster while mobile is on the Hub tab (the Bots tab is hidden behind Hub).
+    LaunchedEffect(visible, hubOpen, showHubTab) {
+        bots.setVisible(visible && !(hubOpen && showHubTab))
+    }
+    val mobileTab = when {
+        hubOpen && showHubTab -> MobileSidebarTab.Hub
+        mode == SidebarMode.Bots -> MobileSidebarTab.Bots
+        else -> MobileSidebarTab.Chats
+    }
+    val mobileTabs = buildList {
+        if (modeSwitch || mode == SidebarMode.Chats) add(MobileSidebarTab.Chats)
+        if (modeSwitch || mode == SidebarMode.Bots) add(MobileSidebarTab.Bots)
+        if (showHubTab) add(MobileSidebarTab.Hub)
+    }
+    val selectMobileTab: (MobileSidebarTab) -> Unit = { tab ->
+        closePages()
+        when (tab) {
+            MobileSidebarTab.Chats -> {
+                hubOpen = false
+                pickMode(SidebarMode.Chats)
+            }
+            MobileSidebarTab.Bots -> {
+                hubOpen = false
+                pickMode(SidebarMode.Bots)
+            }
+            MobileSidebarTab.Hub -> hubOpen = true
+        }
+    }
+
+    // Back steps out of selection, search, open pages, Archived or Hub before it leaves the list (on a phone, the app).
     // On the desktop the sidebar stays put and a filter is picked like a tab, so Escape leaves it for the chat
     // (stopping a reply).
     // A page beside a docked sidebar is put away by Escape even with the sidebar folded away.
     val filterBacks = !isDesktop && state.filter != SessionListFilter.Recent
-    PlatformBackHandler(enabled = visible && (searchOpen || pageOpen || filterBacks) || pageInMain && pageOpen) {
+    val hubBacks = !isDesktop && hubOpen && showHubTab
+    PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks) || pageInMain && pageOpen) {
         when {
+            selection.active && visible -> selection = selection.clear()
             searchOpen && visible -> closeSearch()
             pageOpen -> closePages()
-            else -> viewModel.setFilter(SessionListFilter.Recent)
+            filterBacks -> viewModel.setFilter(SessionListFilter.Recent)
+            else -> hubOpen = false
         }
     }
     LaunchedEffect(gateway, profile) { viewModel.bind(gateway, profile) }
@@ -579,6 +628,10 @@ fun SessionsSidebar(
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
     val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
+    // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
+    val readMarkOf: (SessionSummary) -> Boolean? = { s ->
+        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
+    }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
         val keys = windowInfo.keyboardModifiers
@@ -617,7 +670,9 @@ fun SessionsSidebar(
         when (shortcut) {
             // Left to the app too, which shows the sidebar if it's put away.
             Shortcut.SearchChats -> false.also {
+                if (selection.active) selection = selection.clear()
                 if (mode != SidebarMode.Chats) pickMode(SidebarMode.Chats)
+                hubOpen = false
                 searchOpen = true
                 searchFocusAsks++
             }
@@ -630,6 +685,7 @@ fun SessionsSidebar(
             // A page from the palette, in place of whatever the sidebar shows. Left to the app too, as search is.
             is Shortcut.Go -> false.also {
                 if (searchOpen) closeSearch()
+                hubOpen = false
                 closePages()
                 if (state.filter != SessionListFilter.Recent) viewModel.setFilter(SessionListFilter.Recent)
                 when (shortcut.page) {
@@ -658,8 +714,14 @@ fun SessionsSidebar(
     val rowMenu: ((SessionSummary) -> List<RowMenuItem>)? = if (!isDesktop) null else { s ->
         listOfNotNull(
             RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) }.takeIf { !s.archived },
+            RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
                 .takeIf { !s.archived },
+            readMarkOf(s)?.let { unread ->
+                RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
+                    viewModel.setUnread(s, unread)
+                }
+            },
             RowMenuItem(renameWord, Lucide.Pencil, key = Key.F2) { renameTarget = s },
             RowMenuItem(makeThreadWord, Lucide.Hash) { viewModel.makeThread(s) }
                 .takeIf { !s.archived && threads.none { t -> t.holds(s) } },
@@ -680,6 +742,30 @@ fun SessionsSidebar(
         insightsOpen -> "insights"
         else -> null
     }
+    // Switching gateway, profile, filter, side, Hub or opening a subpage ends selection so ids from one view never act on another.
+    LaunchedEffect(gateway, profile, state.filter, mode, pageKey, hubOpen) {
+        if (selection.active) selection = selection.clear()
+        if (deleteManyTarget.isNotEmpty()) deleteManyTarget = emptyList()
+    }
+    // Chats currently selectable in this view; Threads and hidden collapsed Pinned rows stay outside Select all.
+    val selectableSessions = when {
+        searchOpen && state.searchResults != null -> state.searchResults
+        searchOpen && isDesktop -> sections.others
+        state.filter == SessionListFilter.Recent -> {
+            val (pinned, rest) = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }.partition { it.pinned }
+            visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
+        }
+        else -> state.sessions
+    }
+    LaunchedEffect(selectableSessions) {
+        if (selection.active) {
+            val pruned = selection.retain(selectableSessions.mapTo(HashSet()) { it.id })
+            if (pruned != selection) selection = pruned
+        }
+    }
+    val selectedSessions = if (selection.active) selectableSessions.filter { it.id in selection.ids } else emptyList()
+    val startSelect: (SessionSummary) -> Unit = { selection = selection.start(it.id) }
+    val toggleSelect: (SessionSummary) -> Unit = { selection = selection.toggle(it.id) }
     // Beside the sidebar, a page stays live while the sidebar is folded away.
     val pageVisible = visible || pageInMain
     val pageView: @Composable () -> Unit = {
@@ -741,10 +827,10 @@ fun SessionsSidebar(
             )
         }
     }
-    // The page buttons left on in Settings › Sidebar pages, over the chats; over the bots too while the switch is
-    // hidden, since the Chats side, where they'd otherwise be, can't be reached then. [inset] lines them up with the list.
+    // Desktop: the page buttons left on in Settings › Sidebar pages, over the chats (and over bots when the switch is off).
+    // Phone: the same pages live in the bottom dock's Hub tab, keeping the chat list uncluttered.
     val navGrid: @Composable (inset: Dp) -> Unit = { inset ->
-        if (navPages.isNotEmpty()) NavGrid(
+        if (isDesktop && navPages.isNotEmpty() && !selection.active) NavGrid(
             navPages.mapNotNull { page ->
                 val icon = navIcon(page)
                 val label = stringResource(navLabel(page))
@@ -768,6 +854,21 @@ fun SessionsSidebar(
             inset = inset,
         )
     }
+    val hubEntries: List<HubEntry> = if (isDesktop) emptyList() else navPages.mapNotNull { page ->
+        val icon = navIcon(page)
+        val title = stringResource(navLabel(page))
+        val subtitle = stringResource(hubSubtitle(page))
+        when (page) {
+            SidebarPage.Inbox -> HubEntry(page, icon, title, subtitle, badge = inboxUnread) { closePages(); inboxOpen = true }
+            SidebarPage.Scheduled -> HubEntry(page, icon, title, subtitle) { closePages(); scheduledOpen = true }
+            SidebarPage.Archived -> HubEntry(page, icon, title, subtitle) { viewModel.setFilter(SessionListFilter.Archived) }
+            SidebarPage.Capabilities -> HubEntry(page, icon, title, subtitle) { closePages(); capabilitiesOpen = true }
+            SidebarPage.Plugins -> HubEntry(page, icon, title, subtitle) { closePages(); pluginsOpen = true }
+            SidebarPage.Insights -> HubEntry(page, icon, title, subtitle) { closePages(); insightsOpen = true }
+            SidebarPage.Config -> HubEntry(page, icon, title, subtitle) { closePages(); configOpen = true }
+            SidebarPage.Chats, SidebarPage.Bots -> null
+        }
+    }
     if (pageInMain && mainPage != null) {
         val latest by rememberUpdatedState(pageView)
         DisposableEffect(pageKey) {
@@ -782,6 +883,13 @@ fun SessionsSidebar(
     SidebarFrame { footer ->
         if (pageKey != null && !pageInMain && !searchOpen) pageView() else Column(Modifier.fillMaxSize()) {
             when {
+                selection.active -> SelectionHeader(
+                    count = selectedSessions.size,
+                    allSelected = selection.allSelected(selectableSessions.map { it.id }),
+                    canSelectAll = selectableSessions.isNotEmpty(),
+                    onCancel = { selection = selection.clear() },
+                    onToggleAll = { selection = selection.toggleAll(selectableSessions.map { it.id }) },
+                )
                 searchOpen -> SearchHeader(viewModel, focusAsks = searchFocusAsks, list = searchList, onClose = ::closeSearch, onSubmit = {
                     // Only results for the words in the box now: none while a search is on its way or still to start.
                     // An empty box shows the recent chats, so Enter opens the first of them.
@@ -796,6 +904,16 @@ fun SessionsSidebar(
                 state.filter != SessionListFilter.Recent -> SubpageHeader(
                     title = stringResource(state.filter.label),
                     onBack = { viewModel.setFilter(SessionListFilter.Recent) },
+                    actions = {
+                        if (state.sessions.isNotEmpty()) {
+                            IconButton(
+                                Lucide.ListChecks,
+                                contentDescription = stringResource(Res.string.sessions_select_chats),
+                                onClick = { selection = selection.start() },
+                                tint = Theme[colors][textSecondary],
+                            )
+                        }
+                    },
                 )
                 else -> MainHeader(
                     gatewayLabel = gateway.savedLabel(),
@@ -805,8 +923,10 @@ fun SessionsSidebar(
                         openAccount()
                     },
                     onSettings = onOpenSettings,
-                    // Without the switch, search is the Bots side's only way to the chats, so it keeps the pill.
-                    onSearch = { searchOpen = true }.takeIf { mode == SidebarMode.Chats || !modeSwitch },
+                    // Search looks through chats; kept reachable from Chats (and when the switch is off on Bots).
+                    onSearch = { searchOpen = true }.takeIf {
+                        if (isDesktop) mode == SidebarMode.Chats || !modeSwitch else mobileTab == MobileSidebarTab.Chats || (!modeSwitch && mobileTab == MobileSidebarTab.Bots)
+                    },
                     profiles = roster?.profiles.orEmpty(),
                     activeProfile = roster?.active(profile)?.name,
                     // Profiles made or removed on the host since show up, as the account sheet's do.
@@ -815,8 +935,8 @@ fun SessionsSidebar(
                     onOpenGateways = onOpenGateways,
                 )
             }
-            if (!searchOpen && state.filter == SessionListFilter.Recent) {
-                if (modeSwitch) {
+            if (!selection.active && !searchOpen && state.filter == SessionListFilter.Recent) {
+                if (isDesktop && modeSwitch) {
                     val modeNames = sidebarModeNames()
                     SegmentedControl(
                         options = SidebarMode.entries,
@@ -827,10 +947,12 @@ fun SessionsSidebar(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                     )
                 }
-                SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
-                UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+                if (isDesktop || mobileTab == MobileSidebarTab.Chats) {
+                    SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+                    UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+                }
                 // A desktop starts a chat from the top of its sidebar, as desktop chat apps do; the footer
-                // keeps the account. A phone keeps the pill under the thumb.
+                // keeps the account. A phone keeps navigation and New chat in the bottom thumb dock.
                 if (isDesktop) {
                     NavTile(
                         NavLink(Lucide.SquarePen, stringResource(Res.string.sessions_new_chat), keys = "Ctrl+N") { onNewChat(state.project) },
@@ -843,12 +965,16 @@ fun SessionsSidebar(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val searchResults = state.searchResults
                 when {
-                    !searchOpen && state.filter == SessionListFilter.Recent && mode == SidebarMode.Bots -> {
+                    !isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && mobileTab == MobileSidebarTab.Hub -> {
+                        MobileHubView(hubEntries)
+                    }
+                    !searchOpen && state.filter == SessionListFilter.Recent && (if (isDesktop) mode == SidebarMode.Bots else mobileTab == MobileSidebarTab.Bots) -> {
                         BotsRoster(
                             state = botsState,
                             avatars = avatars,
                             selectedId = selectedId,
                             selectedRunning = selectedRunning,
+                            runningBots = runningBots,
                             nowSeconds = bots.nowSeconds(),
                             actions = remember(bots, onOpenBot, onOpenBotSession, onNewBotChat, onEditBot, onBotDeleted) {
                                 object : BotActions {
@@ -922,6 +1048,9 @@ fun SessionsSidebar(
                         statuses = statuses,
                         drafts = drafts,
                         focus = searchList,
+                        selectionMode = selection.active,
+                        selectedIds = selection.ids,
+                        onToggleSelect = toggleSelect,
                     )
                     searchResults != null -> when {
                         state.searching && searchResults.isEmpty() -> CenteredSpinner()
@@ -939,6 +1068,10 @@ fun SessionsSidebar(
                             statuses = statuses,
                             drafts = drafts,
                             focus = searchList,
+                            selectionMode = selection.active,
+                            selectedIds = selection.ids,
+                            onStartSelect = startSelect,
+                            onToggleSelect = toggleSelect,
                         )
                     }
                     state.filter == SessionListFilter.Recent -> SessionList(
@@ -952,7 +1085,7 @@ fun SessionsSidebar(
                         threads = shownThreads,
                         onOpenThread = { click(it.session) },
                         onThreadActions = { threadActions = it },
-                        reorderingThreads = reorderingThreads && attentionFilter == AttentionFilter.All,
+                        reorderingThreads = reorderingThreads && attentionFilter == AttentionFilter.All && !selection.active,
                         onReordered = { ids ->
                             reorderingThreads = false
                             if (ids != shownThreads.map { it.thread.id }) viewModel.reorderThreads(ids)
@@ -966,36 +1099,48 @@ fun SessionsSidebar(
                         statuses = statuses,
                         drafts = drafts,
                         sectioned = true,
+                        mobileGrouped = !isDesktop,
+                        showPriorityWaiting = !isDesktop && attentionFilter == AttentionFilter.All,
                         projectIndex = projectIndex,
                         shownProject = state.project,
                         pinnedCollapsed = pinnedCollapsed,
                         onTogglePinned = { settingsStore.update { it.copy(pinnedCollapsed = !it.pinnedCollapsed) } },
                         threadsCollapsed = threadsCollapsed,
                         onToggleThreads = { settingsStore.update { it.copy(threadsCollapsed = !it.threadsCollapsed) } },
+                        selectionMode = selection.active,
+                        selectedIds = selection.ids,
+                        onStartSelect = startSelect,
+                        onToggleSelect = toggleSelect,
                         status = {
-                            if (!state.loading && state.error == null && (state.projects.isNotEmpty() || state.canMakeProjects)) {
-                                item(key = "projects") {
-                                    ProjectFilters(
-                                        state.projects,
-                                        state.project,
-                                        asDropdown = projectsAsDropdown,
-                                        onSelect = viewModel::selectProject,
-                                        onNew = if (state.canMakeProjects) ({ newProject = ProjectDraft() }) else null,
-                                        onOptions = { project, button ->
-                                            projectAnchor = button
-                                            projectActions = project
-                                        },
-                                    )
+                            if (isDesktop) {
+                                if (!selection.active && !state.loading && state.error == null && (state.projects.isNotEmpty() || state.canMakeProjects)) {
+                                    item(key = "projects") {
+                                        ProjectFilters(
+                                            state.projects,
+                                            state.project,
+                                            asDropdown = projectsAsDropdown,
+                                            onSelect = viewModel::selectProject,
+                                            onNew = if (state.canMakeProjects) ({ newProject = ProjectDraft() }) else null,
+                                            onOptions = { project, button ->
+                                                projectAnchor = button
+                                                projectActions = project
+                                            },
+                                        )
+                                    }
                                 }
-                            }
-                            if (!state.loading && state.error == null && state.listed.isNotEmpty()) {
-                                item(key = "filters") {
-                                    AttentionFilters(
-                                        selected = attentionFilter,
-                                        running = state.listed.count { statuses[it.id]?.running == true },
-                                        needsAttention = state.listed.count { statuses[it.id]?.needsAttention == true },
-                                        onSelect = viewModel::setAttentionFilter,
-                                    )
+                                if (!selection.active && !state.loading && state.error == null && state.listed.isNotEmpty()) {
+                                    val runningCount = state.listed.count { statuses[it.id]?.running == true }
+                                    val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
+                                    if (shouldShowAttentionFilters(attentionFilter, runningCount, needsAttentionCount)) {
+                                        item(key = "filters") {
+                                            AttentionFilters(
+                                                selected = attentionFilter,
+                                                running = runningCount,
+                                                needsAttention = needsAttentionCount,
+                                                onSelect = viewModel::setAttentionFilter,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             state.savedCopyAt?.takeIf { state.project == null }?.let { savedAt ->
@@ -1032,10 +1177,31 @@ fun SessionsSidebar(
                             }
                         },
                     ) {
-                        // The pages left on in Settings › Sidebar pages; with none, no room is kept for them. The item
-                        // stays when it's empty: the list holds on to the first row it shows, so pages turned back on
-                        // would otherwise come in above it, out of sight.
-                        item(key = "nav") { navGrid(6.dp) }
+                        if (isDesktop) {
+                            // The pages left on in Settings › Sidebar pages; with none, no room is kept for them. The item
+                            // stays when it's empty: the list holds on to the first row it shows, so pages turned back on
+                            // would otherwise come in above it, out of sight.
+                            item(key = "nav") { navGrid(6.dp) }
+                        } else if (!selection.active && !state.loading && state.error == null) {
+                            val runningCount = state.listed.count { statuses[it.id]?.running == true }
+                            val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
+                            item(key = "mobile-context") {
+                                MobileContextRow(
+                                    projects = state.projects,
+                                    selectedProject = state.project,
+                                    onSelectProject = viewModel::selectProject,
+                                    onNewProject = if (state.canMakeProjects) ({ newProject = ProjectDraft() }) else null,
+                                    onProjectOptions = { project, button ->
+                                        projectAnchor = button
+                                        projectActions = project
+                                    },
+                                    attentionFilter = attentionFilter,
+                                    runningCount = runningCount,
+                                    needsAttentionCount = needsAttentionCount,
+                                    onSelectAttention = viewModel::setAttentionFilter,
+                                )
+                            }
+                        }
                     }
                     state.loading -> ListSkeleton()
                     state.error != null -> EmptyState(Lucide.CloudOff, stringResource(Res.string.sessions_load_failed), state.error, error = true) {
@@ -1058,33 +1224,81 @@ fun SessionsSidebar(
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
                         drafts = drafts,
+                        selectionMode = selection.active,
+                        selectedIds = selection.ids,
+                        onStartSelect = startSelect,
+                        onToggleSelect = toggleSelect,
                     )
                 }
             }
         }
 
-        BottomBar(
-            userLabel = user?.label,
-            connection = connection,
-            message = state.message,
-            onDismissMessage = viewModel::dismissMessage,
-            onNewChat = {
-                if (searchOpen) closeSearch()
-                onNewChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
-            },
-            onAccount = {
-                accountAnchor = accountRow[0]
-                openAccount()
-            },
-            onAccountBounds = { accountRow[0] = it },
-            modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-        )
+        SidebarFooterStack(undo = viewModel.takeIf { undoToast }) {
+            if (selection.active) {
+                val archiveTarget = selectedSessions.any { !it.archived }
+                val archivedView = state.filter == SessionListFilter.Archived || !archiveTarget
+                val pinTarget = bulkPinTarget(selectedSessions)
+                SelectionBottomBar(
+                    enabled = selectedSessions.isNotEmpty(),
+                    archivedView = archivedView,
+                    pinTarget = pinTarget,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onPin = {
+                        viewModel.setPinnedMany(selectedSessions, pinTarget)
+                        selection = selection.clear()
+                    },
+                    onArchive = {
+                        viewModel.setArchivedMany(selectedSessions, archived = archiveTarget)
+                        selection = selection.clear()
+                    },
+                    onDelete = { deleteManyTarget = selectedSessions },
+                    modifier = footer,
+                )
+            } else if (!isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && (pageKey == null || pageInMain)) {
+                MobileBottomDock(
+                    tabs = mobileTabs,
+                    selectedTab = mobileTab,
+                    onSelectTab = selectMobileTab,
+                    botsBadge = needsYou.size,
+                    hubBadge = inboxUnread,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onNewChat = {
+                        closePages()
+                        hubOpen = false
+                        onNewChat(state.project)
+                    },
+                    modifier = footer,
+                )
+            } else if (pageKey == null || pageInMain || searchOpen) {
+                BottomBar(
+                    userLabel = user?.label,
+                    connection = connection,
+                    message = state.message,
+                    onDismissMessage = viewModel::dismissMessage,
+                    onNewChat = {
+                        if (searchOpen) closeSearch()
+                        onNewChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
+                    },
+                    onAccount = {
+                        accountAnchor = accountRow[0]
+                        openAccount()
+                    },
+                    onAccountBounds = { accountRow[0] = it },
+                    modifier = footer,
+                )
+            }
+        }
     }
 
     SessionActionsSheet(
         session = actionTarget,
         onDismiss = { actionTarget = null },
+        onSelect = { selection = selection.start(it.id) },
         onTogglePinned = { viewModel.togglePinned(it) },
+        onSetUnread = viewModel::setUnread,
+        readMark = actionTarget?.let(readMarkOf),
         onRename = { renameTarget = it },
         onToggleArchived = { viewModel.toggleArchived(it) },
         onDelete = { deleteTarget = it },
@@ -1157,6 +1371,18 @@ fun SessionsSidebar(
             onDeleted(it, next)
         },
     )
+    DeleteManyDialog(
+        deleteManyTarget,
+        onDismiss = { deleteManyTarget = emptyList() },
+        onDelete = { targets ->
+            val ids = targets.mapTo(HashSet()) { it.id }
+            val openDeleted = selectedId?.let { id -> targets.firstOrNull { it.isChat(id) } }
+            val next = openDeleted?.let { shownChats.afterAll(ids, selectedId) }
+            viewModel.deleteMany(targets)
+            selection = selection.clear()
+            if (openDeleted != null) onDeleted(openDeleted, next)
+        },
+    )
     // The picked profile, else the one the gateway runs as.
     val activeProfile = roster?.active(profile)
     AccountSheet(
@@ -1217,85 +1443,179 @@ internal fun SessionsSidebarSample(
     profiles: List<Profile> = emptyList(),
     /** The header's profile menu drawn open. */
     profileMenuOpen: Boolean = false,
+    /** Which bottom-dock tab the sample opens on. */
+    initialTab: MobileSidebarTab = MobileSidebarTab.Chats,
+    /** Non-null opens the sample in multi-select mode with these chat ids ticked. */
+    initialSelection: Set<String>? = null,
+    /** Reference clock for chronological date grouping in previews and tests. */
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
 ) {
-    // Folds for real in the gallery, kept only while the preview shows.
+    // Folds and switches for real in the gallery, kept only while the preview shows.
     var pinnedCollapsed by remember { mutableStateOf(false) }
     var threadsCollapsed by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(initialTab) }
+    var attentionFilter by remember { mutableStateOf(AttentionFilter.All) }
+    var selection by remember { mutableStateOf(initialSelection?.let { SelectionState(active = true, ids = it) } ?: SelectionState()) }
+    val index = remember(projects) { ProjectIndex(projects) }
+    val sections = threadSections(threads, sessions, sessions, selectedProject, index)
+    val (samplePinned, sampleRest) = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }.partition { it.pinned }
+    val visibleOthers = visiblePinned(samplePinned, pinnedCollapsed, selectedId, statuses, drafts = emptySet(), selectedIds = selection.ids) + sampleRest
+    val selectedSessions = if (selection.active) visibleOthers.filter { it.id in selection.ids } else emptyList()
+    val sampleHub = listOf(
+        HubEntry(SidebarPage.Inbox, Lucide.Inbox, stringResource(Res.string.sessions_nav_inbox), stringResource(Res.string.sessions_hub_inbox_detail), badge = 2) {},
+        HubEntry(SidebarPage.Scheduled, Lucide.CalendarClock, stringResource(Res.string.sessions_nav_scheduled), stringResource(Res.string.sessions_hub_scheduled_detail)) {},
+        HubEntry(SidebarPage.Archived, Lucide.Archive, stringResource(Res.string.sessions_nav_archived), stringResource(Res.string.sessions_hub_archived_detail)) {},
+        HubEntry(SidebarPage.Capabilities, Lucide.Blocks, stringResource(Res.string.sessions_nav_capabilities), stringResource(Res.string.sessions_hub_capabilities_detail)) {},
+        HubEntry(SidebarPage.Plugins, Lucide.Puzzle, stringResource(Res.string.sessions_nav_plugins), stringResource(Res.string.sessions_hub_plugins_detail)) {},
+        HubEntry(SidebarPage.Insights, Lucide.ChartColumn, stringResource(Res.string.sessions_nav_insights), stringResource(Res.string.sessions_hub_insights_detail)) {},
+        HubEntry(SidebarPage.Config, Lucide.SlidersHorizontal, stringResource(Res.string.sessions_nav_config), stringResource(Res.string.sessions_hub_config_detail)) {},
+    )
     SidebarFrame { footer ->
         Column(Modifier.fillMaxSize()) {
-            MainHeader(
-                gatewayLabel = "homelab",
-                connection = null,
-                onAccount = {},
-                onSettings = {},
-                onSearch = {},
-                profiles = profiles,
-                activeProfile = profiles.firstOrNull()?.name,
-                menuInitiallyOpen = profileMenuOpen,
-            )
-            SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+            if (selection.active) {
+                SelectionHeader(
+                    count = selectedSessions.size,
+                    allSelected = selection.allSelected(visibleOthers.map { it.id }),
+                    canSelectAll = visibleOthers.isNotEmpty(),
+                    onCancel = { selection = selection.clear() },
+                    onToggleAll = { selection = selection.toggleAll(visibleOthers.map { it.id }) },
+                )
+            } else {
+                MainHeader(
+                    gatewayLabel = "homelab",
+                    connection = null,
+                    onAccount = {},
+                    onSettings = {},
+                    onSearch = ({}).takeIf { activeTab == MobileSidebarTab.Chats },
+                    profiles = profiles,
+                    activeProfile = profiles.firstOrNull()?.name,
+                    menuInitiallyOpen = profileMenuOpen,
+                )
+                if (activeTab == MobileSidebarTab.Chats) {
+                    SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val index = remember(projects) { ProjectIndex(projects) }
-                val sections = threadSections(threads, sessions, sessions, selectedProject, index)
-                SessionList(
-                    sections.others,
-                    selectedId,
-                    onOpen = {},
-                    onActions = {},
-                    statuses = statuses,
-                    drafts = drafts,
-                    sectioned = true,
-                    projectIndex = index,
-                    shownProject = selectedProject,
-                    threads = sections.threads,
-                    pinnedCollapsed = pinnedCollapsed,
-                    onTogglePinned = { pinnedCollapsed = !pinnedCollapsed },
-                    threadsCollapsed = threadsCollapsed,
-                    onToggleThreads = { threadsCollapsed = !threadsCollapsed },
-                    status = {
-                        if (projects.isNotEmpty() || canMakeProjects) {
-                            item(key = "projects") {
-                                ProjectFilters(projects, selected = selectedProject, asDropdown = projectsAsDropdown, onSelect = {}, onNew = if (canMakeProjects) ({}) else null)
+                if (!isDesktop && activeTab == MobileSidebarTab.Hub) {
+                    MobileHubView(sampleHub)
+                } else {
+                    SessionList(
+                        visibleOthers,
+                        selectedId,
+                        onOpen = {},
+                        onActions = { selection = selection.start(it.id) },
+                        statuses = statuses,
+                        drafts = drafts,
+                        sectioned = true,
+                        mobileGrouped = !isDesktop,
+                        showPriorityWaiting = !isDesktop && attentionFilter == AttentionFilter.All,
+                        nowMillis = nowMillis,
+                        projectIndex = index,
+                        shownProject = selectedProject,
+                        threads = sections.threads,
+                        pinnedCollapsed = pinnedCollapsed,
+                        onTogglePinned = { pinnedCollapsed = !pinnedCollapsed },
+                        threadsCollapsed = threadsCollapsed,
+                        onToggleThreads = { threadsCollapsed = !threadsCollapsed },
+                        selectionMode = selection.active,
+                        selectedIds = selection.ids,
+                        onStartSelect = { selection = selection.start(it.id) },
+                        onToggleSelect = { selection = selection.toggle(it.id) },
+                        status = {
+                            if (isDesktop && !selection.active) {
+                                if (projects.isNotEmpty() || canMakeProjects) {
+                                    item(key = "projects") {
+                                        ProjectFilters(projects, selected = selectedProject, asDropdown = projectsAsDropdown, onSelect = {}, onNew = if (canMakeProjects) ({}) else null)
+                                    }
+                                }
+                                val runningCount = sessions.count { statuses[it.id]?.running == true }
+                                val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
+                                if (shouldShowAttentionFilters(attentionFilter, runningCount, needsCount)) {
+                                    item(key = "filters") {
+                                        AttentionFilters(
+                                            selected = attentionFilter,
+                                            running = runningCount,
+                                            needsAttention = needsCount,
+                                            onSelect = { attentionFilter = it },
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        if (!isDesktop && !selection.active) {
+                            val runningCount = sessions.count { statuses[it.id]?.running == true }
+                            val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
+                            item(key = "mobile-context") {
+                                MobileContextRow(
+                                    projects = projects,
+                                    selectedProject = selectedProject,
+                                    onSelectProject = {},
+                                    onNewProject = if (canMakeProjects) ({}) else null,
+                                    onProjectOptions = { _, _ -> },
+                                    attentionFilter = attentionFilter,
+                                    runningCount = runningCount,
+                                    needsAttentionCount = needsCount,
+                                    onSelectAttention = { attentionFilter = it },
+                                )
+                            }
+                        } else if (isDesktop && !selection.active) {
+                            item(key = "nav") {
+                                NavGrid(
+                                    listOf(
+                                        NavLink(Lucide.Inbox, stringResource(Res.string.sessions_nav_inbox), badge = 2) {},
+                                        NavLink(Lucide.CalendarClock, stringResource(Res.string.sessions_nav_scheduled)) {},
+                                        NavLink(Lucide.ChartColumn, stringResource(Res.string.sessions_nav_insights)) {},
+                                        NavLink(Lucide.Blocks, stringResource(Res.string.sessions_nav_capabilities)) {},
+                                        NavLink(Lucide.Puzzle, stringResource(Res.string.sessions_nav_plugins)) {},
+                                        NavLink(Lucide.Archive, stringResource(Res.string.sessions_nav_archived)) {},
+                                    ),
+                                )
                             }
                         }
-                        item(key = "filters") {
-                            AttentionFilters(
-                                selected = AttentionFilter.All,
-                                running = sessions.count { statuses[it.id]?.running == true },
-                                needsAttention = sessions.count { statuses[it.id]?.needsAttention == true },
-                                onSelect = {},
-                            )
-                        }
-                    },
-                ) {
-                    item(key = "nav") {
-                        NavGrid(
-                            listOf(
-                                NavLink(Lucide.Inbox, stringResource(Res.string.sessions_nav_inbox), badge = 2) {},
-                                NavLink(Lucide.CalendarClock, stringResource(Res.string.sessions_nav_scheduled)) {},
-                                NavLink(Lucide.ChartColumn, stringResource(Res.string.sessions_nav_insights)) {},
-                                NavLink(Lucide.Blocks, stringResource(Res.string.sessions_nav_capabilities)) {},
-                                NavLink(Lucide.Puzzle, stringResource(Res.string.sessions_nav_plugins)) {},
-                                NavLink(Lucide.Archive, stringResource(Res.string.sessions_nav_archived)) {},
-                            ),
-                        )
                     }
                 }
             }
         }
-        BottomBar(
-            userLabel = userLabel,
-            connection = null,
-            message = null,
-            onDismissMessage = {},
-            onNewChat = {},
-            onAccount = {},
-            modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-        )
+        if (selection.active) {
+            SelectionBottomBar(
+                enabled = selectedSessions.isNotEmpty(),
+                archivedView = false,
+                pinTarget = bulkPinTarget(selectedSessions),
+                message = null,
+                onDismissMessage = {},
+                onPin = { selection = selection.clear() },
+                onArchive = { selection = selection.clear() },
+                onDelete = { selection = selection.clear() },
+                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+            )
+        } else if (!isDesktop) {
+            MobileBottomDock(
+                tabs = listOf(MobileSidebarTab.Chats, MobileSidebarTab.Bots, MobileSidebarTab.Hub),
+                selectedTab = activeTab,
+                onSelectTab = { activeTab = it },
+                botsBadge = 1,
+                hubBadge = 2,
+                message = null,
+                onDismissMessage = {},
+                onNewChat = {},
+                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+            )
+        } else {
+            BottomBar(
+                userLabel = userLabel,
+                connection = null,
+                message = null,
+                onDismissMessage = {},
+                onNewChat = {},
+                onAccount = {},
+                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+            )
+        }
     }
 }
 
-/** The sidebar's Bots side drawn from [state] alone, for previews: the header, the switch and the roster. */
+/** The sidebar's Bots side drawn from [state] alone, for previews: the header, the roster and the bottom dock. */
 @Composable
 internal fun BotsSidebarSample(
     state: BotsUiState,
@@ -1307,14 +1627,16 @@ internal fun BotsSidebarSample(
     SidebarFrame { footer ->
         Column(Modifier.fillMaxSize()) {
             MainHeader(gatewayLabel = "homelab", connection = null, onAccount = {}, onSettings = {}, onSearch = null)
-            val modeNames = sidebarModeNames()
-            SegmentedControl(
-                options = SidebarMode.entries,
-                selected = SidebarMode.Bots,
-                onSelect = {},
-                optionLabel = { modeLabel(it, modeNames, needsYou.size) },
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-            )
+            if (isDesktop) {
+                val modeNames = sidebarModeNames()
+                SegmentedControl(
+                    options = SidebarMode.entries,
+                    selected = SidebarMode.Bots,
+                    onSelect = {},
+                    optionLabel = { modeLabel(it, modeNames, needsYou.size) },
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                )
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 BotsRoster(
                     state = state,
@@ -1331,15 +1653,29 @@ internal fun BotsSidebarSample(
                 )
             }
         }
-        BottomBar(
-            userLabel = userLabel,
-            connection = null,
-            message = null,
-            onDismissMessage = {},
-            onNewChat = {},
-            onAccount = {},
-            modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-        )
+        if (!isDesktop) {
+            MobileBottomDock(
+                tabs = listOf(MobileSidebarTab.Chats, MobileSidebarTab.Bots, MobileSidebarTab.Hub),
+                selectedTab = MobileSidebarTab.Bots,
+                onSelectTab = {},
+                botsBadge = needsYou.size,
+                hubBadge = 2,
+                message = null,
+                onDismissMessage = {},
+                onNewChat = {},
+                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+            )
+        } else {
+            BottomBar(
+                userLabel = userLabel,
+                connection = null,
+                message = null,
+                onDismissMessage = {},
+                onNewChat = {},
+                onAccount = {},
+                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+            )
+        }
     }
 }
 
@@ -1412,7 +1748,7 @@ internal fun MainHeader(
     Column {
         Row(
             Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (isDesktop) 4.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isDesktop) 4.dp else 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // On the desktop this strip is the window's title bar: only the name and gateway are a button, as wide
@@ -1466,7 +1802,12 @@ internal fun MainHeader(
                     Text(
                         "Kyllene",
                         // The name alone, without the mark beside it, so it carries the header.
-                        style = Theme[typography][heading].copy(fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.02).em),
+                        style = Theme[typography][heading].copy(
+                            fontSize = if (isDesktop) 22.sp else 20.sp,
+                            lineHeight = if (isDesktop) 27.sp else 24.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.02).em,
+                        ),
                         color = Theme[colors][text],
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1503,6 +1844,14 @@ internal fun MainHeader(
                 }
                 }
             }
+            if (!isDesktop && onSearch != null) {
+                IconButton(
+                    Lucide.Search,
+                    contentDescription = stringResource(Res.string.sessions_search_chats),
+                    onClick = onSearch,
+                    tint = Theme[colors][textSecondary],
+                )
+            }
             val settingsWord = stringResource(Res.string.common_settings)
             IconButton(
                 Lucide.Settings,
@@ -1511,9 +1860,11 @@ internal fun MainHeader(
                 tint = Theme[colors][textSecondary],
             )
         }
-        // Search looks through chats; the bot roster is short enough to read. The header keeps its height
-        // without the pill, so switching sides doesn't move the switch under the finger.
-        if (onSearch != null) SearchPill(onSearch) else Spacer(Modifier.height(searchRowHeight()))
+        // Desktop keeps the full-width search pill with Ctrl+Shift+F; phones put Search as an icon button
+        // in the single header row above so conversations start immediately underneath.
+        if (isDesktop) {
+            if (onSearch != null) SearchPill(onSearch) else Spacer(Modifier.height(searchRowHeight()))
+        }
     }
 }
 
@@ -1547,7 +1898,7 @@ private val SEARCH_PILL_HEIGHT = 40.dp
 @Composable
 private fun searchRowHeight() = maxOf(MinTouchTarget, SEARCH_PILL_HEIGHT + 8.dp)
 
-/** A pill that opens search, in a full-height touch target. */
+/** A pill that opens search, in a full-height touch target (desktop). */
 @Composable
 private fun SearchPill(onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
@@ -1574,9 +1925,51 @@ private fun SearchPill(onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UnstyledIcon(Lucide.Search, contentDescription = null, tint = Theme[colors][textMuted], modifier = Modifier.size(15.dp))
-            Text(stringResource(Res.string.sessions_search_chats), style = Theme[typography][body].copy(fontSize = 14.sp), color = Theme[colors][textMuted], maxLines = 1, modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.sessions_search_chats), style = Theme[typography][body].copy(fontSize = 14.sp), color = Theme[colors][textMuted], maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             // Its keys, as New chat names Ctrl+N.
             if (isDesktop) Text(keysLabel("Ctrl+Shift+F"), style = Theme[typography][caption], color = Theme[colors][textMuted], maxLines = 1)
+        }
+    }
+}
+
+/** Header shown while picking multiple chats: cancel, how many are picked, and Select all / Clear. */
+@Composable
+internal fun SelectionHeader(
+    count: Int,
+    allSelected: Boolean,
+    canSelectAll: Boolean,
+    onCancel: () -> Unit,
+    onToggleAll: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clearOfWindowControls()
+            .padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(
+            Lucide.X,
+            contentDescription = stringResource(Res.string.sessions_cancel_selection),
+            onClick = onCancel,
+            tint = Theme[colors][textSecondary],
+        )
+        Text(
+            pluralStringResource(Res.plurals.sessions_selected_count, count, count),
+            style = Theme[typography][heading].copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
+            color = Theme[colors][text],
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (canSelectAll) {
+            Button(
+                stringResource(if (allSelected) Res.string.sessions_deselect_all else Res.string.sessions_select_all),
+                onClick = onToggleAll,
+                variant = ButtonVariant.Ghost,
+                size = ButtonSize.Small,
+            )
         }
     }
 }
@@ -1718,6 +2111,14 @@ class ShownChats {
         val elsewhere = windowed()
         val list = rows().filter { it.isChat(deleted.id) || it.id !in elsewhere }
         return neighbourAfterRemoving(list, list.indexOfFirst { it.isChat(deleted.id) })
+    }
+
+    /** The chat to open once all of [deletedIds] are gone, when [openId] is among them. */
+    fun afterAll(deletedIds: Set<String>, openId: String?): SessionSummary? {
+        if (openId == null) return null
+        val elsewhere = windowed()
+        val list = rows().filter { it.isChat(openId) || (it.id !in deletedIds && it.id !in elsewhere) }
+        return neighbourAfterRemoving(list, list.indexOfFirst { it.isChat(openId) })
     }
 }
 
@@ -1895,6 +2296,21 @@ private fun NavTile(link: NavLink, modifier: Modifier = Modifier) {
     }
 }
 
+/** The sidebar's [footer], with the archive's Undo toast above it when [undo] is given ([SidebarUndoToast]). */
+@Composable
+internal fun BoxScope.SidebarFooterStack(undo: SessionsViewModel?, footer: @Composable () -> Unit) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        if (undo != null) {
+            // The list's last rows scroll out from under the toast too, not just the footer.
+            val toastInset = LocalToastInset.current
+            val density = LocalDensity.current
+            DisposableEffect(toastInset) { onDispose { toastInset.value = 0.dp } }
+            Box(Modifier.onSizeChanged { toastInset.value = with(density) { it.height.toDp() } }) { SidebarUndoToast(undo) }
+        }
+        footer()
+    }
+}
+
 /**
  * How much of a sidebar list's end the floating footer covers: room for its last rows to scroll out from under it,
  * and where its scrollbar stops. Measured on the desktop, whose account row is shorter than the 96dp kept for the
@@ -1902,12 +2318,19 @@ private fun NavTile(link: NavLink, modifier: Modifier = Modifier) {
  */
 internal val LocalFooterInset = compositionLocalOf { 96.dp }
 
+/** The height of the Undo toast shown above the sidebar's footer ([SidebarFooterStack]), added to [LocalFooterInset]. */
+private val LocalToastInset = compositionLocalOf { mutableStateOf(0.dp) }
+
 /** The sidebar's ground, under the system bars' insets; [content] puts the modifier it's given on the footer. */
 @Composable
-private fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Unit) {
+internal fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Unit) {
     val density = LocalDensity.current
     var measured by remember { mutableStateOf<Dp?>(null) }
-    CompositionLocalProvider(LocalFooterInset provides (measured.takeIf { isDesktop } ?: 96.dp)) {
+    val toast = remember { mutableStateOf(0.dp) }
+    CompositionLocalProvider(
+        LocalFooterInset provides (measured.takeIf { isDesktop } ?: 96.dp) + toast.value,
+        LocalToastInset provides toast,
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -1915,6 +2338,109 @@ private fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Uni
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)),
         ) {
             content(Modifier.onSizeChanged { measured = with(density) { it.height.toDp() } })
+        }
+    }
+}
+
+/**
+ * Footer shown while picking multiple chats: bulk Pin/Unpin (in Recent), Archive/Unarchive, and Delete.
+ * Fits cleanly at 360dp wide while keeping 48dp touch targets.
+ */
+@Composable
+private fun SelectionBottomBar(
+    enabled: Boolean,
+    archivedView: Boolean,
+    pinTarget: Boolean,
+    message: Said?,
+    onDismissMessage: () -> Unit,
+    onPin: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ground = Theme[colors][sidebarColor]
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(16.dp).background(Brush.verticalGradient(listOf(ground.copy(alpha = 0f), ground))))
+        Column(Modifier.fillMaxWidth().background(ground)) {
+            if (message != null) MessageBanner(message.text(), onDismiss = onDismissMessage, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!archivedView) {
+                    SelectionActionButton(
+                        label = stringResource(if (pinTarget) Res.string.sessions_pin else Res.string.sessions_unpin),
+                        icon = if (pinTarget) Lucide.Pin else Lucide.PinOff,
+                        enabled = enabled,
+                        onClick = onPin,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                SelectionActionButton(
+                    label = stringResource(if (archivedView) Res.string.sessions_unarchive else Res.string.sessions_archive),
+                    icon = if (archivedView) Lucide.ArchiveRestore else Lucide.Archive,
+                    enabled = enabled,
+                    onClick = onArchive,
+                    modifier = Modifier.weight(1f),
+                )
+                SelectionActionButton(
+                    label = stringResource(Res.string.sessions_delete),
+                    icon = Lucide.Trash2,
+                    enabled = enabled,
+                    destructive = true,
+                    onClick = onDelete,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    val fill = if (destructive) Theme[colors][dangerSoft] else Theme[colors][surface2]
+    val fg = if (destructive) Theme[colors][danger] else Theme[colors][text]
+    val border = if (destructive) Theme[colors][danger].copy(alpha = 0.25f) else Theme[colors][stroke]
+    Box(
+        modifier
+            .heightIn(min = MinTouchTarget)
+            .alpha(if (enabled) 1f else 0.4f)
+            .handCursor(enabled)
+            .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(shape)
+                .background(fill, shape)
+                .border(1.dp, border, shape)
+                .indication(interaction, rememberHoverIndication(fg))
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            UnstyledIcon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+            Text(
+                label,
+                style = Theme[typography][dev.hermeskotlin.designsystem.label].copy(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -2143,6 +2669,12 @@ private fun SessionList(
     drafts: Set<String> = emptySet(),
     /** Pinned chats under a "PINNED" label, then [status] and the rest. */
     sectioned: Boolean = false,
+    /** Phone: groups unpinned chats by calendar bucket (Today, Yesterday, Previous 7 days, Older). */
+    mobileGrouped: Boolean = false,
+    /** Phone: promotes chats actively blocked on user approval/question to a top "Needs you" section. */
+    showPriorityWaiting: Boolean = false,
+    /** Reference clock for [mobileGrouped] date buckets. */
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
     /** Which project each chat is in, named on pinned rows. */
     projectIndex: ProjectIndex = ProjectIndex.Empty,
     /** The project the list is narrowed to, whose name the rows leave out. */
@@ -2165,6 +2697,12 @@ private fun SessionList(
     /** Filters and the loading, error or empty notices, shown above the unpinned chats. */
     /** Given a way to focus the first chat listed, for a field above the list. */
     focus: ListFocus? = null,
+    /** Multi-select mode: tapping rows ticks them instead of opening, and swipes pause. */
+    selectionMode: Boolean = false,
+    selectedIds: Set<String> = emptySet(),
+    /** Phone: tapping a row's leading disc starts multi-select with that chat ticked. */
+    onStartSelect: ((SessionSummary) -> Unit)? = null,
+    onToggleSelect: (SessionSummary) -> Unit = {},
     status: LazyListScope.() -> Unit = {},
     header: LazyListScope.() -> Unit = {},
 ) {
@@ -2222,8 +2760,13 @@ private fun SessionList(
 
     val rows: LazyListScope.() -> Unit = rows@{
         header()
+        val (priorityWaiting, remaining) = if (sectioned && showPriorityWaiting && !selectionMode) {
+            splitPriorityWaiting(sessions, statuses)
+        } else {
+            emptyList<SessionSummary>() to sessions
+        }
         // Pinned chats stay on top, marked with a pin.
-        val (pinned, rest) = sessions.partition { it.pinned }
+        val (pinned, rest) = remaining.partition { it.pinned }
         val row: @Composable (SessionSummary) -> Unit = { session ->
             val focus = remember(session.id) { FocusRequester() }
             DisposableEffect(session.id) {
@@ -2231,26 +2774,37 @@ private fun SessionList(
                 onDispose { if (requesters[session.id] === focus) requesters.remove(session.id) }
             }
             SwipeRow(
-                start = swipeRight(session),
-                end = swipeLeft(session),
+                start = if (selectionMode) null else swipeRight(session),
+                end = if (selectionMode) null else swipeLeft(session),
                 shape = RoundedCornerShape(Theme[radii][radiusMedium]),
             ) { swipeActions ->
                 SessionRow(
                     session,
-                    selected = session.id == selectedId,
+                    selected = !selectionMode && session.id == selectedId,
                     showSnippet = showSnippets,
                     status = statuses[session.id],
                     draft = session.id in drafts,
                     // Pinned chats sit apart from their project's others, so their row names it.
                     projectLabel = if (sectioned && session.pinned) projectIndex.labelFor(session, shownProject) else null,
-                    onClick = { onOpen(session) },
-                    onActions = { onActions(session) },
-                    menu = menu?.let { items -> { items(session) } },
+                    selectionMode = selectionMode,
+                    checked = session.id in selectedIds,
+                    onDiscClick = if (!isDesktop && !selectionMode && onStartSelect != null) ({ onStartSelect(session) }) else null,
+                    onClick = { if (selectionMode) onToggleSelect(session) else onOpen(session) },
+                    onActions = { if (selectionMode) onToggleSelect(session) else onActions(session) },
+                    menu = if (selectionMode) null else menu?.let { items -> { items(session) } },
                     modifier = swipeActions.focusRequester(focus),
                 )
             }
         }
         if (sectioned) {
+            if (priorityWaiting.isNotEmpty()) {
+                item(key = "label-needs-you", contentType = SectionLabelType) {
+                    ListLabel(stringResource(Res.string.sessions_filter_needs_you), color = Theme[colors][warning])
+                }
+                items(priorityWaiting, key = { "waiting-${it.id}" }, contentType = { SessionRowType }) { waitingChat ->
+                    PriorityWaitingCard { row(waitingChat) }
+                }
+            }
             if (threads.isNotEmpty()) {
                 if (reorderingThreads) {
                     // One item, so a dragged row moves among the others without the list recycling it.
@@ -2279,16 +2833,18 @@ private fun SessionList(
                     ) { row ->
                         SessionRow(
                             row.session.copy(title = row.thread.name),
-                            selected = row.session.id == selectedId || row.thread.sessionId == selectedId,
+                            selected = !selectionMode && (row.session.id == selectedId || row.thread.sessionId == selectedId),
                             showSnippet = false,
                             status = statuses[row.session.id],
                             draft = row.session.id in drafts,
                             projectLabel = projectIndex.labelFor(row.session, shownProject),
                             thread = true,
-                            onClick = { onOpenThread(row) },
-                            onActions = { onThreadActions(row) },
+                            onClick = { if (!selectionMode) onOpenThread(row) },
+                            onActions = { if (!selectionMode) onThreadActions(row) },
                             // On a desktop the thread's actions are a menu at the pointer: a right-click opens it.
-                            modifier = if (isDesktop) Modifier.onSecondaryPress { onThreadActions(row) } else Modifier,
+                            modifier = Modifier
+                                .then(if (selectionMode) Modifier.alpha(0.45f) else Modifier)
+                                .then(if (isDesktop && !selectionMode) Modifier.onSecondaryPress { onThreadActions(row) } else Modifier),
                         )
                     }
                 }
@@ -2309,14 +2865,24 @@ private fun SessionList(
                     }
                 }
                 items(
-                    visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts),
+                    visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts, selectedIds),
                     key = { it.id },
                     contentType = { SessionRowType },
                 ) { row(it) }
             }
-            // The filter chips head the rest, with no label of their own.
+            // The filter chips (desktop) and loading/error/empty notices.
             status()
-            items(rest, key = { it.id }, contentType = { SessionRowType }) { row(it) }
+            if (mobileGrouped && rest.isNotEmpty()) {
+                val grouped = groupByDateBucket(rest, nowMillis)
+                grouped.forEach { (bucket, chats) ->
+                    item(key = "bucket-${bucket.name}", contentType = SectionLabelType) {
+                        ListLabel(stringResource(bucket.label))
+                    }
+                    items(chats, key = { it.id }, contentType = { SessionRowType }) { row(it) }
+                }
+            } else {
+                items(rest, key = { it.id }, contentType = { SessionRowType }) { row(it) }
+            }
             if (loadingMore) item(key = "loading-more") { ListSpinner() }
             return@rows
         }
@@ -2605,11 +3171,11 @@ internal fun StartThreadFreshDialog(thread: ChatThread?, onDismiss: () -> Unit, 
 }
 
 @Composable
-private fun ListLabel(text: String) {
+private fun ListLabel(text: String, color: Color = Theme[colors][textTertiary]) {
     Text(
         text.uppercase(),
         style = Theme[typography][eyebrow],
-        color = Theme[colors][textTertiary],
+        color = color,
         maxLines = 1,
         modifier = Modifier.padding(start = 10.dp, top = 12.dp, bottom = 6.dp).semantics { heading() },
     )
@@ -2664,9 +3230,10 @@ internal fun visiblePinned(
     selectedId: String?,
     statuses: Map<String, RowStatus>,
     drafts: Set<String>,
+    selectedIds: Set<String> = emptySet(),
 ): List<SessionSummary> =
     if (!collapsed) pinned
-    else pinned.filter { it.id == selectedId || rowTone(statuses[it.id], it.id in drafts) != RowTone.Idle }
+    else pinned.filter { it.id == selectedId || it.id in selectedIds || rowTone(statuses[it.id], it.id in drafts) != RowTone.Idle }
 
 /** The [threads] the Threads section lists, folded the way [visiblePinned] folds Pinned. */
 internal fun visibleThreads(
@@ -2738,6 +3305,12 @@ internal fun SessionRow(
     projectLabel: String? = null,
     /** The row is a thread's: marked as one rather than as pinned. */
     thread: Boolean = false,
+    /** Multi-select mode: shows a check circle in place of the status disc. */
+    selectionMode: Boolean = false,
+    /** Tick state while [selectionMode] is on. */
+    checked: Boolean = false,
+    /** Phone: tapping the leading status circle starts multi-select with this chat ticked. */
+    onDiscClick: (() -> Unit)? = null,
     onClick: () -> Unit,
     onActions: () -> Unit,
     /** The row's right-click menu, on the desktop; null, a right-click does nothing. */
@@ -2745,10 +3318,10 @@ internal fun SessionRow(
     /** Goes on the row's clickable node, as [SwipeRow]'s screen-reader actions must. */
     modifier: Modifier = Modifier,
 ) {
-    if (menu == null) return SessionRowContent(session, selected, showSnippet, status, draft, projectLabel, thread, onClick, onActions, modifier)
+    if (menu == null) return SessionRowContent(session, selected, showSnippet, status, draft, projectLabel, thread, selectionMode, checked, onDiscClick, onClick, onActions, modifier)
     var menuOpen by remember { mutableStateOf(false) }
     SessionRowContent(
-        session, selected, showSnippet, status, draft, projectLabel, thread, onClick, onActions,
+        session, selected, showSnippet, status, draft, projectLabel, thread, selectionMode, checked, onDiscClick, onClick, onActions,
         modifier.onSecondaryPress { menuOpen = true }.menuKeys(menu),
         menuOpen = menuOpen,
     )
@@ -2819,6 +3392,9 @@ private fun SessionRowContent(
     draft: Boolean,
     projectLabel: String?,
     thread: Boolean,
+    selectionMode: Boolean,
+    checked: Boolean,
+    onDiscClick: (() -> Unit)?,
     onClick: () -> Unit,
     onActions: () -> Unit,
     modifier: Modifier,
@@ -2837,13 +3413,22 @@ private fun SessionRowContent(
             RowTone.Idle -> textMuted
         },
     ]
+    val selectionStateText = if (selectionMode) {
+        stringResource(if (checked) Res.string.sessions_row_selected else Res.string.sessions_row_not_selected)
+    } else null
+    val hasDiscTap = !selectionMode && !thread && onDiscClick != null
+    val mobileDiscTarget = !isDesktop && hasDiscTap
     Row(
         modifier
             .fillMaxWidth()
+            .then(if (selectionMode) Modifier.padding(vertical = 1.5.dp) else Modifier)
             .heightIn(min = MinTouchTarget)
             .clip(shape)
             .then(
                 when {
+                    selectionMode && checked -> Modifier
+                        .background(Theme[colors][accentSoft], shape)
+                        .border(1.dp, Theme[colors][accent].copy(alpha = 0.35f), shape)
                     selected -> Modifier.background(Theme[colors][surface2], shape)
                     menuOpen -> Modifier.background(Theme[colors][text].copy(alpha = 0.08f), shape)
                     else -> Modifier
@@ -2853,24 +3438,46 @@ private fun SessionRowContent(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onActions,
-                onLongClickLabel = stringResource(Res.string.sessions_session_actions),
+                onLongClickLabel = stringResource(if (selectionMode) Res.string.sessions_select else Res.string.sessions_session_actions),
                 interactionSource = null,
                 indication = rememberHoverIndication(Theme[colors][text]),
             )
-            .padding(horizontal = 10.dp, vertical = if (isDesktop) 5.dp else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(if (isDesktop) 10.dp else 12.dp),
+            .then(
+                if (selectionStateText != null) Modifier.semantics { stateDescription = selectionStateText }
+                else Modifier,
+            )
+            .padding(
+                start = if (mobileDiscTarget) 0.dp else 10.dp,
+                end = 10.dp,
+                top = if (isDesktop) 5.dp else if (mobileDiscTarget) 2.dp else 8.dp,
+                bottom = if (isDesktop) 5.dp else if (mobileDiscTarget) 2.dp else 8.dp,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(if (isDesktop) 10.dp else if (mobileDiscTarget) 2.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val marked = thread || session.pinned
         val mark = if (thread) Lucide.Hash else Lucide.Pin
         val markLabel = stringResource(if (thread) Res.string.sessions_thread else Res.string.sessions_section_pinned)
         val pinOnly = marked && tone == RowTone.Idle
-        if (pinOnly) {
-            Box(Modifier.size(if (isDesktop) DESKTOP_DISC else 28.dp), contentAlignment = Alignment.Center) {
-                UnstyledIcon(mark, contentDescription = markLabel, tint = Theme[colors][textMuted], modifier = Modifier.size(14.dp))
-            }
+        val selectLabel = stringResource(Res.string.sessions_select)
+        val selectChatLabel = stringResource(Res.string.sessions_select_chat, session.displayTitle)
+        val discModifier = if (hasDiscTap) {
+            Modifier
+                .then(if (mobileDiscTarget) Modifier.size(MinTouchTarget) else Modifier)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = selectLabel, onClick = onDiscClick)
+                .clearAndSetSemantics { contentDescription = selectChatLabel }
         } else {
-            StatusDisc(tone, toneColor)
+            Modifier
+        }
+        Box(discModifier, contentAlignment = Alignment.Center) {
+            when {
+                selectionMode -> SelectionCheck(checked)
+                pinOnly -> Box(Modifier.size(if (isDesktop) DESKTOP_DISC else 28.dp), contentAlignment = Alignment.Center) {
+                    UnstyledIcon(mark, contentDescription = if (hasDiscTap) null else markLabel, tint = Theme[colors][textMuted], modifier = Modifier.size(14.dp))
+                }
+                else -> StatusDisc(tone, toneColor)
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2880,14 +3487,14 @@ private fun SessionRowContent(
                         style = Theme[typography][body].copy(
                             fontSize = if (isDesktop) 14.sp else 14.5.sp,
                             lineHeight = 19.sp,
-                            fontWeight = if (selected || tone != RowTone.Idle && tone != RowTone.Draft) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = if (selected || (selectionMode && checked) || tone != RowTone.Idle && tone != RowTone.Draft) FontWeight.Medium else FontWeight.Normal,
                         ),
                         color = Theme[colors][text],
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (marked && !pinOnly) {
+                if (marked && (!pinOnly || selectionMode)) {
                     UnstyledIcon(mark, contentDescription = markLabel, tint = Theme[colors][textMuted], modifier = Modifier.size(12.dp))
                 }
             }
@@ -2964,6 +3571,30 @@ private val PROJECT_TAG_MAX_WIDTH = 112.dp
 
 /** As little of a row's project name as is kept when the title needs the room ("· herm…"). */
 private val PROJECT_TAG_MIN_WIDTH = 48.dp
+
+/** Circular tick shown in place of [StatusDisc] while picking multiple chats. */
+@Composable
+private fun SelectionCheck(checked: Boolean) {
+    val size = if (isDesktop) DESKTOP_DISC else 28.dp
+    Box(Modifier.size(size).clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        val circleSize = if (isDesktop) 18.dp else 22.dp
+        if (checked) {
+            Box(
+                Modifier.size(circleSize).background(Theme[colors][accent], CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(Lucide.Check, contentDescription = null, tint = Theme[colors][onAccent], modifier = Modifier.size(if (isDesktop) 12.dp else 14.dp))
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(circleSize)
+                    .background(Theme[colors][surface2], CircleShape)
+                    .border(1.5.dp, Theme[colors][strokeStrong], CircleShape),
+            )
+        }
+    }
+}
 
 /** A 28dp disc tinted for [tone], its icon spinning while a turn runs. The row says the same in words. */
 @Composable
@@ -3102,7 +3733,7 @@ private fun ProjectChips(
  * gateway only grouped chats by) and New project, at the end of the projects' row.
  */
 @Composable
-private fun ProjectActions(selected: Project?, onNew: (() -> Unit)?, onOptions: (Project, Rect?) -> Unit, showNew: Boolean = true) {
+internal fun ProjectActions(selected: Project?, onNew: (() -> Unit)?, onOptions: (Project, Rect?) -> Unit, showNew: Boolean = true) {
     if (selected != null && selected.hasOptions(onNew != null)) {
         // A plain holder: only the click reads it.
         val bounds = remember { arrayOfNulls<Rect>(1) }
@@ -3153,7 +3784,7 @@ private fun ProjectDropdown(
 
 /** The button naming the picked project, taking the room the actions beside it leave, and its menu of projects. */
 @Composable
-private fun RowScope.ProjectMenuButton(projects: List<Project>, selected: Project?, onSelect: (Project?) -> Unit) {
+internal fun RowScope.ProjectMenuButton(projects: List<Project>, selected: Project?, onSelect: (Project?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val shape = CircleShape
     val chooseLabel = stringResource(Res.string.sessions_choose_project)
@@ -3269,17 +3900,28 @@ internal fun SessionActionsSheet(
     onStartFresh: ((SessionSummary) -> Unit)? = null,
     /** Makes the chat a thread; null when it can't be one (a thread's chat already, or archived). */
     onMakeThread: ((SessionSummary) -> Unit)? = null,
+    /** Enters multi-select mode with this chat ticked; null from inside an open chat's menu. */
+    onSelect: ((SessionSummary) -> Unit)? = null,
+    /** Marks the chat unread (true) or read (false); null from inside an open chat's menu, which is being read. */
+    onSetUnread: ((SessionSummary, Boolean) -> Unit)? = null,
+    /** Which of those the chat gets, by what its row shows: Mark unread (true), Mark read (false) or neither (null). */
+    readMark: Boolean? = null,
     /** The button it opened from, on the desktop; null opens it at the pointer, as a right-click's menu. */
     anchor: Rect? = null,
 ) {
     // Keep the last target while the sheet animates out.
     var shown by remember { mutableStateOf(session) }
-    if (session != null) shown = session
+    var shownMark by remember { mutableStateOf(readMark) }
+    if (session != null) {
+        shown = session
+        shownMark = readMark
+    }
     ActionSheet(visible = session != null, onDismiss = onDismiss, anchor = anchor) {
         val s = shown ?: return@ActionSheet
         val age = ageOf(s.activityAt)?.let { stringResource(Res.string.sessions_active_ago, agoPhrase(it)) }
         SheetHeader(s.displayTitle, age)
         fun act(block: (SessionSummary) -> Unit) = { onDismiss(); block(s) }
+        onSelect?.let { SheetAction(stringResource(Res.string.sessions_select), Lucide.ListChecks, act(it)) }
         onStartFresh?.let { SheetAction(stringResource(Res.string.sessions_start_fresh), Lucide.RotateCcw, act(it)) }
         onRename?.let { SheetAction(stringResource(Res.string.sessions_rename), Lucide.Pencil, act(it)) }
         onMakeThread?.let { SheetAction(stringResource(Res.string.sessions_make_thread), Lucide.Hash, act(it)) }
@@ -3289,6 +3931,15 @@ internal fun SessionActionsSheet(
                 if (s.pinned) Lucide.PinOff else Lucide.Pin,
                 act(it),
             )
+        }
+        onSetUnread?.let { set ->
+            shownMark?.let { unread ->
+                SheetAction(
+                    stringResource(if (unread) Res.string.sessions_mark_unread else Res.string.sessions_mark_read),
+                    if (unread) Lucide.CircleDot else Lucide.Check,
+                    act { chat -> set(chat, unread) },
+                )
+            }
         }
         onUsage?.let { SheetAction(stringResource(Res.string.sessions_usage_and_cost), Lucide.Gauge, act(it)) }
         onProcesses?.let { SheetAction(stringResource(Res.string.sessions_background_processes), Lucide.SquareTerminal, act(it)) }
@@ -3369,6 +4020,34 @@ internal fun DeleteDialog(session: SessionSummary?, onDismiss: () -> Unit, onDel
             Button(
                 stringResource(Res.string.sessions_delete),
                 onClick = { onDismiss(); onDelete(s) },
+                variant = ButtonVariant.Danger,
+                size = ButtonSize.Small,
+            )
+        },
+    )
+}
+
+@Composable
+internal fun DeleteManyDialog(sessions: List<SessionSummary>, onDismiss: () -> Unit, onDelete: (List<SessionSummary>) -> Unit) {
+    var shown by remember { mutableStateOf(sessions) }
+    if (sessions.isNotEmpty()) shown = sessions
+    val count = shown.size
+    if (count == 0) return
+    Dialog(
+        visible = sessions.isNotEmpty(),
+        onDismissRequest = onDismiss,
+        title = pluralStringResource(Res.plurals.sessions_delete_chats_title, count, count),
+        message = pluralStringResource(Res.plurals.sessions_delete_chats_detail, count, count),
+        actions = {
+            Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+            Button(
+                stringResource(Res.string.sessions_delete),
+                onClick = {
+                    if (sessions.isEmpty()) return@Button
+                    val targets = sessions
+                    onDismiss()
+                    onDelete(targets)
+                },
                 variant = ButtonVariant.Danger,
                 size = ButtonSize.Small,
             )

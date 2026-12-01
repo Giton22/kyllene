@@ -40,6 +40,7 @@
     <string name="settings_section_privacy">隐私</string>
     <string name="settings_section_account">账户</string>
     <string name="settings_section_about">关于</string>
+    <string name="desktop_product_description">Hermes Agent 的桌面客户端。</string>
     <string name="settings_theme">主题</string>
     <string name="settings_theme_system">跟随系统</string>
     <string name="settings_theme_light">浅色</string>
@@ -321,4 +322,6 @@
     <string name="voice_error_system_pickup_timeout">通话连接超时，请重试。</string>
     <string name="plugin_notifications_what_desktop">它会关注你的机器人的对话，并在 Kyllene 运行时将每条新回复通过 ntfy.sh 端到端加密发送到这台电脑。</string>
     <string name="settings_notifications_anywhere_desktop_detail">即使不在网关所在的网络中，也能收到机器人的消息，经 ntfy.sh 端到端加密传送。会在网关上安装 herald-push 插件。Kyllene 运行时可以接收消息。</string>
+    <string name="settings_live_updates">实时更新</string>
+    <string name="settings_live_updates_detail">在 Android 16 或更高版本的锁定屏幕上显示正在运行的聊天和请求。需要启用随处通知。</string>
 </resources>

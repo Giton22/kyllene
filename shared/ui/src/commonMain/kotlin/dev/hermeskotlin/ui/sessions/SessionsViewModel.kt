@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -103,10 +104,18 @@ data class SessionsUiState(
     val listed: List<SessionSummary> get() = if (project != null) projectSessions.orEmpty() else sessions
 }
 
+/** One row's original position in each list before it was archived (or unarchived), so Undo can put it back. */
+data class ArchivedRow(
+    val session: SessionSummary,
+    val index: Int,
+    val searchIndex: Int,
+    val projectIndex: Int = -1,
+)
+
 /**
- * [session] as it was before it was archived (or unarchived), where it sat in the list and in the search
- * results for [query], and the list it was in ([gateway], [profile], [filter]). [atMillis]: when the gateway
- * agreed, so the offer doesn't start over when the screen comes back.
+ * [session] (and every row in [rows] for a bulk action) as it was before it was archived (or unarchived), where it
+ * sat in the list and in the search results for [query], and the list it was in ([gateway], [profile], [filter]).
+ * [atMillis]: when the gateway agreed, so the offer doesn't start over when the screen comes back.
  */
 data class ArchiveUndo(
     val session: SessionSummary,
@@ -120,7 +129,11 @@ data class ArchiveUndo(
     val filter: SessionListFilter = SessionListFilter.Recent,
     val query: String = "",
     val atMillis: Long = 0,
+    val rows: List<ArchivedRow> = listOf(ArchivedRow(session, index, searchIndex, projectIndex)),
 ) {
+    /** How many chats were archived or unarchived together. */
+    val count: Int get() = rows.size
+
     /** What happened, for the toast: Archived, or Unarchived. */
     val message: StringResource get() = if (session.archived) Res.string.sessions_unarchived else Res.string.sessions_archived
 }
@@ -141,6 +154,24 @@ data class RowStatus(val waiting: Waiting? = null, val unread: Boolean = false, 
     val newReply: Boolean get() = unread && !running
     val needsAttention: Boolean get() = waiting != null || newReply
 }
+
+/**
+ * What a row's menu offers for its read state: Mark read (false) for a chat with a reply not yet read, Mark unread
+ * (true) for one with nothing new, or neither (null) while a turn runs in it. The chat that's [open] is being read,
+ * so it can't be marked unread.
+ */
+internal fun RowStatus?.readMark(open: Boolean): Boolean? = when {
+    this?.running == true -> null
+    this?.unread == true -> false
+    open -> null
+    else -> true
+}
+
+/**
+ * The chats being read, which can't be marked unread: the one open in the chat's place ([openSessionId]), also while
+ * a page covers it, as going back to it doesn't read it again, and those open in windows of their own ([windowed]).
+ */
+internal fun chatsBeingRead(openSessionId: String?, windowed: Set<String>): Set<String> = windowed + listOfNotNull(openSessionId)
 
 /** The gateway and profile a list is of; null [profile] is the gateway's launch profile. */
 data class ListBinding(val gateway: SavedGateway, val profile: String?)
@@ -267,6 +298,13 @@ class SessionsViewModel(
     /** The profile whose sessions are listed; null is the gateway's launch profile. */
     private var profile: String? = null
     private var loadJob: Job? = null
+    /** Active bulk mutations: suppresses mid-batch `sessions.changed` reloads so optimistic state isn't reverted. */
+    private var bulkInFlight = 0
+    private var deferredReload = false
+    /** Session ids currently being mutated by an in-flight bulk call, preventing duplicate double-tap requests. */
+    private val inFlightBulkIds = mutableSetOf<String>()
+    /** Chats marked read or unread that the gateway hasn't answered for yet; another tap on one meanwhile does nothing. */
+    private val markingRead = mutableSetOf<String>()
 
     /** When the rows showing were saved on the device (epoch ms); null once the gateway's list replaced them. */
     private var savedShownAt: Long? = null
@@ -344,7 +382,15 @@ class SessionsViewModel(
     fun refresh() = load(refresh = true)
 
     /** Background refetch without the spinner, e.g. when the list becomes visible again. */
-    fun refreshQuietly() = load(refresh = false)
+    fun refreshQuietly() = reloadUnlessBulk()
+
+    /**
+     * A reload nobody asked for (a list event, a reconnect, the list showing again): held until a bulk action's
+     * calls are all in, since the gateway's list read before then still has the rows that action took out.
+     */
+    private fun reloadUnlessBulk() {
+        if (bulkInFlight > 0) deferredReload = true else load(refresh = false)
+    }
 
     fun setFilter(filter: SessionListFilter) {
         if (filter == _state.value.filter) return
@@ -608,6 +654,47 @@ class SessionsViewModel(
     )
 
     /**
+     * Marks [session] unread, or read, here and on the gateway, which shares it with every client. The row shows it
+     * at once and goes back if the gateway says no. A gateway too old to keep read state takes the call without
+     * keeping it, so the mark here holds on its own until the chat is read.
+     */
+    fun setUnread(session: SessionSummary, unread: Boolean) {
+        val scope = bound.value ?: return
+        val (url, profile) = scope
+        if (!markingRead.add(session.id)) return
+        // The row as the gateway will have it, for a chat it already called unread (or read): a watermark of zero
+        // is an explicit mark-unread.
+        updateRow(session.id) {
+            it.copy(unread = unread, lastReadAt = it.lastReadAt?.let { at -> if (unread) 0.0 else maxOf(at, it.activityAt ?: at) })
+        }
+        viewModelScope.launch {
+            try {
+                val before = seenStore.seen(url, profile).first()
+                if (unread) seenStore.markUnread(url, session.id, session.lastReadAt, profile) else seenStore.markSeen(url, session, profile)
+                val result = api.setUnread(url, session.id, unread, profile)
+                if (result is ApiResult.Success) return@launch
+                seenStore.restore(url, session.id, before, profile)
+                // Another gateway or profile listed meanwhile has rows of its own, and nothing to say about this one.
+                if (bound.value != scope) return@launch
+                updateRow(session.id) { it.copy(unread = session.unread, lastReadAt = session.lastReadAt) }
+                _state.update { it.copy(message = result.errorMessage.verbatim(), sessionExpired = result.isExpired) }
+            } finally {
+                markingRead -= session.id
+            }
+        }
+    }
+
+    /** Changes the row [id] wherever it shows: the list, the search results and the project's chats. */
+    private fun updateRow(id: String, change: (SessionSummary) -> SessionSummary) = _state.update { state ->
+        fun List<SessionSummary>.changed() = map { if (it.id == id) change(it) else it }
+        state.copy(
+            sessions = state.sessions.changed(),
+            searchResults = state.searchResults?.changed(),
+            projectSessions = state.projectSessions?.changed(),
+        )
+    }
+
+    /**
      * Archiving moves the row to the other filter, so it leaves the current list either way. Once the
      * gateway agrees, [SessionsUiState.undo] offers to put it back.
      */
@@ -634,34 +721,349 @@ class SessionsViewModel(
             apply = { list -> list.filterNot { it.id == session.id } },
             call = { url, profile -> api.setArchived(url, session.id, !session.archived, profile) },
             // Not when the list moved on (another profile, gateway or filter) while the gateway answered.
-            onSuccess = { if (undo != null && isCurrent(undo)) _state.update { it.copy(undo = undo) } },
+            onSuccess = { if (undo != null && isCurrent(undo)) offer(undo) },
         )
     }
 
-    /** Takes the last archive or unarchive back: the row returns to where it was. */
-    fun undoArchive() {
-        val undo = _state.value.undo ?: return
+    /**
+     * Takes [undo] back: the row (or rows) return to where they were. [undo] is the offer the toast shows, which
+     * it keeps while it fades out, after [dismissUndo] has already cleared it. Only the latest offer, and only
+     * once: an offer that was replaced or already taken back does nothing.
+     */
+    fun undoArchive(undo: ArchiveUndo) {
+        // By value: the toast's state keeps the old instance when an equal offer replaces it.
+        if (undo != lastOffer) return
+        lastOffer = null
         _state.update { it.copy(undo = null) }
         if (!isCurrent(undo)) return
-        val session = undo.session
+        val url = gateway?.gatewayUrl ?: return
+        val activeProfile = profile
         // A reload that started before the undo would bring back the list without the row.
-        loadJob?.cancel()
+        cancelLoadForBulk()
         val sameSearch = query.text.toString() == undo.query
         val sameProject = _state.value.project?.id == undo.projectId
-        mutate(
-            apply = { list -> if (list.any { it.id == session.id }) list else list.withRowAt(session, undo.index) },
-            applySearch = { list ->
-                if (!sameSearch || undo.searchIndex < 0 || list.any { it.id == session.id }) list else list.withRowAt(session, undo.searchIndex)
-            },
-            applyProject = { list ->
-                if (!sameProject || undo.projectIndex < 0 || list.any { it.id == session.id }) list else list.withRowAt(session, undo.projectIndex)
-            },
-            call = { url, profile -> api.setArchived(url, session.id, session.archived, profile) },
-        )
+        val rows = undo.rows
+        val sortedMain = rows.filter { it.index >= 0 }.sortedBy { it.index }
+        val sortedSearch = rows.filter { it.searchIndex >= 0 }.sortedBy { it.searchIndex }
+        val sortedProject = rows.filter { it.projectIndex >= 0 }.sortedBy { it.projectIndex }
+        _state.update { state ->
+            state.withSessions(
+                sortedMain.fold(state.sessions) { acc, r ->
+                    if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.index)
+                },
+            ).copy(
+                searchResults = state.searchResults?.let { list ->
+                    if (!sameSearch) list else sortedSearch.fold(list) { acc, r ->
+                        if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.searchIndex)
+                    }
+                },
+                projectSessions = state.projectSessions?.let { list ->
+                    if (!sameProject) list else sortedProject.fold(list) { acc, r ->
+                        if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.projectIndex)
+                    }
+                },
+            )
+        }
+        val undoIds = rows.mapTo(LinkedHashSet()) { it.session.id }
+        bulkInFlight++
+        inFlightBulkIds += undoIds
+        viewModelScope.launch {
+            try {
+                val failed = HashSet<String>()
+                var lastError: String? = null
+                var expired = false
+                for (row in rows) {
+                    val result = api.setArchived(url, row.session.id, row.session.archived, activeProfile)
+                    if (result !is ApiResult.Success) {
+                        failed += row.session.id
+                        lastError = result.errorMessage
+                        if (result.isExpired) expired = true
+                    }
+                }
+                if (failed.isNotEmpty() && isCurrent(undo)) {
+                    _state.update { state ->
+                        state.withSessions(state.sessions.filterNot { it.id in failed }).copy(
+                            searchResults = state.searchResults?.filterNot { it.id in failed },
+                            projectSessions = state.projectSessions?.filterNot { it.id in failed },
+                            message = lastError.verbatim(),
+                            sessionExpired = expired,
+                        )
+                    }
+                } else if (expired) {
+                    _state.update { it.copy(sessionExpired = true) }
+                }
+            } finally {
+                finishBulk(undoIds)
+            }
+        }
+    }
+
+    /** Pins or unpins every chat in [targets] that isn't already in that state; rolls back any row that fails. */
+    fun setPinnedMany(targets: List<SessionSummary>, pinned: Boolean) {
+        val url = gateway?.gatewayUrl ?: return
+        val activeProfile = profile
+        val scope = bound.value
+        val toChange = targets.distinctBy { it.id }.filter { it.pinned != pinned && it.id !in inFlightBulkIds }
+        if (toChange.isEmpty()) return
+        cancelLoadForBulk()
+        val ids = toChange.mapTo(HashSet()) { it.id }
+        _state.update { state ->
+            fun List<SessionSummary>.patched() = map { if (it.id in ids) it.copy(pinned = pinned) else it }
+            state.copy(
+                sessions = state.sessions.patched(),
+                searchResults = state.searchResults?.patched(),
+                projectSessions = state.projectSessions?.patched(),
+            )
+        }
+        bulkInFlight++
+        inFlightBulkIds += ids
+        viewModelScope.launch {
+            try {
+                val failed = HashSet<String>()
+                var lastError: String? = null
+                var expired = false
+                for (session in toChange) {
+                    val result = api.setPinned(url, session.id, pinned, activeProfile)
+                    if (result !is ApiResult.Success) {
+                        failed += session.id
+                        lastError = result.errorMessage
+                        if (result.isExpired) expired = true
+                    }
+                }
+                if (failed.isNotEmpty() && bound.value == scope) {
+                    _state.update { state ->
+                        fun List<SessionSummary>.reverted() = map { if (it.id in failed) it.copy(pinned = !pinned) else it }
+                        state.copy(
+                            sessions = state.sessions.reverted(),
+                            searchResults = state.searchResults?.reverted(),
+                            projectSessions = state.projectSessions?.reverted(),
+                            message = lastError.verbatim(),
+                            sessionExpired = expired,
+                        )
+                    }
+                } else if (expired) {
+                    _state.update { it.copy(sessionExpired = true) }
+                }
+            } finally {
+                finishBulk(ids)
+            }
+        }
+    }
+
+    /**
+     * Archives or unarchives every chat in [targets]; rows leave the current list at once, failed ones return to
+     * their slots, and Undo puts every succeeded row back in one tap.
+     */
+    fun setArchivedMany(targets: List<SessionSummary>, archived: Boolean) {
+        val url = gateway?.gatewayUrl ?: return
+        val activeProfile = profile
+        val scope = bound.value
+        val toChange = targets.distinctBy { it.id }.filter { it.archived != archived && it.id !in inFlightBulkIds }
+        if (toChange.isEmpty()) return
+        cancelLoadForBulk()
+        val before = _state.value
+        val captured = toChange.map { s ->
+            ArchivedRow(
+                session = s,
+                index = before.sessions.indexOfFirst { it.id == s.id },
+                searchIndex = before.searchResults?.indexOfFirst { it.id == s.id } ?: -1,
+                projectIndex = before.projectSessions?.indexOfFirst { it.id == s.id } ?: -1,
+            )
+        }
+        val ids = toChange.mapTo(HashSet()) { it.id }
+        val savedQuery = query.text.toString()
+        _state.update { state ->
+            state.withSessions(state.sessions.filterNot { it.id in ids }).copy(
+                searchResults = state.searchResults?.filterNot { it.id in ids },
+                projectSessions = state.projectSessions?.filterNot { it.id in ids },
+            )
+        }
+        bulkInFlight++
+        inFlightBulkIds += ids
+        viewModelScope.launch {
+            try {
+                val succeeded = mutableListOf<ArchivedRow>()
+                val failed = mutableListOf<ArchivedRow>()
+                var lastError: String? = null
+                var expired = false
+                for (row in captured) {
+                    val result = api.setArchived(url, row.session.id, archived, activeProfile)
+                    if (result is ApiResult.Success) {
+                        succeeded += row
+                    } else {
+                        failed += row
+                        lastError = result.errorMessage
+                        if (result.isExpired) expired = true
+                    }
+                }
+                if (bound.value != scope) {
+                    if (expired) _state.update { it.copy(sessionExpired = true) }
+                    return@launch
+                }
+                val sameFilter = _state.value.filter == before.filter
+                if (failed.isNotEmpty() && sameFilter) {
+                    val restoreMain = failed.filter { it.index >= 0 }.sortedBy { it.index }
+                    val restoreSearch = failed.filter { it.searchIndex >= 0 }.sortedBy { it.searchIndex }
+                    val restoreProject = failed.filter { it.projectIndex >= 0 }.sortedBy { it.projectIndex }
+                    val sameSearch = query.text.toString() == savedQuery
+                    val sameProject = _state.value.project?.id == before.project?.id
+                    _state.update { state ->
+                        state.withSessions(
+                            restoreMain.fold(state.sessions) { acc, r ->
+                                if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.index)
+                            },
+                        ).copy(
+                            searchResults = state.searchResults?.let { list ->
+                                if (!sameSearch) list else restoreSearch.fold(list) { acc, r ->
+                                    if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.searchIndex)
+                                }
+                            },
+                            projectSessions = state.projectSessions?.let { list ->
+                                if (!sameProject) list else restoreProject.fold(list) { acc, r ->
+                                    if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.projectIndex)
+                                }
+                            },
+                            message = lastError.verbatim(),
+                            sessionExpired = expired,
+                        )
+                    }
+                } else if (expired) {
+                    _state.update { it.copy(sessionExpired = true) }
+                }
+                val listed = succeeded.filter { it.index >= 0 || it.searchIndex >= 0 || it.projectIndex >= 0 }
+                if (listed.isNotEmpty() && sameFilter) {
+                    val first = listed.first()
+                    val undo = ArchiveUndo(
+                        session = first.session,
+                        index = first.index,
+                        searchIndex = first.searchIndex,
+                        projectId = before.project?.id,
+                        projectIndex = first.projectIndex,
+                        gateway = url,
+                        profile = activeProfile,
+                        filter = before.filter,
+                        query = savedQuery,
+                        atMillis = clock.now().toEpochMilliseconds(),
+                        rows = listed,
+                    )
+                    if (isCurrent(undo)) offer(undo)
+                }
+            } finally {
+                finishBulk(ids)
+            }
+        }
+    }
+
+    /** Deletes every chat in [targets]; failed ones return to their slots and show why. */
+    fun deleteMany(targets: List<SessionSummary>) {
+        val url = gateway?.gatewayUrl ?: return
+        val activeProfile = profile
+        val scope = bound.value
+        val toDelete = targets.distinctBy { it.id }.filter { it.id !in inFlightBulkIds }
+        if (toDelete.isEmpty()) return
+        cancelLoadForBulk()
+        val before = _state.value
+        val captured = toDelete.map { s ->
+            ArchivedRow(
+                session = s,
+                index = before.sessions.indexOfFirst { it.id == s.id },
+                searchIndex = before.searchResults?.indexOfFirst { it.id == s.id } ?: -1,
+                projectIndex = before.projectSessions?.indexOfFirst { it.id == s.id } ?: -1,
+            )
+        }
+        val ids = toDelete.mapTo(HashSet()) { it.id }
+        val savedQuery = query.text.toString()
+        _state.update { state ->
+            state.withSessions(state.sessions.filterNot { it.id in ids }).copy(
+                searchResults = state.searchResults?.filterNot { it.id in ids },
+                projectSessions = state.projectSessions?.filterNot { it.id in ids },
+            )
+        }
+        bulkInFlight++
+        inFlightBulkIds += ids
+        viewModelScope.launch {
+            try {
+                val failed = mutableListOf<ArchivedRow>()
+                var lastError: String? = null
+                var expired = false
+                for (row in captured) {
+                    val result = api.delete(url, row.session.id, activeProfile)
+                    if (result is ApiResult.Success) {
+                        lastChats.forget(url, row.session.id, activeProfile)
+                        cache?.forgetChat(url, activeProfile, row.session.id)
+                    } else {
+                        failed += row
+                        lastError = result.errorMessage
+                        if (result.isExpired) expired = true
+                    }
+                }
+                if (failed.isNotEmpty() && bound.value == scope && _state.value.filter == before.filter) {
+                    val restoreMain = failed.filter { it.index >= 0 }.sortedBy { it.index }
+                    val restoreSearch = failed.filter { it.searchIndex >= 0 }.sortedBy { it.searchIndex }
+                    val restoreProject = failed.filter { it.projectIndex >= 0 }.sortedBy { it.projectIndex }
+                    val sameSearch = query.text.toString() == savedQuery
+                    val sameProject = _state.value.project?.id == before.project?.id
+                    _state.update { state ->
+                        state.withSessions(
+                            restoreMain.fold(state.sessions) { acc, r ->
+                                if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.index)
+                            },
+                        ).copy(
+                            searchResults = state.searchResults?.let { list ->
+                                if (!sameSearch) list else restoreSearch.fold(list) { acc, r ->
+                                    if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.searchIndex)
+                                }
+                            },
+                            projectSessions = state.projectSessions?.let { list ->
+                                if (!sameProject) list else restoreProject.fold(list) { acc, r ->
+                                    if (acc.any { it.id == r.session.id }) acc else acc.withRowAt(r.session, r.projectIndex)
+                                }
+                            },
+                            message = lastError.verbatim(),
+                            sessionExpired = expired,
+                        )
+                    }
+                } else if (expired) {
+                    _state.update { it.copy(sessionExpired = true) }
+                }
+            } finally {
+                finishBulk(ids)
+            }
+        }
+    }
+
+    /**
+     * Cancels an in-flight list load so stale pre-mutation rows cannot overwrite an optimistic bulk edit,
+     * clears any active loading/refreshing spinners immediately, and schedules one fresh reload after the batch.
+     */
+    private fun cancelLoadForBulk() {
+        val wasLoading = loadJob?.isActive == true
+        loadJob?.cancel()
+        if (wasLoading) {
+            deferredReload = true
+            _state.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
+        }
+    }
+
+    private fun finishBulk(ids: Set<String>) {
+        inFlightBulkIds -= ids
+        bulkInFlight = (bulkInFlight - 1).coerceAtLeast(0)
+        if (bulkInFlight == 0 && deferredReload) {
+            deferredReload = false
+            load(refresh = false)
+        }
     }
 
     private fun isCurrent(undo: ArchiveUndo): Boolean =
         undo.gateway == gateway?.gatewayUrl && undo.profile == profile && undo.filter == _state.value.filter
+
+    /** The last offer of Undo, until it's taken back or replaced; [dismissUndo] leaves it for a toast fading out. */
+    private var lastOffer: ArchiveUndo? = null
+
+    private fun offer(undo: ArchiveUndo) {
+        lastOffer = undo
+        _state.update { it.copy(undo = undo) }
+    }
 
     fun dismissUndo() = _state.update { it.copy(undo = null) }
 
@@ -733,6 +1135,15 @@ class SessionsViewModel(
         }
     }
 
+    private fun SessionsUiState.withSessions(rows: List<SessionSummary>): SessionsUiState {
+        val was = sessions.mapTo(HashSet()) { row -> row.id }
+        val now = rows.mapTo(HashSet()) { row -> row.id }
+        // A row of the gateway's pages leaving (or coming back) moves the rows after it by one there too.
+        val moved = rows.count { row -> row.id !in was && filter.pages(row) } -
+            sessions.count { row -> row.id !in now && filter.pages(row) }
+        return copy(sessions = rows, nextOffset = (nextOffset + moved).coerceAtLeast(0))
+    }
+
     /** Optimistic row update: apply locally (list, search results, project), call the server, roll back on failure. */
     private fun mutate(
         apply: (List<SessionSummary>) -> List<SessionSummary>,
@@ -745,15 +1156,7 @@ class SessionsViewModel(
         val profile = profile
         val before = _state.value
         _state.update {
-            val rows = apply(it.sessions)
-            val was = it.sessions.mapTo(HashSet()) { row -> row.id }
-            val now = rows.mapTo(HashSet()) { row -> row.id }
-            // A row of the gateway's pages leaving (or coming back) moves the rows after it by one there too.
-            val moved = rows.count { row -> row.id !in was && it.filter.pages(row) } -
-                it.sessions.count { row -> row.id !in now && it.filter.pages(row) }
-            it.copy(
-                sessions = rows,
-                nextOffset = (it.nextOffset + moved).coerceAtLeast(0),
+            it.withSessions(apply(it.sessions)).copy(
                 searchResults = it.searchResults?.let(applySearch),
                 projectSessions = it.projectSessions?.let(applyProject),
             )
@@ -846,7 +1249,9 @@ class SessionsViewModel(
             connection.events
                 .filter { it.type in REFRESH_EVENTS }
                 .debounce(400)
-                .collect { load(refresh = false) }
+                .collect {
+                    reloadUnlessBulk()
+                }
         }
         // Projects come over the socket, which may connect after the list (REST) has loaded.
         viewModelScope.launch {
@@ -862,7 +1267,7 @@ class SessionsViewModel(
             connection.state.collect { state ->
                 val connected = state is ConnectionState.Connected
                 if (!connected) _listReads.tryEmit(ListRead.Stale)
-                if (connected && !wasConnected) load(refresh = false)
+                if (connected && !wasConnected) reloadUnlessBulk()
                 wasConnected = connected
             }
         }

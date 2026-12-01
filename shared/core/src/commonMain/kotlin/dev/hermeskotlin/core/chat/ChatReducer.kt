@@ -43,8 +43,16 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
         "message.start" -> releaseQueued(event.admissionId).let { before ->
             // A reply this opens is a new turn's, which carries nothing from a corrected one whose end went unseen.
             val fresh = if (before.messages.openReplyIndex() >= 0) before else before.copy(responseStart = null)
+            val keepExistingStart = before.running && before.turnStartedAtMillis != null
+            val stampedStart = now?.let { (it * 1000.0).toLong() }
             fresh.withOpenReply { it }.copy(
                 running = true,
+                turnStartedAtMillis = if (keepExistingStart) before.turnStartedAtMillis else stampedStart,
+                turnStartSource = when {
+                    keepExistingStart -> before.turnStartSource
+                    stampedStart != null -> TurnStartSource.Authoritative
+                    else -> TurnStartSource.None
+                },
                 error = null,
                 // A new turn hasn't planned yet; the last plan is from before (a correction keeps its turn's plan).
                 todosLive = before.todosLive && before.running,
@@ -53,7 +61,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             )
         }
         "session.usage" -> copy(usage = SessionUsage.parse(payload?.get("usage") as? JsonObject) ?: usage)
-        "message.delta" -> appendText(payload.string("text"))
+        "message.delta" -> appendText(payload.string("text"), now)
         "message.interim" ->
             // Text next to tool calls; when already streamed it is in the text already. The event doesn't say whether
             // it's Codex commentary or a step's own text, so it stays text.
@@ -62,7 +70,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 this
             } else {
                 val atResponseStart = atResponseStart()
-                appendText(payload.string("text")?.let { "$it\n\n" }).let { if (atResponseStart) it.markResponseStart(afterTool = false) else it }
+                appendText(payload.string("text")?.let { "$it\n\n" }, now).let { if (atResponseStart) it.markResponseStart(afterTool = false) else it }
             }
         "reasoning.delta", "reasoning.available" -> payload.string("text")?.let { chunk ->
             withOpenReply { it.copy(reasoning = it.reasoning + chunk) }
@@ -82,8 +90,10 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 input = ToolDetails.input(payload?.get("args"), payload.string("args_text")),
                 agentScreen = AgentScreen.from(payload.string("name") ?: "", payload?.get("args")),
             ).let { if (it.name == DELEGATE_TOOL) it.copy(tasks = delegatedTasks(payload?.get("args"), null)) else it }
+            val stampedStart = turnStartedAtMillis ?: now?.let { (it * 1000.0).toLong() }
+            val nextSource = if (turnStartedAtMillis != null) turnStartSource else if (stampedStart != null) TurnStartSource.Authoritative else TurnStartSource.None
             withOpenReply { reply -> reply.copy(tools = reply.tools.filterNot { it.id == id } + tool) }
-                .copy(running = true, thinkingFrame = null)
+                .copy(running = true, turnStartedAtMillis = stampedStart, turnStartSource = nextSource, thinkingFrame = null)
                 .markResponseStart(afterTool = true)
         }
         // The model is still writing the call's arguments; say what's coming.
@@ -259,9 +269,12 @@ internal fun ChatState.withInfo(info: JsonObject?): ChatState {
     )
 }
 
-private fun ChatState.appendText(chunk: String?): ChatState {
+private fun ChatState.appendText(chunk: String?, now: Double?): ChatState {
     if (chunk.isNullOrEmpty()) return this
-    return withOpenReply { it.copy(text = it.text + chunk) }.copy(running = true)
+    val stampedStart = turnStartedAtMillis ?: now?.let { (it * 1000.0).toLong() }
+    val nextSource = if (turnStartedAtMillis != null) turnStartSource else if (stampedStart != null) TurnStartSource.Authoritative else TurnStartSource.None
+    return withOpenReply { it.copy(text = it.text + chunk) }
+        .copy(running = true, turnStartedAtMillis = stampedStart, turnStartSource = nextSource)
 }
 
 private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
@@ -358,6 +371,8 @@ private fun ChatState.withPromptRow(persisted: JsonObject?): ChatState {
 
 private fun ChatState.endTurn(messages: List<ChatMessage>, finalUsage: SessionUsage?) = copy(
     running = false,
+    turnStartedAtMillis = null,
+    turnStartSource = TurnStartSource.None,
     status = null,
     statusKind = null,
     thinkingFrame = null,

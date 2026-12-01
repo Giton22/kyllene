@@ -40,6 +40,7 @@
     <string name="settings_section_privacy">Adatvédelem</string>
     <string name="settings_section_account">Fiók</string>
     <string name="settings_section_about">Névjegy</string>
+    <string name="desktop_product_description">Asztali kliens a Hermes Agenthez.</string>
     <string name="settings_theme">Téma</string>
     <string name="settings_theme_system">Rendszer</string>
     <string name="settings_theme_light">Világos</string>
@@ -323,4 +324,6 @@
     <string name="voice_error_system_pickup_timeout">A hívás kapcsolása túllépte az időkorlátot. Próbáld újra.</string>
     <string name="plugin_notifications_what_desktop">Figyeli a botjaid csevegéseit, és amíg a Kyllene fut, minden új választ elküld erre a számítógépre, végpontok közötti titkosítással az ntfy.sh-n keresztül.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Értesülj a botjaidról a Gateway hálózatán kívül is, végpontok közötti titkosítással az ntfy.sh-n keresztül. Telepíti a herald-push bővítményt a Gateway-re. Az üzenetek addig érkeznek meg, amíg a Kyllene fut.</string>
+    <string name="settings_live_updates">Élő frissítések</string>
+    <string name="settings_live_updates_detail">Az aktív beszélgetések és kérések megjelenítése a zárolási képernyőn Android 16-tól. Az Értesítések bárhol bekapcsolása szükséges.</string>
 </resources>

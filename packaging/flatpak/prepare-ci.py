@@ -9,6 +9,7 @@ import datetime
 import json
 from pathlib import Path
 import re
+import xml.etree.ElementTree as ET
 
 DEVEL = 'app.kyllene.Kyllene.Devel'
 STABLE = 'app.kyllene.Kyllene'
@@ -37,11 +38,17 @@ def stable(manifest, module, version):
 
 def stable_files(directory, version, date):
     """The stable app's .desktop file and metainfo, from the Devel ones: its own ID and name, and this release."""
-    desktop = (directory / (DEVEL + '.desktop')).read_text()
-    desktop = desktop.replace(DEVEL, STABLE).replace('Name=Kyllene (Development)', 'Name=Kyllene')
-    (directory / (STABLE + '.desktop')).write_text(desktop)
-    metainfo = (directory / (DEVEL + '.metainfo.xml')).read_text()
-    metainfo = metainfo.replace(DEVEL, STABLE).replace('<name>Kyllene (Development)</name>', '<name>Kyllene</name>')
+    desktop = (directory / (DEVEL + '.desktop')).read_text(encoding='utf-8')
+    desktop = desktop.replace(DEVEL, STABLE)
+    prefix, header, groups = desktop.partition('[Desktop Entry]\n')
+    if not header:
+        raise ValueError('Expected a [Desktop Entry] group')
+    entry, next_group, actions = groups.partition('\n[')
+    # Action groups also use Name keys. Only the main app title changes in a release.
+    entry = re.sub(r'^(Name(?:\[[^\]\n]+\])?)[ \t]*=.*$', r'\1=Kyllene', entry, flags=re.M)
+    desktop = prefix + header + entry + next_group + actions
+    metainfo = (directory / (DEVEL + '.metainfo.xml')).read_text(encoding='utf-8')
+    metainfo = metainfo.replace(DEVEL, STABLE)
     # A pre-release (1.2.3-rc.1) is a development release to software centres.
     kind = 'development' if '-' in version else 'stable'
     metainfo, count = re.subn(r'<releases>.*?</releases>',
@@ -49,7 +56,16 @@ def stable_files(directory, version, date):
                               metainfo, flags=re.S)
     if count != 1:
         raise ValueError('Expected one <releases> element in the metainfo')
-    (directory / (STABLE + '.metainfo.xml')).write_text(metainfo)
+    component = ET.fromstring(metainfo)
+    names = component.findall('name')
+    xml_lang = '{http://www.w3.org/XML/1998/namespace}lang'
+    if sum(xml_lang not in name.attrib for name in names) != 1:
+        raise ValueError('Expected one default <name> element in the metainfo')
+    for name in names:
+        name.text = 'Kyllene'
+    (directory / (STABLE + '.desktop')).write_text(desktop, encoding='utf-8')
+    (directory / (STABLE + '.metainfo.xml')).write_bytes(
+        ET.tostring(component, encoding='UTF-8', xml_declaration=True) + b'\n')
 
 
 if __name__ == '__main__':
@@ -62,7 +78,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     if args.release is not None and not VERSION.fullmatch(args.release):
         raise ValueError('A release version is major.minor.patch, optionally with a -suffix of letters, digits and dots')
-    manifest = json.loads(args.manifest.read_text())
+    manifest = json.loads(args.manifest.read_text(encoding='utf-8'))
     # By name, so a dependency module added before the app can't take its place.
     modules = [m for m in manifest['modules'] if isinstance(m, dict) and m.get('name') == 'kyllene']
     if len(modules) != 1:
@@ -76,4 +92,4 @@ if __name__ == '__main__':
         stable(manifest, modules[0], args.release)
         stable_files(args.manifest.parent, args.release, datetime.datetime.now(datetime.timezone.utc).date().isoformat())
         output = 'release.json'
-    args.manifest.with_name(output).write_text(json.dumps(manifest, indent=2) + '\n')
+    args.manifest.with_name(output).write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')

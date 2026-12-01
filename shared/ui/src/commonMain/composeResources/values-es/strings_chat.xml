@@ -419,6 +419,7 @@
     <string name="chat_wont_fire_again">No volverá a dispararse. El chat se queda.</string>
 
     <string name="chat_new_chat">Chat nuevo</string>
+    <string name="chat_share_title">Compartir en un chat</string>
     <string name="chat_options">Opciones del chat</string>
     <string name="chat_status_needs_answer">Necesita tu respuesta</string>
     <string name="chat_status_working">Trabajando</string>
@@ -472,9 +473,9 @@
 
     <string name="chat_notice_voice_mic">La voz necesita el micrófono. Permítelo en los ajustes de Android.</string>
     <string name="chat_notice_dictation_mic">El dictado necesita el micrófono. Permítelo en los ajustes de Android.</string>
-    <string name="chat_notice_no_desktop_voice">El chat de voz aún no está en el escritorio.</string>
-    <string name="chat_notice_no_desktop_dictation">El dictado aún no está en el escritorio.</string>
-    <string name="chat_notice_voice_needs_ffmpeg">El chat de voz necesita ffmpeg en /usr/bin/ffmpeg para decir sus respuestas. Instálalo y vuelve a iniciar el chat de voz.</string>
+    <string name="chat_notice_no_desktop_voice">El chat de voz aún no está disponible en macOS.</string>
+    <string name="chat_notice_no_desktop_dictation">El dictado aún no está disponible en macOS.</string>
+    <string name="chat_notice_voice_needs_ffmpeg">El chat de voz necesita ffmpeg en el PATH para decir sus respuestas (en Linux, en el PATH o en /usr/bin/ffmpeg). Instálalo y reinicia Kyllene.</string>
     <string name="chat_notice_nothing_waiting">Nada pendiente</string>
     <string name="chat_notice_adopted">Adoptaste a %1$s</string>
     <string name="chat_notice_prompt_not_sent">El prompt no se envió: Kyllene no pudo contactar con el Gateway. Está en el cuadro de texto.</string>
