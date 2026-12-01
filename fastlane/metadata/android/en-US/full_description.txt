@@ -10,7 +10,7 @@ What you can do:
 • Search, pin, and organize sessions by project with Running and Needs you filters, plus bots, rooms, and scheduled jobs
 • Toggle skills, toolsets, and MCP servers, edit gateway config, and view 30-day usage and cost insights
 • Keep recent chats readable offline, save multiple gateways, and lock the app with fingerprint, face, or screen lock
-• Talk to Hermes from your wrist with companion apps for Wear OS and Pebble watches
+• Talk to Hermes from your wrist with the Pebble watch companion app (Wear OS companion support is available in the GitHub release build)
 
 It works over local Wi-Fi, Tailscale, or HTTPS, including gateways behind Cloudflare Access (with a service token) and browser SSO/OIDC sign-in. There is no Kyllene server, no account, and no analytics or tracking; saved credentials and offline chats are encrypted with a key in the Android Keystore. Optional off-network push notifications (gateway to phone) run end-to-end encrypted over ntfy without Google services, and optional phone tools stay off until you switch each one on.
 

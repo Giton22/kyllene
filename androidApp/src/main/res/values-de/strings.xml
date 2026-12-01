@@ -86,7 +86,6 @@
     <string name="notification_answer_not_connected">Nicht mit dem Gateway verbunden. Öffne Kyllene, um zu antworten.</string>
 
     <string name="call_needs_microphone">Kyllene braucht für Anrufe das Mikrofon. Die Frage steht im Chat.</string>
-    <string name="call_new_session">Neue Sitzung</string>
 
     <string name="phone_allow">Erlauben</string>
     <string name="phone_deny">Ablehnen</string>
