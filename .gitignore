@@ -14,3 +14,7 @@ captures/
 # Local release signing (see androidApp/build.gradle.kts)
 keystore.properties
 *.jks
+
+# Python bytecode
+__pycache__/
+*.pyc
