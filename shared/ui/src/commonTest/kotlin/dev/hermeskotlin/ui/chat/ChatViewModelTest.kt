@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelStore
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
@@ -486,7 +487,7 @@ class ChatViewModelTest {
         val (vm, _) = viewModel()
         vm.composer.setTextAndPlaceCursorAtEnd("half typed")
 
-        vm.replyTo("Done.\n\nOpen the file.")
+        vm.replyTo("reply", "Done.\n\nOpen the file.")
 
         // The quote on one line above, then a blank line and what was already typed; the caret under the quote.
         val text = vm.composer.text.toString()
@@ -498,9 +499,9 @@ class ChatViewModelTest {
     fun replyingToTheSameReplyAgainLeavesTheDraftAsItIs() = runTest(dispatcher) {
         val (vm, _) = viewModel()
 
-        vm.replyTo("Done.")
+        vm.replyTo("reply", "Done.")
         vm.composer.edit { append("typing my answer") }
-        vm.replyTo("Done.")
+        vm.replyTo("reply", "Done.")
 
         // One quote, the answer under it still there.
         assertEquals("> Done.\n\ntyping my answer", vm.composer.text.toString())
@@ -512,10 +513,80 @@ class ChatViewModelTest {
         vm.startQueuedEdit(vm.queuedKey())
         vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
 
-        vm.replyTo("Done.")
+        vm.replyTo("reply", "Done.")
 
         // The quote would land in an edit whose send rewrites the transcript after it.
         assertEquals("second, edited", vm.composer.text.toString())
+    }
+
+    @Test
+    fun choosingAnotherReplyReplacesTheQuoteAndPreservesTheAnswer() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.replyTo("first", "First.")
+        vm.composer.edit { append("My answer") }
+        vm.replyTo("second", "Second.")
+        assertEquals("> Second.\n\nMy answer", vm.composer.text.toString())
+
+        vm.replyTo("first", "First.")
+        assertEquals("> First.\n\nMy answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aDifferentReplyWithTheSameExcerptStillMovesTheCaret() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.replyTo("first", "Done.")
+        vm.composer.edit {
+            append("My answer")
+            selection = TextRange(length)
+        }
+        vm.replyTo("second", "Done.")
+
+        assertEquals("> Done.\n\nMy answer", vm.composer.text.toString())
+        assertEquals("> Done.\n\n".length, vm.composer.selection.start)
+    }
+
+    @Test
+    fun aQuoteInAnUnsentDraftStaysReplaceableAfterSwitchingChats() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, "first", "First chat")
+        val second = ChatTarget(gateway, "second", "Second chat")
+        vm.open(first)
+        runCurrent()
+        vm.replyTo("a", "First reply.")
+        vm.composer.edit { append("My answer") }
+        vm.open(second)
+        runCurrent()
+        vm.replyTo("a", "Different chat.")
+        vm.open(first)
+        runCurrent()
+
+        vm.replyTo("b", "Second reply.")
+        assertEquals("> Second reply.\n\nMy answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun quotingAReplyLeavesAnAsideDraftRoutedToTheSideQuestion() = runTest(dispatcher) {
+        val (vm, _) = viewModel(authority = true) { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":false,"revision":1}"""
+                "prompt.btw" -> """{"task_id":"side-1"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "s1" }
+        vm.askAside(CommentSource("first", "your last reply"), SelectionAnchor.whole("Two options"))
+        vm.composer.edit { append("Which option is shorter?") }
+        val draft = vm.composer.text.toString()
+
+        vm.replyTo("second", "Both options are available.")
+        assertEquals(draft, vm.composer.text.toString())
+        vm.send()
+        runCurrent()
+
+        assertEquals(listOf("prompt.btw"), sentMethods().filter { it == "prompt.btw" || it == "prompt.submit" })
     }
 
     private val scribe = BotIdentity("scribe", "Scribe")

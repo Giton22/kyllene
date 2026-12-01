@@ -56,8 +56,8 @@ interface ChatActions {
     /** Starts a `/btw` side question about the selection in the composer. */
     fun askAside(source: CommentSource, anchor: SelectionAnchor)
 
-    /** Quotes [text], a reply or prompt, above the composer: the next message is an answer to it. */
-    fun replyTo(text: String) {}
+    /** Quotes the finished reply identified by [key] above the composer. */
+    fun replyTo(key: String, text: String) {}
 
     fun answer(request: InputRequest, result: JsonObject)
 

@@ -1185,6 +1185,9 @@ internal fun ChatView(
                             LocalCommentHost provides commentHost,
                         ) {
                             key(conversationKey) {
+                                val commandDraft by remember(actions.composer) {
+                                    derivedStateOf { SlashCommand.looksLikeCommand(actions.composer.text.trim().toString()) }
+                                }
                                 Messages(
                                     listed,
                                     conversationKey = conversationKey,
@@ -1202,6 +1205,7 @@ internal fun ChatView(
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
+                                    canReply = editing == null && !(attachments.isEmpty() && commandDraft),
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
                                     onReadLatest = onReadLatest,
@@ -2041,6 +2045,7 @@ private fun Messages(
     connected: Boolean,
     canChange: Boolean,
     editing: String?,
+    canReply: Boolean,
     /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
     replaceable: Set<String> = emptySet(),
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
@@ -2365,9 +2370,7 @@ private fun Messages(
                                     onReact = if (connected && chat.replyReactionsSupported) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
-                                    // Not while a prompt is edited: the quote would land in that edit, and its send
-                                    // takes the rewind path. The view model guards it too.
-                                    onReply = if (editing == null) actions::replyTo else null,
+                                    onReply = if (canReply) ({ text -> actions.replyTo(message.key, text) }) else null,
                                     onPauseReading = actions::pauseReading,
                                     onResumeReading = actions::resumeReading,
                                 )

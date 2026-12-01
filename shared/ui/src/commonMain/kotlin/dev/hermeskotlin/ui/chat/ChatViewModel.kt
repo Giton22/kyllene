@@ -471,6 +471,12 @@ class ChatViewModel(
     private val commentTrays = mutableMapOf<String, List<PendingComment>>()
     private var lastCommentId = 0L
 
+    private data class ReplyQuote(val key: String, val prefix: String)
+
+    private var replyQuote: ReplyQuote? = null
+    /** Quotes in drafts left in other chats, scoped like the attachment tray. */
+    private val replyQuoteTrays = mutableMapOf<String, ReplyQuote>()
+
     /** The chat whose draft the composer holds; null while it's being restored, so nothing is saved over it. */
     private var draftOf: ChatTarget? = null
 
@@ -613,6 +619,8 @@ class ChatViewModel(
         if (tray.isEmpty()) trays.remove(trayKey(open, chat)) else trays[trayKey(open, chat)] = tray
         val comments = _comments.value
         if (comments.isEmpty()) commentTrays.remove(trayKey(open, chat)) else commentTrays[trayKey(open, chat)] = comments
+        val quote = replyQuote?.takeIf { text.startsWith(it.prefix) }
+        if (quote == null) replyQuoteTrays.remove(trayKey(open, chat)) else replyQuoteTrays[trayKey(open, chat)] = quote
         viewModelScope.launch { saveDraft(open, chat, text) }
     }
 
@@ -627,6 +635,7 @@ class ChatViewModel(
         val clean = outside && target.storedSessionId == null
         _attachments.value = trays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
         _comments.value = commentTrays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
+        replyQuote = replyQuoteTrays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }
         viewModelScope.launch {
             val saved = when {
                 clean -> null
@@ -1073,21 +1082,23 @@ class ChatViewModel(
     }
 
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) {
+        replyQuote = null
         composer.setTextAndPlaceCursorAtEnd("/btw About “${quoteOneLine(anchor.text)}” in ${source.label}: ")
     }
 
-    override fun replyTo(text: String) {
-        // While a prompt is edited the quote would land in that edit, whose send rewrites the transcript after it.
-        if (_editing.value != null) return
-        val quote = "> ${quoteOneLine(text)}\n\n"
-        // The same reply quoted again is already at the composer's head: leave the draft as it is.
-        if (composer.text.startsWith(quote)) return
+    override fun replyTo(key: String, text: String) {
+        // These drafts take a different Send path. An already-open menu can outlive the draft state.
+        if (_editing.value != null ||
+            (_attachments.value.isEmpty() && SlashCommand.looksLikeCommand(composer.text.trim().toString()))
+        ) return
+        val current = replyQuote?.takeIf { composer.text.startsWith(it.prefix) }
+        if (current?.key == key) return
+        val prefix = "> ${quoteOneLine(text)}\n\n"
         composer.edit {
-            // What was already typed stays, and the caret waits under the quote, ready for the answer.
-            val typed = toString()
-            replace(0, length, quote + typed)
-            selection = TextRange(quote.length)
+            replace(0, current?.prefix?.length ?: 0, prefix)
+            selection = TextRange(prefix.length)
         }
+        replyQuote = ReplyQuote(key, prefix)
         viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
     }
 
@@ -1356,6 +1367,8 @@ class ChatViewModel(
         val command = SlashCommand.parse(text.trim()).takeIf { attachments.isEmpty() }
         if (command?.name == "") return
         discardImagePastes()
+        val sentQuote = replyQuote?.takeIf { text.startsWith(it.prefix) }
+        replyQuote = null
         // Commands run at once either way; they never become a turn to queue. Waiting comments stay for the next prompt.
         if (command != null) {
             composer.clearText()
@@ -1383,6 +1396,7 @@ class ChatViewModel(
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) {
                 giveBack(text)
+                if (session.value === chat && replyQuote == null) replyQuote = sentQuote
                 _attachments.update { attachments + it }
                 _comments.update { comments + it }
             }
