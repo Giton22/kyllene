@@ -51,7 +51,7 @@ val notifyModule = module {
     single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
     single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
     single { WatchNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
-    single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { RoomNotifier(get(), get(), get(), get(), get(), get()) }
     single { PushStore(androidContext()) } bind PushKeys::class
     single { InboxApi(get(), get()) }

@@ -17,10 +17,10 @@ import dev.hermeskotlin.android.push.PushListener
 import dev.hermeskotlin.android.pebble.PebbleApps
 import dev.hermeskotlin.android.pebble.PebbleRequests
 import dev.hermeskotlin.android.pebble.PebbleRinger
-import dev.hermeskotlin.android.wear.WatchAccentSync
-import dev.hermeskotlin.android.wear.WatchRinger
+import dev.hermeskotlin.android.wear.WearCompanion
 import dev.hermeskotlin.android.wear.WearRequests
 import dev.hermeskotlin.android.wear.wearModule
+import dev.hermeskotlin.android.wear.wearPlatformModule
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.phone.PhoneToolsBridge
 import dev.hermeskotlin.core.push.PushSetup
@@ -61,17 +61,17 @@ class HermesApplication : Application() {
         super.onCreate()
         val koin = startKoin {
             androidContext(this@HermesApplication)
-            modules(sharedModules + notifyModule + wearModule)
+            modules(sharedModules + notifyModule + wearModule + wearPlatformModule)
         }.koin
         // Before anything the Pebble app hands over is read: only the picked Pebble app is heard.
         PebbleApps.choose(this, koin.get())
         slowHeartbeatWhenUnused(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
         koin.get<WearRequests>().start()
         koin.get<PebbleRequests>().start()
-        koin.get<WatchRinger>().start()
-        // Wear OS watches and Pebbles ring along with the phone.
-        koin.get<ChatNotifications>().alsoRings = ChatNotifications.AllRings(listOf(koin.get<WatchRinger>(), koin.get<PebbleRinger>()))
-        koin.get<WatchAccentSync>().start()
+        val wear = koin.get<WearCompanion>()
+        wear.start()
+        // Wear OS watches (in `full`) and Pebbles ring along with the phone.
+        koin.get<ChatNotifications>().alsoRings = ChatNotifications.AllRings(listOfNotNull(wear.ringer, koin.get<PebbleRinger>()))
         koin.get<ChatNotifier>().start()
         koin.get<BotNotifier>().start()
         koin.get<RoomNotifier>().start()
