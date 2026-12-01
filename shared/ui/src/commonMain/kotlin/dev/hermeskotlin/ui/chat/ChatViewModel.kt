@@ -1091,11 +1091,23 @@ class ChatViewModel(
         if (_editing.value != null ||
             (_attachments.value.isEmpty() && SlashCommand.looksLikeCommand(composer.text.trim().toString()))
         ) return
+        // While an approval or clarify waits the composer is hidden, and the quote would land in it unseen.
+        if (state.value.inputRequests.isNotEmpty()) return
+        // The composer is still being filled from the saved draft; quoting first would lose the draft.
+        if (target != null && draftOf == null) return
         val current = replyQuote?.takeIf { composer.text.startsWith(it.prefix) }
-        if (current?.key == key) return
+        if (current?.key == key) {
+            // The keyboard may have dropped since; raise it even though the draft doesn't change.
+            viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
+            return
+        }
         val prefix = "> ${quoteOneLine(text)}\n\n"
+        // A quote the tracker no longer knows (a restored draft, or text given back ahead of it) is still replaced.
+        val head = composer.text.toString()
+        val stale = current?.prefix
+            ?: head.indexOf("\n\n").takeIf { it > 0 && head.startsWith("> ") }?.let { head.substring(0, it + 2) }
         composer.edit {
-            replace(0, current?.prefix?.length ?: 0, prefix)
+            replace(0, stale?.length ?: 0, prefix)
             selection = TextRange(prefix.length)
         }
         replyQuote = ReplyQuote(key, prefix)
@@ -1361,6 +1373,11 @@ class ChatViewModel(
         val attachments = _attachments.value
         val comments = _comments.value
         if (text.isBlank() && attachments.isEmpty() && comments.isEmpty()) return
+        // A quoted reply alone would go out as a turn that answers the agent with itself; keep it in the draft.
+        val quote = replyQuote
+        if (attachments.isEmpty() && comments.isEmpty() && quote != null &&
+            text.trimEnd() == quote.prefix.trimEnd()
+        ) return
         _editing.value?.let { key ->
             return if (_editingQueued.value) sendQueuedEdit(chat, key, text, comments) else sendEdit(chat, key, text, comments)
         }
@@ -1396,7 +1413,14 @@ class ChatViewModel(
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) {
                 giveBack(text)
-                if (session.value === chat && replyQuote == null) replyQuote = sentQuote
+                // The quote the text came back with is tracked again; one quoted since the send started stays.
+                if (session.value === chat) {
+                    replyQuote = when {
+                        replyQuote?.takeIf { text.startsWith(it.prefix) } != null -> replyQuote
+                        sentQuote != null && text.startsWith(sentQuote.prefix) -> sentQuote
+                        else -> null
+                    }
+                }
                 _attachments.update { attachments + it }
                 _comments.update { comments + it }
             }
