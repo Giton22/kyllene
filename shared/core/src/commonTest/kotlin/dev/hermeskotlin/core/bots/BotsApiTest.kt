@@ -5,11 +5,14 @@ import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class BotsApiTest {
@@ -96,5 +99,87 @@ class BotsApiTest {
         val api = api(backgroundScope) { """{"ok":false}""" }
 
         assertFailsWith<RpcException> { api.setAvatar("scribe", byteArrayOf(1)) }
+    }
+
+    /** The order the gateway was sent the picture and the look in, and the look's fields. */
+    private val order = mutableListOf<String>()
+    private val looks = mutableListOf<JsonObject>()
+
+    /** A gateway with one bot, `scribe`, whose picture write answers [asset]. */
+    private suspend fun editor(scope: CoroutineScope, asset: () -> String): BotsApi {
+        val gateway = FakeGateway(scope, reconnects = false)
+        gateway.answer = { call ->
+            when (call.method) {
+                "profiles.list" -> """{"profiles":[{"name":"scribe","ui_meta":{"hermes-bots":{"shape":"pill","imageKind":"shape"}},"ui_meta_revisions":{"hermes-bots":1}}]}"""
+                "profiles.set_asset" -> {
+                    order += if (call.params["clear"] != null) "clear" else "picture"
+                    asset()
+                }
+                "profiles.configure" -> {
+                    call.params["ui_meta"]?.let {
+                        order += "look"
+                        looks += it.jsonObject["hermes-bots"]!!.jsonObject
+                    }
+                    """{"ok":true,"applied":{"ui_meta":true}}"""
+                }
+                else -> "{}"
+            }
+        }
+        return BotsApi(gateway.start())
+    }
+
+    private val photoLook = mapOf("custom" to JsonPrimitive(true), "imageKind" to JsonPrimitive("photo"))
+
+    @Test
+    fun aNewPictureGoesUpBeforeTheLookThatDrawsIt() = runTest {
+        val api = editor(backgroundScope) { """{"ok":true,"asset":"avatar","size":4}""" }
+
+        assertNull(api.editBotWithAvatar("scribe", null, null, photoLook, byteArrayOf(1, 2, 3, 4)))
+
+        assertEquals(listOf("picture", "look"), order)
+        assertEquals("photo", looks.single()["imageKind"]?.jsonPrimitive?.contentOrNull)
+    }
+
+    @Test
+    fun aPictureTakenAwayGoesOnceTheLookNoLongerDrawsIt() = runTest {
+        val api = editor(backgroundScope) { """{"ok":true,"asset":"avatar","size":0,"removed":1}""" }
+        val shapeLook = mapOf("custom" to JsonPrimitive(true), "imageKind" to JsonPrimitive("shape"))
+
+        assertNull(api.editBotWithAvatar("scribe", null, null, shapeLook, null))
+
+        assertEquals(listOf("look", "clear"), order)
+    }
+
+    @Test
+    fun aLookThatFailsLeavesThePictureInPlace() = runTest {
+        val gateway = FakeGateway(backgroundScope, reconnects = false)
+        gateway.answer = { call ->
+            when (call.method) {
+                "profiles.list" -> """{"profiles":[{"name":"scribe"}]}"""
+                "profiles.set_asset" -> { order += "clear"; """{"ok":true,"asset":"avatar"}""" }
+                else -> "error:5000"
+            }
+        }
+        val api = BotsApi(gateway.start())
+
+        assertFailsWith<RpcException> { api.editBotWithAvatar("scribe", "new", null, mapOf("imageKind" to JsonPrimitive("shape")), null) }
+
+        assertEquals(emptyList(), order)
+    }
+
+    @Test
+    fun aPictureTheGatewayTurnsDownKeepsTheRestOfTheLookAndSaysWhy() = runTest {
+        val api = editor(backgroundScope) { "error:4069:asset too large" }
+        val look = photoLook + ("shape" to JsonPrimitive("circle"))
+
+        val problem = api.editBotWithAvatar("scribe", null, null, look, byteArrayOf(1))
+
+        assertNotNull(problem)
+        val saved = looks.single()
+        // The shape the user also picked still holds on the default bot, which needs `custom` for it.
+        assertEquals("true", saved["custom"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("circle", saved["shape"]?.jsonPrimitive?.contentOrNull)
+        // Not "photo" for a picture that didn't go up: the bot keeps being drawn as it was.
+        assertEquals("shape", saved["imageKind"]?.jsonPrimitive?.contentOrNull)
     }
 }

@@ -126,6 +126,7 @@
     <string name="bots_photo_change">Fotó cseréje</string>
     <string name="bots_photo_remove">Fotó eltávolítása</string>
     <string name="bots_photo_save_failed">Nem sikerült menteni %1$s képét.</string>
+    <string name="bots_photo_dialog_title">A bot képe</string>
     <string name="bots_shape_circle">Kör</string>
     <string name="bots_shape_squircle">Lekerekített négyzet</string>
     <string name="bots_shape_pill">Kapszula</string>

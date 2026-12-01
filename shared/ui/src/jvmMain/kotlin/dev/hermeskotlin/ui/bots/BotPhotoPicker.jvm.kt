@@ -8,9 +8,14 @@ import dev.hermeskotlin.ui.chat.IMAGE_EXTENSIONS
 import dev.hermeskotlin.ui.chat.decodeScaled
 import dev.hermeskotlin.ui.chat.fromDialog
 import dev.hermeskotlin.ui.chat.openFiles
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.bots_photo_dialog_title
+import dev.hermeskotlin.ui.resources.wallpaper_dialog_failed
+import dev.hermeskotlin.ui.resources.wallpaper_read_failed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.EncodedImageFormat
@@ -28,21 +33,26 @@ actual fun rememberBotPhotoPicker(onPicked: (ByteArray) -> Unit, onError: (Strin
     return remember {
         {
             scope.launch {
-                val file = fromDialog { openFiles("Bot picture", multiple = false, IMAGE_EXTENSIONS) }
-                    .getOrElse { return@launch failed.value("Couldn't open the file dialog.") }
+                val title = getString(Res.string.bots_photo_dialog_title)
+                val file = fromDialog { openFiles(title, multiple = false, IMAGE_EXTENSIONS) }
+                    .getOrElse { return@launch failed.value(getString(Res.string.wallpaper_dialog_failed)) }
                     .firstOrNull() ?: return@launch
                 val bytes = withContext(Dispatchers.IO) {
                     runCatching {
                         file.takeIf { it.length() <= MAX_BOT_PHOTO_BYTES }?.readBytes()
-                            ?.let { decodeScaled(it, BOT_PHOTO_EDGE * 2) }
+                            ?.let { decodeScaled(it, decodeEdge(it)) }
                             ?.let(::squarePng)
                     }.getOrNull()
                 }
-                if (bytes != null) picked.value(bytes) else failed.value("Couldn't read that picture.")
+                if (bytes != null) picked.value(bytes) else failed.value(getString(Res.string.wallpaper_read_failed))
             }
         }
     }
 }
+
+/** The long edge to decode [bytes] at (Skia reads the size without decoding), for [botPhotoDecodeEdge]. */
+private fun decodeEdge(bytes: ByteArray): Int =
+    runCatching { Image.makeFromEncoded(bytes).use { botPhotoDecodeEdge(it.width, it.height) } }.getOrDefault(BOT_PHOTO_EDGE * 2)
 
 /** The square at the middle of [bitmap], drawn at [BOT_PHOTO_EDGE] px and encoded as a PNG. */
 private fun squarePng(bitmap: Bitmap): ByteArray? = bitmap.use { source ->

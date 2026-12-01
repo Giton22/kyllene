@@ -126,6 +126,7 @@
     <string name="bots_photo_change">Trocar foto</string>
     <string name="bots_photo_remove">Remover foto</string>
     <string name="bots_photo_save_failed">Não foi possível salvar a imagem de %1$s.</string>
+    <string name="bots_photo_dialog_title">Imagem do bot</string>
     <string name="bots_shape_circle">Círculo</string>
     <string name="bots_shape_squircle">Quadrado arredondado</string>
     <string name="bots_shape_pill">Pílula</string>

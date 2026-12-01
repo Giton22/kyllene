@@ -21,3 +21,17 @@ internal fun centreSquare(width: Int, height: Int): Triple<Int, Int, Int> {
     val side = minOf(width, height)
     return Triple((width - side) / 2, (height - side) / 2, side)
 }
+
+/**
+ * The long edge to decode a [width] by [height] photo at, so the square at its middle is still twice
+ * [BOT_PHOTO_EDGE] across: read at a fixed long edge, a panorama's square would be a sliver stretched to size.
+ */
+internal fun botPhotoDecodeEdge(width: Int, height: Int): Int {
+    val long = maxOf(width, height).toLong()
+    val short = minOf(width, height).toLong()
+    if (short <= 0) return BOT_PHOTO_EDGE * 2
+    return (BOT_PHOTO_EDGE * 2L * long / short).coerceIn(BOT_PHOTO_EDGE * 2L, MAX_BOT_PHOTO_DECODE_EDGE.toLong()).toInt()
+}
+
+/** The longest edge a bot's photo is decoded at, so a very long strip can't take a whole photo's memory. */
+internal const val MAX_BOT_PHOTO_DECODE_EDGE = 4096

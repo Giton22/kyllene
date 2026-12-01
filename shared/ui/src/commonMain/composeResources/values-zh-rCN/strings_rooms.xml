@@ -124,6 +124,7 @@
     <string name="bots_photo_change">更换照片</string>
     <string name="bots_photo_remove">移除照片</string>
     <string name="bots_photo_save_failed">无法保存 %1$s 的头像。</string>
+    <string name="bots_photo_dialog_title">机器人头像</string>
     <string name="bots_shape_circle">圆形</string>
     <string name="bots_shape_squircle">圆角方形</string>
     <string name="bots_shape_pill">胶囊</string>

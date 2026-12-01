@@ -428,27 +428,26 @@ class BotsViewModel(
     suspend fun details(bot: Bot): BotDetails? = runCatching { api.describe(bot.name) }.getOrNull()
 
     /**
-     * Saves an edit; only what changed is sent, so an edit made on Desktop meanwhile isn't undone. A new
-     * [photo] goes up before the look that says to draw it, so no client draws a picture that isn't there yet.
+     * Saves an edit; only what changed is sent, so an edit made on Desktop meanwhile isn't undone. A changed
+     * [photo] and the look go in the order [BotsApi.editBotWithAvatar] keeps, so no client draws a picture that
+     * isn't there; one the gateway doesn't keep is said, with why, and the rest is saved all the same.
      */
     fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onDone: () -> Unit) {
         if (_busy.value != null) return
         _busy.value = words(Res.string.bots_saving)
         viewModelScope.launch {
             try {
-                val png = when (photo) {
-                    PhotoEdit.Unchanged -> null
-                    PhotoEdit.Removed -> null
-                    is PhotoEdit.Picked -> photo.png
+                if (photo == PhotoEdit.Unchanged) {
+                    api.editBot(bot.name, description, soul, look)
+                } else {
+                    val png = (photo as? PhotoEdit.Picked)?.png
+                    val problem = api.editBotWithAvatar(bot.name, description, soul, look, png)
+                    if (problem == null) {
+                        showAvatar(bot, png)
+                    } else {
+                        _state.update { it.copy(notice = wordsThen(Res.string.bots_photo_save_failed, problem.message, bot.label)) }
+                    }
                 }
-                if (photo != PhotoEdit.Unchanged && !savePhoto(bot, png)) {
-                    // The look would point at a picture that isn't there: the rest is saved, the look waits.
-                    api.editBot(bot.name, description, soul, look - "imageKind" - "custom")
-                    _state.update { it.copy(notice = words(Res.string.bots_photo_save_failed, bot.label)) }
-                    onDone()
-                    return@launch
-                }
-                api.editBot(bot.name, description, soul, look)
                 health.recheck(bot.name)
                 onDone()
             } catch (e: CancellationException) {
@@ -577,22 +576,11 @@ class BotsViewModel(
         bot.name.takeIf { seenStore.seen(url, bot.name).first().isUnread(chat, resolvedId = bot.canonicalSession?.openId) }
     }.toSet()
 
-    /**
-     * Sends [bot]'s new picture (null takes it away) and shows it at once, without waiting for the roster.
-     * False when the gateway didn't keep it.
-     */
-    private suspend fun savePhoto(bot: Bot, png: ByteArray?): Boolean {
-        try {
-            api.setAvatar(bot.name, png)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return false
-        }
+    /** Shows [bot]'s new picture (null: its shape) at once, without waiting for the roster. */
+    private fun showAvatar(bot: Bot, png: ByteArray?) {
         _avatars.update { if (png == null) it - bot.name else it + (bot.name to png) }
         // Asked again on the next roster read, which may still name the old picture.
         avatarsAsked.remove(bot.name)
-        return true
     }
 
     private fun loadAvatars(bots: List<Bot>) {
