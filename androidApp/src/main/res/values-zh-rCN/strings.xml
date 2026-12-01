@@ -171,4 +171,11 @@
     <string name="phone_place_not_accepted">未被接受</string>
     <string name="phone_place_no_reach">Kyllene 无法连接到网关</string>
     <string name="phone_place_refused">网关拒绝了它</string>
+    <string name="channel_live_update_name">实时更新</string>
+    <string name="notification_live_idle">空闲</string>
+    <string name="notification_live_working">运行中</string>
+    <string name="notification_live_approval">等待批准</string>
+    <string name="notification_live_waiting">需要你处理</string>
+    <string name="notification_live_open">打开</string>
+    <string name="notification_live_review">在聊天中查看</string>
 </resources>

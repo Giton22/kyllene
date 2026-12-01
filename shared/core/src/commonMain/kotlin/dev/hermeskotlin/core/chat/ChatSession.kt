@@ -3647,6 +3647,8 @@ class ChatSession(
     /** The runtime id, when it was attached on [client]; one from an earlier socket is null, since it's no good on this one. */
     private fun liveRuntimeId(client: JsonRpcClient): String? = _state.value.runtimeSessionId?.takeIf { attachedClient === client }
 
+    internal fun isAttachedTo(client: JsonRpcClient): Boolean = liveRuntimeId(client) != null
+
     /**
      * `session.resume` the stored id; the reply's `session_id` is the runtime id events carry. After a drop
      * ([reconnected]) the same runtime picks up from the last event applied (see [catchUp]); a new one, or one

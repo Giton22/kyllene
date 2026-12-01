@@ -173,4 +173,11 @@
     <string name="phone_place_not_accepted">nem fogadták el</string>
     <string name="phone_place_no_reach">A Kyllene nem érte el a Gateway-t</string>
     <string name="phone_place_refused">a Gateway elutasította</string>
+    <string name="channel_live_update_name">Élő frissítések</string>
+    <string name="notification_live_idle">Tétlen</string>
+    <string name="notification_live_working">Dolgozik</string>
+    <string name="notification_live_approval">Jóváhagyásra vár</string>
+    <string name="notification_live_waiting">Rád vár</string>
+    <string name="notification_live_open">Megnyitás</string>
+    <string name="notification_live_review">Ellenőrzés a beszélgetésben</string>
 </resources>
