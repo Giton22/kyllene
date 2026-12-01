@@ -33,5 +33,8 @@ internal fun botPhotoDecodeEdge(width: Int, height: Int): Int {
     return (BOT_PHOTO_EDGE * 2L * long / short).coerceIn(BOT_PHOTO_EDGE * 2L, MAX_BOT_PHOTO_DECODE_EDGE.toLong()).toInt()
 }
 
-/** The longest edge a bot's photo is decoded at, so a very long strip can't take a whole photo's memory. */
-internal const val MAX_BOT_PHOTO_DECODE_EDGE = 4096
+/**
+ * The longest edge a bot's photo is decoded at, so a very long strip can't take a whole photo's memory (Android
+ * samples by halves, so it may hold up to twice this before scaling down).
+ */
+internal const val MAX_BOT_PHOTO_DECODE_EDGE = 2048

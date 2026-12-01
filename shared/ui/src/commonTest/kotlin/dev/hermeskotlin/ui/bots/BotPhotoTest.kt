@@ -41,7 +41,7 @@ class BotPhotoTest {
         assertKeepsSharpSquare(6000, 1800)
         assertKeepsSharpSquare(1800, 6000)
         // One shorter than the square is read whole.
-        assertKeepsSharpSquare(3000, 400)
+        assertKeepsSharpSquare(2000, 400)
     }
 
     @Test

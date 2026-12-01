@@ -457,6 +457,8 @@ class BotsViewModel(
                 onDone()
             } finally {
                 _busy.value = null
+                // Whatever part of a picture change went through, the next roster read shows what the gateway kept.
+                if (photo != PhotoEdit.Unchanged) avatarsAsked.remove(bot.name)
                 refreshNow()
             }
         }
@@ -579,8 +581,6 @@ class BotsViewModel(
     /** Shows [bot]'s new picture (null: its shape) at once, without waiting for the roster. */
     private fun showAvatar(bot: Bot, png: ByteArray?) {
         _avatars.update { if (png == null) it - bot.name else it + (bot.name to png) }
-        // Asked again on the next roster read, which may still name the old picture.
-        avatarsAsked.remove(bot.name)
     }
 
     private fun loadAvatars(bots: List<Bot>) {
