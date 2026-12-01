@@ -44,6 +44,7 @@ import dev.hermeskotlin.ui.chat.PendingSwitch
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -119,6 +120,7 @@ class BotsViewModel(
     attention: AttentionTracker,
     /** The chats saved on this device, which go with their bot. */
     private val cache: OfflineCache? = null,
+    private val active: ActiveSessions? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BotsUiState())
@@ -151,6 +153,14 @@ class BotsViewModel(
             needsYou(state.all, waiting, troubles, routines)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
+
+    /** Bots whose chat has a turn running on the gateway right now, by profile name. */
+    val runningBots: StateFlow<Set<String>> = visible.flatMapLatest { shown ->
+        if (!shown) return@flatMapLatest emptyFlow()
+        combine(_state, attention.running) { state, running ->
+            runningBots(state.all, running)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptySet())
 
     private val _mode = MutableStateFlow(SidebarMode.Chats)
     val mode: StateFlow<SidebarMode> = _mode.asStateFlow()
@@ -235,6 +245,20 @@ class BotsViewModel(
                     if (connected && _state.value.all.isEmpty()) refreshNow()
                 }
         }
+        // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
+        // so every bot on the roster shows its Running and Waiting marks even when not open.
+        if (active != null) {
+            viewModelScope.launch {
+                _state.map { state -> state.all.mapTo(LinkedHashSet()) { it.name } }
+                    .distinctUntilChanged()
+                    .collect { names -> active.watchProfiles(this@BotsViewModel, names) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        active?.unwatchProfiles(this)
+        super.onCleared()
     }
 
     fun bind(url: GatewayUrl) {
@@ -478,13 +502,27 @@ class BotsViewModel(
     /** The bot's SOUL and description, for its editor; null when they couldn't be read. */
     suspend fun details(bot: Bot): BotDetails? = runCatching { api.describe(bot.name) }.getOrNull()
 
-    /** Saves an edit; only what changed is sent, so an edit made on Desktop meanwhile isn't undone. */
-    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, onDone: () -> Unit) {
+    /**
+     * Saves an edit; only what changed is sent, so an edit made on Desktop meanwhile isn't undone. A changed
+     * [photo] and the look go in the order [BotsApi.editBotWithAvatar] keeps, so no client draws a picture that
+     * isn't there; one the gateway doesn't keep is said, with why, and the rest is saved all the same.
+     */
+    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onDone: () -> Unit) {
         if (_busy.value != null) return
         _busy.value = words(Res.string.bots_saving)
         viewModelScope.launch {
             try {
-                api.editBot(bot.name, description, soul, look)
+                if (photo == PhotoEdit.Unchanged) {
+                    api.editBot(bot.name, description, soul, look)
+                } else {
+                    val png = (photo as? PhotoEdit.Picked)?.png
+                    val problem = api.editBotWithAvatar(bot.name, description, soul, look, png)
+                    if (problem == null) {
+                        showAvatar(bot, png)
+                    } else {
+                        _state.update { it.copy(notice = wordsThen(Res.string.bots_photo_save_failed, problem.message, bot.label)) }
+                    }
+                }
                 health.recheck(bot.name)
                 onDone()
             } catch (e: CancellationException) {
@@ -494,6 +532,8 @@ class BotsViewModel(
                 onDone()
             } finally {
                 _busy.value = null
+                // Whatever part of a picture change went through, the next roster read shows what the gateway kept.
+                if (photo != PhotoEdit.Unchanged) avatarsAsked.remove(bot.name)
                 refreshNow()
             }
         }
@@ -692,6 +732,11 @@ class BotsViewModel(
         }
         // A very long run of steps since the last look: older pages may still hold a reply, so it isn't known.
         return null
+    }
+
+    /** Shows [bot]'s new picture (null: its shape) at once, without waiting for the roster. */
+    private fun showAvatar(bot: Bot, png: ByteArray?) {
+        _avatars.update { if (png == null) it - bot.name else it + (bot.name to png) }
     }
 
     private fun loadAvatars(bots: List<Bot>) {

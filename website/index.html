@@ -3,20 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kyllene: the Hermes Agent app for Android</title>
-<meta name="description" content="Kyllene is a free, open source Android app for Hermes Agent. Connect to your own Hermes dashboard, chat with your agent, approve what it wants to do and follow its work from your phone.">
+<title>Kyllene: Hermes Agent Android app</title>
+<meta name="description" content="Kyllene is a free, open-source Hermes Agent Android app. Connect to your Hermes dashboard to chat, approve commands, and follow your agent.">
 <meta name="theme-color" content="#0b0d14">
 <link rel="canonical" href="https://kyllene.app/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Kyllene">
 <meta property="og:url" content="https://kyllene.app/">
-<meta property="og:title" content="Kyllene: the Hermes Agent app for Android">
-<meta property="og:description" content="Chat with Hermes and approve its work from your phone. Free, open source, no account.">
+<meta property="og:title" content="Kyllene: Hermes Agent Android app">
+<meta property="og:description" content="Free, open-source Hermes Agent Android app. Chat with Hermes and approve its work from your phone, with no account and no third-party server.">
 <meta property="og:image" content="https://kyllene.app/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kyllene: Hermes Agent Android app">
+<meta name="twitter:description" content="Free, open-source Hermes Agent Android app. Chat with Hermes and approve its work from your phone.">
+<meta name="twitter:image" content="https://kyllene.app/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
@@ -26,13 +30,13 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Kyllene",
-  "alternateName": "Kyllene for Hermes Agent",
-  "description": "A free, open source Android app for Hermes Agent: chat with your agent, approve its actions and follow its work from your phone.",
+  "alternateName": ["Kyllene for Hermes Agent", "Kyllene Hermes Android app"],
+  "description": "A free, open-source Hermes Agent Android app: connect to your own Hermes dashboard, chat with your agent, approve its actions and follow its work from Android, Wear OS, or Pebble.",
   "url": "https://kyllene.app/",
   "image": "https://kyllene.app/og.png",
-  "operatingSystem": "Android 8.0 or newer",
+  "operatingSystem": "Android 8.0 or newer, Wear OS, Pebble, Linux",
   "applicationCategory": "UtilitiesApplication",
-  "softwareVersion": "0.14.0",
+  "softwareVersion": "0.20.0",
   "downloadUrl": "https://github.com/Giton22/kyllene/releases/latest",
   "license": "https://opensource.org/licenses/MIT",
   "isAccessibleForFree": true,
@@ -41,15 +45,64 @@
   "sameAs": ["https://github.com/Giton22/kyllene"]
 }
 </script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is there a Hermes Agent app for Android?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Kyllene is a native Android app for Hermes Agent, for Android 8.0 and newer, with companion apps for Wear OS and Pebble watches. It is free and open source under the MIT license."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I need my own Hermes server?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Kyllene connects to Hermes Agent's dashboard, started with hermes dashboard on your server, homelab, VPS or Tailnet. Your chats stay between your phone and your gateway."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I use Kyllene away from home?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, over Tailscale or an HTTPS address, including gateways behind Cloudflare Access. With the optional push plugin, encrypted notifications reach you outside your network too, without Google services."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is Kyllene made by Nous Research?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Nous Research makes Hermes Agent. Kyllene is an independent, MIT-licensed project built in the open on GitHub."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where do I get updates for Kyllene?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Each release is published on GitHub. Kyllene notifies you when a new release is out, and installing the new APK keeps your sign-in and settings."
+      }
+    }
+  ]
+}
+</script>
 </head>
 <body>
 
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="#top"><img src="favicon.svg" alt="">Kyllene</a>
+    <a class="brand" href="#top">Kyllene</a>
     <nav class="nav" aria-label="Main">
       <a href="#features">Features</a>
       <a href="#how">How it connects</a>
+      <a href="#guides">Guides</a>
       <a href="#privacy">Privacy</a>
       <a href="https://github.com/Giton22/kyllene">GitHub</a>
     </nav>
@@ -60,6 +113,7 @@
       <nav aria-label="Main">
         <a href="#features">Features</a>
         <a href="#how">How it connects</a>
+        <a href="#guides">Guides</a>
         <a href="#privacy">Privacy</a>
         <a href="#faq">Questions</a>
         <a href="#install">Install</a>
@@ -91,8 +145,9 @@
   </svg>
   <div class="wrap">
     <div class="hero-copy">
-      <h1>Chat with Hermes and approve its work from your Android phone</h1>
-      <p class="lede">Kyllene is a free, open source Hermes Agent app for Android. It connects straight to the Hermes dashboard you run on your own server, with no account and no server of its own. New to Hermes? <a href="https://github.com/NousResearch/hermes-agent">Set up Hermes Agent first</a>.</p>
+      <span class="eyebrow">Open-source Hermes Agent Android app</span>
+      <h1>The Hermes Agent app for your Android phone</h1>
+      <p class="lede">Kyllene is a free, open-source Hermes Agent Android app. It connects straight to the Hermes dashboard you run on your own server so you can chat, approve commands and follow your agent with no account and no server of its own. New to Hermes? <a href="https://github.com/NousResearch/hermes-agent">Set up Hermes Agent first</a>.</p>
       <div class="actions">
         <a class="btn btn-primary" href="#install">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
@@ -105,7 +160,6 @@
       <img class="phone" src="screens/reply.jpg" width="840" height="1870" alt="A finished reply from Hermes with reasoning, tools and a code block">
       <div class="notif" aria-hidden="true">
         <div class="notif-meta">
-          <img src="favicon.svg" alt="">
           <span>Kyllene · homelab</span>
           <time><span class="dot"></span>now</time>
         </div>
@@ -219,29 +273,58 @@
     <dl class="faq">
       <div>
         <dt>Is there a Hermes Agent app for Android?</dt>
-        <dd>Yes. Kyllene is a native Android app for Hermes Agent, for Android 8.0 and newer, with a companion app for Wear OS watches. It's free and open source under the MIT license.</dd>
+        <dd>Yes. Kyllene is a native Android app for Hermes Agent, for Android 8.0 and newer, with companion apps for <a href="/watches/">Wear OS and Pebble watches</a>. It's free and open source under the MIT license.</dd>
       </div>
       <div>
         <dt>Do I need my own Hermes server?</dt>
         <dd>Yes. Kyllene connects to Hermes Agent's dashboard, started with <code>hermes dashboard</code> on your server, homelab, VPS or Tailnet. Your chats stay between your phone and your gateway.</dd>
       </div>
       <div>
-        <dt>Can I use it away from home?</dt>
-        <dd>Yes, over Tailscale or an https address, including gateways behind Cloudflare Access. With the optional push plugin, notifications reach you outside your network too.</dd>
+        <dt>Can I use Kyllene away from home?</dt>
+        <dd>Yes, over <a href="/connect/">Tailscale or an HTTPS address</a>, including gateways behind Cloudflare Access. With the optional <a href="/push/">encrypted push plugin</a>, notifications reach you outside your network too, without Google services.</dd>
       </div>
       <div>
         <dt>Is Kyllene made by Nous Research?</dt>
-        <dd>No. Nous Research makes Hermes Agent. Kyllene is an independent project, built in the open on <a href="https://github.com/Giton22/kyllene">GitHub</a>.</dd>
+        <dd>No. Nous Research makes Hermes Agent. Kyllene is an independent, MIT-licensed project, built in the open on <a href="https://github.com/Giton22/kyllene">GitHub</a>.</dd>
       </div>
       <div>
-        <dt>Where do I get updates?</dt>
-        <dd>Each release is published on GitHub. Kyllene tells you when a new one is out, and installing it keeps your sign-in and settings.</dd>
+        <dt>Where do I get updates for Kyllene?</dt>
+        <dd>Each release is published on GitHub. Kyllene tells you when a new release is out, and installing the new APK keeps your sign-in and settings.</dd>
       </div>
     </dl>
   </div>
 </section>
 
-<section class="section band" id="install">
+<section class="section band" id="guides">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Guides</span>
+      <h2>Set up your gateway, encrypted push and watch companions</h2>
+    </div>
+    <div class="guides-grid">
+      <a class="guide-card" href="/connect/">
+        <span class="eyebrow">Networking</span>
+        <h3>Connect Hermes Agent to Android</h3>
+        <p>Reach <code>hermes dashboard</code> over local Wi-Fi, Tailscale, HTTPS or Cloudflare Access, and troubleshoot with Check connection.</p>
+        <span class="more">Read the setup guide →</span>
+      </a>
+      <a class="guide-card" href="/push/">
+        <span class="eyebrow">Notifications</span>
+        <h3>Encrypted push without Google services</h3>
+        <p>Receive Hermes notifications away from your network using the <code>herald-push</code> plugin over ntfy with end-to-end encryption.</p>
+        <span class="more">How push works →</span>
+      </a>
+      <a class="guide-card" href="/watches/">
+        <span class="eyebrow">Watches</span>
+        <h3>Hermes Agent on Wear OS and Pebble</h3>
+        <p>Talk to Hermes from your wrist, switch chats and ring along with your phone when the agent needs approval.</p>
+        <span class="more">Watch companion guide →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="install">
   <div class="wrap install">
     <div class="install-head">
       <div class="section-head">
@@ -254,10 +337,10 @@
           Download the APK
         </a>
       </div>
-      <p class="release mono"><span data-version>v0.14.0</span> · <time data-released datetime="2026-10-29">29 October 2026</time> · <a href="https://github.com/Giton22/kyllene/releases/latest">Release notes</a></p>
+      <p class="release mono"><span data-version>v0.20.0</span> · <time data-released datetime="2026-11-27">27 November 2026</time> · <a href="https://github.com/Giton22/kyllene/releases/latest">Release notes</a></p>
     </div>
     <ol class="steps">
-      <li><div><h3>Download the APK</h3><p>The arm64 build fits almost every phone, and other builds and the Wear OS app are on the <a href="https://github.com/Giton22/kyllene/releases/latest">release page</a></p></div></li>
+      <li><div><h3>Download the APK</h3><p>The arm64 build fits almost every phone. Other Android builds, the Wear OS APK, the Pebble <code>.pbw</code> and Linux desktop packages are on the <a href="https://github.com/Giton22/kyllene/releases/latest">release page</a></p></div></li>
       <li><div><h3>Allow the install</h3><p>Open the file, and allow installing from your browser when Android asks</p></div></li>
       <li><div><h3>Connect to your gateway</h3><p>Enter your dashboard's address and sign in, and Kyllene will tell you when an update is out</p></div></li>
     </ol>
@@ -268,10 +351,13 @@
 <footer class="site-footer">
   <div class="wrap">
     <div>
-      <a class="brand" href="#top"><img src="favicon.svg" alt="">Kyllene</a>
-      <p>An independent, MIT-licensed project, not made or endorsed by Nous Research</p>
+      <a class="brand" href="#top">Kyllene</a>
+      <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
     </div>
     <nav aria-label="Footer">
+      <a href="/connect/">Connect guide</a>
+      <a href="/push/">Encrypted push</a>
+      <a href="/watches/">Wear OS &amp; Pebble</a>
       <a href="https://github.com/Giton22/kyllene">GitHub</a>
       <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
       <a href="https://github.com/sponsors/Giton22">Sponsor</a>

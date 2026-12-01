@@ -38,6 +38,7 @@ class ChatNotifier(
     private val notifications: ChatNotifications,
     private val connection: GatewayConnection,
     private val bots: BotNotifier,
+    private val liveUpdates: LiveUpdateNotifier,
     /** Something outside the open chat needs the connection now: the watch's turn ([WatchRelay.busy]). */
     private val outsideWork: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
@@ -45,6 +46,7 @@ class ChatNotifier(
     private val service get() = keeper.hold
 
     fun start() {
+        liveUpdates.start(scope)
         scope.launch {
             combine(host.session, settings.settings, outsideWork) { session, prefs, outside -> Triple(session, prefs?.keepsProcessUp == true, outside) }
                 .distinctUntilChanged()

@@ -1,0 +1,21 @@
+Kyllene is a free, open-source Android app for Hermes Agent. Connect straight to the Hermes dashboard running on your own server, homelab, VPS, or Tailnet, so you can chat with your agent, approve what it wants to do, and follow its work from your phone.
+
+What you can do:
+• Stream replies with Markdown, syntax-highlighted code, TeX math, reasoning, and live tool activity
+• Steer a running reply, queue your next prompt, or stop and send while the agent works
+• Answer command approvals, questions, sudo, secret, and password-manager prompts, including from notifications over your direct gateway connection
+• Watch, stop, and restore subagents, background processes, and checkpoints
+• Pick model, thinking level, fast mode, and profile per chat, with starred and recent models
+• Attach photos, files, and PDFs; use dictation, hands-free voice chat, and live voice calls
+• Search, pin, and organize sessions by project with Running and Needs you filters, plus bots, rooms, and scheduled jobs
+• Toggle skills, toolsets, and MCP servers, edit gateway config, and view 30-day usage and cost insights
+• Keep recent chats readable offline, save multiple gateways, and lock the app with fingerprint, face, or screen lock
+• Talk to Hermes from your wrist with companion apps for Wear OS and Pebble watches
+
+It works over local Wi-Fi, Tailscale, or HTTPS, including gateways behind Cloudflare Access (with a service token) and browser SSO/OIDC sign-in. There is no Kyllene server, no account, and no analytics or tracking; saved credentials and offline chats are encrypted with a key in the Android Keystore. Optional off-network push notifications (gateway to phone) run end-to-end encrypted over ntfy without Google services, and optional phone tools stay off until you switch each one on.
+
+You need Hermes Agent (0.22.0 or newer) with its dashboard running (hermes dashboard) on a machine reachable from your phone.
+Setup guide: https://kyllene.app/connect/
+
+Kyllene is an independent, MIT-licensed project and is not made or endorsed by Nous Research.
+Support Kyllene on Ko-fi (https://ko-fi.com/giton) or GitHub Sponsors (https://github.com/sponsors/Giton22).

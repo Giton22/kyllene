@@ -45,6 +45,7 @@ data class WatchedChat(
     val title: String,
     val requests: List<InputRequest> = emptyList(),
     internal val arrivals: Map<String, Long> = emptyMap(),
+    val profile: String? = null,
 )
 
 /** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
@@ -148,7 +149,16 @@ class SessionWatcher(
             val delivery = found?.second?.delivery
             val method = found?.second?.let(InputRequest::respondMethod)
             if (delivery is InputRequestDelivery.PendingControl && method != null) {
-                client.request(method, InputRequest.pendingControlParams(found.second, found.first.runtimeId, result))
+                val base = InputRequest.pendingControlParams(found.second, found.first.runtimeId, result)
+                val params = if (client.sessionAuthority && found.first.profile != null && "profile" !in base) {
+                    buildJsonObject {
+                        base.forEach { (k, v) -> put(k, v) }
+                        put("profile", found.first.profile)
+                    }
+                } else {
+                    base
+                }
+                client.request(method, params)
             } else {
                 client.respond(requestId, result)
             }
@@ -172,6 +182,7 @@ class SessionWatcher(
                 buildJsonObject {
                     put("session_id", chat.runtimeId)
                     put("text", text)
+                    if (client.sessionAuthority) chat.profile?.let { put("profile", it) }
                 },
             )
             true
@@ -194,8 +205,10 @@ class SessionWatcher(
                 if (!row.status.running || storedId == openId || storedId in side || row.title == BotsApi.BOT_CHAT_TITLE) continue
                 // Compressing a chat goes on in a new stored session on the same runtime: the same chat, renamed.
                 _chats.value.values.firstOrNull { it.runtimeId == row.runtimeId && it.storedId != storedId }?.let { old ->
-                    _chats.update { all -> all[old.storedId]?.let { all - old.storedId + (storedId to it.copy(storedId = storedId)) } ?: all }
-                    attention.watched(row.runtimeId, storedId, row.status.running, emptyList())
+                    _chats.update { all ->
+                        all[old.storedId]?.let { all - old.storedId + (storedId to it.copy(storedId = storedId, profile = row.profile ?: it.profile)) } ?: all
+                    }
+                    attention.watched(row.runtimeId, storedId, row.status.running, emptyList(), profile = row.profile ?: old.profile)
                     if (attached.remove(old.storedId)) attached += storedId
                 }
                 // Read for each chat: following may stop while an earlier attach waits on its reply.
@@ -221,8 +234,10 @@ class SessionWatcher(
         // Known before the call, so a request sent while it attaches already finds its chat. One watched on an
         // earlier socket keeps its requests until the reply says which still wait.
         _chats.update { all ->
-            val chat = all[storedId]?.let { it.copy(runtimeId = row.runtimeId, title = row.title.ifBlank { it.title }) }
-            all + (storedId to (chat ?: WatchedChat(storedId, row.runtimeId, row.title)))
+            val chat = all[storedId]?.let {
+                it.copy(runtimeId = row.runtimeId, title = row.title.ifBlank { it.title }, profile = row.profile ?: it.profile)
+            }
+            all + (storedId to (chat ?: WatchedChat(storedId, row.runtimeId, row.title, profile = row.profile)))
         }
         val result = try {
             // The session authority has no `session.activate`. Its attach is `session.resume`, which subscribes this
@@ -234,6 +249,7 @@ class SessionWatcher(
                 buildJsonObject {
                     put("session_id", row.runtimeId)
                     put("omit_messages", true)
+                    if (client.sessionAuthority) row.profile?.let { put("profile", it) }
                 },
             ) as? JsonObject
         } catch (e: CancellationException) {
@@ -262,7 +278,7 @@ class SessionWatcher(
             all + (storedId to chat.copy(runtimeId = runtimeId, requests = requests, arrivals = requests.associate { it.id to (chat.arrivals[it.id] ?: now) }))
         }
         val running = result.boolean("running") == true
-        attention.watched(runtimeId, storedId, running, open)
+        attention.watched(runtimeId, storedId, running, open, profile = row.profile)
         // A turn that started while this socket wasn't attached (an idle chat isn't attached again).
         if (running) _turnStarts.emit(storedId)
         // The list showed it running, but the turn ended before the attach: its end never reaches this socket.
@@ -327,7 +343,8 @@ class SessionWatcher(
     private fun dropAnsweredElsewhere(live: LiveSessions) = _chats.update { all ->
         all.mapValues { (storedId, chat) ->
             if (live.rows[storedId]?.status == LiveStatus.Waiting) return@mapValues chat
-            val gone = chat.requests.filter { (chat.arrivals[it.id] ?: Long.MAX_VALUE) < live.askedAtMillis }.mapTo(HashSet()) { it.id }
+            val askedAt = live.askedAtForSession(storedId, chat.profile)
+            val gone = chat.requests.filter { (chat.arrivals[it.id] ?: Long.MAX_VALUE) < askedAt }.mapTo(HashSet()) { it.id }
             if (gone.isEmpty()) chat else chat.copy(requests = chat.requests.filterNot { it.id in gone }, arrivals = chat.arrivals - gone)
         }
     }
