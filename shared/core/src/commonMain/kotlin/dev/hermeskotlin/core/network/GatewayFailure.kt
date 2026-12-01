@@ -31,7 +31,7 @@ sealed interface GatewayFailure {
             /** Connecting took too long: nothing answered at all. */
             ConnectTimeout,
 
-            /** This device has no network at all. */
+            /** This device has no network at all ([DeviceNetwork]), whatever the address's own error said. */
             Offline,
         }
     }

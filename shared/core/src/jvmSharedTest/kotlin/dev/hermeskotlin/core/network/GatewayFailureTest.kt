@@ -51,9 +51,10 @@ class GatewayFailureTest {
             PortUnreachableException("ICMP Port Unreachable") to Unreachable(Unreachable.Kind.NoRoute),
             ConnectTimeoutException("Connect timeout has expired [url=https://home.example.ts.net/]") to Unreachable(Unreachable.Kind.ConnectTimeout),
             SocketTimeoutException("failed to connect to /192.168.1.20 (port 9119) after 15000ms") to Unreachable(Unreachable.Kind.ConnectTimeout),
-            SocketException("Network is unreachable (connect failed)") to Unreachable(Unreachable.Kind.Offline),
-            ConnectException("failed to connect to /192.168.1.20 (port 9119): connect failed: ENETUNREACH (Network is unreachable)") to
-                Unreachable(Unreachable.Kind.Offline),
+            // No route from this device to that address (a VPN's, say): the local network may still work.
+            SocketException("Network is unreachable (connect failed)") to Unreachable(Unreachable.Kind.NoRoute),
+            ConnectException("failed to connect to /100.64.0.7 (port 443): connect failed: ENETUNREACH (Network is unreachable)") to
+                Unreachable(Unreachable.Kind.NoRoute),
             handshake("PKIX path building failed", CertPathValidatorException("unable to find valid certification path")) to Tls(Tls.Kind.Untrusted),
             SSLHandshakeException("java.security.cert.CertPathValidatorException: Trust anchor for certification path not found.") to
                 Tls(Tls.Kind.Untrusted),

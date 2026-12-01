@@ -120,6 +120,7 @@ val coreModule = module {
             auth = get(),
             openSocket = { url, ticket -> client.openGatewaySocket(url, ticket) },
             scope = get(),
+            network = get(),
         )
     }
     single { ToolRiskStore(get()) }

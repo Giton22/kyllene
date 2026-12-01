@@ -21,13 +21,14 @@ internal actual fun platformFailure(error: Throwable): GatewayFailure? {
     val chain = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSES).toList()
     // Any TLS failure means something answered, whatever else the chain holds.
     if (chain.any { it is SSLException }) return Tls(tlsKind(chain))
-    // "Network is unreachable": ENETUNREACH, as Android and the JDK both word it, comes with no network at all.
-    if (chain.any { it.message?.contains(NO_NETWORK, ignoreCase = true) == true || it.message?.contains("ENETUNREACH") == true }) {
-        return Unreachable(Unreachable.Kind.Offline)
-    }
     return when {
         chain.any { it is UnknownHostException } -> Unreachable(Unreachable.Kind.HostNotFound)
-        chain.any { it is NoRouteToHostException || it is PortUnreachableException } -> Unreachable(Unreachable.Kind.NoRoute)
+        // "Network is unreachable" (ENETUNREACH, as Android and the JDK both word it) is about this address's route
+        // only: a VPN's addresses can have none while the local network works. No network at all is the device's
+        // to say (DeviceNetwork).
+        chain.any { it is NoRouteToHostException || it is PortUnreachableException } ||
+            chain.any { it.message?.contains(NO_NETWORK, ignoreCase = true) == true || it.message?.contains("ENETUNREACH") == true } ->
+            Unreachable(Unreachable.Kind.NoRoute)
         // Ktor's connect timeout is a ConnectException of its own; a bare one is a refusal. A bare SocketTimeoutException
         // is a connect timeout when it says so, as Ktor tells them apart; one waiting for a reply means something is there.
         chain.any { it is ConnectTimeoutException || it is SocketTimeoutException && it.message?.contains("connect", ignoreCase = true) == true } ->

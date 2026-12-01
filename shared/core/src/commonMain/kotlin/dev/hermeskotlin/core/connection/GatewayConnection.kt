@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.DeviceNetwork
 import dev.hermeskotlin.core.network.GatewayFailure
 import dev.hermeskotlin.core.network.gatewayFailure
 import dev.hermeskotlin.core.network.httpFailure
@@ -70,6 +71,7 @@ class GatewayConnection(
     private val scope: CoroutineScope,
     private val clock: () -> Long = { getTimeMillis() },
     private val readyTimeoutMs: Long = 15_000,
+    private val network: DeviceNetwork = DeviceNetwork.Unknown,
 ) {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -233,7 +235,9 @@ class GatewayConnection(
 
     private suspend fun backoff(attempt: Int, reason: String, failure: GatewayFailure) {
         val delayMs = BACKOFF_MS[(attempt - 1).coerceIn(0, BACKOFF_MS.lastIndex)]
-        _state.value = ConnectionState.Reconnecting(attempt, clock() + delayMs, reason, failure)
+        // Nothing answered, and the device has no network: no address would have, whatever the socket said.
+        val cause = if (failure is GatewayFailure.Unreachable && !network.online()) GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.Offline) else failure
+        _state.value = ConnectionState.Reconnecting(attempt, clock() + delayMs, reason, cause)
         withTimeoutOrNull(delayMs) { wake.receive() }
     }
 

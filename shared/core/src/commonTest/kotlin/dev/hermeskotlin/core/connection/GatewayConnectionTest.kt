@@ -200,6 +200,32 @@ class GatewayConnectionTest {
     }
 
     @Test
+    fun nothingAnsweringWithNoNetworkOnTheDeviceSaysTheDeviceIsOffline() = runTest {
+        suspend fun miss(online: Boolean): GatewayFailure {
+            val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+            val engine = MockEngine { throw ConnectTimeoutException("Connect timeout has expired [url=https://hermes.example.ts.net/]") }
+            val auth = AuthApi(createHttpClient(engine, cookies), cookies)
+            val connection = GatewayConnection(auth, { _, _ -> error("must not open") }, backgroundScope, network = { online })
+            connection.start(url)
+            return assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting }).failure
+                .also { connection.stop() }
+        }
+        assertEquals(GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.Offline), miss(online = false))
+        // With a network, the address alone didn't answer.
+        assertEquals(GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.ConnectTimeout), miss(online = true))
+    }
+
+    @Test
+    fun anAnswerWhileTheDeviceSaysItIsOfflineStillSaysWhatAnswered() = runTest {
+        val connection = GatewayConnection(auth(HttpStatusCode.BadGateway), { _, _ -> error("must not open") }, backgroundScope, network = { false })
+        connection.start(url)
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.ServerError(502), reconnecting.failure)
+        connection.stop()
+    }
+
+    @Test
     fun aTicketMintTheGatewayAnsweredWith5xxSaysWhichStatus() = runTest {
         val connection = GatewayConnection(auth(HttpStatusCode.BadGateway), { _, _ -> error("must not open") }, backgroundScope)
         connection.start(url)
