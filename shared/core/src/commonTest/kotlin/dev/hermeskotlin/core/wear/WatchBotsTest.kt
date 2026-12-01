@@ -21,6 +21,8 @@ import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.wearlink.DefaultCallTarget
+import dev.hermeskotlin.wearlink.HistoryPage
+import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WearJson
@@ -48,7 +50,11 @@ class WatchBotsTest {
             messages += path to WearJson.decode<JsonObject>(data)!!
             return true
         }
-        override suspend fun stream(node: String, path: String, data: ByteArray) = true
+        val streams = mutableListOf<Pair<String, ByteArray>>()
+        override suspend fun stream(node: String, path: String, data: ByteArray): Boolean {
+            streams += path to data
+            return true
+        }
     }
     private var transcribedProfile: String? = null
     private val voiceChecks = mutableListOf<String?>()
@@ -474,5 +480,36 @@ class WatchBotsTest {
         s.relay.checkLiveVoice()
         until { s.relay.talksLive }
         assertEquals(listOf<String?>(null), voiceChecks)
+    }
+
+    @Test
+    fun historyPagesGoAsAMessageOrOverAChannelWhenLarge() = runTest {
+        val s = setup()
+        var text = "a short reply"
+        s.gateway.http = { request ->
+            if (request.url.encodedPath == "/api/sessions/ordinary/messages") {
+                val rows = (1..20).joinToString(",") { """{"id":$it,"role":"assistant","content":"$text"}""" }
+                json("""{"session_id":"ordinary","messages":[$rows]}""")
+            } else json("{}")
+        }
+        val here = WatchScope(FakeGateway.URL.value)
+        s.relay.history("watch", HistoryRequest("small", here, here, "ordinary"))
+        until { s.outbox.messages.any { it.first == WearPaths.HISTORY } }
+        val small = WearJson.decode<HistoryPage>(WearJson.encode(s.outbox.messages.single { it.first == WearPaths.HISTORY }.second))!!
+        assertEquals("small", small.request.requestId)
+        assertEquals(List(20) { "a short reply" }, small.messages.map { it.text })
+        assertEquals(20, small.nextOffset)
+        assertTrue(s.outbox.streams.isEmpty())
+
+        // Twenty long replies are past a Data Layer message's limit, so the page goes over a channel on the same path.
+        text = "x".repeat(10_000)
+        s.relay.history("watch", HistoryRequest("large", here, here, "ordinary"))
+        until { s.outbox.streams.isNotEmpty() }
+        val (path, bytes) = s.outbox.streams.single()
+        assertEquals(WearPaths.HISTORY, path)
+        val large = WearJson.decode<HistoryPage>(bytes)!!
+        assertEquals("large", large.request.requestId)
+        assertEquals(20, large.messages.size)
+        assertEquals(1, s.outbox.messages.count { it.first == WearPaths.HISTORY })
     }
 }

@@ -70,6 +70,7 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.slash.SlashCatalog
@@ -185,7 +186,12 @@ data class ChatTarget(
 data class BotIdentity(val name: String, val label: String, val chatsProfile: String? = null)
 
 /** A transcript and its file callbacks travel together while the selected route changes. */
-internal data class ChatTranscript(val state: ChatState = ChatState(), val widgetFiles: WidgetFiles? = null, val owner: ChatTarget? = null)
+internal data class ChatTranscript(
+    val state: ChatState = ChatState(),
+    val widgetFiles: WidgetFiles? = null,
+    val owner: ChatTarget? = null,
+    val session: ChatSession? = null,
+)
 
 internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
 
@@ -433,7 +439,7 @@ class ChatViewModel(
                 val (chat, owner) = bound
                 // Keyed by whose files these are, so a new title or draft on the same chat doesn't reload its widgets.
                 val files = WidgetFiles(owner.gateway.gatewayUrl to owner.profile, { previewFile(it, owner) }, { downloadFile(it, owner) })
-                chat.state.map { ChatTranscript(it, files, owner) }
+                chat.state.map { ChatTranscript(it, files, owner, chat) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ChatTranscript())
@@ -647,7 +653,7 @@ class ChatViewModel(
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
             val at = seen?.lastLook(target.gateway.gatewayUrl, id, target.profile) ?: return@launch
-            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running)
+            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running, read = false)
         }
     }
 
@@ -667,6 +673,36 @@ class ChatViewModel(
         widgetSession.value = chat to target
         // A new chat's position is its end either way; it stays known, so the greeting doesn't blink to a spinner.
         _readPosition.value = _readPosition.value?.takeIf { it.target == open }?.copy(target = target) ?: ChatReadPosition(target, target.readUpTo)
+        return true
+    }
+
+    /**
+     * [target] is the stored chat already open, bringing a share picked for it: the share joins its composer after
+     * what's typed, its files join the tray, and the chat itself (its place in the list, a voice chat) carries on.
+     * False when it's another chat, brings nothing new, or its draft starts something.
+     */
+    private fun joinDraft(target: ChatTarget): Boolean {
+        val open = this.target ?: return false
+        val draft = target.draft ?: return false
+        // A shortcut's draft that starts something (a call, a send) opens as before, which starts it.
+        if (target.storedSessionId == null || draft === open.draft || draft.start != null) return false
+        if (open.copy(draft = null, readUpTo = null) != target.copy(draft = null, readUpTo = null)) return false
+        val chat = session.value ?: return false
+        if (chat !== host.session.value) return false
+        // The screen shows the transcript once its owner and read position name the target it was given; one still
+        // being read would answer for the old target, so that opening goes the long way.
+        val position = _readPosition.value?.takeIf { it.target == open && readResolved } ?: return false
+        // An edit in progress holds an earlier prompt in the composer; the long way ends it first.
+        if (_editing.value != null) return false
+        this.target = target
+        if (draftOf == open) draftOf = target
+        widgetSession.value = chat to target
+        _readPosition.value = position.copy(target = target)
+        draft.text?.takeIf { it.isNotBlank() }?.let { shared ->
+            val typed = composer.text.toString().takeIf { it.isNotBlank() }
+            composer.setTextAndPlaceCursorAtEnd(listOfNotNull(typed, shared).joinToString("\n"))
+        }
+        takeDraft(draft)
         return true
     }
 
@@ -705,6 +741,7 @@ class ChatViewModel(
             return
         }
         if (moveNewChat(target)) return
+        if (joinDraft(target)) return
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()
@@ -1382,6 +1419,19 @@ class ChatViewModel(
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
             if (outcome == SendOutcome.NotSent) giveBack(text)
+        }
+    }
+
+    internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
+        fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
+        val state = chat.state.value
+        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+            return onResult(SendOutcome.NotSent)
+        }
+
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
+            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
         }
     }
 

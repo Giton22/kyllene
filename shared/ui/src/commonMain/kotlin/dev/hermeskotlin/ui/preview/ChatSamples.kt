@@ -120,6 +120,15 @@ internal object ChatSamples {
     /** A finished turn: reasoning, tools, a diff and a Markdown answer. */
     val reply: ChatState = connected.copy(messages = listOf(ask, answer))
 
+    val agentReactions: ChatState = connected.copy(
+        title = "Release checklist",
+        messages = listOf(
+            ChatMessage.User("u1", "Let’s go with that plan.", agentReaction = "👍"),
+            ChatMessage.Assistant("a1", "The changes are ready for a test build."),
+            ChatMessage.User("u2", "The build finally passed.", agentReaction = "🚀"),
+        ),
+    )
+
     private val tableAnswer = ChatMessage.Assistant(
         key = "a2",
         text = """

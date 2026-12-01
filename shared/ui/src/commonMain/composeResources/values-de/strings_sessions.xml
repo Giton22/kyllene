@@ -107,6 +107,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Anheften</string>
     <string name="sessions_unpin">Loslösen</string>
+    <string name="sessions_mark_read">Als gelesen markieren</string>
+    <string name="sessions_mark_unread">Als ungelesen markieren</string>
     <string name="sessions_archive">Archivieren</string>
     <string name="sessions_unarchive">Wiederherstellen</string>
     <string name="sessions_archived">Archiviert</string>
@@ -480,4 +482,44 @@
     <string name="sessions_config_refresh_failed">Konnte nicht aktualisiert werden</string>
     <string name="sessions_config_save_failed">%1$s konnte nicht gespeichert werden</string>
     <string name="sessions_config_yaml_saved">config.yaml gespeichert</string>
+
+    <!-- Sidebar redesign: Hub, date groups, and multi-select -->
+    <string name="sessions_tab_hub">Hub</string>
+    <string name="sessions_hub_activity">Aktivität</string>
+    <string name="sessions_hub_agent">Agent</string>
+    <string name="sessions_hub_inbox_detail">Berichte geplanter Jobs</string>
+    <string name="sessions_hub_scheduled_detail">Automatisierte Läufe und Routinen</string>
+    <string name="sessions_hub_archived_detail">Ausgeblendete Chats zum Fortsetzen</string>
+    <string name="sessions_hub_capabilities_detail">Skills, Toolsets und MCP-Server</string>
+    <string name="sessions_hub_plugins_detail">Gateway-Erweiterungen und Seiten</string>
+    <string name="sessions_hub_insights_detail">Nutzung, Kosten und häufige Tools</string>
+    <string name="sessions_hub_config_detail">Hermes-Einstellungen und config.yaml</string>
+    <string name="sessions_group_today">Heute</string>
+    <string name="sessions_group_yesterday">Gestern</string>
+    <string name="sessions_group_previous_week">Letzte 7 Tage</string>
+    <string name="sessions_group_older">Älter</string>
+    <string name="sessions_select">Auswählen</string>
+    <string name="sessions_select_chat">%1$s auswählen</string>
+    <string name="sessions_select_chats">Chats auswählen</string>
+    <string name="sessions_select_all">Alle auswählen</string>
+    <string name="sessions_deselect_all">Aufheben</string>
+    <string name="sessions_cancel_selection">Auswahl abbrechen</string>
+    <plurals name="sessions_selected_count">
+        <item quantity="one">%1$d ausgewählt</item>
+        <item quantity="other">%1$d ausgewählt</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_title">
+        <item quantity="one">%1$d Chat löschen?</item>
+        <item quantity="other">%1$d Chats löschen?</item>
+    </plurals>
+    <plurals name="sessions_delete_chats_detail">
+        <item quantity="one">Dieser Chat und seine Nachrichten werden vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</item>
+        <item quantity="other">Diese %1$d Chats und ihre Nachrichten werden vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</item>
+    </plurals>
+    <plurals name="sessions_undo_many_toast">
+        <item quantity="one">%1$s: %2$d Chat</item>
+        <item quantity="other">%1$s: %2$d Chats</item>
+    </plurals>
+    <string name="sessions_row_selected">Ausgewählt</string>
+    <string name="sessions_row_not_selected">Nicht ausgewählt</string>
 </resources>

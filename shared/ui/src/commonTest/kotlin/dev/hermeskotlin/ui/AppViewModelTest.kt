@@ -1087,6 +1087,99 @@ class AppViewModelTest {
     }
 
     @Test
+    fun aShareWithNoChatNamedWaitsForTheOneTheUserPicks() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        val draft = ComposeDraft(text = "Look at this")
+
+        links.share(draft)
+        runCurrent()
+
+        // Nothing opened with it: the open chat stays as it was, and the share waits for a chat to be picked.
+        assertEquals(draft, app.sharePicker.value)
+        assertNull(app.target().draft)
+
+        app.shareInto("s1", "Planning")
+        runCurrent()
+        val target = app.target()
+        assertEquals("s1", target.storedSessionId)
+        assertEquals("Look at this", target.draft?.text)
+        assertNull(app.sharePicker.value)
+    }
+
+    @Test
+    fun aSharePickedForANewChatOpensOneWithIt() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        val draft = ComposeDraft(text = "Look at this")
+        links.share(draft)
+        runCurrent()
+
+        app.shareToNewChat()
+        runCurrent()
+
+        val target = app.target()
+        assertNull(target.storedSessionId)
+        assertEquals("Look at this", target.draft?.text)
+        assertNull(app.sharePicker.value)
+    }
+
+    @Test
+    fun aSecondTapOnTheSharesChatOpensNothingMore() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        links.share(ComposeDraft(text = "Look at this"))
+        runCurrent()
+
+        // Tapped twice before the sheet went: the share went with the first tap, so there's no second new chat.
+        app.shareToNewChat()
+        runCurrent()
+        val first = app.target()
+        app.shareToNewChat()
+        app.shareInto("s1", "Planning")
+        runCurrent()
+
+        assertSame(first, app.target())
+    }
+
+    @Test
+    fun aWaitingShareGoesWithSigningOut() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        links.share(ComposeDraft(text = "Look at this"))
+        runCurrent()
+
+        app.signOut()
+        runCurrent()
+
+        assertNull(app.sharePicker.value)
+    }
+
+    @Test
+    fun aShareDismissedOpensNothing() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        val before = app.awaitChat(home).target
+        links.share(ComposeDraft(text = "Look at this"))
+        runCurrent()
+
+        app.dismissShare()
+        runCurrent()
+
+        assertNull(app.sharePicker.value)
+        assertSame(before, app.target())
+    }
+
+    @Test
     fun aNewChatFromHomeInTheListForgetsTheLastProject() = runTest {
         gateways.save(home)
         signedIn(home)

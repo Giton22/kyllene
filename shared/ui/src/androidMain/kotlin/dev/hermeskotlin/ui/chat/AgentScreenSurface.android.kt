@@ -154,7 +154,9 @@ internal actual fun AgentScreenSurface(
     }
     val accents = remember(screen) { primaryColors(screen) }
     val textColor = Theme[colors][text]
-    MaterialTheme(colorScheme = materialColors(), shapes = materialShapes(), typography = materialType()) {
+    // One that takes no taps doesn't look like it does: its buttons and picks lose the accent.
+    val scheme = materialColors().let { if (takesTaps) it else it.quieted() }
+    MaterialTheme(colorScheme = scheme, shapes = materialShapes(), typography = materialType()) {
         // Material's text takes its color from a Surface around it; there's none here, so it's given the app's.
         CompositionLocalProvider(LocalContentColor provides textColor) {
             Box(modifier) {
@@ -181,7 +183,7 @@ internal actual fun AgentScreenSurface(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CompositionLocalProvider(LocalPlayerAreas provides players) {
-                        surfaces.forEach { key(it.id) { AgentColor(accents[it.id]) { A2uiSurface(surfaceModel = it) } } }
+                        surfaces.forEach { key(it.id) { AgentColor(accents[it.id]?.takeIf { takesTaps }) { A2uiSurface(surfaceModel = it) } } }
                     }
                     if (surfaces.isEmpty() && screen.messages.any { "\"deleteSurface\"" in it }) {
                         Text(
@@ -481,3 +483,18 @@ private fun toJson(value: Any?): JsonElement = when (value) {
     is Array<*> -> JsonArray(value.map(::toJson))
     else -> JsonPrimitive(value.toString())
 }
+
+/**
+ * [this] for a screen that takes no taps (answered, moved on from, in history): what would be the accent, on its
+ * main buttons and picks, is the quiet fill the other buttons have, so nothing looks pressable.
+ */
+internal fun ColorScheme.quieted(): ColorScheme = copy(
+    primary = surfaceContainerHighest,
+    onPrimary = onSurfaceVariant,
+    primaryContainer = surfaceContainerHigh,
+    onPrimaryContainer = onSurfaceVariant,
+    secondary = surfaceContainerHighest,
+    onSecondary = onSurfaceVariant,
+    secondaryContainer = surfaceContainerHigh,
+    onSecondaryContainer = onSurfaceVariant,
+)
