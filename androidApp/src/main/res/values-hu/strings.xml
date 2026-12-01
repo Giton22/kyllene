@@ -86,7 +86,6 @@
     <string name="notification_answer_not_connected">Nincs kapcsolat a Gateway-jel. Nyisd meg a Kyllene-t a válaszhoz.</string>
 
     <string name="call_needs_microphone">A Kyllene-nek mikrofon kell a hívásokhoz. A kérdés a csevegésben van.</string>
-    <string name="call_new_session">Új munkamenet</string>
 
     <string name="phone_allow">Engedélyezés</string>
     <string name="phone_deny">Elutasítás</string>

@@ -27,6 +27,15 @@ jobs:
       # Pinned to commits, not tags, so a moved tag can't change what runs with the signing key.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Check version.properties matches tag
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          prop_version=$(grep -E '^versionName=' version.properties | head -n1 | cut -d= -f2 | tr -d '\r')
+          if [ "$prop_version" != "$tag_version" ]; then
+            echo "::error::version.properties has versionName='$prop_version' but tag is '$GITHUB_REF_NAME' (bump version.properties before tagging so F-Droid AutoUpdate picks up the release)"
+            exit 1
+          fi
+
       # JetBrains Runtime, as everywhere else: Gradle's daemon asks for it (gradle/gradle-daemon-jvm.properties).
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
@@ -61,7 +70,7 @@ jobs:
           -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
           :shared:core:testAndroidHostTest :shared:designsystem:testAndroidHostTest :shared:ui:testAndroidHostTest :shared:wearlink:testAndroidHostTest
-          :wearApp:testDebugUnitTest :androidApp:assembleRelease :wearApp:assembleRelease
+          :wearApp:testDebugUnitTest :androidApp:assembleFullRelease :wearApp:assembleRelease
           -PappVersion="${GITHUB_REF_NAME#v}" -PreleasesRepo="$GITHUB_REPOSITORY"
 
       # Built as CI builds it (see ci.yml), versioned as the tag.
@@ -86,9 +95,9 @@ jobs:
         # does it offer the Pebble watchapp, kyllene-pebble-1.2.3.pbw, which isn't an APK.
         run: |
           v="${GITHUB_REF_NAME#v}"
-          out=androidApp/build/outputs/apk/release
-          cp "$out/androidApp-universal-release.apk" "kyllene-$v.apk"
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do cp "$out/androidApp-$abi-release.apk" "kyllene-${v}_$abi.apk"; done
+          out=androidApp/build/outputs/apk/full/release
+          cp "$out/androidApp-full-universal-release.apk" "kyllene-$v.apk"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do cp "$out/androidApp-full-$abi-release.apk" "kyllene-${v}_$abi.apk"; done
           cp wearApp/build/outputs/apk/release/wearApp-release.apk "kyllene-wear-$v.apk"
           cp pebbleApp/build/pebbleApp.pbw "kyllene-pebble-$v.pbw"
           for file in kyllene-*.apk kyllene-pebble-*.pbw; do sha256sum "$file" > "$file.sha256"; done
