@@ -167,6 +167,8 @@ android {
     }
 }
 
+val fullDevImplementation by configurations.creating
+
 dependencies {
     implementation(projects.shared.ui)
     implementation(libs.androidx.activity.compose)
@@ -184,7 +186,7 @@ dependencies {
     // The Pebble companion's link to Kyllene's Pebble watchapp (pebbleApp), through the Pebble phone app.
     implementation(libs.pebblekit2.client)
     debugImplementation(libs.compose.ui.tooling)
-    add("fullDevImplementation", libs.androidx.car.app)
+    fullDevImplementation(libs.androidx.car.app)
     testImplementation(libs.junit4)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
