@@ -3,9 +3,12 @@ package dev.hermeskotlin.core.chat
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.json
+import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -363,5 +366,37 @@ class ReopenedMidTurnTest {
     @Test
     fun authorityOpenedMidTurnInALongChatStreamingFastShowsTheWholeReplySoFar() = runTest {
         assertEquals("Hello world, how are", backgroundScope.openLongChatMidTurn(streamed = 200))
+    }
+    /**
+     * The open's own attach turned down mid-turn (session_lifecycle.py `_reattach_refusal`), then made from the live list
+     * (`session.active_list` names the turn running): the reply so far is still rebuilt from the ring, and streams on.
+     */
+    @Test
+    fun authorityAttachedFromTheLiveListMidTurnShowsTheWholeReplySoFar() = runTest {
+        publish("message.start")
+        publish("message.delta", """{"text":"Hello "}""")
+        publish("message.delta", """{"text":"world, "}""")
+        var refused = true
+        var listed = false
+        val host = start(backgroundScope, authorityReady) { call ->
+            when {
+                call.method == "session.resume" && refused -> { refused = false; call.error(4009, "session disconnect interrupt settling") }
+                call.method == "session.active_list" -> if (listed) """{"sessions":[{"id":"stored-1","session_key":"stored-1","status":"working"}]}"""
+                    else """{"sessions":[]}"""
+                else -> authorityAnswer(call)
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope)
+        val chat = ChatHost(gateway.connection, SessionsApi(gateway.client), backgroundScope, active = active).open(url, "stored-1", "Chat")
+        chat.state.first { it.attachment is Attachment.Failed && it.historyLoaded }
+
+        listed = true
+        advanceTimeBy(10_001)
+        runCurrent()
+        chat.state.first { it.runtimeSessionId == "stored-1" }
+        gateway.sockets.last().push(publish("message.delta", """{"text":"how are"}"""))
+
+        assertEquals("Hello world, how are", chat.replyEndingWith("how are"), "reply lost the text streamed before the attach")
+        assertEquals(2, gateway.sent("session.resume").size)
     }
 }

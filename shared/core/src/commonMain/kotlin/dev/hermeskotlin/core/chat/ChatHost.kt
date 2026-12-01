@@ -32,6 +32,7 @@ class ChatHost(
     private val cache: OfflineCache? = null,
     /** Where the instruction a new chat starts with comes from (see [startInstruction]). */
     private val settings: SettingsStore? = null,
+    /** What the gateway lists as live, so the open chat attaches while its session runs elsewhere. */
     private val active: ActiveSessions? = null,
 ) {
     /** What a new chat started on this device tells the agent first: the setting, read when the chat is created. */
@@ -107,7 +108,7 @@ class ChatHost(
         return ChatSession(
             gateway, storedSessionId, title, connection, sessions, childScope, profile, risks, cwd = cwd, cache = cache,
             sideTasks = key?.let(sideTasks::remove).orEmpty(), startInstruction = startInstruction, ownerVersion = _ownerVersion.value,
-            dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(),
+            dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
             initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
         )
             .also { it.start() }
