@@ -64,3 +64,21 @@ fun needsYou(
         }
     }
 }
+
+/**
+ * Bots whose chat currently has a turn running on the gateway, by profile name. Checks both the
+ * Bot Chat's stable and resolved ids (and the profile's newest session), so a bot keeps showing
+ * Thinking even after the user switches to another bot or chat.
+ */
+fun runningBots(
+    bots: List<Bot>,
+    running: Map<String, Boolean>,
+): Set<String> = bots.mapNotNull { bot ->
+    val ids = listOfNotNull(
+        bot.canonicalSession?.openId,
+        bot.canonicalSession?.id,
+        bot.lastSession?.openId,
+        bot.lastSession?.id,
+    )
+    bot.name.takeIf { ids.any { id -> running[id] == true } }
+}.toSet()

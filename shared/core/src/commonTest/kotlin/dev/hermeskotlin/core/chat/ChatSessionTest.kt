@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.rpc.event
 import dev.hermeskotlin.core.rpc.isCall
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.rpc.param
+import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.slash.SlashCommand
@@ -30,6 +31,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -161,6 +164,179 @@ class ChatSessionTest {
 
         transport.awaitSent { it.isCall("message.react") }
         assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+    }
+
+    @Test
+    fun agentReactionBeforeThePromptRowIsShownReloadsOnlyItsOwnChat() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        history = """{"session_id":"stored-1","messages":[
+            {"id":3,"role":"user","content":"New prompt","display_metadata":{
+            "reactions":[{"author":"agent","emoji":"👍"}]}}]}"""
+        val reaction = """{"row_id":3,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""
+
+        transport.push(event("message.reaction", "other-chat", reaction))
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.messages.none { it.key == "row-3" })
+
+        transport.push(event("message.reaction", "stored-1", reaction, seq = 42))
+        testScheduler.runCurrent()
+        val prompt = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.key == "row-3" }
+        assertEquals("👍", prompt.agentReaction)
+    }
+
+    @Test
+    fun liveAgentReactionUpdatesAnAlreadySavedPromptInTheOfflineCopy() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false}""",
+        ))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        testScheduler.runCurrent()
+
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reply = gateway.http
+        gateway.http = { request ->
+            if (started.complete(Unit)) release.await()
+            reply(this, request)
+        }
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","content":"New prompt"},
+            {"id":4,"role":"assistant","content":"New reply"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"New reply","status":"complete"}"""))
+        started.await()
+
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().first().agentReaction)
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        val saved = assertNotNull(cache.savedTranscript(url, null, "stored-1"))
+        assertEquals("👍", saved.rows.first().agentReaction)
+        assertEquals(listOf(1L, 2L, 3L, 4L), saved.rows.map { it.id })
+
+        transport.push(event("message.reaction", "stored-1", """{"row_id":1,"role":"user","reactions":[]}"""))
+        testScheduler.runCurrent()
+        assertNull(cache.savedTranscript(url, null, "stored-1")?.rows?.first()?.agentReaction)
+    }
+
+    @Test
+    fun legacyAgentReactionSequenceDoesNotConsumeRuntimeFrames() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        transport.push(event("message.start", "rt1", seq = 1))
+        testScheduler.runCurrent()
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}""", seq = 42))
+        transport.push(event("message.delta", "rt1", """{"text":"Still answering"}""", seq = 2))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().first().agentReaction)
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().any { it.text == "Still answering" })
+    }
+
+    @Test
+    fun reactionToAnOlderUnloadedPromptDoesNotReloadTheNewestPage() = runTest {
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"Recent prompt"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        val reply = gateway.http
+        var reads = 0
+        gateway.http = { request ->
+            reads++
+            reply(this, request)
+        }
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":1,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals(0, reads)
+        assertNull(chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+    }
+
+    @Test
+    fun earlyAgentReactionRefreshesAPromptUncoveredByAnInFlightHistoryRead() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val reply = gateway.http
+        gateway.http = { request ->
+            val snapshot = reply(this, request)
+            if (started.complete(Unit)) release.await()
+            snapshot
+        }
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"New prompt"}]}"""
+        transport.push(authorityEvent("message.start", "turn"))
+        started.await()
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"New prompt",
+            "display_metadata":{"reactions":[{"author":"agent","emoji":"👍"}]}}]}"""
+        release.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("👍", chat.state.value.messages.filterIsInstance<ChatMessage.User>().single().agentReaction)
+    }
+
+    @Test
+    fun agentReactionToTheRunningPromptWaitsForItsReceiptInsteadOfReadingMidTurn() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a1","status":"queued"}""")) { null }
+        testScheduler.runCurrent()
+        val replies = chat.state.value.messages.count { it is ChatMessage.Assistant }
+        assertTrue(chat.send("react to this"))
+        val submission = assertNotNull(transport.sent.value.single { it.isCall("prompt.submit") }.param("submission_id"))
+        val key = chat.state.value.messages.last().key
+        val reply = gateway.http
+        var reads = 0
+        gateway.http = { request ->
+            reads++
+            reply(this, request)
+        }
+        transport.push(event("message.start", "stored-1"))
+        transport.push(event("tool.complete", "stored-1", """{"tool_id":"t1","name":"react_to_message"}"""))
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        // A read now would lay the turn's saved tool step beside the live reply.
+        assertEquals(0, reads)
+        assertTrue(chat.state.value.running)
+        // A newer reaction to the same prompt replaces the held one.
+        transport.push(event("message.reaction", "stored-1",
+            """{"row_id":9,"role":"user","reactions":[{"author":"agent","emoji":"🚀"}]}"""))
+        testScheduler.runCurrent()
+
+        transport.push(event("message.complete", "stored-1",
+            """{"text":"Done","status":"complete","persisted_turn":{"row_ids":[9,10],"complete":true,"user_row_id":9,"submission_id":"$submission"}}"""))
+        val done = chat.state.first { !it.running }
+        assertEquals("🚀", assertIs<ChatMessage.User>(done.messages.first { it.key == key }).agentReaction)
+        testScheduler.runCurrent()
+        assertEquals(0, reads)
+        assertEquals(replies + 1, chat.state.value.messages.count { it is ChatMessage.Assistant })
+    }
+
+    @Test
+    fun aHeldAgentReactionDoesNotOverwriteTheNewerOneAReadBrings() = runTest {
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        testScheduler.runCurrent()
+        // Another client's turn: its prompt isn't shown yet, so the reaction is held while the turn's read runs.
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Old prompt"},
+            {"id":8,"role":"user","content":"New prompt","display_metadata":{"reactions":[{"author":"agent","emoji":"🚀"}]}}]}"""
+        transport.push(authorityEvent("message.start", "turn"))
+        transport.push(authorityEvent("message.reaction", "turn",
+            """{"row_id":8,"role":"user","reactions":[{"author":"agent","emoji":"👍"}]}"""))
+        testScheduler.runCurrent()
+        fun shown() = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.text == "New prompt" }
+        assertEquals("🚀", shown().agentReaction)
+
+        transport.push(authorityEvent("message.complete", "turn", """{"text":"Done","status":"complete"}"""))
+        testScheduler.runCurrent()
+        assertEquals("🚀", shown().agentReaction)
     }
 
     @Test
@@ -477,6 +653,877 @@ class ChatSessionTest {
 
         val done = chat.state.first { s -> !s.running && (s.messages.last() as? ChatMessage.Assistant)?.key == "row-4" }
         assertEquals("Streaming", (done.messages.last() as ChatMessage.Assistant).text)
+    }
+
+    @Test
+    fun aChatOpenedWhileItsSessionRunsElsewhereShowsAndStreamsThatTurn() = runTest {
+        // A smoke of the feature's premise: opening the chat mid-turn streams the turn in. The attach here is
+        // the connection's own resume (the pre-existing path); the live list's attach is covered by the
+        // aRefusedLiveAttach… tests.
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""),
+        )
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        // The turn was started on another client: the reply shows as far as it got.
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+
+        transport.push(event("message.delta", "rt1", """{"text":" and still going"}"""))
+        val streamed = chat.state.first { it.messages.filterIsInstance<ChatMessage.Assistant>().last().text == "Half done and still going" }
+        assertTrue(streamed.running)
+
+        // The turn ends: the stored rows replace the live copy.
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"user","content":"go on"},{"id":4,"role":"assistant","content":"Half done and still going"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"Half done and still going","status":"complete"}"""))
+
+        val done = chat.state.first { s -> !s.running && (s.messages.last() as? ChatMessage.Assistant)?.key == "row-4" }
+        assertEquals("Half done and still going", (done.messages.last() as ChatMessage.Assistant).text)
+    }
+
+    @Test
+    fun anOpenChatThatFailedToAttachRetriesWhileTheSessionRunsElsewhere() = runTest {
+        var resumeCalls = 0
+        var liveRunning = false
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> if (resumeCalls++ == 0) call.error(4009, "session disconnect interrupt settling")
+                    else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        if (liveRunning) """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                        else """{"sessions":[]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The first attach is turned down: the chat shows it and stays detached.
+        chat.state.first { it.attachment is Attachment.Failed }
+        assertEquals(1, gateway.sent("session.resume").size)
+
+        // The session is now running on another client: the next live list attaches it, and the turn streams.
+        liveRunning = true
+        advanceTimeBy(10_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(2, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aLiveListArrivingDuringTheFirstAttachDoesNotResumeAgain() = runTest {
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        null.also {
+                            backgroundScope.launch {
+                                delay(200)
+                                call.socket.push(call.reply("""{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""))
+                            }
+                        }
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The live list names the running session while the first attach is still waiting on its resume.
+        advanceTimeBy(200)
+        runCurrent()
+        val attached = chat.state.first { it.attachment is Attachment.Attached && it.running }
+        assertEquals(1, gateway.sent("session.resume").size, "the racing attach must keep the connection's, not resume again")
+    }
+
+    @Test
+    fun aLiveRowThatNamesAnotherSessionDoesNotAttach() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> {
+                        resumes++
+                        call.error(4009, "session disconnect interrupt settling")
+                    }
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt9","session_key":"stored-9","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The connection's attach is turned down, so the chat is not attached when the live list arrives:
+        // the row names another session (a different stored id, no runtime the chat ever attached to), so
+        // the live list must not resume this chat over it.
+        chat.state.first { it.attachment is Attachment.Failed }
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(1, resumes)
+    }
+
+    @Test
+    fun aRefusedLiveAttachRetriesOnlyWhenTheStatusChanges() = runTest {
+        var resumes = 0
+        var liveStatus = "working"
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ < 2) call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$liveStatus"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The connection's attach and the live list's are both refused; the same status is then left alone.
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+
+        // The status changes (a question now holds the turn): one retry, which attaches.
+        liveStatus = "waiting"
+        advanceTimeBy(10_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(3, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aRefusedLiveAttachRetriesOnceTheTurnEnds() = runTest {
+        var resumes = 0
+        var liveStatus = "working"
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ < 3) call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$liveStatus"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+
+        // The turn ends: the refusal's scope is over, so the live list attaches once more — and is refused
+        // again at idle. That idle refusal is also remembered.
+        liveStatus = "idle"
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(3, gateway.sent("session.resume").size)
+
+        // The same idle status is left alone; a new turn (the refusal's scope) is retried and attaches.
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(3, gateway.sent("session.resume").size)
+        liveStatus = "working"
+        advanceTimeBy(10_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(4, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aRefusedLiveAttachRetriesAfterTheRowGoesAndComesBack() = runTest {
+        var resumes = 0
+        var liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ < 2) call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" -> liveSessions
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+
+        // The row goes (the session unloads): the refusal's scope is gone, and nothing is retried while absent.
+        liveSessions = """{"sessions":[]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+
+        // The row returns under the same status: the live list attaches, and the turn streams.
+        liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(3, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aPermanentlyRefusedLiveAttachStopsRetryingUntilTheRowUnloads() = runTest {
+        var resumes = 0
+        var liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> {
+                        resumes++
+                        call.error(4007, "session not found")
+                    }
+                    call.method == "session.active_list" -> liveSessions
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // Refused with "session not found": nothing a status transition would change, so the live list stops trying
+        // without sending a redundant back-to-back resume on open.
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(1, resumes)
+        for (status in listOf("waiting", "idle", "working")) {
+            liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$status"}]}"""
+            advanceTimeBy(10_001)
+            runCurrent()
+            assertEquals(1, resumes, "no retry for $status")
+        }
+
+        // The row unloads (the session went away): the refusal's scope is gone, so a later row gets one fresh try.
+        liveSessions = """{"sessions":[]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(1, resumes)
+        liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(2, resumes)
+    }
+
+    /** Refused for good on open while no row was listed: a row that appears later is a new scope, so it gets one try. */
+    @Test
+    fun aPermanentRefusalOnOpenWithoutALiveRowStillTriesARowThatAppears() = runTest {
+        var resumes = 0
+        var liveSessions = """{"sessions":[]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> if (resumes++ == 0) call.error(4007, "session not found")
+                    else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" -> liveSessions
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        // The list (the sidebar's, say) has answered without the session before the chat opens.
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.askedAtMillis > 0 }
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(1, resumes)
+
+        // Another client starts a turn in it: the row is new since the refusal, so the turn streams in.
+        liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(2, resumes)
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+    }
+
+    @Test
+    fun aLiveResumeRaceRetriesWhileTheSameTurnKeepsWorking() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ < 2) call.error(4007, "session no longer live; retry resume")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope, clock = { testScheduler.currentTime })
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(2, gateway.sent("session.resume").size)
+
+        // The live runtime can change between locate and resume without an observed status change.
+        advanceTimeBy(10_001)
+        runCurrent()
+        val running = chat.state.value
+        assertIs<Attachment.Attached>(running.attachment)
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(3, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aLiveAttachTimeoutRecoversWhileTheSameTurnKeepsWorking() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> when (++resumes) {
+                        1 -> null
+                        else -> """{"session_id":"rt1","running":true,"inflight":{"assistant":"Recovered"}}"""
+                    }
+                    "session.active_list" -> """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope,
+            active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime }))
+        val chat = host.open(url, "stored-1", "Greeting")
+        advanceTimeBy(45_001)
+        runCurrent()
+        assertIs<Attachment.Attached>(chat.state.value.attachment)
+        assertEquals("Recovered", chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(2, resumes)
+    }
+
+    @Test
+    fun aSilentGatewayGetsOnlyTwoMoreLiveAttachAttempts() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        resumes++
+                        null
+                    }
+                    "session.active_list" -> """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope,
+            active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime }))
+        val chat = host.open(url, "stored-1", "Greeting")
+        advanceTimeBy(31_000)
+        assertIs<Attachment.Failed>(chat.state.value.attachment)
+        advanceTimeBy(180_001)
+        runCurrent()
+        assertIs<Attachment.Failed>(chat.state.value.attachment)
+        assertEquals(3, resumes, "one connection attach and two live-list retries")
+    }
+
+    @Test
+    fun aLinkDroppedMidAttachEndsReattachedAndStreamingNotStuckOnFailed() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = true).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" -> {
+                        resumes++
+                        if (resumes == 1) null // silent: the answer is lost, not refused
+                        else null.also {
+                            backgroundScope.launch {
+                                delay(1_000)
+                                call.socket.push(call.reply("""{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""))
+                            }
+                        }
+                    }
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope, clock = { testScheduler.currentTime })
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The connection's resume goes unanswered and times out; on the next poll the live attach is in flight.
+        advanceTimeBy(40_001)
+        runCurrent()
+        // The link drops mid-attach. The stale attach fails on the closed socket (before or just after the
+        // connection's state flips — the race the guard defends), the connection reconnects, and the chat
+        // re-attaches: however the race falls, it must end attached to the running turn, never stuck on Failed.
+        assertEquals(2, gateway.sent("session.resume").size, "the live list's retry attach is in flight")
+        gateway.sockets.last().serverClose(1006, "abnormal")
+        advanceTimeBy(61_000)
+        runCurrent()
+        assertTrue(gateway.sent("session.resume").size >= 3, "the reconnect must have resumed again")
+        val healed = chat.state.value
+        assertTrue(healed.attachment is Attachment.Attached)
+        assertTrue(healed.running)
+        assertEquals("Half done", healed.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+    }
+
+    @Test
+    fun anOldLiveRetryCannotOverwriteANewLinkAttachment() = runTest {
+        val oldRetryReading = CompletableDeferred<Unit>()
+        val finishOldRead = CompletableDeferred<Unit>()
+        var resumes = 0
+        var liveStatus = "working"
+        gateway(backgroundScope, emptyMap(), reconnects = true).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> if (++resumes == 1) call.error(5000, "temporarily unavailable")
+                        else """{"session_id":"rt1","running":false}"""
+                    "session.active_list" -> null.also {
+                        val status = liveStatus
+                        backgroundScope.launch {
+                            delay(200)
+                            call.socket.push(call.reply("""{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$status"}]}"""))
+                        }
+                    }
+                    else -> "{}"
+                }
+            }
+            http = {
+                when (resumes) {
+                    0 -> json("{}", HttpStatusCode.InternalServerError)
+                    else -> {
+                        oldRetryReading.complete(Unit)
+                        finishOldRead.await()
+                        json(history)
+                    }
+                }
+            }
+        }
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope,
+            active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime }))
+        val chat = host.open(url, "stored-1", "Greeting")
+        oldRetryReading.await()
+        assertEquals(1, resumes)
+        liveStatus = "idle"
+        gateway.sockets.last().serverClose(1006, "abnormal")
+        chat.state.first { it.attachment is Attachment.Attached }
+        assertEquals(2, resumes)
+        finishOldRead.complete(Unit)
+        runCurrent()
+        assertIs<Attachment.Attached>(chat.state.value.attachment)
+    }
+
+    @Test
+    fun aLiveRetrySkipsAChatThatUnloadedWhileHistoryWasRead() = runTest {
+        val historyRequested = CompletableDeferred<Unit>()
+        val releaseHistory = CompletableDeferred<Unit>()
+        var resumes = 0
+        var working = false
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> if (++resumes == 1) call.error(5000, "temporarily unavailable")
+                        else """{"session_id":"rt1","running":false}"""
+                    "session.active_list" -> if (working) {
+                        """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    } else """{"sessions":[]}"""
+                    else -> "{}"
+                }
+            }
+            http = {
+                if (!working) json("{}", HttpStatusCode.InternalServerError)
+                else {
+                    historyRequested.complete(Unit)
+                    releaseHistory.await()
+                    json(history)
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        chat.state.first { it.attachment is Attachment.Failed }
+
+        working = true
+        historyRequested.await()
+        working = false
+        active.live.first { it.rows.isEmpty() && it.askedAtMillis > 0 }
+        releaseHistory.complete(Unit)
+        runCurrent()
+
+        assertTrue(chat.state.value.historyRead)
+        assertIs<Attachment.Failed>(chat.state.value.attachment)
+        assertEquals(1, resumes, "the newer live list no longer permits a background resume")
+    }
+
+    @Test
+    fun aCompressedChatsRunningTurnStillRetriesByItsRuntime() = runTest {
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = true).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ == 0) """{"session_id":"rt1","running":false}"""
+                        else call.error(4009, "session disconnect interrupt settling")
+                    call.method == "session.active_list" ->
+                        """{"sessions":[{"id":"rt1","session_key":"stored-9","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        chat.state.first { it.attachment is Attachment.Attached }
+
+        // Compression moved the chat to a new stored id on the same runtime; the link drops before the
+        // reconnect learns that. Its resume by the old stored id is refused, and the live list names the
+        // same runtime under the new key: it retries there once, then leaves the status alone.
+        gateway.sockets.last().serverClose(1006, "abnormal")
+        chat.state.first { it.attachment is Attachment.Failed }
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(3, gateway.sent("session.resume").size)
+        advanceTimeBy(30_001)
+        runCurrent()
+        assertEquals(3, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aLiveAttachLoadsTheHistoryThatCouldNotBeReadBefore() = runTest {
+        var resumes = 0
+        historyFails = true
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ == 0) call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        null.also {
+                            backgroundScope.launch {
+                                delay(20_000)
+                                call.socket.push(call.reply("""{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""))
+                            }
+                        }
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The transcript couldn't be read and the first attach was refused; by the time the live list
+        // answers, the transcript can be read again: the live attach fetches what the chat is missing.
+        chat.state.first { it.attachment is Attachment.Failed }
+        historyFails = false
+        advanceTimeBy(20_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertTrue(running.historyRead)
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(2, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun aLiveAttachStreamsEvenWhenTheHistoryStillCannotBeRead() = runTest {
+        var resumes = 0
+        historyFails = true
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when {
+                    call.method == "session.resume" ->
+                        if (resumes++ == 0) call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Half done"}}"""
+                    call.method == "session.active_list" ->
+                        null.also {
+                            backgroundScope.launch {
+                                delay(20_000)
+                                call.socket.push(call.reply("""{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""))
+                            }
+                        }
+                    else -> "{}"
+                }
+            }
+            start(awaitConnected = false)
+        }
+        val connection = gateway.connection
+        val active = ActiveSessions(connection, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // The transcript stays unreadable: the live attach's reload fails, and the attach still goes ahead —
+        // the resume replays the turn itself, so the stream comes through without the history.
+        chat.state.first { it.attachment is Attachment.Failed }
+        advanceTimeBy(20_001)
+        runCurrent()
+        val running = chat.state.first { it.running && it.attachment is Attachment.Attached }
+        assertFalse(running.historyRead)
+        assertEquals("Half done", running.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(2, gateway.sent("session.resume").size)
+    }
+
+    @Test
+    fun anExhaustedTransientLiveRetryStillRetriesANewTurnOnTheSameRuntime() = runTest {
+        var resumes = 0
+        var liveStatus = "working"
+        var allowAttach = false
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        resumes++
+                        if (!allowAttach) call.error(4007, "session no longer live; retry resume")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Turn 2 live"}}"""
+                    }
+                    "session.active_list" -> """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$liveStatus"}]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        active.live.first { it.rows["stored-1"]?.status?.running == true }
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        // Exhaust the per-turn transient retry budget on Turn 1 (1 initial + 2 retries = 3).
+        advanceTimeBy(60_001)
+        runCurrent()
+        assertIs<Attachment.Failed>(chat.state.value.attachment)
+        assertEquals(3, resumes)
+
+        // Turn 1 ends, then Turn 2 starts on the same runtime on the same socket.
+        liveStatus = "idle"
+        advanceTimeBy(10_001)
+        runCurrent()
+        allowAttach = true
+        liveStatus = "working"
+        advanceTimeBy(10_001)
+        runCurrent()
+
+        assertTrue(resumes > 3, "a new turn on the same runtime must get fresh retries")
+        assertIs<Attachment.Attached>(chat.state.value.attachment)
+        assertEquals("Turn 2 live", chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+    }
+
+    @Test
+    fun openingAChatAlreadyListedAsWorkingDoesNotSendBackToBackResumes() = runTest {
+        var liveStatus = "working"
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        resumes++
+                        if (liveStatus == "working") call.error(4009, "session disconnect interrupt settling")
+                        else """{"session_id":"rt1","running":true,"inflight":{"assistant":"Recovered"}}"""
+                    }
+                    "session.active_list" -> """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"$liveStatus"}]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        // Sidebar already populated ActiveSessions before the user tapped the chat.
+        active.live.first { it.rows["stored-1"]?.status?.running == true }
+
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(1, resumes, "opening the chat must not send a second resume back-to-back")
+
+        // Later status transition still triggers the live retry and attaches.
+        liveStatus = "waiting"
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertIs<Attachment.Attached>(chat.state.value.attachment)
+        assertEquals("Recovered", chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+        assertEquals(2, resumes)
+    }
+
+    @Test
+    fun aLiveRetryWaitsForConnectionAttachAndDoesNotFlickerOnOpenFailure() = runTest {
+        val resumeStarted = CompletableDeferred<Unit>()
+        val releaseResume = CompletableDeferred<Unit>()
+        var resumes = 0
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> {
+                        resumes++
+                        resumeStarted.complete(Unit)
+                        null.also {
+                            backgroundScope.launch {
+                                releaseResume.await()
+                                call.socket.push(call.error(4009, "session disconnect interrupt settling"))
+                            }
+                        }
+                    }
+                    "session.active_list" -> """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        active.live.first { it.rows["stored-1"]?.status?.running == true }
+
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        resumeStarted.await()
+        assertIs<Attachment.Attaching>(chat.state.value.attachment)
+
+        // Even if another active_list poll lands while followConnection is attaching, no second resume queues behind it.
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(1, resumes)
+
+        releaseResume.complete(Unit)
+        chat.state.first { it.attachment is Attachment.Failed }
+        runCurrent()
+        assertEquals(1, resumes)
+    }
+
+    @Test
+    fun aLiveAttachReconnectingToANewRuntimePreservesCompletionDuringHistoryLoad() = runTest {
+        val historyRequested = CompletableDeferred<Unit>()
+        val releaseHistory = CompletableDeferred<Unit>()
+        var resumes = 0
+        var liveRow = """{"sessions":[]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = true).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> when (++resumes) {
+                        1 -> """{"session_id":"rt1","running":false}"""
+                        2 -> call.error(4009, "session disconnect interrupt settling")
+                        else -> """{"session_id":"rt2","running":true,"inflight":{"assistant":"Partial..."}}"""
+                    }
+                    "session.active_list" -> liveRow
+                    else -> "{}"
+                }
+            }
+            http = {
+                if (resumes < 3) json(history)
+                else {
+                    historyRequested.complete(Unit)
+                    releaseHistory.await()
+                    json(history)
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        chat.state.first { it.attachment is Attachment.Attached }
+
+        // Drop the link; reconnect's first resume is refused.
+        gateway.sockets.last().serverClose(1006, "abnormal")
+        chat.state.first { it.attachment is Attachment.Failed }
+
+        // Live list reports a new runtime running; live retry resumes rt2 and starts loading history.
+        liveRow = """{"sessions":[{"id":"rt2","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        historyRequested.await()
+
+        // Turn completes while the transcript request is still in flight.
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"user","content":"go on"},{"id":4,"role":"assistant","content":"Final stored reply"}]}"""
+        gateway.sockets.last().push(event("message.complete", "rt2", """{"text":"Final stored reply","status":"complete"}"""))
+        releaseHistory.complete(Unit)
+        advanceTimeBy(500)
+        runCurrent()
+
+        val state = chat.state.value
+        assertIs<Attachment.Attached>(state.attachment)
+        assertFalse(state.running, "completion arriving during history load must end the turn")
+        assertEquals("Final stored reply", state.messages.filterIsInstance<ChatMessage.Assistant>().last().text)
+    }
+
+    @Test
+    fun aPermanentLiveRefusalUpdatesAStaleTransientErrorBanner() = runTest {
+        var resumes = 0
+        var liveSessions = """{"sessions":[]}"""
+        gateway(backgroundScope, emptyMap(), reconnects = false).apply {
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> when (++resumes) {
+                        1 -> call.error(5000, "temporarily unavailable")
+                        else -> call.error(4007, "session not found")
+                    }
+                    "session.active_list" -> liveSessions
+                    else -> "{}"
+                }
+            }
+        }
+        val active = ActiveSessions(gateway.connection, backgroundScope, clock = { testScheduler.currentTime })
+        val host = ChatHost(gateway.connection, SessionsApi(client()), backgroundScope, active = active)
+        val chat = host.open(url, "stored-1", "Greeting")
+        val initial = chat.state.first { it.attachment is Attachment.Failed }.attachment as Attachment.Failed
+        assertEquals("temporarily unavailable", initial.message)
+
+        liveSessions = """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}"""
+        advanceTimeBy(10_001)
+        runCurrent()
+        val updated = chat.state.value.attachment as Attachment.Failed
+        assertEquals("session not found", updated.message)
     }
 
     @Test
@@ -833,6 +1880,40 @@ class ChatSessionTest {
         assertFalse(bubble.pending)
         assertFalse(bubble.queued)
         assertTrue(live.running)
+    }
+
+    @Test
+    fun aRefusedCardSteerDoesNotBecomeTheNextPrompt() = runTest {
+        val (chat, transport) = runningChat(
+            backgroundScope,
+            mapOf("session.steer" to """{"status":"rejected"}""", "prompt.submit" to """{"status":"queued"}"""),
+        )
+
+        assertEquals(SendOutcome.NotSent, chat.steer("Tapped salad", fallbackToPrompt = false))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertTrue(chat.state.value.error != null)
+    }
+
+    @Test
+    fun aCardSteerKeepsItsGenerationAndAnAmbiguousRefusalIsNotRetried() = runTest {
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"stored-1","running":true,"execution_generation":4}""",
+                "session.steer" to """{"status":"rejected"}""",
+            ),
+            ready = AUTHORITY_READY,
+        )
+        val chat = ChatSession(url, "stored-1", "Chat", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "stored-1" && it.running }
+
+        assertEquals(SendOutcome.Unsettled, chat.steer("Tapped salad", fallbackToPrompt = false))
+        val steer = transport.sent.value.single { it.isCall("session.steer") }
+        assertEquals("4", steer.param("execution_generation"))
+        assertEquals("Tapped salad", steer.param("text"))
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+        assertEquals(SendCheck.Unknown, chat.state.value.messages.filterIsInstance<ChatMessage.User>().last().check)
     }
 
     @Test
@@ -1333,8 +2414,7 @@ class ChatSessionTest {
 
         assertEquals("max", chat.state.first { it.profileReasoningEffort != null }.profileReasoningEffort)
         assertNull(chat.state.value.reasoningEffort)
-        val get = transport.awaitSent { it.isCall("config.get") }
-        assertEquals("reasoning", get.param("key"))
+        val get = transport.awaitSent { it.isCall("config.get") && it.param("key") == "reasoning" }
         assertEquals("work", get.param("profile"))
         assertNull(get.param("session_id"))
 

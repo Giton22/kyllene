@@ -91,6 +91,7 @@
     <string name="phone_allow">Erlauben</string>
     <string name="phone_deny">Ablehnen</string>
     <string name="phone_question_change">Der Agent möchte etwas an deinem Telefon ändern</string>
+    <string name="phone_unlock_before_approval">Entsperre dein Telefon, bevor du diese Aktion bestätigst.</string>
     <string name="phone_list_separator">", "</string>
     <string name="phone_sentence">%1$s.</string>
 
@@ -172,4 +173,11 @@
     <string name="phone_place_not_accepted">es wurde nicht angenommen</string>
     <string name="phone_place_no_reach">Kyllene hat das Gateway nicht erreicht</string>
     <string name="phone_place_refused">das Gateway hat es abgelehnt</string>
+    <string name="channel_live_update_name">Live-Updates</string>
+    <string name="notification_live_idle">Inaktiv</string>
+    <string name="notification_live_working">In Arbeit</string>
+    <string name="notification_live_approval">Wartet auf Genehmigung</string>
+    <string name="notification_live_waiting">Braucht dich</string>
+    <string name="notification_live_open">Öffnen</string>
+    <string name="notification_live_review">Im Chat prüfen</string>
 </resources>

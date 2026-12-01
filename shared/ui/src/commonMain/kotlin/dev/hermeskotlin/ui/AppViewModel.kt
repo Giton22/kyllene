@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -171,6 +172,31 @@ class AppViewModel(
     val callError: StateFlow<CallError?> = _callError.asStateFlow()
     private val _openingCall = MutableStateFlow(false)
     val openingCall: StateFlow<Boolean> = _openingCall.asStateFlow()
+
+    /** A share from another app waiting for its chat: the screen offers the open chats and a new one. */
+    private val _sharePicker = MutableStateFlow<ComposeDraft?>(null)
+    val sharePicker: StateFlow<ComposeDraft?> = _sharePicker.asStateFlow()
+
+    /**
+     * Sends the waiting share into the chat [storedSessionId], opened with it in the composer; [readUpTo] places its
+     * "New messages" line, as from the list. The share goes once: a second tap finds none waiting.
+     */
+    fun shareInto(storedSessionId: String, title: String?, readUpTo: Double? = null) {
+        val draft = _sharePicker.getAndUpdate { null } ?: return
+        openSession(storedSessionId, title, readUpTo, draft = draft)
+    }
+
+    /** Sends the waiting share into a new chat, once. */
+    fun shareToNewChat() {
+        val draft = _sharePicker.getAndUpdate { null } ?: return
+        newChat(draft)
+    }
+
+    /** Drops the waiting share: nothing opens, as a share cancelled in the share sheet. */
+    fun dismissShare() {
+        _sharePicker.value = null
+    }
+
     fun dismissCallError() { _callError.value = null }
     /** Cancels target resolution before any voice request is handed to the chat. */
     fun cancelPendingCall() {
@@ -220,7 +246,7 @@ class AppViewModel(
                             val readUpTo = stored?.let { lastLook(it, profile = bot) }
                             if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
                         }
-                        stored == null -> newChat(link.draft)
+                        stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
                         open != stored -> openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), lastLook(stored, currentProfile()))
                         // Usually the notification is for the chat left open: the reply came in while away.
                         // It stays open, with the line placed from the last look.
@@ -398,10 +424,10 @@ class AppViewModel(
     }
 
     /** Opens a stored chat; [readUpTo] is how far it had been read, when it has new messages since. */
-    fun openSession(sessionId: String, title: String?, readUpTo: Double? = null) {
+    fun openSession(sessionId: String, title: String?, readUpTo: Double? = null, draft: ComposeDraft? = null) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo))
+        _route.value = Route.Chat(ChatTarget(gateway, sessionId, title, profile = currentProfile(), readUpTo = readUpTo, draft = draft))
     }
 
     /**
@@ -596,6 +622,8 @@ class AppViewModel(
     fun signOut() {
         cancelPendingCall()
         val gateway = currentGateway() ?: return
+        // A share waiting for its chat was for this account's chats.
+        _sharePicker.value = null
         viewModelScope.launch {
             // First, so the chats go even if what follows waits on an unreachable gateway and the app is closed.
             cache?.forgetGateway(gateway.gatewayUrl)

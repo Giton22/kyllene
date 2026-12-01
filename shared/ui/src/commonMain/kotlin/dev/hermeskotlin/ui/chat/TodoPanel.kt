@@ -203,8 +203,10 @@ internal fun ProgressPanel(
     status: String?,
     tool: ToolActivity?,
     todos: TodoList?,
-    /** The running turn, which the running time counts from when it showed here; null hides the time. */
+    /** The running turn, which the running time counts from; null hides the time. */
     turnKey: String?,
+    /** When the running turn started (epoch ms); null falls back to when the panel appeared. */
+    turnStartedAtMillis: Long? = null,
     onStop: () -> Unit,
     canStop: Boolean,
 ) {
@@ -229,7 +231,7 @@ internal fun ProgressPanel(
                 },
             ),
         ) {
-            CardHeader(step, turnKey, plan, hasDetails, expanded, onStop, canStop)
+            CardHeader(step, turnKey, turnStartedAtMillis, plan, hasDetails, expanded, onStop, canStop)
         }
         AnimatedVisibility(visible = expanded && hasDetails) {
             Column(
@@ -323,7 +325,16 @@ private const val MAX_TEAM_DOTS = 4
 
 /** The card's top: the spinner tile, the step, the running time and Stop; then the plan's progress, when there's a plan. */
 @Composable
-private fun CardHeader(step: LiveStep, turnKey: String?, plan: TodoList?, hasDetails: Boolean, expanded: Boolean, onStop: () -> Unit, canStop: Boolean) {
+private fun CardHeader(
+    step: LiveStep,
+    turnKey: String?,
+    turnStartedAtMillis: Long?,
+    plan: TodoList?,
+    hasDetails: Boolean,
+    expanded: Boolean,
+    onStop: () -> Unit,
+    canStop: Boolean,
+) {
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = if (plan != null) 0.dp else 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -370,7 +381,7 @@ private fun CardHeader(step: LiveStep, turnKey: String?, plan: TodoList?, hasDet
                 )
             }
         }
-        turnKey?.let { key(it) { RunningTime() } }
+        turnKey?.let { key(it) { RunningTime(turnStartedAtMillis) } }
         // Without a plan row below, the header says it opens.
         if (plan == null && hasDetails) DetailsChevron(expanded)
         StopButton(onStop, enabled = canStop)
@@ -404,22 +415,26 @@ private fun DetailsChevron(expanded: Boolean) {
 }
 
 /**
- * How long the turn has run since it showed here, "0:42", ticking on the second. Screen readers skip it:
- * read out, it would change under them every second.
+ * How long the turn has run, "0:42", ticking on the second from [startedAtMillis] (or from when this
+ * panel appeared if the start time isn't known). Screen readers skip it: read out, it would change under
+ * them every second.
  */
 @Composable
-private fun RunningTime() {
-    val started = remember { Clock.System.now().toEpochMilliseconds() }
-    var now by remember { mutableStateOf(started) }
-    LaunchedEffect(Unit) {
+private fun RunningTime(startedAtMillis: Long?) {
+    val fallback = remember { Clock.System.now().toEpochMilliseconds() }
+    val started = startedAtMillis ?: fallback
+    var now by remember(started) { mutableStateOf(Clock.System.now().toEpochMilliseconds()) }
+    LaunchedEffect(started) {
         while (true) {
-            now = Clock.System.now().toEpochMilliseconds()
+            val current = Clock.System.now().toEpochMilliseconds()
+            now = current
+            val elapsed = (current - started).coerceAtLeast(0L)
             // To the next whole second since the start, so no second is skipped or shown twice.
-            delay(1_000 - (now - started) % 1_000)
+            delay(1_000L - elapsed % 1_000L)
         }
     }
     Text(
-        runningTime((now - started) / 1_000),
+        runningTime((now - started) / 1_000L),
         style = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily),
         color = Theme[colors][textTertiary],
         modifier = Modifier.clearAndSetSemantics {},

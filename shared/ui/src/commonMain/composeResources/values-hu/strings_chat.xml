@@ -60,10 +60,11 @@
     </plurals>
     <string name="chat_table_more">a többi a teljes fájlban</string>
     <string name="chat_file_open_failed">Nem sikerült megnyitni: %1$s</string>
+    <string name="chat_file_open_timed_out">A(z) %1$s megnyitása túllépte az időkorlátot</string>
     <string name="chat_file_no_preview">Ehhez a fájlhoz nincs előnézet</string>
     <string name="chat_file_no_preview_type">%1$s fájlokhoz nincs előnézet</string>
     <string name="chat_file_save_hint">Mentsd a telefonra, vagy oszd meg egy alkalmazással, amely meg tudja nyitni.</string>
-    <string name="chat_file_save_hint_desktop">Mentsd el, aztán nyisd meg egy alkalmazással, amely tudja.</string>
+    <string name="chat_file_save_hint_desktop">Nyisd meg egy másik alkalmazásban, vagy ments egy másolatot.</string>
     <string name="chat_file_get_failed">Nem sikerült lekérni: %1$s. %2$s</string>
     <string name="chat_get_failed_named">Nem sikerült lekérni a Gatewayről: %1$s.</string>
 
@@ -132,6 +133,9 @@
     <string name="chat_screen_opening">Megnyitás…</string>
     <string name="chat_screen_tap_answers">Egy koppintással a csevegésben válaszolhatsz</string>
     <string name="chat_screen_click_answers">Egy kattintással a csevegésben válaszolhatsz</string>
+    <string name="chat_screen_asked_earlier_tap">Korábban kérdezte: egy koppintással még válaszolhatsz a csevegésben</string>
+    <string name="chat_screen_asked_earlier_click">Korábban kérdezte: egy kattintással még válaszolhatsz a csevegésben</string>
+    <string name="chat_screen_held">Megvan a válaszod: elküldjük, amint megnyílik a képernyő</string>
 
     <string name="chat_tool_failed">Sikertelen</string>
     <string name="chat_tool_suspicious">Gyanús kimenet</string>
@@ -421,6 +425,7 @@
     <string name="chat_wont_fire_again">Többé nem jelez. A csevegés megmarad.</string>
 
     <string name="chat_new_chat">Új csevegés</string>
+    <string name="chat_share_title">Megosztás csevegésbe</string>
     <string name="chat_options">Csevegés beállításai</string>
     <string name="chat_status_needs_answer">A válaszodra vár</string>
     <string name="chat_status_working">Dolgozik</string>
@@ -474,9 +479,9 @@
 
     <string name="chat_notice_voice_mic">A hanghoz mikrofon kell. Engedélyezd az Android beállításaiban.</string>
     <string name="chat_notice_dictation_mic">A diktáláshoz mikrofon kell. Engedélyezd az Android beállításaiban.</string>
-    <string name="chat_notice_no_desktop_voice">A hangalapú csevegés még nincs meg asztali gépen.</string>
-    <string name="chat_notice_no_desktop_dictation">A diktálás még nincs meg asztali gépen.</string>
-    <string name="chat_notice_voice_needs_ffmpeg">A hangcsevegésnek a /usr/bin/ffmpeg helyen lévő ffmpeg kell a válaszai kimondásához. Telepítsd, majd indítsd újra a hangcsevegést.</string>
+    <string name="chat_notice_no_desktop_voice">A hangalapú csevegés macOS-en még nem érhető el.</string>
+    <string name="chat_notice_no_desktop_dictation">A diktálás macOS-en még nem érhető el.</string>
+    <string name="chat_notice_voice_needs_ffmpeg">A hangcsevegésnek ffmpeg kell a PATH-ban a válaszai kimondásához (Linuxon a PATH-ban vagy a /usr/bin/ffmpeg helyen). Telepítsd, majd indítsd újra a Kyllene-t.</string>
     <string name="chat_notice_nothing_waiting">Semmi sem vár</string>
     <string name="chat_notice_adopted">Örökbe fogadtad: %1$s</string>
     <string name="chat_notice_prompt_not_sent">A prompt nem ment el: a Kyllene nem érte el a Gatewayt. A beviteli mezőben van.</string>
@@ -506,6 +511,7 @@
     <string name="chat_react_acknowledge">Értem</string>
     <string name="chat_react_continue">Folytatás</string>
     <string name="chat_react_verify">Ellenőrzés</string>
+    <string name="chat_agent_reaction">Az ügynök reakciója: %1$s</string>
     <string name="chat_react_explain">Magyarázat</string>
     <string name="chat_reply_more">Továbbiak</string>
     <string name="chat_message_actions">Üzenetműveletek</string>

@@ -2,8 +2,10 @@ package dev.hermeskotlin.core.chat
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ChatLinksTest {
 
@@ -49,6 +51,23 @@ class ChatLinksTest {
         // The bot's chat is looked up when it opens.
         assertNull(link.storedSessionId)
         assertEquals(draft, link.draft)
+    }
+
+    @Test
+    fun aShareWithNoBotAsksWhichChatItGoesTo() {
+        val links = ChatLinks()
+        val draft = ComposeDraft(text = "look at this")
+        links.share(draft)
+        val link = assertNotNull(links.pending.value)
+        assertNull(link.storedSessionId)
+        assertNull(link.bot)
+        assertEquals(draft, link.draft)
+        // Nothing opens with it until the user says where it goes.
+        assertTrue(link.chooseTarget)
+
+        // A new chat asked for by name opens itself, as before.
+        links.newChat(draft)
+        assertFalse(assertNotNull(links.pending.value).chooseTarget)
     }
 
     @Test

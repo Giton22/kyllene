@@ -26,6 +26,7 @@ import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
@@ -472,8 +473,9 @@ fun ChatScreen(
     // Cleared (here or on another client) while open, there is nothing left to show.
     val hasControl = state.control != null
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
-    var viewing by remember { mutableStateOf<ViewerImage?>(null) }
-    var previewing by remember { mutableStateOf<GatewayFile?>(null) }
+    val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
+    var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
+    var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
     // Ctrl+J puts away and brings back; a picture still opens in the picture viewer.
     var railShown by remember { mutableStateOf(true) }
@@ -556,7 +558,7 @@ fun ChatScreen(
                 ChatRequest.OpenCheckpoints -> checkpointsOpen = true
                 // The goal may have been cleared since the menu offered it; an empty sheet would stay up.
                 ChatRequest.OpenControl -> controlOpen = viewModel.state.value.control != null
-                // `/voice` and the like on the desktop, which has no voice yet: say so, as a silent no-op reads as broken.
+                // `/voice` and the like where the desktop has no native audio (macOS): say so, as a silent no-op reads as broken.
                 // A voice chat answers aloud, so it also needs spoken replies; a call and dictation don't.
                 ChatRequest.StartVoice -> when {
                     hasSpeechPlayback -> startVoiceChat(false)
@@ -603,13 +605,20 @@ fun ChatScreen(
     val refs = if (isDesktop) refChoices(mention, pathRef, pathEntries) else emptyList()
     val density = LocalDensity.current
     val modelPillBounds = remember { mutableStateOf<Rect?>(null) }
-    val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
     val editing = viewModel.editing.collectAsStateWithLifecycle().value
     // On a phone, Back leaves an edit as Esc does on the desktop, before the chat list behind the chat takes it.
     PlatformBackHandler(enabled = !isDesktop && editing != null) { viewModel.cancelEdit() }
     val imagePaste = if (ownsTranscript && connected && keysEnabled && !dialogOpen && editing == null &&
         attachments.size < OutgoingAttachment.MAX_COUNT
     ) attachmentPicker.imagePasteModifier { read -> viewModel.pasteImages(target, read) } else Modifier
+    // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
+    val drawnState by rememberUpdatedState(state)
+    val cardChat = transcript.session?.takeIf { ownsTranscript }
+    val onCardAnswer = remember(viewModel, cardChat) {
+        cardChat?.let { chat ->
+            { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
+        }
+    }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
@@ -664,6 +673,7 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
+        onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
@@ -705,7 +715,8 @@ fun ChatScreen(
         onDetailRailWidthChange = { width -> detailWidthStore?.update { it.copy(detailRailWidth = width) } },
         rail = railFile?.let { file ->
             {
-                FileViewer(file, onDismiss = { previewing = null }, load = viewModel::previewFile, download = viewModel::downloadFile, docked = true)
+                FileViewer(file, onDismiss = { previewing = null }, load = { viewModel.previewFile(it, target) },
+                    download = { viewModel.downloadFile(it, target) }, docked = true)
             }
         },
     )
@@ -758,8 +769,8 @@ fun ChatScreen(
     GatewayFileViewer(
         file = previewing.takeIf { !docked },
         onDismiss = { previewing = null },
-        load = viewModel::previewFile,
-        download = viewModel::downloadFile,
+        load = { viewModel.previewFile(it, target) },
+        download = { viewModel.downloadFile(it, target) },
     )
     viewing?.let { image ->
         CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
@@ -838,6 +849,7 @@ internal fun ChatView(
     placeholder: String,
     notice: String?,
     actions: ChatActions,
+    onCardAnswer: ((String, (SendOutcome) -> Unit) -> Unit)? = null,
     widgetFiles: WidgetFiles? = null,
     /** The prompt being edited in the composer, whose send replaces it. */
     editing: String? = null,
@@ -1205,17 +1217,19 @@ internal fun ChatView(
                             LocalScreenViews provides LocalAgentScreens.current.let { screens ->
                                 // Worked out again when a tool call changes, not on every token of a reply.
                                 val calls = ScreenViews.calls(state.messages)
-                                val newest = ScreenViews.newest(state.messages)
-                                remember(calls, newest, screens, agentScreenChat) {
+                                // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
+                                val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
+                                val count = state.messages.size
+                                remember(calls, movedOn, count, screens, agentScreenChat) {
                                     val views = if (isDesktop) {
                                         screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
                                     } else {
                                         screenViews(calls, took = { screens.took(agentScreenChat, it) })
                                     }
-                                    ScreenViews(views, newest)
+                                    ScreenViews.of(state.messages, views)
                                 }
                             },
-                            LocalAgentScreenSend provides actions::sendPrompt,
+                            LocalAgentScreenSend provides onCardAnswer,
                             LocalCommentHost provides commentHost,
                             LocalOpenToolDetails provides { replyKey, toolId ->
                                 onOpenToolDetails()
@@ -1576,6 +1590,7 @@ private fun ColumnScope.Dock(
                 tool = state.runningTool(),
                 todos = state.livePlan(),
                 turnKey = runningTurnKey(state),
+                turnStartedAtMillis = state.turnStartedAtMillis,
                 onStop = actions::interrupt,
                 // Not once it's over: the card fades out with the turn already ended.
                 canStop = connected && state.running,
@@ -2885,62 +2900,68 @@ internal fun UserBubble(
                 val waiting = message.pending || message.check != null
                 val onBubble = Theme[colors][if (waiting) textSecondary else onUserBubble]
                 // A prompt whose delivery is in doubt is marked beside it, on the side away from the edge.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    message.check?.let { DeliveryMark(it) }
-                    Column(
-                        Modifier
-                            .weight(1f, fill = false)
-                            // A sent prompt glows faintly in its own color; one still on its way doesn't.
-                            .then(if (waiting) Modifier else Modifier.glow(shape, bubbleGlow(Theme[colors][userBubble])))
-                            .clip(shape)
-                            .background(Theme[colors][if (waiting) accentSoft else userBubble], shape)
-                            // The prompt being edited is outlined in the text color, which shows on the accent fill.
-                            .then(if (editing) Modifier.border(2.dp, Theme[colors][textColor], shape) else Modifier)
-                            .then(
-                                // A desktop's way to the same actions: a right-click, which leaves a drag to select
-                                // the text as it does in a reply. A phone keeps its long-press.
-                                // With part of it selected, the right-click is the selection's: Copy copies that part.
-                                if (hasMenu && isDesktop) {
-                                    Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true }
-                                } else if (hasMenu) {
-                                    Modifier.combinedClickable(
-                                        onClick = {},
-                                        onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            menuOpen = true
-                                        },
-                                        onLongClickLabel = stringResource(Res.string.chat_message_actions),
-                                        interactionSource = null,
-                                        indication = rememberHoverIndication(onBubble),
-                                    )
-                                } else Modifier,
-                            )
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
-                        when {
-                            review != null -> SentReviewContent(review, onBubble)
-                            // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
-                            // Marked in the bubble's own text color: the accent selection would vanish on the accent fill.
-                            // Its selection offers Comment, Explain and Ask aside too, as a reply's does.
-                            message.text.isNotEmpty() && isDesktop -> CompositionLocalProvider(
-                                LocalTextSelectionColors provides TextSelectionColors(handleColor = onBubble, backgroundColor = onBubble.copy(alpha = 0.32f)),
-                            ) {
-                                val source = remember(message.key, message.text) {
-                                    CommentSource(message.key, "my message that starts “${openingWords(message.text)}”")
+                val reaction = message.agentReaction?.takeUnless { waiting }
+                Box(Modifier.padding(bottom = if (reaction == null) 0.dp else 12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        message.check?.let { DeliveryMark(it) }
+                        Column(
+                            Modifier
+                                .weight(1f, fill = false)
+                                // A sent prompt glows faintly in its own color; one still on its way doesn't.
+                                .then(if (waiting) Modifier else Modifier.glow(shape, bubbleGlow(Theme[colors][userBubble])))
+                                .clip(shape)
+                                .background(Theme[colors][if (waiting) accentSoft else userBubble], shape)
+                                // The prompt being edited is outlined in the text color, which shows on the accent fill.
+                                .then(if (editing) Modifier.border(2.dp, Theme[colors][textColor], shape) else Modifier)
+                                .then(
+                                    // A desktop's way to the same actions: a right-click, which leaves a drag to select
+                                    // the text as it does in a reply. A phone keeps its long-press.
+                                    // With part of it selected, the right-click is the selection's: Copy copies that part.
+                                    if (hasMenu && isDesktop) {
+                                        Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true }
+                                    } else if (hasMenu) {
+                                        Modifier.combinedClickable(
+                                            onClick = {},
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                menuOpen = true
+                                            },
+                                            onLongClickLabel = stringResource(Res.string.chat_message_actions),
+                                            interactionSource = null,
+                                            indication = rememberHoverIndication(onBubble),
+                                        )
+                                    } else Modifier,
+                                )
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
+                            when {
+                                review != null -> SentReviewContent(review, onBubble)
+                                // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
+                                // Marked in the bubble's own text color: the accent selection would vanish on the accent fill.
+                                // Its selection offers Comment, Explain and Ask aside too, as a reply's does.
+                                message.text.isNotEmpty() && isDesktop -> CompositionLocalProvider(
+                                    LocalTextSelectionColors provides TextSelectionColors(handleColor = onBubble, backgroundColor = onBubble.copy(alpha = 0.32f)),
+                                ) {
+                                    val source = remember(message.key, message.text) {
+                                        CommentSource(message.key, "my message that starts “${openingWords(message.text)}”")
+                                    }
+                                    // What a waiting comment is about is marked, in the text color too.
+                                    CommentableSelection(source.takeIf { !message.pending }, selection) {
+                                        Text(
+                                            AnnotatedString(message.text).withHighlights(LocalTextHighlights.current, onBubble.copy(alpha = 0.24f)),
+                                            style = Theme[typography][body],
+                                            color = onBubble,
+                                        )
+                                    }
                                 }
-                                // What a waiting comment is about is marked, in the text color too.
-                                CommentableSelection(source.takeIf { !message.pending }, selection) {
-                                    Text(
-                                        AnnotatedString(message.text).withHighlights(LocalTextHighlights.current, onBubble.copy(alpha = 0.24f)),
-                                        style = Theme[typography][body],
-                                        color = onBubble,
-                                    )
-                                }
+                                message.text.isNotEmpty() -> Text(message.text, style = Theme[typography][body], color = onBubble)
                             }
-                            message.text.isNotEmpty() -> Text(message.text, style = Theme[typography][body], color = onBubble)
                         }
+                    }
+                    if (reaction != null) {
+                        AgentReactionBadge(reaction, Modifier.align(Alignment.BottomStart).offset(x = 4.dp, y = 12.dp))
                     }
                 }
             }
@@ -3268,7 +3289,9 @@ internal fun AssistantReply(
         // Screens the agent drew, under what it said and whatever the tool-activity setting: they're for the user to answer.
         val screens = LocalScreenViews.current
         message.tools.forEach { call ->
-            screens.byCall[call.id]?.let { key(call.id) { AgentScreenCard(it, newest = it.latest.id in screens.newest) } }
+            screens.byCall[call.id]?.let { view ->
+                key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
+            }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
         if (media.isNotEmpty()) ReplyMediaList(media)
@@ -4707,7 +4730,7 @@ private fun ModelPill(
     val selection = ModelSelection.of(state, picker.catalog)
     val model = selection.model ?: return
     val effort = state.effort(selection.option)
-    val fast = state.fast == true
+    val fast = state.fastShown(selection.option)
     val name = displayModelName(model)
     val interaction = remember { MutableInteractionSource() }
     val bounds = LocalModelPillBounds.current
