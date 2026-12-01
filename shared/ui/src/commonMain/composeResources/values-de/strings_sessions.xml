@@ -107,6 +107,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Anheften</string>
     <string name="sessions_unpin">Loslösen</string>
+    <string name="sessions_mark_read">Als gelesen markieren</string>
+    <string name="sessions_mark_unread">Als ungelesen markieren</string>
     <string name="sessions_archive">Archivieren</string>
     <string name="sessions_unarchive">Wiederherstellen</string>
     <string name="sessions_archived">Archiviert</string>

@@ -107,6 +107,8 @@
     <!-- A chat's actions -->
     <string name="sessions_pin">Fijar</string>
     <string name="sessions_unpin">Desfijar</string>
+    <string name="sessions_mark_read">Marcar como leído</string>
+    <string name="sessions_mark_unread">Marcar como no leído</string>
     <string name="sessions_archive">Archivar</string>
     <string name="sessions_unarchive">Desarchivar</string>
     <string name="sessions_archived">Archivado</string>

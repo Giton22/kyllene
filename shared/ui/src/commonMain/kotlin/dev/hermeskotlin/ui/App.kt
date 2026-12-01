@@ -811,6 +811,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
                 profile = chatsProfile,
                 // A page in the chat's place: no chat is showing, so none is marked.
                 selectedId = openSessionId.takeIf { mainPage.content == null },
+                openSessionId = openSessionId,
                 visible = sidebar.isOpen,
                 // Over the chat, the drawer shows the archive's Undo itself (ArchiveUndoToast waits): the window's
                 // would reach past its edge.
