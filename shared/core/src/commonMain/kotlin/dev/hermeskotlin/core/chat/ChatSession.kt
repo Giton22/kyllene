@@ -1176,7 +1176,8 @@ class ChatSession(
         val turns = if (arg.isEmpty()) 1 else arg.takeIf { UNDO_COUNT.matches(it) }?.toIntOrNull()
             ?: return done("Usage: /undo [N], where N is how many of your messages to take back (1 if left out).", failed = true)
         val rows = currentRows() ?: return done("Couldn't read the chat to find what to undo. Try again.", failed = true)
-        val prompts = rows.filter { it.isUndoablePrompt() }
+        val live = _state.value.storedSessionId
+        val prompts = rows.filter { it.isUndoablePrompt(live) }
         val target = prompts.getOrNull(prompts.size - turns)?.id ?: return done("Nothing to undo.")
         val receipt = try {
             mutateRewind(client, runtimeId, target)
@@ -1215,11 +1216,12 @@ class ChatSession(
 
     /**
      * A prompt `/undo` counts, as Desktop's `isUserTurn`: a user row with an id in what the agent still holds, typed by
-     * the user (a `/steer` too), not a compaction's handoff.
+     * the user (a `/steer` too), not a compaction's handoff. Like a prompt the chat lets you cut at, not one a
+     * compression archived or one stored under the [live] session's ancestor, which the authority won't take.
      */
-    private fun SessionMessage.isUndoablePrompt(): Boolean =
-        role == "user" && id != null && active && (displayKind.isNullOrEmpty() || displayKind == "steer") &&
-            COMPACTION_MARKERS.none { storedText.contains(it) }
+    private fun SessionMessage.isUndoablePrompt(live: String?): Boolean =
+        role == "user" && id != null && active && !compacted && (displayKind.isNullOrEmpty() || displayKind == "steer") &&
+            (live == null || sessionId == null || sessionId == live) && COMPACTION_MARKERS.none { storedText.contains(it) }
 
     /**
      * `/compress`: summarizes older turns through `session.compress` (the slash worker times out on it). The

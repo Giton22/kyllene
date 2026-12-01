@@ -46,7 +46,7 @@ class AuthorityUndoTest {
             ready = { if (authority) AUTHORITY_READY else FakeGateway.QUIET_READY }
             answer = { call ->
                 extra(call) ?: when {
-                    // What hermes-agent v0.22.7 .. v0.23.5 answer a typed /undo on the authority.
+                    // What hermes-agent v0.22.1 .. v0.23.4 answer a typed /undo on the authority.
                     authority && call.method in setOf("slash.exec", "command.dispatch") ->
                         call.error(4001, "unsupported_command", "unsupported_command")
                     call.method == "session.resume" ->
@@ -143,7 +143,22 @@ class AuthorityUndoTest {
     }
 
     @Test
-    fun onTheSessionAuthorityUndoWithNothingToTakeBackSendsNothing() = runTest(timeout = 5.seconds) {
+    fun onTheSessionAuthorityUndoNeverTakesAPromptFromBeforeACompression() = runTest(timeout = 5.seconds) {
+        // After a compression the history read joins on the ancestor's rows; the authority can't cut at those.
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"old","session_id":"stored-0"},{"id":2,"role":"assistant","content":"Old","session_id":"stored-0"},
+            {"id":3,"role":"user","content":"kept","compacted":true,"session_id":"stored-1"},
+            {"id":4,"role":"user","content":"one","session_id":"stored-1"},{"id":5,"role":"assistant","content":"First","session_id":"stored-1"}]}"""
+        val chat = chat(backgroundScope, authority = true)
+
+        assertNull(chat.runCommand(SlashCommand("undo", "2")))
+
+        assertTrue(gateway.sent("session.mutate").isEmpty())
+        assertEquals("Nothing to undo.", chat.lastCommand().output)
+    }
+
+    @Test
+    fun onTheSessionAuthorityUndoWithNothingToTakeBackSendsNothing()= runTest(timeout = 5.seconds) {
         history = ONE_TURN
         val chat = chat(backgroundScope, authority = true)
 
