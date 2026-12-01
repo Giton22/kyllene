@@ -332,6 +332,8 @@ fun SessionsSidebar(
     profile: String?,
     selectedId: String?,
     visible: Boolean,
+    /** The chat open in the chat's place, also while a page covers it; [selectedId] is null then. */
+    openSessionId: String? = selectedId,
     /** Opens a chat, with how far it had been read when it has new messages since (null otherwise). */
     onOpenSession: (session: SessionSummary, readUpTo: Double?) -> Unit,
     /** A new chat, in the project the list shows when one is picked (Home among them); null when none is. */
@@ -626,9 +628,9 @@ fun SessionsSidebar(
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
     val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
-    // A chat open here or in a window of its own is being read, so it can't be marked unread.
+    // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
     val readMarkOf: (SessionSummary) -> Boolean? = { s ->
-        statuses[s.id].readMark(open = s.id == selectedId || (isDesktop && s.id in windowed))
+        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
     }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)

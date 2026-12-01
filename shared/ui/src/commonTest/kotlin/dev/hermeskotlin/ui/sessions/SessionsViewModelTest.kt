@@ -1307,4 +1307,14 @@ class SessionsViewModelTest {
         assertEquals(null, null.readMark(open = true))
         assertEquals(false, RowStatus(unread = true).readMark(open = true))
     }
+
+    @Test
+    fun theOpenChatUnderAPageIsStillBeingReadSoItCantBeMarkedUnread() {
+        // A page (Scheduled, Config…) in the chat's place leaves no row selected, but going back to the chat doesn't
+        // read it again: marked unread meanwhile, it would stay unread while it's read.
+        assertEquals(setOf("open"), chatsBeingRead(openSessionId = "open", windowed = emptySet()))
+        assertEquals(null, RowStatus().readMark(open = "open" in chatsBeingRead("open", emptySet())))
+        assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
+        assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
+    }
 }

@@ -167,6 +167,12 @@ internal fun RowStatus?.readMark(open: Boolean): Boolean? = when {
     else -> true
 }
 
+/**
+ * The chats being read, which can't be marked unread: the one open in the chat's place ([openSessionId]), also while
+ * a page covers it, as going back to it doesn't read it again, and those open in windows of their own ([windowed]).
+ */
+internal fun chatsBeingRead(openSessionId: String?, windowed: Set<String>): Set<String> = windowed + listOfNotNull(openSessionId)
+
 /** The gateway and profile a list is of; null [profile] is the gateway's launch profile. */
 data class ListBinding(val gateway: SavedGateway, val profile: String?)
 
