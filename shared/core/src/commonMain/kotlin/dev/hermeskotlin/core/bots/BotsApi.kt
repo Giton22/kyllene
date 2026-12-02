@@ -3,10 +3,11 @@ package dev.hermeskotlin.core.bots
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
-import dev.hermeskotlin.core.rpc.JsonRpcClient
-import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.UI_META_ATTEMPTS
 import dev.hermeskotlin.core.profiles.writeUiMeta
+import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.createTitledChat
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -29,14 +30,14 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
     private suspend fun roster(client: JsonRpcClient): BotRoster =
         parseBotRoster(client.request("profiles.list", JsonObject(emptyMap())))
 
-    /** A call takes its picture from its resolved gateway and the bot that owns its conversation. */
-    suspend fun callPicture(gateway: GatewayUrl, profile: String?, sessionId: String?): ByteArray? {
+    /** A call takes its picture from the profile handling its audio on the resolved gateway. */
+    suspend fun callPicture(gateway: GatewayUrl, profile: String?, profiles: ProfilesApi): ByteArray? {
         val connected = (connection.state.value as? ConnectionState.Connected)
             ?.takeIf { it.gateway == gateway } ?: return null
+        val name = profile ?: profiles.launchProfile(gateway) ?: return null
+        if (connection.state.value !== connected) return null
         val bots = roster(connected.client).bots
-        val bot = bots.firstOrNull { bot ->
-            bot.canonicalSession?.isChat(sessionId) == true
-        } ?: bots.firstOrNull { it.name == profile } ?: return null
+        val bot = bots.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null
         if (!bot.hasAvatar || connection.state.value !== connected) return null
         return avatar(connected.client, bot.name)?.takeIf { connection.state.value === connected && showsPicture(bot, it) }
     }

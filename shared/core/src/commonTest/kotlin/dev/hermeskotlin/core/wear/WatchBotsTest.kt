@@ -9,6 +9,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
@@ -90,7 +91,7 @@ class WatchBotsTest {
         val bots = BotsApi(gateway.connection)
         val settings = SettingsStore(store, backgroundScope)
         val relay = WatchRelay(gateways, auth, ProfileStore(store), gateway.connection, sessions,
-            AudioApi(gateway.client), ChatHost(gateway.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, words)
+            AudioApi(gateway.client), ChatHost(gateway.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, ProfilesApi(gateway.client), words)
         return Setup(relay, gateway, outbox, settings)
     }
 
