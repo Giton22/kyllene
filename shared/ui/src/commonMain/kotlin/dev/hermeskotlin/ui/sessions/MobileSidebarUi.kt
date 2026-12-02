@@ -25,6 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -189,7 +192,7 @@ internal fun MobileContextRow(
                         ProjectMenuButton(projects, selectedProject, onSelectProject)
                         ProjectActions(selectedProject, onNewProject, onProjectOptions)
                     }
-                } else if (!showProjects) {
+                } else {
                     Spacer(Modifier.weight(1f))
                 }
                 if (!splitRows) statusPills()
@@ -275,7 +278,7 @@ internal fun MobileBottomDock(
     onDismissMessage: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier,
-    hubFocus: FocusRequester? = null,
+    tabFocus: Map<MobileSidebarTab, FocusRequester> = remember { MobileSidebarTab.entries.associateWith { FocusRequester() } },
 ) {
     val ground = Theme[colors][sidebarColor]
     Column(modifier.fillMaxWidth()) {
@@ -315,6 +318,7 @@ internal fun MobileBottomDock(
                                 else -> return@onPreviewKeyEvent false
                             }
                             val next = tabs.getOrNull(tabs.indexOf(selectedTab) + step) ?: return@onPreviewKeyEvent false
+                            tabFocus.getValue(next).requestFocus()
                             onSelectTab(next)
                             true
                         }
@@ -330,7 +334,8 @@ internal fun MobileBottomDock(
                             MobileSidebarTab.Hub -> TabSpec(Lucide.LayoutGrid, Res.string.sessions_tab_hub, hubBadge, Theme[colors][accent])
                         }
                         val label = stringResource(labelRes)
-                        Tooltip(label, Modifier.weight(1f).fillMaxHeight()) {
+                        var labelClipped by remember(label) { mutableStateOf(false) }
+                        Tooltip(label.takeIf { labelClipped }.orEmpty(), Modifier.weight(1f).fillMaxHeight()) {
                             DockTabButton(
                                 icon = icon,
                                 label = label,
@@ -338,7 +343,8 @@ internal fun MobileBottomDock(
                                 badge = badge,
                                 badgeColor = badgeColor,
                                 onClick = { onSelectTab(tab) },
-                                focus = hubFocus.takeIf { tab == MobileSidebarTab.Hub },
+                                focus = tabFocus.getValue(tab),
+                                onLabelClipped = { labelClipped = it },
                             )
                         }
                     }
@@ -364,7 +370,8 @@ private fun DockTabButton(
     badge: Int,
     badgeColor: Color,
     onClick: () -> Unit,
-    focus: FocusRequester?,
+    focus: FocusRequester,
+    onLabelClipped: (Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val fg = Theme[colors][if (active) accentText else textSecondary]
@@ -376,7 +383,7 @@ private fun DockTabButton(
             .clip(CircleShape)
             .background(pillFill, CircleShape)
             .handCursor()
-            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .focusRequester(focus)
             .clickable(interaction, indication = rememberHoverIndication(fg), role = Role.Tab, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 selected = active
@@ -420,6 +427,7 @@ private fun DockTabButton(
                 color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { onLabelClipped(it.isLineEllipsized(0)) },
             )
         }
     }
@@ -472,6 +480,7 @@ internal data class HubEntry(
     val title: String,
     val subtitle: String,
     val badge: Int = 0,
+    val selected: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -547,8 +556,10 @@ private fun HubRow(entry: HubEntry) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
+            .background(if (entry.selected) Theme[colors][accentSoft] else Color.Transparent)
             .handCursor()
             .clickable(interaction, indication = rememberHoverIndication(Theme[colors][text]), role = Role.Button, onClick = entry.onClick)
+            .semantics { if (entry.selected) selected = true }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

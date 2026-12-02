@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -68,12 +69,12 @@ class DesktopSidebarDockTest {
         val hub = onNode(hasContentDescription("Hub, 2") and hasClickAction())
         chats.performSemanticsAction(SemanticsActions.RequestFocus)
         chats.performKeyInput { pressKey(Key.DirectionRight) }
-        bots.assertIsSelected()
-        chats.performKeyInput { pressKey(Key.DirectionRight) }
-        hub.assertIsSelected()
+        bots.assertIsSelected().assertIsFocused()
+        bots.performKeyInput { pressKey(Key.DirectionRight) }
+        hub.assertIsSelected().assertIsFocused()
         onNode(hasText("Inbox") and hasClickAction()).assertExists()
-        chats.performKeyInput { pressKey(Key.DirectionLeft) }
-        bots.assertIsSelected()
+        hub.performKeyInput { pressKey(Key.DirectionLeft) }
+        bots.assertIsSelected().assertIsFocused()
     }
 
     @Test

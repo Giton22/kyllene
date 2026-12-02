@@ -565,17 +565,28 @@ fun SessionsSidebar(
         }
     }
 
-    // Back steps out of selection, search, open pages, Archived or Hub before it leaves the list (on a phone, the app).
-    // On the desktop the sidebar stays put and a filter is picked like a tab, so Escape leaves it for the chat
-    // (stopping a reply).
-    // A page beside a docked sidebar is put away by Escape even with the sidebar folded away.
+    val dockFocus = remember { MobileSidebarTab.entries.associateWith { FocusRequester() } }
+    val inputMode = LocalInputModeManager.current
+    var returnDockFocus by remember { mutableStateOf<MobileSidebarTab?>(null) }
+    fun restoreHubOnBack() {
+        if (isDesktop && hubOpen && inputMode.inputMode == InputMode.Keyboard) {
+            returnDockFocus = MobileSidebarTab.Hub
+        }
+    }
+    fun backFromPage() {
+        restoreHubOnBack()
+        closePages()
+    }
+
+    // Android Back steps out of Archived and Hub. On desktop, Escape leaves Hub when focus is in the
+    // sidebar (handled below), and closes an open page even when its docked sidebar is folded away.
     val filterBacks = !isDesktop && state.filter != SessionListFilter.Recent
     val hubBacks = !isDesktop && hubOpen && showHubTab
     PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks) || pageInMain && pageOpen) {
         when {
             selection.active && visible -> selection = selection.clear()
             searchOpen && visible -> closeSearch()
-            pageOpen -> closePages()
+            pageOpen -> backFromPage()
             filterBacks -> viewModel.setFilter(SessionListFilter.Recent)
             else -> hubOpen = false
         }
@@ -654,7 +665,17 @@ fun SessionsSidebar(
         visiblePinned(recentPinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
         groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
     // The sidebar and desktop navigation use the same visible row order.
-    val listed = if (isDesktop) visibleRecent else shownThreads.map { it.session } + recentChats
+    val listed = when {
+        isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats !in sidebarTabs -> emptyList()
+        isDesktop -> visibleRecent
+        else -> shownThreads.map { it.session } + recentChats
+    }
+    fun openShortcutChat(session: SessionSummary) {
+        if (isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats in sidebarTabs) {
+            selectSidebarTab(MobileSidebarTab.Chats)
+        }
+        open(session)
+    }
     SideEffect {
         shownChats.rows = {
             chatsInView(
@@ -685,10 +706,10 @@ fun SessionsSidebar(
             }
             // Not behind a dialog or sheet: the chat it's about would change under it. Taken then, so nothing else steps.
             Shortcut.NextChat, Shortcut.PreviousChat -> modals.any || listed.isNotEmpty().also {
-                if (it) open(listed[stepChat(listed.indexOfFirst { s -> s.id == selectedId }, listed.size, forward = shortcut == Shortcut.NextChat)])
+                if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == openSessionId }, listed.size, forward = shortcut == Shortcut.NextChat)])
             }
-            is Shortcut.OpenChatAt -> modals.any || listed.getOrNull(shortcut.index)?.let(open) != null
-            is Shortcut.OpenListed -> state.sessions.firstOrNull { it.id == shortcut.id }?.let(open) != null
+            is Shortcut.OpenChatAt -> modals.any || listed.getOrNull(shortcut.index)?.let(::openShortcutChat) != null
+            is Shortcut.OpenListed -> state.sessions.firstOrNull { it.id == shortcut.id }?.let(::openShortcutChat) != null
             // A page from the palette, in place of whatever the sidebar shows. Left to the app too, as search is.
             is Shortcut.Go -> false.also {
                 if (searchOpen) closeSearch()
@@ -781,7 +802,7 @@ fun SessionsSidebar(
             inboxOpen -> InboxPage(
                 gateway = gateway,
                 visible = pageVisible,
-                onBack = { inboxOpen = false },
+                onBack = ::backFromPage,
                 onOpenSettings = onOpenSettings,
                 openKey = inboxOpenKey,
                 onOpenedKey = { inboxOpenKey = null },
@@ -791,7 +812,7 @@ fun SessionsSidebar(
                 gateway = gateway,
                 visible = pageVisible,
                 selectedId = selectedId,
-                onBack = { scheduledOpen = false },
+                onBack = ::backFromPage,
                 onOpenRun = open,
                 onSessionExpired = onSessionExpired,
                 onPopOutRun = popOut.takeIf { isDesktop },
@@ -800,7 +821,7 @@ fun SessionsSidebar(
                 gateway = gateway,
                 visible = pageVisible,
                 selectedId = selectedId,
-                onBack = { closePages() },
+                onBack = ::backFromPage,
                 // A run is a session of the bot's own profile.
                 onOpenRun = { run -> onOpenBotSession(bot, run.id, run.title?.takeIf { it.isNotBlank() } ?: bot.label) },
                 onSessionExpired = onSessionExpired,
@@ -809,61 +830,61 @@ fun SessionsSidebar(
             capabilitiesOpen -> CapabilitiesPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { capabilitiesOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
             )
             configOpen -> ConfigPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { configOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
                 visible = pageVisible,
             )
             pluginsOpen -> PluginsPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { pluginsOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
             )
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { insightsOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
             )
         }
     }
-    val hubFocus = remember { FocusRequester() }
-    val inputMode = LocalInputModeManager.current
-    var restoreHubFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(pageKey, state.filter, sidebarTab, visible, searchOpen, selection.active) {
-        if (restoreHubFocus && pageKey == null && state.filter == SessionListFilter.Recent) {
-            restoreHubFocus = false
-            if (sidebarTab == MobileSidebarTab.Hub && visible && !searchOpen && !selection.active) {
-                withFrameNanos { }
-                hubFocus.requestFocus()
-            }
+    LaunchedEffect(returnDockFocus, pageOpen, state.filter, sidebarTab, sidebarTabs, visible, searchOpen, selection.active) {
+        val tab = returnDockFocus ?: return@LaunchedEffect
+        returnDockFocus = null
+        if (!pageOpen && state.filter == SessionListFilter.Recent && tab == sidebarTab &&
+            sidebarTabs.size > 1 && tab in sidebarTabs && visible && !searchOpen && !selection.active
+        ) {
+            runCatching { dockFocus.getValue(tab).requestFocus() }
         }
     }
-    fun openFromHub(action: () -> Unit) {
-        restoreHubFocus = isDesktop && inputMode.inputMode == InputMode.Keyboard
-        closePages()
-        action()
-    }
-    val hubEntries: List<HubEntry> = navPages.mapNotNull { page ->
-        val icon = navIcon(page)
-        val title = stringResource(navLabel(page))
-        val subtitle = stringResource(hubSubtitle(page))
-        when (page) {
-            SidebarPage.Inbox -> HubEntry(page, icon, title, subtitle, badge = inboxUnread) { openFromHub { inboxOpen = true } }
-            SidebarPage.Scheduled -> HubEntry(page, icon, title, subtitle) { openFromHub { scheduledOpen = true } }
-            SidebarPage.Archived -> HubEntry(page, icon, title, subtitle) { openFromHub { viewModel.setFilter(SessionListFilter.Archived) } }
-            SidebarPage.Capabilities -> HubEntry(page, icon, title, subtitle) { openFromHub { capabilitiesOpen = true } }
-            SidebarPage.Plugins -> HubEntry(page, icon, title, subtitle) { openFromHub { pluginsOpen = true } }
-            SidebarPage.Insights -> HubEntry(page, icon, title, subtitle) { openFromHub { insightsOpen = true } }
-            SidebarPage.Config -> HubEntry(page, icon, title, subtitle) { openFromHub { configOpen = true } }
-            SidebarPage.Chats, SidebarPage.Bots -> null
+    val hubEntries = navPages.mapNotNull { page ->
+        if (page == SidebarPage.Chats || page == SidebarPage.Bots) return@mapNotNull null
+        HubEntry(
+            page,
+            navIcon(page),
+            stringResource(navLabel(page)),
+            stringResource(hubSubtitle(page)),
+            badge = inboxUnread.takeIf { page == SidebarPage.Inbox } ?: 0,
+            selected = pageInMain && page.name.lowercase() == pageKey,
+        ) {
+            closePages()
+            when (page) {
+                SidebarPage.Inbox -> inboxOpen = true
+                SidebarPage.Scheduled -> scheduledOpen = true
+                SidebarPage.Archived -> viewModel.setFilter(SessionListFilter.Archived)
+                SidebarPage.Capabilities -> capabilitiesOpen = true
+                SidebarPage.Plugins -> pluginsOpen = true
+                SidebarPage.Insights -> insightsOpen = true
+                SidebarPage.Config -> configOpen = true
+                SidebarPage.Chats, SidebarPage.Bots -> Unit
+            }
         }
     }
     if (pageInMain && mainPage != null) {
@@ -883,6 +904,7 @@ fun SessionsSidebar(
                 !selection.active && state.filter == SessionListFilter.Recent &&
                 event.type == KeyEventType.KeyDown && event.key == Key.Escape
             ) {
+                returnDockFocus = if (mode == SidebarMode.Bots) MobileSidebarTab.Bots else MobileSidebarTab.Chats
                 hubOpen = false
                 true
             } else {
@@ -912,7 +934,10 @@ fun SessionsSidebar(
                 })
                 state.filter != SessionListFilter.Recent -> SubpageHeader(
                     title = stringResource(state.filter.label),
-                    onBack = { viewModel.setFilter(SessionListFilter.Recent) },
+                    onBack = {
+                        restoreHubOnBack()
+                        viewModel.setFilter(SessionListFilter.Recent)
+                    },
                     actions = {
                         if (state.sessions.isNotEmpty()) {
                             IconButton(
@@ -1213,7 +1238,7 @@ fun SessionsSidebar(
                     onSelectTab = selectSidebarTab,
                     botsBadge = needsYou.size,
                     hubBadge = inboxUnread.takeIf { SidebarPage.Inbox in navPages } ?: 0,
-                    hubFocus = hubFocus.takeIf { isDesktop },
+                    tabFocus = dockFocus,
                     message = state.message,
                     onDismissMessage = viewModel::dismissMessage,
                     onNewChat = {
