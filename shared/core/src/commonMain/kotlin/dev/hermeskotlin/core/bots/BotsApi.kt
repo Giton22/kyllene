@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.bots
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.profiles.UI_META_ATTEMPTS
@@ -23,12 +24,29 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
 
     /** `profiles.list`: every profile as a bot, with its chat previews and look. Cheap: the gateway caches it per profile. */
-    suspend fun roster(): BotRoster = parseBotRoster(client().request("profiles.list", JsonObject(emptyMap())))
+    suspend fun roster(): BotRoster = roster(client())
+
+    private suspend fun roster(client: JsonRpcClient): BotRoster =
+        parseBotRoster(client.request("profiles.list", JsonObject(emptyMap())))
+
+    /** A call takes its picture from its resolved gateway and the bot that owns its conversation. */
+    suspend fun callPicture(gateway: GatewayUrl, profile: String?, sessionId: String?): ByteArray? {
+        val connected = (connection.state.value as? ConnectionState.Connected)
+            ?.takeIf { it.gateway == gateway } ?: return null
+        val bots = roster(connected.client).bots
+        val bot = bots.firstOrNull { bot ->
+            bot.canonicalSession?.isChat(sessionId) == true
+        } ?: bots.firstOrNull { it.name == profile } ?: return null
+        if (!bot.hasAvatar || connection.state.value !== connected) return null
+        return avatar(connected.client, bot.name)?.takeIf { connection.state.value === connected && showsPicture(bot, it) }
+    }
 
     /** The bot's picture (`profiles.get_asset`), or null when it has none and draws its shape instead. */
+    suspend fun avatar(name: String): ByteArray? = avatar(client(), name)
+
     @OptIn(ExperimentalEncodingApi::class)
-    suspend fun avatar(name: String): ByteArray? {
-        val reply = client().request(
+    private suspend fun avatar(client: JsonRpcClient, name: String): ByteArray? {
+        val reply = client.request(
             "profiles.get_asset",
             buildJsonObject {
                 put("name", name)

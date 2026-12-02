@@ -36,6 +36,7 @@ data class PhoneCallState(
     val error: String? = null,
     /** Over before it went on the line (another call on, the gateway out of reach): its question wasn't asked. */
     val notAsked: PickedUpCall? = null,
+    val picture: ByteArray? = null,
 )
 
 /**
@@ -114,12 +115,17 @@ class PhoneCallModel(
             call.agent?.end(CallOutcome.Answered)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)
+            val artwork = launch {
+                val picture = relay.callPicture(chat) ?: return@launch
+                _state.update { it?.takeUnless { it.ended }?.copy(picture = picture) ?: it }
+            }
             // A new chat gets its id with the first request: it's held from then on.
             if (call.storedSessionId == null) {
                 launch { relay.callChat(chat.session.state.mapNotNull { it.storedSessionId }.first()) }
             }
             launch { voice.chat.collect { v -> _state.update { it?.copy(voice = v) } } }
             voice.chat.first { it.phase == VoicePhase.Off }
+            artwork.cancel()
             end(voice.chat.value.error)
         }
     }

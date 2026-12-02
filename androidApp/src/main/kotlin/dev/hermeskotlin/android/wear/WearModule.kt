@@ -1,5 +1,10 @@
 package dev.hermeskotlin.android.wear
 
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.wearlink.CallPicture
+import java.io.ByteArrayOutputStream
 import dev.hermeskotlin.android.pebble.PebbleOutbox
 import dev.hermeskotlin.android.pebble.PebbleRequests
 import dev.hermeskotlin.android.pebble.PebbleRinger
@@ -27,8 +32,15 @@ val wearModule = module {
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
     single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
-    single { WatchCalls(get(), get(), get(), get(), get()) }
+    single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail) }
     single { WearRequests(get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.
     viewModelOf(::PhoneCallModel)
+}
+
+private fun callThumbnail(bytes: ByteArray): ByteArray? {
+    val bitmap = decodeImageBitmap(bytes, CallPicture.MAX_EDGE)?.asAndroidBitmap() ?: return null
+    return ByteArrayOutputStream().use { output ->
+        if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) output.toByteArray() else null
+    }
 }

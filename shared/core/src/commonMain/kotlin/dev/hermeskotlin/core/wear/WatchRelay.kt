@@ -392,6 +392,17 @@ class WatchRelay(
         return CallChat.Ready(session, gateway, profile)
     }
 
+    suspend fun callPicture(chat: CallChat.Ready): ByteArray? = withTimeoutOrNull(3_000) {
+        try {
+            bots.callPicture(chat.gateway, chat.profile, chat.session.state.value.storedSessionId)
+                ?.takeIf { gateways.current()?.gatewayUrl == chat.gateway }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun failCall(line: WatchCallLine) = CallChat.Failed(words.say(line))
 
     /** Why a call (or its Default Call Target) can't go ahead: said in the app's language once caught, else in English. */

@@ -207,6 +207,19 @@ class WearLinkTest {
     }
 
     @Test
+    fun callPictureOnlyBelongsToItsCallAndScope() {
+        val scope = WatchScope("https://example.com", "bot")
+        val image = CallPicture("call-one", scope, "AQID")
+        val decoded = WearJson.decode<CallPicture>(WearJson.encode(image))
+        assertEquals(image, decoded)
+        assertEquals(listOf<Byte>(1, 2, 3), decoded?.bytesFor("call-one", scope)?.toList())
+        assertNull(image.bytesFor("call-two", scope))
+        assertNull(image.bytesFor("call-one", scope.copy(profile = "other")))
+        assertNull(image.copy(jpeg = "!").bytesFor("call-one", scope))
+        assertNull(image.copy(jpeg = "AAAA".repeat(CallPicture.MAX_IMAGE_BYTES)).bytesFor("call-one", scope))
+    }
+
+    @Test
     fun anOlderPhoneSaysNothingOfLiveVoice() {
         val status = WearJson.decode<PhoneStatus>("""{"signedIn":true,"connected":true}""".encodeToByteArray())
         assertEquals(PhoneStatus(signedIn = true, connected = true, failed = false, liveVoice = null), status)

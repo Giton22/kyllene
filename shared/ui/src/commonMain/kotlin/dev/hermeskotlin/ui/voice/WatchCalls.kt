@@ -14,6 +14,7 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.CallEnd
 import dev.hermeskotlin.wearlink.CallEvents
 import dev.hermeskotlin.wearlink.CallPhase
+import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.CallUpdate
 import dev.hermeskotlin.wearlink.InOrder
@@ -60,6 +61,7 @@ class WatchCalls(
     private val outbox: WatchOutbox,
     appScope: CoroutineScope,
     private val openers: CallOpeners = CallOpeners(),
+    private val thumbnail: (ByteArray) -> ByteArray? = { null },
 ) {
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + serial)
@@ -185,6 +187,12 @@ class WatchCalls(
             }
         }
         val watching = scope.launch { held.watch() }
+        val artwork = scope.launch {
+            val image = relay.callPicture(chat)?.let(thumbnail) ?: return@launch
+            if (held.over) return@launch
+            val picture = CallPicture.fromBytes(start.id, WatchScope(chat.gateway.value, chat.profile), image) ?: return@launch
+            outbox.sendSafely(node, WearPaths.CALL_PICTURE, WearJson.encode(picture))
+        }
         val error = try {
             conversation.run {
                 held.connect { offer ->
@@ -200,6 +208,7 @@ class WatchCalls(
             }
         } finally {
             withContext(NonCancellable) {
+                artwork.cancel()
                 watching.cancel()
                 answering.cancel()
                 forward.cancelAndJoin()

@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.calls
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -37,6 +39,8 @@ import com.composables.icons.lucide.MicOff
 import com.composables.icons.lucide.Phone
 import com.composables.icons.lucide.PhoneOff
 import dev.hermeskotlin.designsystem.surface3
+import dev.hermeskotlin.ui.bots.AVATAR_EDGE
+import dev.hermeskotlin.ui.chat.rememberImageBitmap
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import kotlinx.coroutines.delay
@@ -163,14 +167,23 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                state.caller,
-                style = Theme[typography][display],
-                color = Theme[colors][text],
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val picture = state.picture?.let { rememberImageBitmap(it, maxEdge = AVATAR_EDGE) }
+                if (picture != null) {
+                    Image(picture, contentDescription = null, modifier = Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                }
+                Text(
+                    state.caller,
+                    style = Theme[typography][display],
+                    color = Theme[colors][text],
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(callStatusText(callStatus(state, seconds)), style = Theme[typography][body], color = Theme[colors][textSecondary], textAlign = TextAlign.Center)
         }
         // What was said last, as captions: Hermes's words, or yours.

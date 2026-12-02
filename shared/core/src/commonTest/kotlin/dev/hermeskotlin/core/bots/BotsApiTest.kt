@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.bots
 
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,31 @@ class BotsApiTest {
             answer(call.params)
         }
         return BotsApi(gateway.start())
+    }
+
+    @Test
+    fun aCallReadsTheBotChatsPictureFromTheResolvedGateway() = runTest {
+        val requested = mutableListOf<String?>()
+        val gateway = FakeGateway(backgroundScope, reconnects = false)
+        gateway.answer = { call ->
+            when (call.method) {
+                "profiles.list" -> """{"profiles":[{"name":"default","has_avatar":true},{"name":"scribe","has_avatar":true,"canonical_session":{"id":"old","resolved_id":"scribe-chat"}},{"name":"other"}]}"""
+                "profiles.get_asset" -> {
+                    requested += call.param("name")
+                    """{"found":true,"data":"AQID"}"""
+                }
+                "client.capabilities" -> "{}"
+                else -> error(call.method)
+            }
+        }
+        val api = BotsApi(gateway.start())
+        val url = FakeGateway.URL
+
+        assertEquals(listOf<Byte>(1, 2, 3), api.callPicture(url, "default", "scribe-chat")?.toList())
+        assertEquals(listOf<Byte>(1, 2, 3), api.callPicture(url, "default", "ordinary-chat")?.toList())
+        assertNull(api.callPicture(url, "other", null))
+        assertNull(api.callPicture(GatewayUrl.parse("https://different.example"), "scribe", "scribe-chat"))
+        assertEquals(listOf<String?>("scribe", "default"), requested.toList())
     }
 
     @Test

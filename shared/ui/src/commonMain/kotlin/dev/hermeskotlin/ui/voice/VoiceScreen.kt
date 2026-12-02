@@ -25,6 +25,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,6 +113,7 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.chat.LocalReplySpeaker
+import dev.hermeskotlin.ui.chat.LocalReplySpeakerPicture
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.PI
@@ -184,7 +189,7 @@ internal fun VoiceScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (orb < 120.dp) 12.dp else 22.dp),
             ) {
-                if (orb >= 88.dp) BigOrb(state, Modifier.size(orb))
+                if (orb >= 88.dp) BigOrb(state, Modifier.size(orb), LocalReplySpeakerPicture.current)
                 // No live region: the label flips with every breath you take, and the mic could hear TalkBack say so.
                 Column(
                     Modifier.semantics(mergeDescendants = true) {},
@@ -340,7 +345,7 @@ private fun WorkingChip(tool: String) {
  * while Hermes works or the call connects. Muted, it all goes grey and still.
  */
 @Composable
-private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
+private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier, picture: ImageBitmap? = null) {
     val muted = state.muted
     val tint by animateColorAsState(if (muted) Theme[colors][textMuted] else Theme[colors][accent])
     val soft by animateColorAsState(if (muted) Theme[colors][surface3] else Theme[colors][accentSoft])
@@ -359,7 +364,7 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
     )
     val speaking = state.phase == VoicePhase.Speaking
     val working = state.phase == VoicePhase.Thinking || state.phase == VoicePhase.Transcribing || state.phase == VoicePhase.Connecting
-    Canvas(modifier.clearAndSetSemantics {}) {
+    Box(modifier.clearAndSetSemantics {}.drawBehind {
         val outer = size.minDimension / 2f
         val wave = sin(time * 2f * PI.toFloat())
         drawCircle(soft, radius = outer * (0.9f + 0.05f * wave + 0.1f * level))
@@ -383,7 +388,7 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
         )
         val bar = 4.dp.toPx()
         val gap = 4.dp.toPx()
-        BAR_HEIGHTS.forEachIndexed { i, full ->
+        if (picture == null) BAR_HEIGHTS.forEachIndexed { i, full ->
             val scale = when {
                 muted -> 0.2f
                 speaking -> 0.45f + 0.55f * ((sin((time * 2f + i * 0.21f) * 2f * PI.toFloat()) + 1f) / 2f)
@@ -412,6 +417,10 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
+        }
+    }, contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, contentDescription = null, modifier = Modifier.fillMaxSize(0.62f).clip(CircleShape), contentScale = ContentScale.Crop)
         }
     }
 }
