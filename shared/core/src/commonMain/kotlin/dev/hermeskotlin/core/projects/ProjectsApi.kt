@@ -43,6 +43,22 @@ data class Project(
 /** One folder's subfolders on the gateway; [more] when the gateway's page was full, so some may be missing. */
 data class FolderListing(val folders: List<String>, val more: Boolean = false)
 
+/**
+ * The project [sessionId] is in: the tree's own membership, or else the folder the chat works in. Null when neither
+ * says (a chat older than the tree's window, in a folder no project groups).
+ */
+fun List<Project>.projectOf(sessionId: String, cwd: String?): Project? =
+    firstOrNull { sessionId in it.sessionIds } ?: firstOrNull { cwd != null && it.path == cwd }
+
+/**
+ * Where a chat can be moved to: the projects with a folder, other than the one it is in already. Home has no folder to
+ * move into, and a project the chat is in is no move.
+ */
+fun List<Project>.moveTargetsFor(sessionId: String, cwd: String?): List<Project> {
+    val current = projectOf(sessionId, cwd)
+    return filter { it.path != null && it.id != current?.id }
+}
+
 /** A file or folder ([dir]) on the gateway's machine, by its [name] in the folder listed. */
 data class PathEntry(val name: String, val dir: Boolean)
 
@@ -119,6 +135,23 @@ class ProjectsApi(private val connection: GatewayConnection) {
             buildJsonObject {
                 profile?.let { put("profile", it) }
                 put("id", id)
+            },
+        )
+    }
+
+    /**
+     * `session.workspace.move`: re-homes the stored chat [sessionKey] to [cwd], replacing its git branch and root with
+     * that folder's, which is how a chat changes project (the projects group chats by where they work). A chat whose
+     * turn is running is refused — the turn's folder was fixed when it started — with [RpcException.reason]
+     * `session_busy`, and moves once it stops.
+     */
+    suspend fun moveSession(profile: String?, sessionKey: String, cwd: String) {
+        client().request(
+            "session.workspace.move",
+            buildJsonObject {
+                profile?.let { put("profile", it) }
+                put("session_key", sessionKey)
+                put("cwd", cwd)
             },
         )
     }

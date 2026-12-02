@@ -61,6 +61,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -285,6 +286,12 @@ class SessionsViewModelTest {
             val id = message["id"] ?: return
             val method = message["method"]?.jsonPrimitive?.content
             method?.let { methods += it }
+            // A refusal that carries the gateway's machine-readable reason, as `session.workspace.move` does for a
+            // chat whose turn is running.
+            projects[method]?.takeIf { it.startsWith("busy:") }?.let { refusal ->
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4009,"message":"${refusal.removePrefix("busy:")}","data":{"reason":"session_busy"}}}""")
+                return
+            }
             projects[method]?.takeIf { it.startsWith("error:") }?.let { reason ->
                 inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":5063,"message":"${reason.removePrefix("error:")}"}}""")
                 return
@@ -609,6 +616,49 @@ class SessionsViewModelTest {
         val after = vm.state.first { it.projects.singleOrNull()?.id == "p_site" && it.projectSessions != null }
         assertEquals("p_site", after.project?.id)
         assertEquals(listOf("z"), after.projectSessions?.map { it.id })
+    }
+
+    @Test
+    fun movingAChatMakesTheGatewayRehomeItAndAsksForTheTreeAgain() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to """{"cwd":"/srv/herald","branch":"main","git_repo_root":"/srv/herald"}""",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+        val asked = socket.methods.count { it == "projects.tree" }
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        // No event says a chat changed projects, so the tree is asked again, and the list with it.
+        vm.state.first { socket.methods.count { it == "projects.tree" } > asked }
+        assertEquals(1, socket.methods.count { it == "session.workspace.move" })
+        assertNull(vm.state.value.message)
+    }
+
+    @Test
+    fun aChatWhoseTurnIsRunningIsNotMovedAndSaysWhy() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to "busy:session busy",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        val after = vm.state.first { it.message != null }
+        assertEquals(Res.string.sessions_move_running, assertIs<Said.Line>(after.message).res)
     }
 
     @Test

@@ -31,6 +31,40 @@ class ProjectsApiTest {
     )
 
     @Test
+    fun aChatsProjectIsItsMembershipElseItsFolderAndAMoveSkipsIt() {
+        val projects = ProjectsApi.parseProjects(tree)
+        // Held by the tree's own window...
+        assertEquals("/srv/real", projects.projectOf("x", cwd = null)?.id)
+        // ...or, for a chat the window doesn't reach, by the folder it works in.
+        assertEquals("p1", projects.projectOf("unknown", cwd = "/srv/herald")?.id)
+        assertNull(projects.projectOf("unknown", cwd = "/nowhere"))
+
+        // Where it can go: every project with a folder, but not the one it is in, and never Home.
+        val targets = projects.moveTargetsFor("x", cwd = "/srv/real")
+        assertEquals(listOf("/srv/scratch", "p1"), targets.map { it.id })
+        assertTrue(targets.none { it.isNoProject })
+    }
+
+    @Test
+    fun movingAChatSendsItsNewFolderToTheGateway() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.answer = { call ->
+            when (call.method) {
+                "session.workspace.move" -> """{"cwd":"/srv/site","branch":"main","git_repo_root":"/srv/site"}"""
+                else -> """{}"""
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        api.moveSession("work", "s1", "/srv/site")
+
+        val move = fake.sent("session.workspace.move").single().params
+        assertEquals("s1", move["session_key"]?.jsonPrimitive?.content)
+        assertEquals("/srv/site", move["cwd"]?.jsonPrimitive?.content)
+        assertEquals("work", move["profile"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun projectsWithChatsComeBusiestFirstAndHomeLast() {
         val projects = ProjectsApi.parseProjects(tree)
         // A discovered repo counts all history; only the chats it holds (sessionIds) make a chip and its count.

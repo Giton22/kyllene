@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
+import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
@@ -443,6 +444,36 @@ class SessionsViewModel(
             // Put the old name back here: the tree below isn't asked while the gateway is away.
             if (error != null) _state.update { it.withProjectLabel(project.id, project.label, unless = label).copy(message = error) }
             if (bound.value == scope) loadProjects(force = true)
+        }
+    }
+
+    /**
+     * Moves [session] to [project] (`session.workspace.move`): the projects group chats by the folder they work in, so
+     * the gateway re-homes the chat to this one's and it leaves the project it was in. A chat whose turn is running
+     * cannot move — the turn's folder was fixed when it started — so it goes once it stops.
+     */
+    fun moveToProject(session: SessionSummary, project: Project) {
+        val cwd = project.path ?: return
+        val scope = bound.value
+        viewModelScope.launch {
+            val error = try {
+                projectsApi.moveSession(scope?.second, session.id, cwd)
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RpcException) {
+                if (e.reason == SESSION_BUSY) said(Res.string.sessions_move_running) else saidOr(e.message, said(Res.string.sessions_move_failed))
+            } catch (e: Exception) {
+                saidOr(e.message, said(Res.string.sessions_move_failed))
+            }
+            if (error != null) {
+                _state.update { it.copy(message = error) }
+                return@launch
+            }
+            if (bound.value != scope) return@launch
+            // No event says a chat changed projects: ask for the tree again, and the list with it.
+            loadProjects(force = true)
+            load(refresh = true)
         }
     }
 
@@ -1307,6 +1338,9 @@ class SessionsViewModel(
     private companion object {
         val REFRESH_EVENTS = setOf("sessions.changed", "session.title")
         const val MIN_QUERY = 2
+
+        /** The gateway's reason (`data.reason`) for refusing a workspace move whose chat has a turn running. */
+        const val SESSION_BUSY = "session_busy"
 
         /** Brief gaps (a screen rotating) keep the statuses collected. */
         const val STOP_AFTER_MS = 5_000L
