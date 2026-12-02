@@ -99,8 +99,7 @@ import org.jetbrains.compose.resources.stringResource
 internal enum class MobileSidebarTab { Chats, Bots, Hub }
 
 /**
- * Single quiet context row above the phone chat list: the project selector on the left (dropdown, never a
- * sideways-scrolling strip) and compact dynamic Running / Needs you toggles on the right when non-zero.
+ * Project controls and compact Running / Needs you toggles above the chat list.
  */
 @Composable
 internal fun MobileContextRow(
@@ -113,6 +112,7 @@ internal fun MobileContextRow(
     runningCount: Int,
     needsAttentionCount: Int,
     onSelectAttention: (AttentionFilter) -> Unit,
+    projectsAsChips: Boolean = false,
 ) {
     val showProjects = projects.isNotEmpty() || onNewProject != null
     val showNeeds = needsAttentionCount > 0 || attentionFilter == AttentionFilter.NeedsAttention
@@ -121,12 +121,13 @@ internal fun MobileContextRow(
     val showStatusPills = showNeeds || showRunning
     // When projects exist alongside status pills, split onto a second compact row so ProjectMenuButton keeps
     // full label width even on 304dp docked foldables and 360dp phones.
-    val splitRows = projects.isNotEmpty() && showStatusPills
+    val showDropdown = showProjects && !projectsAsChips
+    val splitRows = showDropdown && projects.isNotEmpty() && showStatusPills
 
     val statusPills: @Composable () -> Unit = {
         if (showNeeds) {
             val active = attentionFilter == AttentionFilter.NeedsAttention
-            val labelText = stringResource(Res.string.sessions_filter_needs_you)
+            val labelText = stringResource(AttentionFilter.NeedsAttention.label)
             StatusFilterPill(
                 count = needsAttentionCount,
                 active = active,
@@ -139,7 +140,7 @@ internal fun MobileContextRow(
         }
         if (showRunning) {
             val active = attentionFilter == AttentionFilter.Running
-            val labelText = stringResource(Res.string.sessions_status_running)
+            val labelText = stringResource(AttentionFilter.Running.label)
             StatusFilterPill(
                 count = runningCount,
                 active = active,
@@ -158,26 +159,31 @@ internal fun MobileContextRow(
             .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showProjects) {
-                if (projects.isEmpty()) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (onNewProject != null) {
-                            Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNewProject)
+        if (showProjects && projectsAsChips) {
+            ProjectChips(projects, selectedProject, onSelectProject, onNewProject, onProjectOptions)
+        }
+        if (showDropdown || showStatusPills) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showDropdown) {
+                    if (projects.isEmpty()) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (onNewProject != null) {
+                                Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNewProject)
+                            }
                         }
+                    } else {
+                        ProjectMenuButton(projects, selectedProject, onSelectProject)
+                        ProjectActions(selectedProject, onNewProject, onProjectOptions)
                     }
-                } else {
-                    ProjectMenuButton(projects, selectedProject, onSelectProject)
-                    ProjectActions(selectedProject, onNewProject, onProjectOptions)
+                } else if (!showProjects) {
+                    Spacer(Modifier.weight(1f))
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
+                if (!splitRows) statusPills()
             }
-            if (!splitRows) statusPills()
         }
         if (splitRows) {
             Row(

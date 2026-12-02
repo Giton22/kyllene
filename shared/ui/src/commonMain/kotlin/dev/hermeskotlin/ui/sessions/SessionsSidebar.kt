@@ -1132,40 +1132,10 @@ fun SessionsSidebar(
                             }
                         },
                     ) {
-                        if (isDesktop) {
-                            if (!selection.active && !state.loading && state.error == null && (state.projects.isNotEmpty() || state.canMakeProjects)) {
-                                item(key = "projects") {
-                                    ProjectFilters(
-                                        state.projects,
-                                        state.project,
-                                        asDropdown = projectsAsDropdown,
-                                        onSelect = viewModel::selectProject,
-                                        onNew = if (state.canMakeProjects) ({ newProject = ProjectDraft() }) else null,
-                                        onOptions = { project, button ->
-                                            projectAnchor = button
-                                            projectActions = project
-                                        },
-                                    )
-                                }
-                            }
-                            if (!selection.active && !state.loading && state.error == null && state.listed.isNotEmpty()) {
-                                val runningCount = state.listed.count { statuses[it.id]?.running == true }
-                                val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
-                                if (shouldShowAttentionFilters(attentionFilter, runningCount, needsAttentionCount)) {
-                                    item(key = "filters") {
-                                        AttentionFilters(
-                                            selected = attentionFilter,
-                                            running = runningCount,
-                                            needsAttention = needsAttentionCount,
-                                            onSelect = viewModel::setAttentionFilter,
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (!selection.active && !state.loading && state.error == null) {
+                        if (!selection.active && !state.loading && state.error == null) {
                             val runningCount = state.listed.count { statuses[it.id]?.running == true }
                             val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
-                            item(key = "mobile-context") {
+                            item(key = "chat-context") {
                                 MobileContextRow(
                                     projects = state.projects,
                                     selectedProject = state.project,
@@ -1179,6 +1149,7 @@ fun SessionsSidebar(
                                     runningCount = runningCount,
                                     needsAttentionCount = needsAttentionCount,
                                     onSelectAttention = viewModel::setAttentionFilter,
+                                    projectsAsChips = isDesktop && !projectsAsDropdown,
                                 )
                             }
                         }
@@ -1501,32 +1472,11 @@ internal fun SessionsSidebarSample(
                         selectedIds = selection.ids,
                         onStartSelect = { selection = selection.start(it.id) },
                         onToggleSelect = { selection = selection.toggle(it.id) },
-                        status = {
-                            if (isDesktop && !selection.active) {
-                                if (projects.isNotEmpty() || canMakeProjects) {
-                                    item(key = "projects") {
-                                        ProjectFilters(projects, selected = selectedProject, asDropdown = projectsAsDropdown, onSelect = {}, onNew = if (canMakeProjects) ({}) else null)
-                                    }
-                                }
-                                val runningCount = sessions.count { statuses[it.id]?.running == true }
-                                val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
-                                if (shouldShowAttentionFilters(attentionFilter, runningCount, needsCount)) {
-                                    item(key = "filters") {
-                                        AttentionFilters(
-                                            selected = attentionFilter,
-                                            running = runningCount,
-                                            needsAttention = needsCount,
-                                            onSelect = { attentionFilter = it },
-                                        )
-                                    }
-                                }
-                            }
-                        },
                     ) {
-                        if (!isDesktop && !selection.active) {
+                        if (!selection.active) {
                             val runningCount = sessions.count { statuses[it.id]?.running == true }
                             val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
-                            item(key = "mobile-context") {
+                            item(key = "chat-context") {
                                 MobileContextRow(
                                     projects = projects,
                                     selectedProject = selectedProject,
@@ -1537,6 +1487,7 @@ internal fun SessionsSidebarSample(
                                     runningCount = runningCount,
                                     needsAttentionCount = needsCount,
                                     onSelectAttention = { attentionFilter = it },
+                                    projectsAsChips = isDesktop && !projectsAsDropdown,
                                 )
                             }
                         }
@@ -3457,52 +3408,12 @@ internal fun ListSpinner() {
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(20.dp)) }
 }
 
-/** All / Running / Needs attention over the recent list, with how many each holds. */
-@Composable
-private fun AttentionFilters(selected: AttentionFilter, running: Int, needsAttention: Int, onSelect: (AttentionFilter) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AttentionFilter.entries.forEach { filter ->
-            val (count, color) = when (filter) {
-                AttentionFilter.All -> null to Theme[colors][textTertiary]
-                AttentionFilter.Running -> running to Theme[colors][accentText]
-                AttentionFilter.NeedsAttention -> needsAttention to Theme[colors][warning]
-            }
-            Chip(
-                text = stringResource(filter.label),
-                selected = filter == selected,
-                onClick = { onSelect(filter) },
-                count = count?.takeIf { it > 0 },
-                countColor = color,
-            )
-        }
-    }
-}
-
-/** The projects as [ProjectDropdown] when the "Projects as a list" setting is on, else as [ProjectChips]. */
-@Composable
-private fun ProjectFilters(
-    projects: List<Project>,
-    selected: Project?,
-    asDropdown: Boolean,
-    onSelect: (Project?) -> Unit,
-    /** Null when the gateway can't make projects. */
-    onNew: (() -> Unit)? = null,
-    /** With the options button's bounds in the window, or null from a right-click on the chip. */
-    onOptions: (Project, Rect?) -> Unit = { _, _ -> },
-) {
-    if (asDropdown) ProjectDropdown(projects, selected, onSelect, onNew, onOptions)
-    else ProjectChips(projects, selected, onSelect, onNew, onOptions)
-}
-
 /**
  * The gateway's projects as chips, as Desktop's sidebar groups chats: "All", then each project with its chat
  * count, Home last. A new chat started under a project runs in its folder.
  */
 @Composable
-private fun ProjectChips(
+internal fun ProjectChips(
     projects: List<Project>,
     selected: Project?,
     onSelect: (Project?) -> Unit,
@@ -3581,32 +3492,6 @@ private fun Project.hasOptions(canMake: Boolean): Boolean = !isNoProject && (isU
  * and 8½ rows of 48dp, so the last row shows cut in half and the menu reads as one that goes on.
  */
 internal val PROJECT_MENU_MAX_HEIGHT = 412.dp
-
-/**
- * The gateway's projects behind one button, as Desktop's sidebar groups chats: the button names the picked
- * project (or "All projects") and opens a menu of "All projects", then each project with its chat count, Home
- * last. However many projects there are, they stay in reach and the sidebar stays one row tall. A new chat
- * started under a project runs in its folder.
- */
-@Composable
-private fun ProjectDropdown(
-    projects: List<Project>,
-    selected: Project?,
-    onSelect: (Project?) -> Unit,
-    /** Null when the gateway can't make projects. */
-    onNew: (() -> Unit)? = null,
-    onOptions: (Project, Rect?) -> Unit = { _, _ -> },
-) {
-    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (projects.isEmpty()) {
-            if (onNew != null) Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNew)
-        } else {
-            ProjectMenuButton(projects, selected, onSelect)
-            // Beside the button, so they stay in reach.
-            ProjectActions(selected, onNew, onOptions)
-        }
-    }
-}
 
 /** The button naming the picked project, taking the room the actions beside it leave, and its menu of projects. */
 @Composable

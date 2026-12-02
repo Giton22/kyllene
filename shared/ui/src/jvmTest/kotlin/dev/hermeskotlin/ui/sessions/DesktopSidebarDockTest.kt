@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.Waiting
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
@@ -44,5 +45,48 @@ class DesktopSidebarDockTest {
             onNode(hasContentDescription("Chats") and hasClickAction()).performClick()
             onNode(hasText("Sample chat")).assertExists()
             onNode(hasText("Today", ignoreCase = true)).assertExists()
+        }
+
+    @Test
+    fun statusPillsFilterTheChatsAndClickingTheActivePillClearsIt() =
+        runSkikoComposeUiTest(size = Size(304f, 640f)) {
+            setContent {
+                CompositionLocalProvider(LocalDesktopLayout provides true) {
+                    hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                        SessionsSidebarSample(
+                            sessions = listOf(
+                                SessionSummary("work", "Work in progress", lastActive = 1_800_000_000.0),
+                                SessionSummary("wait", "Waiting chat", lastActive = 1_800_000_000.0),
+                                SessionSummary("idle", "Idle chat", lastActive = 1_800_000_000.0),
+                            ),
+                            selectedId = null,
+                            statuses = mapOf("work" to RowStatus(running = true), "wait" to RowStatus(waiting = Waiting.Unknown)),
+                            nowMillis = 1_800_000_000_000L,
+                        )
+                    }
+                }
+            }
+
+            val running = onNode(hasContentDescription("Running, 1") and hasClickAction())
+            val needsYou = onNode(hasContentDescription("Needs you, 1") and hasClickAction())
+            val work = onNode(hasText("Work in progress"))
+            val waiting = onNode(hasText("Waiting chat"))
+            val idle = onNode(hasText("Idle chat"))
+            onNode(hasText("All") and hasClickAction()).assertDoesNotExist()
+
+            running.performClick()
+            work.assertExists()
+            waiting.assertDoesNotExist()
+            idle.assertDoesNotExist()
+            running.performClick()
+            idle.assertExists()
+
+            needsYou.performClick()
+            waiting.assertExists()
+            work.assertDoesNotExist()
+            idle.assertDoesNotExist()
+            needsYou.performClick()
+            work.assertExists()
+            idle.assertExists()
         }
 }
