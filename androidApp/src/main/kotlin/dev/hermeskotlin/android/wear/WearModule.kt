@@ -2,6 +2,7 @@ package dev.hermeskotlin.android.wear
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.graphics.scale
 import dev.hermeskotlin.android.pebble.PebbleOutbox
 import dev.hermeskotlin.android.pebble.PebbleRequests
 import dev.hermeskotlin.android.pebble.PebbleRinger
@@ -45,7 +46,7 @@ internal fun callThumbnail(bytes: ByteArray): ByteArray? {
     val longest = maxOf(bitmap.width, bitmap.height)
     val width = (bitmap.width * 96 / longest).coerceAtLeast(1)
     val height = (bitmap.height * 96 / longest).coerceAtLeast(1)
-    return encodeCallThumbnail(Bitmap.createScaledBitmap(bitmap, width, height, true))
+    return encodeCallThumbnail(bitmap.scale(width, height))
 }
 
 private fun encodeCallThumbnail(bitmap: Bitmap): ByteArray? {
