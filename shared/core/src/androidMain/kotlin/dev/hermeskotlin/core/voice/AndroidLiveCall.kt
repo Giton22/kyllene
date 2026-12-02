@@ -192,7 +192,7 @@ class AndroidLiveCall(context: Context) : LiveCall {
 
     /** A call goes to the speaker (or the headset when one is in), with the phone's call processing. */
     @Suppress("DEPRECATION")
-    private fun routeAudio() {
+    internal fun routeAudio() {
         previousMode = audioManager.mode
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         routed = true

@@ -82,6 +82,10 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.webrtc.android)
         }
+        getByName("androidHostTest").dependencies {
+            implementation(libs.junit4)
+            implementation(libs.robolectric)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
@@ -98,6 +102,8 @@ dependencies {
 room {
     schemaDirectory("$projectDir/schemas")
 }
+
+apply(from = rootProject.file("gradle/robolectric.gradle.kts"))
 
 // Lint only ever gets this module's test sources, and the app's lint ignores those (see androidApp).
 tasks.matching { it.name == "lintAnalyzeAndroidHostTest" }.configureEach { enabled = false }

@@ -1,11 +1,10 @@
-package dev.hermeskotlin.ui.voice
+package dev.hermeskotlin.core.voice
 
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Looper
 import kotlinx.coroutines.test.runTest
-import dev.hermeskotlin.core.voice.AndroidLiveCall
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,7 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(manifest = Config.NONE, sdk = [35])
 class AndroidLiveAudioOutputTest {
     @Test
     fun liveRoutesFollowAndroidAndExpireWhenTheCallCloses() = runTest {
@@ -34,7 +33,7 @@ class AndroidLiveAudioOutputTest {
         audio.setAvailableCommunicationDevices(listOf(speaker, earpiece))
         val call = AndroidLiveCall(context)
         // Start the same call routing as connect(), without opening a native WebRTC peer.
-        AndroidLiveCall::class.java.getDeclaredMethod("routeAudio").apply { isAccessible = true }.invoke(call)
+        call.routeAudio()
         val output = assertNotNull(call.audioOutput)
         assertEquals(speaker.id, output.state.value.selectedId)
 

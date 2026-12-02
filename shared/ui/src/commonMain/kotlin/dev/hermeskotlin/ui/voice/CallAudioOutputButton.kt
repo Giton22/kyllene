@@ -9,12 +9,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import com.composables.icons.lucide.Bluetooth
 import com.composables.icons.lucide.Headphones
 import com.composables.icons.lucide.Lucide
@@ -90,11 +93,34 @@ private fun CallAudioOutputMenu(
             )
         }
         if (rejection != 0) {
-            val offset = with(LocalDensity.current) { 48.dp.roundToPx() }
-            Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, if (above) -offset else offset)) {
+            val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
+            Popup(popupPositionProvider = remember(above, gap) { CallAudioErrorPosition(above, gap) }) {
                 Toast(stringResource(Res.string.call_audio_output_error))
             }
         }
+    }
+}
+
+internal class CallAudioErrorPosition(private val above: Boolean, private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val aboveAnchor = anchorBounds.top - popupContentSize.height - gap
+        val belowAnchor = anchorBounds.bottom + gap
+        val preferred = if (above) aboveAnchor else belowAnchor
+        val alternate = if (above) belowAnchor else aboveAnchor
+        val maxTop = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        val top = when {
+            preferred in 0..maxTop -> preferred
+            alternate in 0..maxTop -> alternate
+            else -> preferred.coerceIn(0, maxTop)
+        }
+        val centered = anchorBounds.center.x - popupContentSize.width / 2
+        val left = centered.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        return IntOffset(left, top)
     }
 }
 
