@@ -171,6 +171,9 @@ internal fun VoiceScreen(
                     Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1)
                     Text(chatTitle, style = Theme[typography][caption].copy(fontSize = 12.sp, lineHeight = 16.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                CallAudioOutputButton(state.audioOutput.takeIf { active }) { description, icon, open ->
+                    RingButton(icon, description, open)
+                }
                 RingButton(if (captions) Lucide.Captions else Lucide.CaptionsOff, stringResource(if (captions) Res.string.voice_hide_captions else Res.string.voice_show_captions), onToggleCaptions)
             }
             Transcript(

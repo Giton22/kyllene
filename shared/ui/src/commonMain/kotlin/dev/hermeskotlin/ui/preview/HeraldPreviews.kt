@@ -139,9 +139,14 @@ import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import dev.hermeskotlin.ui.chat.ModelSheet
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
+import dev.hermeskotlin.core.voice.LiveAudioOutput
+import dev.hermeskotlin.core.voice.LiveAudioRoute
+import dev.hermeskotlin.core.voice.LiveAudioRouteKind
+import dev.hermeskotlin.core.voice.LiveAudioRoutes
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.voice.VoiceChatState
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
@@ -271,7 +276,10 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         onFail = { _, _, _, _ -> },
                     ),
                 ) { SampleChat(ChatSamples.agentScreen) }
-                PreviewScene.Voice -> SampleChat(ChatSamples.voice, voiceChat = ChatSamples.listening)
+                PreviewScene.Voice -> SampleChat(
+                    ChatSamples.voice,
+                    voiceChat = ChatSamples.listening.copy(audioOutput = remember { SampleAudioOutput() }),
+                )
                 PreviewScene.VoiceCutIn -> SampleChat(ChatSamples.voice, voiceChat = ChatSamples.speakingCutIn)
                 PreviewScene.ReadAloud -> SampleChat(ChatSamples.reply, readAloud = ReadAloudState(key = "a1"))
                 PreviewScene.ReadAloudPaused -> SampleChat(ChatSamples.reply, readAloud = ReadAloudState(key = "a1", paused = true))
@@ -1064,4 +1072,23 @@ private fun SampleConnect(result: ProbeResult, address: String = "hermes.example
         onContinue = {},
         onCancel = null,
     )
+}
+
+
+private class SampleAudioOutput : LiveAudioOutput {
+    override val state = MutableStateFlow(
+        LiveAudioRoutes(
+            listOf(
+                LiveAudioRoute(1, LiveAudioRouteKind.Earpiece),
+                LiveAudioRoute(2, LiveAudioRouteKind.Speaker),
+                LiveAudioRoute(3, LiveAudioRouteKind.Bluetooth, "Bluetooth headset"),
+            ),
+            selectedId = 2,
+        ),
+    )
+
+    override suspend fun select(id: Int): Boolean {
+        state.value = state.value.copy(selectedId = id)
+        return true
+    }
 }

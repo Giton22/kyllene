@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import com.composables.icons.lucide.MicOff
 import com.composables.icons.lucide.Phone
 import com.composables.icons.lucide.PhoneOff
 import dev.hermeskotlin.designsystem.surface3
+import dev.hermeskotlin.ui.voice.CallAudioOutputButton
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import kotlinx.coroutines.delay
@@ -114,8 +116,8 @@ internal fun IncomingCallView(caller: String, why: String, onAnswer: () -> Unit,
 }
 
 @Composable
-private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(72.dp).clip(CircleShape).background(color).clickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -123,7 +125,7 @@ private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: (
             UnstyledIcon(icon, contentDescription = name, tint = Theme[colors][onAccent], modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Text(name, style = Theme[typography][label], color = Theme[colors][text])
+        Text(name, style = Theme[typography][label], color = Theme[colors][text], textAlign = TextAlign.Center)
     }
 }
 
@@ -198,10 +200,13 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
                 )
             }
         }
+        val output = voice.audioOutput.takeUnless { state.ended }
+        val buttonWidth = if (output == null) Modifier else Modifier.widthIn(max = 88.dp)
+        val sidePadding = if (output == null) 48.dp else 24.dp
         // A live call mutes from the start; the chained chat once it listens.
         val mutable = voice.live || voice.phase != VoicePhase.Off && voice.phase != VoicePhase.Connecting
         Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 72.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = sidePadding, end = sidePadding, bottom = 72.dp),
             horizontalArrangement = if (mutable) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
             if (mutable) {
@@ -210,9 +215,13 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
                     if (voice.muted) Lucide.MicOff else Lucide.Mic,
                     if (voice.muted) Theme[colors][accent] else Theme[colors][surface3],
                     onMute,
+                    buttonWidth,
                 )
             }
-            CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd)
+            CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd, buttonWidth)
+            CallAudioOutputButton(output, above = true) { description, icon, open ->
+                CallButton(description, icon, Theme[colors][surface3], open, buttonWidth)
+            }
         }
     }
 }
