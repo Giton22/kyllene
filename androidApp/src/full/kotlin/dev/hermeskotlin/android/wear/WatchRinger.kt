@@ -136,15 +136,21 @@ class WatchRinger(
         scope.launch { to.forEach { send(it, WearPaths.RING_END, WearJson.encode(RingEnd(requestId))) } }
     }
 
-    /** A scoped call is claimed with its WebRTC offer, so a late start cannot take another ring's greeting. */
+    /** A scoped offer consumes the active reservation for this watch and ring. */
     fun pickUpScoped(node: String, start: CallStart): AgentCall? {
         val requestId = start.ringRequestId ?: return null
-        if (node !in rung[requestId].orEmpty() || start.botProfile != null || start.defaultRequestId != null) return null
-        return notifications.pickUpScopedOnWatch(requestId, start.chatId, start.scope)
+        if (start.botProfile != null || start.defaultRequestId != null) return null
+        val mayClaim = node in rung[requestId].orEmpty()
+        return notifications.pickUpScopedOnWatch(requestId, node, start.chatId, start.scope, mayClaim)
     }
 
-    /** Picked up or declined on watch [node]: any other watch stops ringing, and so does the phone. */
+    /** On main, a claim or pickup silences the phone and other watches. A decline also settles the call. */
     fun endedOnWatch(node: String, end: RingEnd) {
+        if (end.claiming) {
+            if (node in rung[end.requestId].orEmpty()) notifications.claimScopedOnWatch(end.requestId, node)
+            return
+        }
+        if (!end.answered && notifications.declineWatchClaim(end.requestId, node)) return
         if (node !in rung[end.requestId].orEmpty()) return
         if (end.answered && notifications.ringing.value[end.requestId]?.scope != null) return
         ringingOn -= end.requestId

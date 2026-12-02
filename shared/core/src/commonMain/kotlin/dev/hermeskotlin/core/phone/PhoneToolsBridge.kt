@@ -1,6 +1,5 @@
 package dev.hermeskotlin.core.phone
 
-import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.core.auth.secureRandomBytes
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -18,6 +17,7 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.KeyValueStore
+import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

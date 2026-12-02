@@ -1,6 +1,5 @@
 package dev.hermeskotlin.android.phone
 
-import dev.hermeskotlin.wearlink.WatchScope
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -17,6 +16,7 @@ import dev.hermeskotlin.core.phone.PhoneTool
 import dev.hermeskotlin.core.phone.PhoneToolException
 import dev.hermeskotlin.core.phone.PhoneToolRunner
 import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement

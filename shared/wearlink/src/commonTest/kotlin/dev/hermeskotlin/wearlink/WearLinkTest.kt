@@ -167,6 +167,13 @@ class WearLinkTest {
     }
 
     @Test
+    fun aTentativeRingClaimSurvivesTheWire() {
+        val claim = RingEnd("r1", answered = true, claiming = true)
+        assertEquals(claim, WearJson.decode<RingEnd>(WearJson.encode(claim)))
+        assertFalse(WearJson.decode<RingEnd>("""{"requestId":"r1","answered":true}""".encodeToByteArray())!!.claiming)
+    }
+
+    @Test
     fun scopedRingAndPickupRetainTheOwnerAndRingId() {
         val caller = WatchScope("https://fixture.test", "assistant")
         val ring = WatchRing("ring-1", "s1", "Assistant", agent = true, scope = caller)

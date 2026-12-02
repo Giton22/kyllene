@@ -1,9 +1,9 @@
 package dev.hermeskotlin.core.phone
 
-import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.push.PluginUpdate
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 

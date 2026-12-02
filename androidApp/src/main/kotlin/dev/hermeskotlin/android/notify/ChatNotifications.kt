@@ -43,7 +43,9 @@ import dev.hermeskotlin.ui.calls.callReason
 import dev.hermeskotlin.wearlink.WatchScope
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -152,6 +154,10 @@ class ChatNotifications(
     }
 
     private val _ringing = MutableStateFlow<Map<String, Ringing>>(emptyMap())
+    private data class WatchClaim(val node: String, val ring: Ringing)
+
+    /** Calls reserved by a watch while it gets permission and prepares its offer, owned by main. */
+    private val watchClaims = mutableMapOf<String, WatchClaim>()
 
     /** A voice chat or a call is on: nothing rings over it. */
     var voiceOn: () -> Boolean = { false }
@@ -513,17 +519,20 @@ class ChatNotifications(
      */
     suspend fun ringForAgent(storedSessionId: String?, title: String?, reason: CallReason, owner: WatchScope?): CallOutcome? {
         if (quietNow()) return CallOutcome.Quiet
-        val call = AgentCall(reason)
+        val call = AgentCall(reason, currentCoroutineContext()[Job])
         val id = AGENT_CALL_PREFIX + UUID.randomUUID()
-        val rings = withContext(Dispatchers.Main) {
-            if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call, scope = owner))
-        } ?: return CallOutcome.Busy
-        if (!rings) return null
         try {
-            return call.outcome()
+            val rings = withContext(Dispatchers.Main) {
+                if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call, scope = owner))
+            } ?: return CallOutcome.Busy
+            return if (rings) call.outcome() else null
         } finally {
-            // The tool gave up (switched off, out of time): it stops ringing.
-            withContext(NonCancellable + Dispatchers.Main) { stopRinging(id) }
+            // The tool can leave during pickup or before the ring is posted.
+            call.cancel()
+            withContext(NonCancellable + Dispatchers.Main) {
+                removeWatchClaim(id)
+                stopRinging(id)
+            }
         }
     }
 
@@ -595,7 +604,7 @@ class ChatNotifications(
 
     /** No answer within [RING_MS]: a question becomes the usual notification, and the agent hears no one picked up. */
     private fun rangOut(id: String) {
-        val agent = _ringing.value[id]?.agent ?: return decline(id)
+        val agent = (removeWatchClaim(id)?.ring ?: _ringing.value[id])?.agent ?: return decline(id)
         stopRinging(id)
         agent.end(CallOutcome.NoAnswer)
     }
@@ -615,12 +624,33 @@ class ChatNotifications(
         call.agent?.end(CallOutcome.Declined)
     }
 
-    /** On main, claims the live ring for this exact watch pickup. The voice model settles the agent's call. */
-    fun pickUpScopedOnWatch(requestId: String, chatId: String?, owner: WatchScope?): AgentCall? {
-        val ringing = _ringing.value[requestId] ?: return null
-        if (ringing.agent == null || owner == null || ringing.scope != owner || ringing.storedSessionId != chatId) return null
-        return stopRinging(requestId)?.agent
+    /** On main, reserves the ring for the watch without reporting that voice connected. */
+    fun claimScopedOnWatch(requestId: String, node: String) {
+        val ring = _ringing.value[requestId] ?: return
+        if (ring.scope == null || ring.agent?.isPending != true) return
+        watchClaims[requestId] = WatchClaim(node, ring)
+        stopRinging(requestId, keepTimeout = true)
     }
+
+    /** On main, accepts only the reserved watch or a rung watch whose offer overtook its claim. */
+    fun pickUpScopedOnWatch(requestId: String, node: String, chatId: String?, owner: WatchScope?, mayClaim: Boolean): AgentCall? {
+        val claim = watchClaims[requestId]
+        val ring = if (claim != null) claim.takeIf { it.node == node }?.ring
+            else _ringing.value[requestId].takeIf { mayClaim }
+        val agent = ring?.agent ?: return null
+        if (!agent.isPending || owner == null || ring.scope != owner || ring.storedSessionId != chatId) return null
+        if (claim != null) removeWatchClaim(requestId) else stopRinging(requestId)
+        return agent
+    }
+
+    fun declineWatchClaim(requestId: String, node: String): Boolean {
+        if (watchClaims[requestId]?.node != node) return false
+        removeWatchClaim(requestId)?.ring?.agent?.end(CallOutcome.Declined)
+        return true
+    }
+
+    private fun removeWatchClaim(requestId: String): WatchClaim? =
+        watchClaims.remove(requestId)?.also { main.removeCallbacksAndMessages(it.ring.timer) }
 
     /**
      * Picked up on the watch: the call goes here, and the question waits quietly in case that call doesn't answer it.
@@ -659,7 +689,7 @@ class ChatNotifications(
     }
 
     /** Every watch still ringing stops too ([AlsoRings.stop]). */
-    private fun stopRinging(requestId: String): Ringing? {
+    private fun stopRinging(requestId: String, keepTimeout: Boolean = false): Ringing? {
         manager.cancel(requestId, CALL_ID)
         var call: Ringing? = null
         _ringing.update {
@@ -667,7 +697,7 @@ class ChatNotifications(
             it - requestId
         }
         call?.let {
-            main.removeCallbacksAndMessages(it.timer)
+            if (!keepTimeout) main.removeCallbacksAndMessages(it.timer)
             alsoRings?.stop(requestId)
         }
         return call

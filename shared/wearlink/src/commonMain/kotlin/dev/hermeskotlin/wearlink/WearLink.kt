@@ -381,9 +381,9 @@ data class WatchRing(
     val scope: WatchScope? = null,
 )
 
-/** The ring for [requestId] is over; from the watch, [answered]: picked up there, else declined. */
+/** A ring stopped, was [answered], or is [claiming] a scoped pickup while the watch prepares its offer. */
 @Serializable
-data class RingEnd(val requestId: String, val answered: Boolean = false)
+data class RingEnd(val requestId: String, val answered: Boolean = false, val claiming: Boolean = false)
 
 /** The watch rings for [requestId]. */
 @Serializable

@@ -1,10 +1,10 @@
 package dev.hermeskotlin.core.wear
 
-import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.forRoster
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
@@ -377,21 +377,20 @@ class WatchRelay(
             connection.retry()
             return failCall(WatchCallLine.Unreachable)
         }
-        val session = turnLock.withLock {
+        val incomingChatId = if (callerProfile != null && chatId != null) {
+            val target = withTimeoutOrNull(CONNECT_MS) { sessions.callSession(gateway, chatId, callerProfile) }
+            (target as? ApiResult.Success)?.value?.takeIf { it.profile == callerProfile }?.sessionId
+                ?: return failCall(WatchCallLine.IncomingChatUnavailable)
+        } else {
+            chatId
+        }
+        val (session, created) = turnLock.withLock {
             // Another call on, from the phone or the watch: one chat is held at a time, and taking it would cut that
             // call off mid-word. (Each call is counted before it gets here, this one too.)
             if (calls.load() > 1) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
             val storedId = try {
-                when {
-                    botProfile != null -> openBot(botProfile)
-                    callerProfile != null && chatId != null -> {
-                        val target = withTimeoutOrNull(CONNECT_MS) { sessions.callSession(gateway, chatId, callerProfile) }
-                        (target as? ApiResult.Success)?.value?.takeIf { it.profile == callerProfile }?.sessionId
-                            ?: return failCall(WatchCallLine.IncomingChatUnavailable)
-                    }
-                    else -> chatId
-                }
+                if (botProfile != null) openBot(botProfile) else incomingChatId
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
@@ -402,7 +401,9 @@ class WatchRelay(
             // A call takes over from an ask still being answered: one voice at a time.
             turn?.cancelAndJoin()
             if (scope != null && gateways.current()?.gatewayUrl != gateway) return failCall(WatchCallLine.ConversationChanged)
-            sessionFor(gateway, profile, storedId)
+            val previous = _session.value
+            val selected = sessionFor(gateway, profile, storedId)
+            selected to (selected !== previous)
         }
         val existingCaller = callerProfile != null && chatId != null
         val ready = withTimeoutOrNull(CONNECT_MS) {
@@ -421,7 +422,7 @@ class WatchRelay(
             else -> null
         }
         if (failure != null) {
-            turnLock.withLock { if (_session.value === session) closeSession(session) }
+            if (created) turnLock.withLock { if (_session.value === session) closeSession(session) }
             return failCall(failure)
         }
         return CallChat.Ready(session, gateway, profile)

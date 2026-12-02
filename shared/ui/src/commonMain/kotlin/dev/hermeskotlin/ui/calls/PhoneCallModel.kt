@@ -1,6 +1,5 @@
 package dev.hermeskotlin.ui.calls
 
-import dev.hermeskotlin.wearlink.WatchScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.chat.InputRequest
@@ -19,6 +18,7 @@ import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,7 +113,7 @@ class PhoneCallModel(
                 return@launch
             }
             // On the line: the agent hears it was answered, and the voice opens with why it called.
-            call.agent?.end(CallOutcome.Answered)
+            if (call.agent?.end(CallOutcome.Answered) == false) return@launch end(null)
             chat.session.state.value.storedSessionId?.let(relay::callChat)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)

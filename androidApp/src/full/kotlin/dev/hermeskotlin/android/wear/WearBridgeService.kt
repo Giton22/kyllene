@@ -71,7 +71,9 @@ class WearBridgeService : WearableListenerService() {
             }
             WearPaths.CALL_EVENTS -> WearJson.decode<CallEvents>(event.data)?.let { calls.events(node, it) }
             WearPaths.CALL_END -> WearJson.decode<CallEnd>(event.data)?.let(calls::end)
-            WearPaths.RING_END -> WearJson.decode<RingEnd>(event.data)?.let { ringer.endedOnWatch(node, it) }
+            WearPaths.RING_END -> WearJson.decode<RingEnd>(event.data)?.let { end ->
+                runBlocking(Dispatchers.Main.immediate) { ringer.endedOnWatch(node, end) }
+            }
             WearPaths.RING_ON -> WearJson.decode<RingOn>(event.data)?.let(ringer::ringsOn)
             WearPaths.HISTORY -> WearJson.decode<HistoryRequest>(event.data)?.let { relay.history(node, it); keepUp() }
             WearPaths.CHATS -> { relay.chats(node, WearJson.decode<ChatListRequest>(event.data)?.requestId); keepUp() }

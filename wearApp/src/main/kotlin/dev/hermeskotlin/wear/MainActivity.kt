@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) completeInput(inputGeneration, ::record) else listening.value = Listening(error = NEEDS_MICROPHONE)
+        if (granted) completeInput(inputGeneration, action = ::record) else listening.value = Listening(error = NEEDS_MICROPHONE)
     }
 
     private val callMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -74,9 +74,12 @@ class MainActivity : ComponentActivity() {
         permissionDefault = null
         permissionRing = null
         callPermissionPending = false
-        if (granted) {
-            if (pending) completeInput(inputGeneration) { app.link.startCall(target, ring) }
-        } else listening.value = Listening(error = NEEDS_MICROPHONE)
+        if (granted && pending) {
+            completeInput(inputGeneration, ring) { app.link.startCall(target, ring) }
+        } else {
+            ring?.let { app.link.cancelScopedPickup(it.requestId) }
+            if (!granted) listening.value = Listening(error = NEEDS_MICROPHONE)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +119,7 @@ class MainActivity : ComponentActivity() {
                 previous = generation
                 recordingJob?.cancel()
                 permissionDefault = null
-                permissionRing = null
+                cancelPermissionRing()
                 callPermissionPending = false
                 inputGeneration = null
                 // A shortcut waiting for its first check survives that check's initial reset.
@@ -183,7 +186,7 @@ class MainActivity : ComponentActivity() {
     private fun call(ring: WatchRing?) {
         defaultCallJob?.cancel()
         permissionDefault = null
-        permissionRing = null
+        cancelPermissionRing()
         callPermissionPending = true
         inputGeneration = app.link.profileReset.value
         app.link.dismissCall()
@@ -203,7 +206,7 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             defaultCallJob?.cancel()
             permissionDefault = null
-            permissionRing = null
+            cancelPermissionRing()
             callPermissionPending = false
             app.link.endCall()
         }
@@ -213,7 +216,7 @@ class MainActivity : ComponentActivity() {
     private fun defaultCall() {
         defaultCallJob?.cancel()
         permissionDefault = null
-        permissionRing = null
+        cancelPermissionRing()
         callPermissionPending = false
         callGeneration = null
         defaultCallJob = lifecycleScope.launch {
@@ -245,7 +248,7 @@ class MainActivity : ComponentActivity() {
         if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
         defaultCallJob?.cancel()
         permissionDefault = null
-        permissionRing = null
+        cancelPermissionRing()
         callPermissionPending = false
         callGeneration = null
         defaultCallJob = lifecycleScope.launch {
@@ -270,12 +273,25 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    private fun completeInput(generation: Long?, action: () -> Unit) {
+    private fun cancelPermissionRing() {
+        permissionRing?.let { app.link.cancelScopedPickup(it.requestId) }
+        permissionRing = null
+    }
+
+    private fun completeInput(generation: Long?, ring: WatchRing? = null, action: () -> Unit) {
         lifecycleScope.launch {
-            if (!ready()) return@launch
-            if (generation == null || generation != app.link.profileReset.value) {
-                listening.value = Listening(error = PROFILE_CHANGED)
-            } else action()
+            var started = false
+            try {
+                if (!ready()) return@launch
+                if (generation == null || generation != app.link.profileReset.value) {
+                    listening.value = Listening(error = PROFILE_CHANGED)
+                } else {
+                    action()
+                    started = true
+                }
+            } finally {
+                if (!started) ring?.let { app.link.cancelScopedPickup(it.requestId) }
+            }
         }
     }
 

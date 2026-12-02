@@ -27,6 +27,7 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -41,6 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class WatchBotsTest {
     private val roster = """{"profiles":[{"name":"assistant","display_name":"Assistant","canonical_session":{"id":"root","resolved_id":"tip"}},{"name":"hidden","ui_meta":{"hermes-bots":{"hidden":true}}}]}"""
@@ -348,6 +350,57 @@ class WatchBotsTest {
         assertEquals("assistant", resumed.param("profile"))
         assertEquals("tip", resumed.param("session_id"))
         assertTrue(s.gateway.sent("session.create").isEmpty())
+    }
+
+    @Test
+    fun anIncomingCallWithAnUnverifiedOwnerNeverResumesTheSuppliedId() = runTest {
+        val s = setup()
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        for ((body, status) in listOf(
+            """{"detail":"Session not found"}""" to HttpStatusCode.NotFound,
+            """{"session_id":"tip"}""" to HttpStatusCode.OK,
+            """{"session_id":"tip","profile":"work"}""" to HttpStatusCode.OK,
+        )) {
+            s.gateway.http = { json(body, status) }
+            assertIs<CallChat.Failed>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        }
+        assertTrue(s.gateway.sent("session.resume").isEmpty())
+    }
+
+    @Test
+    fun anIncomingCallFailureDoesNotCloseTheWatchSessionItReused() = runTest {
+        val s = setup()
+        s.gateway.answer = { call -> if (call.method == "session.resume") null else "{}" }
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val open = assertIs<CallChat.Ready>(s.relay.chatForCall("tip", scope = owner)).session
+
+        assertIs<CallChat.Failed>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertSame(open, s.relay.session.value)
+    }
+
+    @Test
+    fun aSlowIncomingLookupDoesNotBlockAnotherCallFromResolving() = runTest {
+        val s = setup()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val http = s.gateway.http
+        s.gateway.http = { request ->
+            if (request.url.encodedPath.endsWith("/timeline")) {
+                entered.complete(Unit)
+                release.await()
+            }
+            http(request)
+        }
+
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val incoming = async { s.relay.chatForCall("root", scope = owner, incoming = true) }
+        entered.await()
+        try {
+            assertIs<CallChat.Ready>(withTimeout(1_000) { s.relay.chatForCall("ordinary") })
+        } finally {
+            release.complete(Unit)
+        }
+        assertIs<CallChat.Ready>(incoming.await())
     }
 
     @Test

@@ -120,7 +120,10 @@ class SessionsApi(private val client: HttpClient) {
         }
     }.map { it.body<SessionMessagesPage>() }
 
-    /** Resolves an exact stored session and its current continuation under [profile]. */
+    /**
+     * Hermes's timeline route verifies the exact stored ID and continuation under [profile].
+     * A 404 means that ownership could not be verified. Resuming the supplied ID would skip that check.
+     */
     suspend fun callSession(url: GatewayUrl, sessionId: String, profile: String): ApiResult<CallSession> = apiCall {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/timeline")) {
             parameter("profile", profile)

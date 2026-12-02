@@ -1,6 +1,5 @@
 package dev.hermeskotlin.core.phone
 
-import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -21,6 +20,7 @@ import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond

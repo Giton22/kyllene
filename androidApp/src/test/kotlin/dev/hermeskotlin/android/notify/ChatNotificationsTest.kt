@@ -3,17 +3,38 @@ package dev.hermeskotlin.android.notify
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.WatchedTurnEnd
+import dev.hermeskotlin.core.phone.CallOutcome
+import dev.hermeskotlin.core.phone.CallReason
+import dev.hermeskotlin.wearlink.WatchScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertFailsWith
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = Application::class)
@@ -94,6 +115,74 @@ class ChatNotificationsTest {
         notifications.postReply("chat", "Bot chat", end.replyText(notifications.finished), failed = false)
 
         assertEquals(0, posted.activeNotifications.size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPickedUpCallCannotBeAnsweredAfterTheToolCancels() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = WatchScope("https://fixture.test", "bot")
+            val tool = launch { notifications.ringForAgent("chat", "Bot", CallReason("Question"), owner) }
+            runCurrent()
+            val ring = notifications.ringing.value.values.single()
+            val agent = checkNotNull(notifications.pickUpScopedOnWatch(ring.id, "wrist", "chat", owner, mayClaim = true))
+            tool.cancelAndJoin()
+
+            assertFalse(agent.end(CallOutcome.Answered))
+            assertFailsWith<CancellationException> { agent.outcome() }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aWatchClaimSilencesTheRingAndOnlyItsWatchCanSettleIt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = WatchScope("https://fixture.test", "bot")
+            val tool = async { notifications.ringForAgent("chat", "Bot", CallReason("Question"), owner) }
+            runCurrent()
+            val ring = notifications.ringing.value.values.single()
+            assertEquals(1, posted.activeNotifications.size)
+
+            notifications.claimScopedOnWatch(ring.id, "wrist")
+            assertTrue(notifications.ringing.value.isEmpty())
+            assertEquals(0, posted.activeNotifications.size)
+            assertFalse(tool.isCompleted)
+            assertNull(notifications.pickUpScopedOnWatch(ring.id, "other", "chat", owner, mayClaim = true))
+            assertNull(notifications.pickUpScopedOnWatch(ring.id, "wrist", "chat", owner.copy(profile = "other"), mayClaim = false))
+            assertFalse(notifications.declineWatchClaim(ring.id, "other"))
+
+            assertTrue(notifications.declineWatchClaim(ring.id, "wrist"))
+            assertEquals(CallOutcome.Declined, tool.await())
+            assertNull(notifications.pickUpScopedOnWatch(ring.id, "wrist", "chat", owner, mayClaim = false))
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aWatchClaimKeepsTheOriginalRingDeadline() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val owner = WatchScope("https://fixture.test", "bot")
+            val tool = async { notifications.ringForAgent("chat", "Bot", CallReason("Question"), owner) }
+            runCurrent()
+            val ring = notifications.ringing.value.values.single()
+            val main = shadowOf(Looper.getMainLooper())
+            main.idleFor(20, TimeUnit.SECONDS)
+
+            notifications.claimScopedOnWatch(ring.id, "wrist")
+            main.idleFor(25, TimeUnit.SECONDS)
+
+            assertEquals(CallOutcome.NoAnswer, tool.await())
+            assertNull(notifications.pickUpScopedOnWatch(ring.id, "wrist", "chat", owner, mayClaim = false))
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     private fun preview(): String? =

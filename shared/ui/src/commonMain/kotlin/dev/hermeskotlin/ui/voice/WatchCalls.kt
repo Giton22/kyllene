@@ -134,12 +134,14 @@ class WatchCalls(
         suspend fun end(error: String?) = tell(last.copy(phase = CallPhase.Ended, answerSdp = null, error = error, thinking = false, working = null))
 
         tell(last)
+        if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
         val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }
         last = last.copy(scope = WatchScope(chat.gateway.value, chat.profile))
         if (held.over) return
+        if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
         when (val status = audio.voiceLiveStatus(chat.gateway, chat.profile)) {
             is ApiResult.Success -> {
                 relay.liveVoiceIs(chat.gateway, status.value.live, chat.profile)
@@ -155,7 +157,7 @@ class WatchCalls(
         val conversation = LiveConversation(held, chat.session, voice, opener = reason?.liveOpener())
         var answer: String? = null
         held.onAnswer = { sdp ->
-            if (!held.over) agent?.end(CallOutcome.Answered)
+            if (agent != null && (held.over || !agent.end(CallOutcome.Answered))) error(getString(Res.string.watch_call_lost))
             answer = sdp
             tell(last.copy(phase = CallPhase.Live, answerSdp = sdp))
         }
@@ -205,6 +207,7 @@ class WatchCalls(
                     if (defaultRequest != null && !relay.defaultCallCurrent(node, defaultRequest)) {
                         error(getString(Res.string.watch_call_target_changed))
                     }
+                    if (agent?.isPending == false) error(getString(Res.string.watch_call_lost))
                     when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
                         is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(result))
