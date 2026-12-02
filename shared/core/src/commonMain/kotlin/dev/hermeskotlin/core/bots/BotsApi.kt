@@ -37,7 +37,7 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
         val name = profile ?: profiles.launchProfile(gateway) ?: return null
         if (connection.state.value !== connected) return null
         val bots = roster(connected.client).bots
-        val bot = bots.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: return null
+        val bot = bots.firstOrNull { it.name == name } ?: return null
         if (!bot.hasAvatar || connection.state.value !== connected) return null
         return avatar(connected.client, bot.name)?.takeIf { connection.state.value === connected && showsPicture(bot, it) }
     }

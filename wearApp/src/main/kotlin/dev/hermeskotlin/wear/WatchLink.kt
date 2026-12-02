@@ -696,9 +696,7 @@ class WatchLink(
                 WearPaths.CALL_PICTURE -> if (data.size <= CallPicture.MAX_IMAGE_BYTES * 4 / 3 + 2_048) {
                     WearJson.decode<CallPicture>(data)?.let { picture ->
                         _call.update {
-                            if (it?.active == true && it.id == picture.callId &&
-                                picture.scope.gateway == store.phoneScope?.gateway &&
-                                (it.scope == null || it.scope == picture.scope)
+                            if (it?.active == true && picture.canReceiveFor(it.id, it.scope, store.phoneScope?.gateway)
                             ) it.copy(picture = picture) else it
                         }
                     }

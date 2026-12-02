@@ -38,9 +38,19 @@ val wearModule = module {
     viewModelOf(::PhoneCallModel)
 }
 
-private fun callThumbnail(bytes: ByteArray): ByteArray? {
+internal fun callThumbnail(bytes: ByteArray): ByteArray? {
     val bitmap = decodeImageBitmap(bytes, CallPicture.MAX_EDGE)?.asAndroidBitmap() ?: return null
+    encodeCallThumbnail(bitmap)?.let { return it }
+    // A noisy 160px PNG can exceed the message cap. A 96px RGBA PNG fits even without compression.
+    val longest = maxOf(bitmap.width, bitmap.height)
+    val width = (bitmap.width * 96 / longest).coerceAtLeast(1)
+    val height = (bitmap.height * 96 / longest).coerceAtLeast(1)
+    return encodeCallThumbnail(Bitmap.createScaledBitmap(bitmap, width, height, true))
+}
+
+private fun encodeCallThumbnail(bitmap: Bitmap): ByteArray? {
     return ByteArrayOutputStream().use { output ->
-        if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) output.toByteArray() else null
+        val format = if (bitmap.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        if (bitmap.compress(format, 82, output) && output.size() <= CallPicture.MAX_IMAGE_BYTES) output.toByteArray() else null
     }
 }

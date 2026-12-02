@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.calls
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.chat.InputRequest
@@ -15,10 +16,13 @@ import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.ui.bots.AVATAR_EDGE
+import dev.hermeskotlin.ui.chat.decodeImageBitmap
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PhoneCallState(
     /** Who's on the line: the chat that called. */
@@ -36,7 +41,7 @@ data class PhoneCallState(
     val error: String? = null,
     /** Over before it went on the line (another call on, the gateway out of reach): its question wasn't asked. */
     val notAsked: PickedUpCall? = null,
-    val picture: ByteArray? = null,
+    val picture: ImageBitmap? = null,
 )
 
 /**
@@ -116,7 +121,8 @@ class PhoneCallModel(
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)
             val artwork = launch {
-                val picture = relay.callPicture(chat) ?: return@launch
+                val bytes = relay.callPicture(chat) ?: return@launch
+                val picture = withContext(Dispatchers.Default) { decodeImageBitmap(bytes, AVATAR_EDGE) } ?: return@launch
                 _state.update { it?.takeUnless { it.ended }?.copy(picture = picture) ?: it }
             }
             // A new chat gets its id with the first request: it's held from then on.

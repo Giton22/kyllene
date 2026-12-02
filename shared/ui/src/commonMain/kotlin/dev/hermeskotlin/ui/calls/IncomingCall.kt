@@ -39,8 +39,6 @@ import com.composables.icons.lucide.MicOff
 import com.composables.icons.lucide.Phone
 import com.composables.icons.lucide.PhoneOff
 import dev.hermeskotlin.designsystem.surface3
-import dev.hermeskotlin.ui.bots.AVATAR_EDGE
-import dev.hermeskotlin.ui.chat.rememberImageBitmap
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import kotlinx.coroutines.delay
@@ -171,8 +169,7 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val picture = state.picture?.let { rememberImageBitmap(it, maxEdge = AVATAR_EDGE) }
-                if (picture != null) {
+                state.picture?.let { picture ->
                     Image(picture, contentDescription = null, modifier = Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                 }
                 Text(

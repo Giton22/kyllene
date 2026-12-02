@@ -359,18 +359,22 @@ data class CallUpdate(
 
 /** Display-only artwork, carried outside the SDP and caption messages. */
 @Serializable
-data class CallPicture(val callId: String, val scope: WatchScope, val jpeg: String) {
+data class CallPicture(val callId: String, val scope: WatchScope, val image: String) {
+    /** May arrive before the call update. [bytesFor] still requires the confirmed scope before display. */
+    fun canReceiveFor(id: String, owner: WatchScope?, phoneGateway: String?): Boolean =
+        callId == id && (owner == null || scope == owner) && (phoneGateway == null || scope.gateway == phoneGateway)
+
     fun bytesFor(id: String, owner: WatchScope): ByteArray? {
-        if (callId != id || scope != owner || jpeg.length !in 4..(MAX_IMAGE_BYTES * 4 / 3)) return null
-        return runCatching { Base64.decode(jpeg) }.getOrNull()?.takeIf { it.size in 1..MAX_IMAGE_BYTES }
+        if (callId != id || scope != owner || image.length !in 4..(MAX_IMAGE_BYTES * 4 / 3)) return null
+        return runCatching { Base64.decode(image) }.getOrNull()?.takeIf { it.size in 1..MAX_IMAGE_BYTES }
     }
 
     companion object {
         const val MAX_IMAGE_BYTES = 48 * 1024
         const val MAX_EDGE = 160
 
-        fun fromBytes(id: String, scope: WatchScope, jpeg: ByteArray): CallPicture? =
-            jpeg.takeIf { it.size in 1..MAX_IMAGE_BYTES }?.let { CallPicture(id, scope, Base64.encode(it)) }
+        fun fromBytes(id: String, scope: WatchScope, image: ByteArray): CallPicture? =
+            image.takeIf { it.size in 1..MAX_IMAGE_BYTES }?.let { CallPicture(id, scope, Base64.encode(it)) }
     }
 }
 
