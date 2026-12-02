@@ -74,11 +74,13 @@ class OtherChatsViewModelTest {
     /** How often the chat list was read. */
     private var listReads = 0
 
-    /** A preview read waits on this, when set. */
+    private val titles = mutableMapOf<String, String>()
     private val readAt = mutableMapOf<String, Double>()
     private var transcript: String? = null
     private var failedHistoryReads = 0
+    private var failedBotDetailsReads = 0
 
+    /** A preview read waits on this, when set. */
     private var previewGate: CompletableDeferred<Unit>? = null
 
     /** A gateway socket that says it's ready and answers `session.active_list` from [live] (stored id to status). */
@@ -119,7 +121,7 @@ class OtherChatsViewModelTest {
                     listReads++
                     respond(
                         activity.entries.joinToString(",", """{"sessions":[""", """],"total":${activity.size}}""") { (id, at) ->
-                            """{"id":"$id","title":"${id.uppercase()}","last_active":$at,"last_read_at":${readAt[id]}}"""
+                            """{"id":"$id","title":"${titles[id] ?: id.uppercase()}","last_active":$at,"last_read_at":${readAt[id]}}"""
                         },
                         HttpStatusCode.OK, json,
                     )
@@ -135,6 +137,13 @@ class OtherChatsViewModelTest {
                     val text = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(replies[id].orEmpty()))
                     val rows = transcript ?: """[{"role":"user","content":"go"},{"id":1,"role":"assistant","content":$text,"timestamp":${activity[id] ?: LOOKED + 100}}]"""
                     respond("""{"session_id":"$id","messages":$rows}""", HttpStatusCode.OK, json)
+                }
+                path == "/api/sessions/bot-b" -> {
+                    if (failedBotDetailsReads > 0) {
+                        failedBotDetailsReads--
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
+                    }
+                    respond("""{"last_read_at":${readAt["bot-b"]}}""", HttpStatusCode.OK, json)
                 }
                 path == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 else -> respond("""{"display_name":"Me"}""", HttpStatusCode.OK, json)
@@ -275,6 +284,93 @@ class OtherChatsViewModelTest {
             advanceTimeBy(QUIET)
             assertEquals("Done, all tests green.", vm.banner.value?.preview)
             assertEquals(listOf<Pair<String, String?>>("b" to null, "b" to null), previewReads)
+        }
+    }
+
+    @Test
+    fun aReplyIsCheckedAgainAfterTheImmediateRetryFails() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 2
+            replyIn("b")
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+            advanceTimeBy(20_000)
+            assertEquals("Done, all tests green.", vm.banner.value?.preview)
+            assertEquals(3, previewReads.size)
+        }
+    }
+
+    @Test
+    fun aPersistentHistoryFailureStopsAfterTheRetryBudget() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 100
+            replyIn("b")
+            advanceTimeBy(60_000)
+            assertNull(vm.banner.value)
+            assertEquals(4, previewReads.size)
+        }
+    }
+
+    @Test
+    fun renamingABackgroundChatDoesNotDiscardItsPendingReply() {
+        runTest(dispatcher) {
+            val vm = watching()
+            previewGate = CompletableDeferred()
+            replyIn("b")
+            titles["b"] = "Renamed"
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            previewGate?.complete(Unit)
+            advanceTimeBy(QUIET)
+            assertEquals("Renamed", vm.banner.value?.title)
+        }
+    }
+
+    @Test
+    fun switchingBetweenOtherChatsKeepsTheBackgroundReplyCheck() {
+        runTest(dispatcher) {
+            val vm = watching()
+            previewGate = CompletableDeferred()
+            replyIn("b")
+            vm.setOpenChat(setOf("c"))
+            advanceTimeBy(QUIET)
+            previewGate?.complete(Unit)
+            advanceTimeBy(QUIET)
+            assertEquals("b", vm.banner.value?.chatId)
+        }
+    }
+
+    @Test
+    fun aBotActivityBumpDoesNotAnnounceAReplyBehindItsReadWatermark() {
+        runTest(dispatcher) {
+            val vm = watching()
+            vm.setBotChats(listOf(botRow(false, at = LOOKED)))
+            advanceTimeBy(QUIET)
+            transcript = """[{"id":1,"role":"assistant","content":"Already read","timestamp":1100},
+                {"id":2,"role":"tool","content":"Only a tool result","timestamp":1110}]"""
+            readAt["bot-b"] = 1100.0
+            failedBotDetailsReads = 1
+            vm.setBotChats(listOf(botRow(true, at = 1110.0)))
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+            advanceTimeBy(15_000)
+            assertNull(vm.banner.value)
+            assertEquals(2, previewReads.size)
+        }
+    }
+
+    @Test
+    fun aBotReplyCanBeConfirmedWithoutAnEarlierActivityTimestamp() {
+        runTest(dispatcher) {
+            val vm = watching()
+            val row = botRow(false)
+            vm.setBotChats(listOf(row.copy(chat = row.chat.copy(activityAt = null))))
+            advanceTimeBy(QUIET)
+            vm.setBotChats(listOf(botRow(true)))
+            advanceTimeBy(QUIET)
+            assertEquals("Walked the dog.", vm.banner.value?.preview)
         }
     }
 

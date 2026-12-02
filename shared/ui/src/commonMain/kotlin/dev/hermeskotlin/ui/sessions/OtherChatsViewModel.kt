@@ -114,7 +114,7 @@ class OtherChatsViewModel(
     private var listReadAt: Long? = null
 
     private var replyJob: Job? = null
-    private val pendingReplies = mutableMapOf<String, Double?>()
+    private val pendingReplies = mutableMapOf<String, PendingReply>()
     private val verifiedReplies = mutableMapOf<Pair<String?, String>, ReplyMarker>()
 
     private fun resetReplyChecks() {
@@ -187,10 +187,7 @@ class OtherChatsViewModel(
      * the other chats at once, not after they settle, so the badge and Next don't send the user back to it.
      */
     fun setOpenChat(ids: Set<String>) {
-        if (openIds.value != ids) {
-            replyJob?.cancel()
-            pendingReplies.clear()
-        }
+        pendingReplies.keys.removeAll(ids)
         openIds.value = ids
         _banner.update { event -> event?.takeUnless { it.chatId in ids } }
         val others = OtherChats(_others.value.chats.filterKeys { it !in ids })
@@ -367,7 +364,7 @@ class OtherChatsViewModel(
                 var candidateCount = 0
                 val event = watch.update(others, clock.now().toEpochMilliseconds(), settled) { chat, after ->
                     if (bannerOn) {
-                        if (chat.id !in pendingReplies) pendingReplies[chat.id] = after
+                        if (chat.id !in pendingReplies) pendingReplies[chat.id] = PendingReply(after)
                         candidateCount++
                     }
                 }
@@ -379,54 +376,83 @@ class OtherChatsViewModel(
                     _otherChatEvents.tryEmit(shown)
                     if (bannerOn) _banner.value = shown
                 }
-                if (candidateCount > 0) checkReplies(others)
+                if (candidateCount > 0) checkReplies()
             }
         }
     }
 
-    private fun checkReplies(others: OtherChats) {
+    private fun checkReplies() {
+        if (replyJob?.isActive == true) return
         val binding = sessions.binding.value ?: return
         val connected = connection.state.value as? ConnectionState.Connected ?: return
-        val candidates = pendingReplies.toMap()
-        replyJob?.cancel()
         replyJob = viewModelScope.launch {
-            val checked = candidates.mapNotNull { (id, after) ->
-                val chat = others.chats[id]?.takeIf { it.replied } ?: return@mapNotNull null
-                val profile = chat.bot ?: binding.profile
-                val url = binding.gateway.gatewayUrl
-                var result = api.messages(url, id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
-                if (result !is ApiResult.Success) {
-                    delay(REPLY_RETRY_MS)
-                    result = api.messages(url, id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+            fun watching() = sessions.binding.value == binding && connection.state.value === connected &&
+                chatShown.value && bannerOn
+            while (pendingReplies.isNotEmpty() && watching()) {
+                val candidates = pendingReplies.toMap()
+                val checked = candidates.mapNotNull { (id, candidate) ->
+                    val chat = _others.value.chats[id]?.takeIf { it.replied } ?: return@mapNotNull null
+                    checkReply(binding, chat, candidate)
                 }
-                val page = result as? ApiResult.Success ?: return@mapNotNull null
-                val last = verifiedReplies[profile to id]
-                val reply = page.value.messages.asReversed().firstNotNullOfOrNull { row ->
-                    row.bannerText(chat.bot != null)?.takeIf { row.isNewReply(after, last) }?.let { ReplyMarker(row) to it }
+                if (!watching()) return@launch
+                val confirmed = checked.mapNotNull { (chat, profile, reply) ->
+                    val current = _others.value.chats[chat.id] ?: return@mapNotNull null
+                    if (pendingReplies[chat.id] !== candidates[chat.id] || chat.id in openIds.value || !current.replied ||
+                        current.activityAt != chat.activityAt || current.readUpTo != chat.readUpTo || current.bot != chat.bot
+                    ) return@mapNotNull null
+                    pendingReplies.remove(chat.id)
+                    reply?.let { (marker, words) ->
+                        verifiedReplies[profile to chat.id] = marker
+                        OtherChatEvent(chat.id, current.title, OtherChatCall.Reply, chat.bot, preview = previewOf(words)) to chat.activityAt
+                    }
                 }
-                CheckedReply(chat, profile, reply)
+                if (_banner.value?.waiting != true) {
+                    val lead = confirmed.maxByOrNull { (_, at) -> at ?: 0.0 }?.first
+                    if (lead != null) _banner.value = lead.copy(more = confirmed.size - 1, atMillis = clock.now().toEpochMilliseconds())
+                }
+                // Leave failed reads and changed rows pending. Recheck while the watch is still active,
+                // even if the next roster observation carries exactly the same unread state.
+                if (pendingReplies.isNotEmpty()) delay(REPLY_RECHECK_MS)
             }
-            if (sessions.binding.value != binding || connection.state.value !== connected || !chatShown.value || !bannerOn) return@launch
-            val confirmed = checked.mapNotNull { (chat, profile, reply) ->
-                if (chat.id in openIds.value || _others.value.chats[chat.id] != chat) return@mapNotNull null
-                pendingReplies.remove(chat.id)
-                reply?.let { (marker, words) ->
-                    verifiedReplies[profile to chat.id] = marker
-                    OtherChatEvent(chat.id, chat.title, OtherChatCall.Reply, chat.bot, preview = previewOf(words)) to chat.activityAt
-                }
-            }
-            if (_banner.value?.waiting == true) return@launch
-            val lead = confirmed.maxByOrNull { (_, at) -> at ?: 0.0 }?.first ?: return@launch
-            _banner.value = lead.copy(more = confirmed.size - 1, atMillis = clock.now().toEpochMilliseconds())
         }
     }
 
-    private fun SessionMessage.isNewReply(after: Double?, last: ReplyMarker?): Boolean {
+    private suspend fun checkReply(binding: ListBinding, chat: OtherChat, candidate: PendingReply): CheckedReply? {
+        val url = binding.gateway.gatewayUrl
+        val profile = chat.bot ?: binding.profile
+        fun failed(result: ApiResult<*>): CheckedReply? {
+            val retryable = result is ApiResult.Unavailable || result is ApiResult.RateLimited
+            return if (retryable && ++candidate.failures < REPLY_MAX_FAILED_CHECKS) null else CheckedReply(chat, profile, null)
+        }
+        var result = api.messages(url, chat.id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+        if (result is ApiResult.Unavailable && candidate.failures == 0) {
+            delay(REPLY_RETRY_MS)
+            result = api.messages(url, chat.id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+        }
+        val page = result as? ApiResult.Success ?: return failed(result)
+        // The Bot roster can lag behind a read on another client. The stored session row has the shared watermark.
+        val botRead = if (chat.bot != null) {
+            val totals = api.totals(url, chat.id, profile)
+            (totals as? ApiResult.Success ?: return failed(totals)).value.lastReadAt
+        } else null
+        val watermark = listOfNotNull(chat.readUpTo, botRead).filter { it.isFinite() && it > 0 }.maxOrNull()
+        val cutoff = listOfNotNull(candidate.after, watermark).maxOrNull()
+        val last = verifiedReplies[profile to chat.id]
+        val reply = page.value.messages.asReversed().firstNotNullOfOrNull { row ->
+            if (watermark != null && (row.timestamp ?: Double.NEGATIVE_INFINITY) <= watermark) return@firstNotNullOfOrNull null
+            row.bannerText(chat.bot != null)?.takeIf { row.isNewReply(cutoff, last, chat.activityAt) }?.let { ReplyMarker(row) to it }
+        }
+        return CheckedReply(chat, profile, reply)
+    }
+
+    private fun SessionMessage.isNewReply(after: Double?, last: ReplyMarker?, activityAt: Double?): Boolean {
         if (messageUid != null && messageUid == last?.uid) return false
         if (id != null && last != null && id == last.id && sessionId == last.session) return false
         val at = timestamp
         val cutoff = maxOf(after ?: Double.NEGATIVE_INFINITY, last?.timestamp ?: Double.NEGATIVE_INFINITY)
         if (at != null && cutoff.isFinite() && at > cutoff) return true
+        // On a first observation with no earlier boundary, the stored reply must account for the activity itself.
+        if (at != null && !cutoff.isFinite() && activityAt != null && at >= activityAt) return true
         val previousId = last?.id ?: return false
         return (at == null || at == cutoff && last.timestamp == at) &&
             sessionId == last.session && id?.let { it > previousId } == true
@@ -443,6 +469,10 @@ class OtherChatsViewModel(
         constructor(row: SessionMessage) : this(row.messageUid, row.sessionId, row.id, row.timestamp)
     }
 
+    private class PendingReply(val after: Double?) {
+        var failures = 0
+    }
+
     private data class CheckedReply(val chat: OtherChat, val profile: String?, val reply: Pair<ReplyMarker, String>?)
 
     private class Listed(
@@ -456,6 +486,8 @@ class OtherChatsViewModel(
         /** A history tail, including tools that may follow the visible reply. */
         const val REPLY_ROWS = 40
         const val REPLY_RETRY_MS = 750L
+        const val REPLY_RECHECK_MS = 10_000L
+        const val REPLY_MAX_FAILED_CHECKS = 3
 
         /** After a reconnect's list read, how long the live statuses get to catch up before changes count as news. */
         const val SETTLE_MS = 3_000L
