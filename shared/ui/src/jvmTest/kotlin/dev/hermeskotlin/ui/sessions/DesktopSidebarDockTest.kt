@@ -2,11 +2,17 @@ package dev.hermeskotlin.ui.sessions
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.Waiting
@@ -46,6 +52,29 @@ class DesktopSidebarDockTest {
             onNode(hasText("Sample chat")).assertExists()
             onNode(hasText("Today", ignoreCase = true)).assertExists()
         }
+
+    @Test
+    fun arrowKeysMoveBetweenDesktopDockTabs() = runSkikoComposeUiTest(size = Size(240f, 640f)) {
+        setContent {
+            CompositionLocalProvider(LocalDesktopLayout provides true) {
+                hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                    SessionsSidebarSample(sessions = emptyList(), selectedId = null)
+                }
+            }
+        }
+
+        val chats = onNode(hasContentDescription("Chats") and hasClickAction())
+        val bots = onNode(hasContentDescription("Bots, 1") and hasClickAction())
+        val hub = onNode(hasContentDescription("Hub, 2") and hasClickAction())
+        chats.performSemanticsAction(SemanticsActions.RequestFocus)
+        chats.performKeyInput { pressKey(Key.DirectionRight) }
+        bots.assertIsSelected()
+        chats.performKeyInput { pressKey(Key.DirectionRight) }
+        hub.assertIsSelected()
+        onNode(hasText("Inbox") and hasClickAction()).assertExists()
+        chats.performKeyInput { pressKey(Key.DirectionLeft) }
+        bots.assertIsSelected()
+    }
 
     @Test
     fun statusPillsFilterTheChatsAndClickingTheActivePillClearsIt() =

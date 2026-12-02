@@ -837,10 +837,10 @@ fun SessionsSidebar(
     val hubFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     var restoreHubFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(pageKey, state.filter, sidebarTab, visible) {
+    LaunchedEffect(pageKey, state.filter, sidebarTab, visible, searchOpen, selection.active) {
         if (restoreHubFocus && pageKey == null && state.filter == SessionListFilter.Recent) {
             restoreHubFocus = false
-            if (sidebarTab == MobileSidebarTab.Hub && visible) {
+            if (sidebarTab == MobileSidebarTab.Hub && visible && !searchOpen && !selection.active) {
                 withFrameNanos { }
                 hubFocus.requestFocus()
             }
@@ -945,7 +945,7 @@ fun SessionsSidebar(
                 )
             }
             if (!selection.active && !searchOpen && state.filter == SessionListFilter.Recent) {
-                if (sidebarTab == MobileSidebarTab.Chats) {
+                if (sidebarTab == MobileSidebarTab.Chats || (isDesktop && sidebarTab == MobileSidebarTab.Bots)) {
                     SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                 }

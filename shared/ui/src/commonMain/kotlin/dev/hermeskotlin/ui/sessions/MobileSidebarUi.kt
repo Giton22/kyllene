@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +36,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -68,6 +76,7 @@ import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Chip
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
+import dev.hermeskotlin.designsystem.components.Tooltip
 import dev.hermeskotlin.designsystem.components.glow
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.eyebrow
@@ -90,6 +99,7 @@ import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.designsystem.warningSoft
 import dev.hermeskotlin.ui.SidebarPage
 import dev.hermeskotlin.ui.arrowFocus
+import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -294,7 +304,21 @@ internal fun MobileBottomDock(
                         .clip(CircleShape)
                         .background(Theme[colors][surface2], CircleShape)
                         .border(1.dp, Theme[colors][stroke], CircleShape)
-                        .padding(3.dp),
+                        .padding(3.dp)
+                        .onPreviewKeyEvent { event ->
+                            if (!isDesktop || event.type != KeyEventType.KeyDown ||
+                                event.isAltPressed || event.isCtrlPressed || event.isMetaPressed
+                            ) return@onPreviewKeyEvent false
+                            val step = when (event.key) {
+                                Key.DirectionLeft -> -1
+                                Key.DirectionRight -> 1
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            val next = tabs.getOrNull(tabs.indexOf(selectedTab) + step) ?: return@onPreviewKeyEvent false
+                            onSelectTab(next)
+                            true
+                        }
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -305,15 +329,18 @@ internal fun MobileBottomDock(
                             MobileSidebarTab.Bots -> TabSpec(Lucide.Bot, Res.string.sessions_mode_bots, botsBadge, Theme[colors][warning])
                             MobileSidebarTab.Hub -> TabSpec(Lucide.LayoutGrid, Res.string.sessions_tab_hub, hubBadge, Theme[colors][accent])
                         }
-                        DockTabButton(
-                            icon = icon,
-                            label = stringResource(labelRes),
-                            active = active,
-                            badge = badge,
-                            badgeColor = badgeColor,
-                            onClick = { onSelectTab(tab) },
-                            focus = hubFocus.takeIf { tab == MobileSidebarTab.Hub },
-                        )
+                        val label = stringResource(labelRes)
+                        Tooltip(label, Modifier.weight(1f).fillMaxHeight()) {
+                            DockTabButton(
+                                icon = icon,
+                                label = label,
+                                active = active,
+                                badge = badge,
+                                badgeColor = badgeColor,
+                                onClick = { onSelectTab(tab) },
+                                focus = hubFocus.takeIf { tab == MobileSidebarTab.Hub },
+                            )
+                        }
                     }
                 }
                 NewChatAccentFab(expanded = false, onClick = onNewChat)
@@ -330,7 +357,7 @@ private data class TabSpec(
 )
 
 @Composable
-private fun RowScope.DockTabButton(
+private fun DockTabButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
@@ -345,8 +372,7 @@ private fun RowScope.DockTabButton(
     val spoken = if (badge > 0) "$label, $badge" else label
     Box(
         Modifier
-            .weight(1f)
-            .fillMaxHeight()
+            .fillMaxSize()
             .clip(CircleShape)
             .background(pillFill, CircleShape)
             .handCursor()
