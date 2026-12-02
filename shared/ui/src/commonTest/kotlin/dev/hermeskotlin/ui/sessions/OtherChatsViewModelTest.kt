@@ -75,6 +75,10 @@ class OtherChatsViewModelTest {
     private var listReads = 0
 
     /** A preview read waits on this, when set. */
+    private val readAt = mutableMapOf<String, Double>()
+    private var transcript: String? = null
+    private var failedHistoryReads = 0
+
     private var previewGate: CompletableDeferred<Unit>? = null
 
     /** A gateway socket that says it's ready and answers `session.active_list` from [live] (stored id to status). */
@@ -115,7 +119,7 @@ class OtherChatsViewModelTest {
                     listReads++
                     respond(
                         activity.entries.joinToString(",", """{"sessions":[""", """],"total":${activity.size}}""") { (id, at) ->
-                            """{"id":"$id","title":"${id.uppercase()}","last_active":$at}"""
+                            """{"id":"$id","title":"${id.uppercase()}","last_active":$at,"last_read_at":${readAt[id]}}"""
                         },
                         HttpStatusCode.OK, json,
                     )
@@ -124,8 +128,13 @@ class OtherChatsViewModelTest {
                     val id = path.removePrefix("/api/sessions/").removeSuffix("/messages")
                     previewReads += id to request.url.parameters["profile"]
                     previewGate?.await()
+                    if (failedHistoryReads > 0) {
+                        failedHistoryReads--
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
+                    }
                     val text = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(replies[id].orEmpty()))
-                    respond("""{"session_id":"$id","messages":[{"role":"user","content":"go"},{"role":"assistant","content":$text}]}""", HttpStatusCode.OK, json)
+                    val rows = transcript ?: """[{"role":"user","content":"go"},{"id":1,"role":"assistant","content":$text,"timestamp":${activity[id] ?: LOOKED + 100}}]"""
+                    respond("""{"session_id":"$id","messages":$rows}""", HttpStatusCode.OK, json)
                 }
                 path == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 else -> respond("""{"display_name":"Me"}""", HttpStatusCode.OK, json)
@@ -201,6 +210,75 @@ class OtherChatsViewModelTest {
     }
 
     @Test
+    fun aToolOnlyTurnDoesNotRepeatAnUnreadReply() = toolOnlyTurnDoesNotRepeatAReply(bot = false)
+
+    @Test
+    fun aToolOnlyBotTurnDoesNotRepeatAnUnreadReply() = toolOnlyTurnDoesNotRepeatAReply(bot = true)
+
+    private fun toolOnlyTurnDoesNotRepeatAReply(bot: Boolean) = runTest(dispatcher) {
+        val vm = watching()
+        fun changeActivity(at: Double, unread: Boolean = true) {
+            if (bot) vm.setBotChats(listOf(botRow(unread, at)))
+            else {
+                activity["b"] = at
+                sessions.refresh()
+            }
+            advanceTimeBy(QUIET)
+        }
+
+        val first = """{"id":1,"role":"assistant","content":"Ready","timestamp":1100}"""
+        val tools = """{"id":2,"role":"assistant","content":"","tool_calls":[{"id":"call","function":{"name":"read"}}],"timestamp":1110},
+            {"id":3,"role":"tool","content":"Only a tool result","timestamp":1110}"""
+        if (bot) {
+            changeActivity(500.0, unread = false)
+            // The roster arrives before its history has been checked for unread messages.
+            changeActivity(1100.0, unread = false)
+        }
+        transcript = "[$first]"
+        changeActivity(1100.0)
+        val banner = assertNotNull(vm.banner.value)
+        assertEquals("Ready", banner.preview)
+        vm.dismissBanner(banner)
+
+        transcript = "[$first,$tools]"
+        changeActivity(1110.0)
+        assertNull(vm.banner.value)
+
+        val second = """{"id":4,"role":"assistant","content":"Ready","timestamp":1120}"""
+        transcript = "[$first,$tools,$second]"
+        changeActivity(1120.0)
+        assertEquals("Ready", assertNotNull(vm.banner.value).preview)
+    }
+
+    @Test
+    fun aToolOnlyTurnDoesNotResurfaceAReplyReadOnAnotherClient() {
+        runTest(dispatcher) {
+            val vm = watching()
+            // Another client already read the reply by the time this one sees the tool-only activity.
+            readAt["b"] = 1100.0
+            activity["b"] = 1110.0
+            transcript = """[{"id":1,"role":"assistant","content":"Already read","timestamp":1100},
+                {"id":2,"role":"tool","content":"Only a tool result","timestamp":1110}]"""
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+        }
+    }
+
+    @Test
+    fun aHistoryFailureWaitsForConfirmationBeforeShowingTheBanner() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 1
+            replyIn("b")
+            assertNull(vm.banner.value)
+            advanceTimeBy(QUIET)
+            assertEquals("Done, all tests green.", vm.banner.value?.preview)
+            assertEquals(listOf<Pair<String, String?>>("b" to null, "b" to null), previewReads)
+        }
+    }
+
+    @Test
     fun whatWasAlreadyUnreadWhenTheChatCameOnScreenIsNoBanner() {
         runTest(dispatcher) {
             activity["b"] = LOOKED + 100
@@ -270,12 +348,12 @@ class OtherChatsViewModelTest {
     }
 
     @Test
-    fun aPreviewLandingAfterASwitchIsDropped() {
+    fun aReplyCheckLandingAfterASwitchIsDropped() {
         runTest(dispatcher) {
             val vm = watching()
             previewGate = CompletableDeferred()
             replyIn("b")
-            assertEquals(null, assertNotNull(vm.banner.value).preview)
+            assertNull(vm.banner.value)
             sessions.bind(gateway, profile = "work")
             previewGate?.complete(Unit)
             advanceTimeBy(SETTLED)
@@ -324,13 +402,14 @@ class OtherChatsViewModelTest {
             val banner = assertNotNull(vm.banner.value)
             assertEquals("b", banner.chatId)
             assertTrue(banner.waiting)
+            assertEquals(0, banner.more)
             assertEquals(SessionsBadge(waiting = 1, replies = 1), vm.badge.value)
             assertEquals("b", vm.nextChat()?.id)
         }
     }
 
-    private fun botRow(unread: Boolean) = OtherChatRow(
-        OtherChat("bot-b", "Rex", unread = unread, activityAt = LOOKED + 100, bot = "rex"),
+    private fun botRow(unread: Boolean, at: Double = if (unread) LOOKED + 100 else LOOKED) = OtherChatRow(
+        OtherChat("bot-b", "Rex", unread = unread, activityAt = at, bot = "rex"),
         ids = setOf("bot-a", "bot-b"),
     )
 

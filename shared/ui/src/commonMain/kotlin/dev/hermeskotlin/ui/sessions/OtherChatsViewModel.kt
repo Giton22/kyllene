@@ -2,14 +2,17 @@ package dev.hermeskotlin.ui.sessions
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.chat.AgentMessage
 import dev.hermeskotlin.core.chat.AttentionTracker
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.Waiting
+import dev.hermeskotlin.core.chat.readableReplyText
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.sessions.SessionListFilter
+import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -110,8 +113,15 @@ class OtherChatsViewModel(
     /** When the list was last read from the gateway (epoch ms), so coming back soon after needn't read it again. */
     private var listReadAt: Long? = null
 
-    /** The read filling in the banner's preview, if one is under way. */
-    private var previewJob: Job? = null
+    private var replyJob: Job? = null
+    private val pendingReplies = mutableMapOf<String, Double?>()
+    private val verifiedReplies = mutableMapOf<Pair<String?, String>, ReplyMarker>()
+
+    private fun resetReplyChecks() {
+        replyJob?.cancel()
+        pendingReplies.clear()
+        verifiedReplies.clear()
+    }
 
     /** The recent chats read while the sidebar shows another list, if one is under way. */
     private var recentJob: Job? = null
@@ -123,7 +133,7 @@ class OtherChatsViewModel(
     fun setOtherChats(enabled: Boolean, banner: Boolean) {
         bannerOn = banner
         if (!banner) {
-            previewJob?.cancel()
+            resetReplyChecks()
             _banner.value = null
         }
         if (enabled == otherChatsOn) return
@@ -135,7 +145,7 @@ class OtherChatsViewModel(
             _others.value = OtherChats()
             _badge.value = SessionsBadge()
             _banner.value = null
-            previewJob?.cancel()
+            resetReplyChecks()
             recentJob?.cancel()
         }
     }
@@ -158,7 +168,10 @@ class OtherChatsViewModel(
         freshList.value = false
         // The banner stays: a rotation passes through here, and its own timer takes away one gone stale meanwhile.
         chatShown.value = shown
-        if (!shown) return
+        if (!shown) {
+            resetReplyChecks()
+            return
+        }
         // A list read a moment ago (back from Settings, a plugin page) still holds; an older one is read again,
         // and the watch waits for that read before anything counts as new.
         val readAt = listReadAt
@@ -174,6 +187,10 @@ class OtherChatsViewModel(
      * the other chats at once, not after they settle, so the badge and Next don't send the user back to it.
      */
     fun setOpenChat(ids: Set<String>) {
+        if (openIds.value != ids) {
+            replyJob?.cancel()
+            pendingReplies.clear()
+        }
         openIds.value = ids
         _banner.update { event -> event?.takeUnless { it.chatId in ids } }
         val others = OtherChats(_others.value.chats.filterKeys { it !in ids })
@@ -187,8 +204,7 @@ class OtherChatsViewModel(
     }
 
     /**
-     * Takes away the banner for [event]. Matched by chat and time, not by value: the preview fills in after the
-     * banner shows, so a caller may still hold the event from before it did.
+     * Takes away the banner for [event], matched by chat and time.
      */
     fun dismissBanner(event: OtherChatEvent) {
         _banner.update { if (it != null && it.chatId == event.chatId && it.atMillis == event.atMillis) null else it }
@@ -227,7 +243,7 @@ class OtherChatsViewModel(
                 _others.value = OtherChats()
                 _badge.value = SessionsBadge()
                 _banner.value = null
-                previewJob?.cancel()
+                resetReplyChecks()
                 recentJob?.cancel()
                 recentRows.value = emptyList()
                 // Bots are the gateway's, not the profile's: the roster doesn't change with the profile, so nothing would
@@ -319,7 +335,7 @@ class OtherChatsViewModel(
                             OtherChatRow(
                                 OtherChat(
                                     s.id, s.displayTitle, waiting[s.id], seen?.isUnread(s) == true, running[s.id] == true, s.activityAt,
-                                    requestId = requests[s.id]?.id,
+                                    requestId = requests[s.id]?.id, readUpTo = seen?.readUpTo(s),
                                 ),
                             )
                         },
@@ -345,43 +361,89 @@ class OtherChatsViewModel(
                 .debounce(OTHERS_SETTLE_MS)
             }.collect { (others, settled) ->
                 _others.value = others
-                val event = watch.update(others, clock.now().toEpochMilliseconds(), settled)
+                if (!settled) resetReplyChecks()
+                pendingReplies.keys.retainAll(others.chats.filterValues { it.unread }.keys)
+                verifiedReplies.keys.removeAll { (_, id) -> id !in others.chats }
+                var candidateCount = 0
+                val event = watch.update(others, clock.now().toEpochMilliseconds(), settled) { chat, after ->
+                    if (bannerOn) {
+                        if (chat.id !in pendingReplies) pendingReplies[chat.id] = after
+                        candidateCount++
+                    }
+                }
                 _badge.value = watch.badge(others)
                 // A banner for something since dealt with (answered, read, archived) goes.
                 _banner.update { shown -> shown?.takeIf { others.stillTrue(it) } }
-                if (event != null) {
-                    previewJob?.cancel()
-                    // What is asked is already here; a reply's text is read from the gateway just after.
-                    val shown = if (event.waiting) event.copy(preview = previewOf(requestsByChat.value[event.chatId])) else event
+                if (event?.waiting == true) {
+                    val shown = event.copy(more = event.more - candidateCount, preview = previewOf(requestsByChat.value[event.chatId]))
                     _otherChatEvents.tryEmit(shown)
-                    // Without the banner, the event only buzzes: nothing is kept, and no reply's text is read.
-                    if (bannerOn) {
-                        _banner.value = shown
-                        if (!shown.waiting) fillReplyPreview(shown)
-                    }
+                    if (bannerOn) _banner.value = shown
                 }
+                if (candidateCount > 0) checkReplies(others)
             }
         }
     }
 
-    /**
-     * Reads the newest row of the chat [event] is about and puts the start of its reply into the banner, if that
-     * banner still shows. A Bot Chat lives in its bot's profile. Failing, the banner keeps just its title.
-     */
-    private fun fillReplyPreview(event: OtherChatEvent) {
+    private fun checkReplies(others: OtherChats) {
         val binding = sessions.binding.value ?: return
-        val url = binding.gateway.gatewayUrl
-        val profile = event.bot ?: binding.profile
-        // One read at a time: a newer banner replaces the one this was for, and another gateway's banner
-        // must never get the last one's words (two banners can share a chat id and a millisecond).
-        previewJob?.cancel()
-        previewJob = viewModelScope.launch {
-            val page = api.messages(url, event.chatId, limit = PREVIEW_ROWS, profile = profile) as? ApiResult.Success ?: return@launch
-            val reply = page.value.messages.lastOrNull { it.role == "assistant" && !it.isHidden && it.text.isNotBlank() }
-            val preview = previewOf(reply?.text) ?: return@launch
-            _banner.update { shown -> if (shown == event) shown.copy(preview = preview) else shown }
+        val connected = connection.state.value as? ConnectionState.Connected ?: return
+        val candidates = pendingReplies.toMap()
+        replyJob?.cancel()
+        replyJob = viewModelScope.launch {
+            val checked = candidates.mapNotNull { (id, after) ->
+                val chat = others.chats[id]?.takeIf { it.replied } ?: return@mapNotNull null
+                val profile = chat.bot ?: binding.profile
+                val url = binding.gateway.gatewayUrl
+                var result = api.messages(url, id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+                if (result !is ApiResult.Success) {
+                    delay(REPLY_RETRY_MS)
+                    result = api.messages(url, id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
+                }
+                val page = result as? ApiResult.Success ?: return@mapNotNull null
+                val last = verifiedReplies[profile to id]
+                val reply = page.value.messages.asReversed().firstNotNullOfOrNull { row ->
+                    row.bannerText(chat.bot != null)?.takeIf { row.isNewReply(after, last) }?.let { ReplyMarker(row) to it }
+                }
+                CheckedReply(chat, profile, reply)
+            }
+            if (sessions.binding.value != binding || connection.state.value !== connected || !chatShown.value || !bannerOn) return@launch
+            val confirmed = checked.mapNotNull { (chat, profile, reply) ->
+                if (chat.id in openIds.value || _others.value.chats[chat.id] != chat) return@mapNotNull null
+                pendingReplies.remove(chat.id)
+                reply?.let { (marker, words) ->
+                    verifiedReplies[profile to chat.id] = marker
+                    OtherChatEvent(chat.id, chat.title, OtherChatCall.Reply, chat.bot, preview = previewOf(words)) to chat.activityAt
+                }
+            }
+            if (_banner.value?.waiting == true) return@launch
+            val lead = confirmed.maxByOrNull { (_, at) -> at ?: 0.0 }?.first ?: return@launch
+            _banner.value = lead.copy(more = confirmed.size - 1, atMillis = clock.now().toEpochMilliseconds())
         }
     }
+
+    private fun SessionMessage.isNewReply(after: Double?, last: ReplyMarker?): Boolean {
+        if (messageUid != null && messageUid == last?.uid) return false
+        if (id != null && last != null && id == last.id && sessionId == last.session) return false
+        val at = timestamp
+        val cutoff = maxOf(after ?: Double.NEGATIVE_INFINITY, last?.timestamp ?: Double.NEGATIVE_INFINITY)
+        if (at != null && cutoff.isFinite() && at > cutoff) return true
+        val previousId = last?.id ?: return false
+        return (at == null || at == cutoff && last.timestamp == at) &&
+            sessionId == last.session && id?.let { it > previousId } == true
+    }
+
+    private fun SessionMessage.bannerText(bot: Boolean): String? = when {
+        isHidden || stopped -> null
+        role == "assistant" && displayKind != "failed_turn" && imageCount > 0 -> readableReplyText() ?: ""
+        bot && role == "user" -> AgentMessage.parse(text, requireEnvelope = displayKind == "internal_notification")?.body
+        else -> readableReplyText()
+    }
+
+    private data class ReplyMarker(val uid: String?, val session: String?, val id: Long?, val timestamp: Double?) {
+        constructor(row: SessionMessage) : this(row.messageUid, row.sessionId, row.id, row.timestamp)
+    }
+
+    private data class CheckedReply(val chat: OtherChat, val profile: String?, val reply: Pair<ReplyMarker, String>?)
 
     private class Listed(
         val rows: List<OtherChatRow>,
@@ -391,8 +453,9 @@ class OtherChatsViewModel(
     )
 
     private companion object {
-        /** Rows read for a reply's preview: the newest few, as tool rows can follow the reply's text. */
-        const val PREVIEW_ROWS = 6
+        /** A history tail, including tools that may follow the visible reply. */
+        const val REPLY_ROWS = 40
+        const val REPLY_RETRY_MS = 750L
 
         /** After a reconnect's list read, how long the live statuses get to catch up before changes count as news. */
         const val SETTLE_MS = 3_000L
