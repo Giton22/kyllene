@@ -206,10 +206,15 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             defaultCallJob?.cancel()
             permissionDefault = null
-            cancelPermissionRing()
-            callPermissionPending = false
+            // Wear's full-screen permission prompt can stop this activity before it returns a result.
+            if (permissionRing == null) callPermissionPending = false
             app.link.endCall()
         }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) cancelPermissionRing()
+        super.onDestroy()
     }
 
     /** The mic: a live call when the gateway talks live and it's on, else listening for one ask. */
