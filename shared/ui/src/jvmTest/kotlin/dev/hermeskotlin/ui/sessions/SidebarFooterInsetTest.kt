@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
@@ -68,9 +69,9 @@ class SidebarFooterInsetTest {
         }
     }
 
-    /** Where the footer starts: its 16dp fade and the account row's 2dp above the account button. */
+    /** Where the footer starts: its 18dp fade and the 4dp above the New chat button. */
     private fun SkikoComposeUiTest.footerTop(density: Float): Float =
-        onNode(hasText("user")).fetchSemanticsNode().boundsInRoot.top - 18 * density
+        onNode(hasContentDescription("New chat")).fetchSemanticsNode().boundsInRoot.top - 22 * density
 
     private fun SkikoComposeUiTest.bounds(text: String): Rect = onNode(hasText(text)).fetchSemanticsNode().boundsInRoot
 
@@ -107,7 +108,7 @@ class SidebarFooterInsetTest {
                 setContent {
                     Desktop {
                         Box(Modifier.fillMaxWidth().height(height.dp)) {
-                            SessionsSidebarSample(chats(5), selectedId = "c0", userLabel = "user", statuses = statuses)
+                            SessionsSidebarSample(chats(5), selectedId = "c0", statuses = statuses)
                         }
                     }
                 }
@@ -134,7 +135,7 @@ class SidebarFooterInsetTest {
                 setContent {
                     Desktop {
                         Box(Modifier.fillMaxWidth().height(height.dp)) {
-                            SessionsSidebarSample(chats(5, order), selectedId = "c0", userLabel = "user", statuses = statuses)
+                            SessionsSidebarSample(chats(5, order), selectedId = "c0", statuses = statuses)
                         }
                     }
                 }
@@ -167,7 +168,7 @@ class SidebarFooterInsetTest {
     @Test
     fun aLongListScrollsItsLastRowClearOfTheFooter() {
         for (density in DENSITIES) sidebar(density, 620) {
-            setContent { Desktop { SessionsSidebarSample(chats(30), selectedId = "c0", userLabel = "user", statuses = both) } }
+            setContent { Desktop { SessionsSidebarSample(chats(30), selectedId = "c0", statuses = both) } }
             waitForIdle()
             assertTrue(onRoot().captureToImage().toPixelMap().thumb(density, 0f, footerTop(density)), "no bar over 30 chats at $density")
             scrollToEnd()
@@ -186,7 +187,7 @@ class SidebarFooterInsetTest {
                 setContent {
                     Desktop {
                         Box(Modifier.fillMaxWidth().height(height.dp)) {
-                            BotsSidebarSample(bots(3), userLabel = "user", nowSeconds = base)
+                            BotsSidebarSample(bots(3), nowSeconds = base)
                         }
                     }
                 }
@@ -203,7 +204,7 @@ class SidebarFooterInsetTest {
     @Test
     fun aLongRosterScrollsItsLastCardClearOfTheFooter() {
         for (density in DENSITIES) sidebar(density, 620) {
-            setContent { Desktop { BotsSidebarSample(bots(40), userLabel = "user", nowSeconds = base) } }
+            setContent { Desktop { BotsSidebarSample(bots(40), nowSeconds = base) } }
             waitForIdle()
             scrollToEnd()
             val last = bounds("Sample bot 39")
@@ -216,7 +217,7 @@ class SidebarFooterInsetTest {
     @Test
     fun theBotsNoticeSitsJustAboveTheFooter() {
         for (density in DENSITIES) sidebar(density, 620) {
-            setContent { Desktop { BotsSidebarSample(bots(3).copy(notice = Words.Raw("Sample notice")), userLabel = "user", nowSeconds = base) } }
+            setContent { Desktop { BotsSidebarSample(bots(3).copy(notice = Words.Raw("Sample notice")), nowSeconds = base) } }
             waitForIdle()
             val gap = (footerTop(density) - bounds("Sample notice").bottom) / density
             assertTrue(gap in 0f..16f, "the notice ends ${gap}dp above the footer (density $density)")

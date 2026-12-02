@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -87,6 +89,7 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.designsystem.warningSoft
 import dev.hermeskotlin.ui.SidebarPage
+import dev.hermeskotlin.ui.arrowFocus
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -242,7 +245,7 @@ private fun StatusFilterPill(
 }
 
 /**
- * Floating thumb-zone bottom dock for phones: a pill housing the primary destinations (Chats, Bots, Hub)
+ * Floating bottom dock: a pill housing the primary destinations (Chats, Bots, Hub)
  * beside a circular accent New chat button.
  */
 @Composable
@@ -256,6 +259,7 @@ internal fun MobileBottomDock(
     onDismissMessage: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier,
+    hubFocus: FocusRequester? = null,
 ) {
     val ground = Theme[colors][sidebarColor]
     Column(modifier.fillMaxWidth()) {
@@ -302,6 +306,7 @@ internal fun MobileBottomDock(
                             badge = badge,
                             badgeColor = badgeColor,
                             onClick = { onSelectTab(tab) },
+                            focus = hubFocus.takeIf { tab == MobileSidebarTab.Hub },
                         )
                     }
                 }
@@ -326,6 +331,7 @@ private fun RowScope.DockTabButton(
     badge: Int,
     badgeColor: Color,
     onClick: () -> Unit,
+    focus: FocusRequester?,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val fg = Theme[colors][if (active) accentText else textSecondary]
@@ -338,6 +344,7 @@ private fun RowScope.DockTabButton(
             .clip(CircleShape)
             .background(pillFill, CircleShape)
             .handCursor()
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
             .clickable(interaction, indication = rememberHoverIndication(fg), role = Role.Tab, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 selected = active
@@ -451,6 +458,7 @@ internal fun MobileHubView(
     Column(
         modifier
             .fillMaxSize()
+            .arrowFocus()
             .verticalScroll(rememberScrollState())
             .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = LocalFooterInset.current),
         verticalArrangement = Arrangement.spacedBy(16.dp),
