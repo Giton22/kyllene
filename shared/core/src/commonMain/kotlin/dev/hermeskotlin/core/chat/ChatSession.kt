@@ -2797,7 +2797,7 @@ class ChatSession(
     private suspend fun followConnection() {
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
-            if (connectionState !is ConnectionState.Connected) {
+            if (connectionState !is ConnectionState.Connected || connectionState.gateway != gateway) {
                 connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
                 return@collectLatest
@@ -4106,7 +4106,8 @@ class ChatSession(
         runtimeId
     }
 
-    private fun connectedClient(): JsonRpcClient? = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun connectedClient(): JsonRpcClient? =
+        (connection.state.value as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
 
     private companion object {
         const val LIVE_ATTACH_RETRIES = 2

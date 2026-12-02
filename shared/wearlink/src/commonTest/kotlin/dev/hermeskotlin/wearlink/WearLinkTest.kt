@@ -167,6 +167,17 @@ class WearLinkTest {
     }
 
     @Test
+    fun scopedRingAndPickupRetainTheOwnerAndRingId() {
+        val caller = WatchScope("https://fixture.test", "assistant")
+        val ring = WatchRing("ring-1", "s1", "Assistant", agent = true, scope = caller)
+        assertEquals(ring, WearJson.decode<WatchRing>(WearJson.encode(ring)))
+
+        val answer = CallStart("call-1", "s1", "offer", scope = caller, ringRequestId = ring.requestId)
+        assertEquals(answer, WearJson.decode<CallStart>(WearJson.encode(answer)))
+        assertNull(WearJson.decode<CallStart>("""{"id":"call-2","chatId":"s1","offerSdp":"offer"}""".encodeToByteArray())?.ringRequestId)
+    }
+
+    @Test
     fun speechPathRoundTrips() {
         val path = WearPaths.speechPath("a/b c", 1, 3, "audio/ogg; codecs=opus")
         assertEquals(WearPaths.SpeechClip("a/b c", 1, 3, "audio/ogg; codecs=opus"), WearPaths.parseSpeech(path))

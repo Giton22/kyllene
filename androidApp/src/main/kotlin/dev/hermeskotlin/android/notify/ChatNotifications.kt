@@ -40,6 +40,7 @@ import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.ui.calls.agentCallReason
 import dev.hermeskotlin.ui.calls.callReason
+import dev.hermeskotlin.wearlink.WatchScope
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -144,6 +145,7 @@ class ChatNotifications(
         val request: InputRequest?,
         val talk: Boolean = false,
         val agent: AgentCall? = null,
+        val scope: WatchScope? = null,
     ) {
         /** The ring-out's token: Android matches it by identity, and request ids come back as copies from intents. */
         internal val timer = Any()
@@ -509,12 +511,12 @@ class ChatNotifications(
      * Never over a call or a voice chat already on: that's [CallOutcome.Busy]. Never in quiet hours either:
      * [CallOutcome.Quiet]. Null when Herald may not ring.
      */
-    suspend fun ringForAgent(storedSessionId: String?, title: String?, reason: CallReason): CallOutcome? {
+    suspend fun ringForAgent(storedSessionId: String?, title: String?, reason: CallReason, owner: WatchScope?): CallOutcome? {
         if (quietNow()) return CallOutcome.Quiet
         val call = AgentCall(reason)
         val id = AGENT_CALL_PREFIX + UUID.randomUUID()
         val rings = withContext(Dispatchers.Main) {
-            if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call))
+            if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call, scope = owner))
         } ?: return CallOutcome.Busy
         if (!rings) return null
         try {
@@ -611,6 +613,13 @@ class ChatNotifications(
         val call = stopRinging(requestId) ?: return
         call.request?.let { postRequest(call.storedSessionId, call.title, it) }
         call.agent?.end(CallOutcome.Declined)
+    }
+
+    /** On main, claims the live ring for this exact watch pickup. The voice model settles the agent's call. */
+    fun pickUpScopedOnWatch(requestId: String, chatId: String?, owner: WatchScope?): AgentCall? {
+        val ringing = _ringing.value[requestId] ?: return null
+        if (ringing.agent == null || owner == null || ringing.scope != owner || ringing.storedSessionId != chatId) return null
+        return stopRinging(requestId)?.agent
     }
 
     /**

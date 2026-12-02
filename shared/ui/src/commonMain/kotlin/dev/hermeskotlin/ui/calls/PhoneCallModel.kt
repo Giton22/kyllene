@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.calls
 
+import dev.hermeskotlin.wearlink.WatchScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.chat.InputRequest
@@ -48,6 +49,7 @@ data class PickedUpCall(
     val caller: String,
     val request: InputRequest?,
     val agent: AgentCall? = null,
+    val scope: WatchScope? = null,
 )
 
 /**
@@ -96,9 +98,9 @@ class PhoneCallModel(
         // Counted from here, so the gateway link stays up and the chat's turns aren't notified over the call.
         relay.callStarted()
         counted = true
-        call.storedSessionId?.let(relay::callChat)
+        if (call.scope == null) call.storedSessionId?.let(relay::callChat)
         viewModelScope.launch {
-            val chat = when (val found = relay.chatForCall(call.storedSessionId)) {
+            val chat = when (val found = relay.chatForCall(call.storedSessionId, scope = call.scope, incoming = call.agent != null)) {
                 is CallChat.Failed -> {
                     _state.update { it?.copy(notAsked = call) }
                     call.agent?.end(CallOutcome.Declined)
@@ -112,6 +114,7 @@ class PhoneCallModel(
             }
             // On the line: the agent hears it was answered, and the voice opens with why it called.
             call.agent?.end(CallOutcome.Answered)
+            chat.session.state.value.storedSessionId?.let(relay::callChat)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)
             // A new chat gets its id with the first request: it's held from then on.

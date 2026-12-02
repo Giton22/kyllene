@@ -120,6 +120,14 @@ class SessionsApi(private val client: HttpClient) {
         }
     }.map { it.body<SessionMessagesPage>() }
 
+    /** Resolves an exact stored session and its current continuation under [profile]. */
+    suspend fun callSession(url: GatewayUrl, sessionId: String, profile: String): ApiResult<CallSession> = apiCall {
+        client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/timeline")) {
+            parameter("profile", profile)
+            parameter("limit", 1)
+        }
+    }.map { it.body<CallSession>() }
+
     /** `GET /api/sessions/{id}` — the stored row, including token/cost totals and the shared read watermark. */
     suspend fun totals(url: GatewayUrl, sessionId: String, profile: String? = null): ApiResult<SessionTotals> = apiCall {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}")) {

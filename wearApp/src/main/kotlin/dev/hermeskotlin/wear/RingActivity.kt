@@ -124,7 +124,7 @@ class RingActivity : ComponentActivity() {
                 return@launch
             }
             if (isFinishing || isDestroyed) return@launch
-            if (app.link.answerRing(id) != null) startActivity(MainActivity.answerCallIntent(this@RingActivity))
+            app.link.answerRing(id)?.let { startActivity(MainActivity.answerCallIntent(this@RingActivity, it)) }
             finish()
         }
     }

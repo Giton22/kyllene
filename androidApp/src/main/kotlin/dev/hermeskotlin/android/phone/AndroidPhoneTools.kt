@@ -1,5 +1,6 @@
 package dev.hermeskotlin.android.phone
 
+import dev.hermeskotlin.wearlink.WatchScope
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -51,6 +52,11 @@ class AndroidPhoneTools(
     override suspend fun run(tool: PhoneTool, args: JsonObject, session: String, origin: JsonRpcClient?): JsonElement =
         if (tool == PhoneTool.ShowUi) withContext(Dispatchers.Main.immediate) { showUi.run(args, session, origin) }
         else run(tool, args, session)
+
+    override suspend fun runCall(args: JsonObject, session: String, owner: WatchScope?): JsonElement = withContext(Dispatchers.IO) {
+        confirmations.checkEnabled(PhoneTool.CallMe)
+        callMe.run(args, session, owner)
+    }
 
     override suspend fun run(tool: PhoneTool, args: JsonObject, session: String): JsonElement = withContext(Dispatchers.IO) {
         confirmations.checkEnabled(tool)

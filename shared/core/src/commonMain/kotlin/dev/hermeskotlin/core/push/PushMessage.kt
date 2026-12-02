@@ -25,6 +25,7 @@ data class PushMessage(
     /** A [PHONE_CALL]'s reason and, maybe, its details. */
     val reason: String? = null,
     val details: String? = null,
+    val profile: String? = null,
     /** A [CRON_RUN]'s job id, its run (the output file's name, `YYYY-MM-DD_HH-MM-SS`), and how it went. */
     val job: String? = null,
     val run: String? = null,

@@ -6,10 +6,12 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.phone.AgentCall
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.RingEnd
 import dev.hermeskotlin.wearlink.RingOn
 import dev.hermeskotlin.wearlink.WatchRing
@@ -105,9 +107,11 @@ class WatchRinger(
             call.title?.takeIf { it.isNotBlank() } ?: "Hermes",
             approval = call.request is InputRequest.Approval,
             agent = call.agent != null,
+            scope = call.scope,
         )
+        val path = if (ring.scope == null) WearPaths.RING else WearPaths.SCOPED_RING
         scope.launch {
-            to.forEach { send(it, WearPaths.RING, WearJson.encode(ring)) }
+            to.forEach { send(it, path, WearJson.encode(ring)) }
             // No watch said it rings (no Herald there any more, its notifications off, on a call): the phone's call
             // shows there instead.
             delay(RING_ON_MS)
@@ -132,8 +136,17 @@ class WatchRinger(
         scope.launch { to.forEach { send(it, WearPaths.RING_END, WearJson.encode(RingEnd(requestId))) } }
     }
 
+    /** A scoped call is claimed with its WebRTC offer, so a late start cannot take another ring's greeting. */
+    fun pickUpScoped(node: String, start: CallStart): AgentCall? {
+        val requestId = start.ringRequestId ?: return null
+        if (node !in rung[requestId].orEmpty() || start.botProfile != null || start.defaultRequestId != null) return null
+        return notifications.pickUpScopedOnWatch(requestId, start.chatId, start.scope)
+    }
+
     /** Picked up or declined on watch [node]: any other watch stops ringing, and so does the phone. */
     fun endedOnWatch(node: String, end: RingEnd) {
+        if (node !in rung[end.requestId].orEmpty()) return
+        if (end.answered && notifications.ringing.value[end.requestId]?.scope != null) return
         ringingOn -= end.requestId
         phoneCallShown -= end.requestId
         val others = rung.remove(end.requestId).orEmpty() - node

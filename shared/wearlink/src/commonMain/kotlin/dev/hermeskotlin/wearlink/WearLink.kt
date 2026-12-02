@@ -41,6 +41,8 @@ object WearPaths {
     const val CALL_DISPLAY = "/herald/call/display"
     /** A [CallStart] carrying a validated default request ID; older phones ignore this path. */
     const val DEFAULT_CALL_START = "/herald/call/default/start"
+    /** The offer for a still-active scoped ring; only phones that understand the ring may accept it. */
+    const val SCOPED_CALL_START = "/herald/call/scoped/start"
     /** Watch → phone: a [CallStart], the watch's WebRTC offer for a selected conversation. */
     const val CALL_START = "/herald/call/start"
     const val BOT_CALL_START = "/herald/bot/call/start"
@@ -59,6 +61,9 @@ object WearPaths {
 
     /** Phone → watch: a [WatchRing], Hermes calling for an answer. */
     const val RING = "/herald/ring"
+
+    /** Older watches ignore scoped rings and receive the phone notification instead. */
+    const val SCOPED_RING = "/herald/ring/scoped"
 
     /**
      * Phone → watch: a [RingEnd], the ring is over (answered or declined on the phone, rung out, or answered
@@ -309,7 +314,15 @@ data class PhoneStatus(
 
 /** Starts call [id] in [chatId] (null: a new chat), with the watch's WebRTC [offerSdp]. */
 @Serializable
-data class CallStart(val id: String, val chatId: String?, val offerSdp: String, val botProfile: String? = null, val defaultRequestId: String? = null, val scope: WatchScope? = null)
+data class CallStart(
+    val id: String,
+    val chatId: String?,
+    val offerSdp: String,
+    val botProfile: String? = null,
+    val defaultRequestId: String? = null,
+    val scope: WatchScope? = null,
+    val ringRequestId: String? = null,
+)
 
 /** Event-channel messages of call [callId], in order; [seq] counts each side's batches, so a late one is told apart. */
 @Serializable
@@ -365,6 +378,7 @@ data class WatchRing(
     val title: String,
     val approval: Boolean = false,
     val agent: Boolean = false,
+    val scope: WatchScope? = null,
 )
 
 /** The ring for [requestId] is over; from the watch, [answered]: picked up there, else declined. */

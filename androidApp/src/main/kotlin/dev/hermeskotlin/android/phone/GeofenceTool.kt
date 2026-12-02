@@ -36,14 +36,17 @@ class ChatTargets(
     suspend fun gateway(): String? = gateways.current()?.gatewayUrl?.value
 
     /** [id] is what the gateway calls the chat: its stored id (`HERMES_UI_SESSION_ID`), or the live one on this socket. */
-    suspend fun of(id: String): ChatTarget? {
+    suspend fun of(id: String, includeWatched: Boolean = true): ChatTarget? {
         if (id.isBlank()) return null
         val gateway = gateways.current()?.gatewayUrl ?: return null
         host.session.value?.let { open ->
             val state = open.state.value
             val stored = state.storedSessionId
-            if (stored != null && (stored == id || state.runtimeSessionId == id)) return ChatTarget(gateway.value, open.profile, stored, state.title)
+            if (open.gateway == gateway && stored != null && (stored == id || state.runtimeSessionId == id)) {
+                return ChatTarget(gateway.value, open.profile, stored, state.title)
+            }
         }
+        if (!includeWatched) return null
         val watched = watcher.chats.value.values.firstOrNull { it.storedId == id || it.runtimeId == id } ?: return null
         return ChatTarget(gateway.value, profiles.get(gateway), watched.storedId, watched.title)
     }

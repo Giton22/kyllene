@@ -73,7 +73,9 @@ class WatchBotsTest {
                     transcribedProfile = request.url.parameters["profile"]
                     json("""{"transcript":"hello"}""")
                 } else if (request.url.encodedPath == "/api/sessions") json("""{"sessions":[{"id":"ordinary","title":"Plans"}]}""")
-                else json("""{"session_id":"tip","messages":[]}""")
+                else if (request.url.encodedPath.endsWith("/timeline")) {
+                    json("""{"session_id":"tip","profile":"assistant","entries":[]}""")
+                } else json("""{"session_id":"tip","messages":[]}""")
             }
             answer = { call -> when (call.method) {
                 "profiles.list" -> profiles
@@ -331,6 +333,21 @@ class WatchBotsTest {
         val regular = s.gateway.sent("session.resume").last()
         assertEquals("ordinary", regular.param("session_id"))
         assertEquals(null, regular.param("profile"))
+    }
+
+    @Test
+    fun incomingCallResumesTheCallersContinuationEvenWithAnotherProfileSelected() = runTest {
+        val store = InMemoryKeyValueStore()
+        ProfileStore(store).set(FakeGateway.URL, "work")
+        val s = setup(store = store)
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+
+        val call = assertIs<CallChat.Ready>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertEquals("assistant", call.profile)
+        val resumed = s.gateway.sent("session.resume").single()
+        assertEquals("assistant", resumed.param("profile"))
+        assertEquals("tip", resumed.param("session_id"))
+        assertTrue(s.gateway.sent("session.create").isEmpty())
     }
 
     @Test

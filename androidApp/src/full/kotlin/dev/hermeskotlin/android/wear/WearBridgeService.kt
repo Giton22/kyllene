@@ -61,10 +61,12 @@ class WearBridgeService : WearableListenerService() {
             }
             WearPaths.STOP -> WearJson.decode<WatchStop>(event.data)?.let { relay.stop(it.askId) }
             WearPaths.DEFAULT_CALL -> WearJson.decode<String>(event.data)?.let { relay.defaultCall(node, it); keepUp() }
-            WearPaths.CALL_START, WearPaths.BOT_CALL_START, WearPaths.DEFAULT_CALL_START -> WearJson.decode<CallStart>(event.data)?.let {
-                if (event.path == WearPaths.BOT_CALL_START && it.botProfile.isNullOrBlank()) return
-                if (event.path == WearPaths.DEFAULT_CALL_START && it.defaultRequestId.isNullOrBlank()) return
-                calls.start(node, it)
+            WearPaths.CALL_START, WearPaths.BOT_CALL_START, WearPaths.DEFAULT_CALL_START, WearPaths.SCOPED_CALL_START -> WearJson.decode<CallStart>(event.data)?.let { start ->
+                if (event.path == WearPaths.BOT_CALL_START && start.botProfile.isNullOrBlank()) return
+                if (event.path == WearPaths.DEFAULT_CALL_START && start.defaultRequestId.isNullOrBlank()) return
+                if ((event.path == WearPaths.SCOPED_CALL_START) != (start.ringRequestId != null)) return
+                val agent = start.ringRequestId?.let { runBlocking(Dispatchers.Main.immediate) { ringer.pickUpScoped(node, start) } }
+                calls.start(node, start, agent)
                 keepUp()
             }
             WearPaths.CALL_EVENTS -> WearJson.decode<CallEvents>(event.data)?.let { calls.events(node, it) }

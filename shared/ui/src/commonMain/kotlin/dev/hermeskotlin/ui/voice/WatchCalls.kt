@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.phone.AgentCall
 import dev.hermeskotlin.core.phone.CallOpeners
+import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.liveOpener
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
@@ -67,7 +69,15 @@ class WatchCalls(
     private var call: WatchHeldCall? = null
 
     /** The watch [node] starts a call. Busy at once, before the caller returns, so the app may keep itself up. */
-    fun start(node: String, start: CallStart) {
+    fun start(node: String, start: CallStart, agent: AgentCall? = null) {
+        if (start.ringRequestId != null && agent == null) {
+            scope.launch {
+                if (call?.id == start.id) return@launch
+                val over = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = getString(Res.string.watch_call_lost))
+                outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(over))
+            }
+            return
+        }
         relay.callStarted()
         scope.launch {
             val previous = running
@@ -78,8 +88,9 @@ class WatchCalls(
             val job = scope.launch(start = CoroutineStart.ATOMIC) {
                 try {
                     previous?.cancelAndJoin()
-                    run(node, start, held)
+                    run(node, start, held, agent)
                 } finally {
+                    agent?.end(CallOutcome.Declined)
                     if (call === held) call = null
                 }
             }
@@ -109,7 +120,7 @@ class WatchCalls(
         scope.launch { call?.takeIf { it.id == end.callId }?.hungUp() }
     }
 
-    private suspend fun run(node: String, start: CallStart, held: WatchHeldCall) {
+    private suspend fun run(node: String, start: CallStart, held: WatchHeldCall, agent: AgentCall?) {
         if (held.over) return
         var seq = 0
         var last = CallUpdate(start.id, CallPhase.Connecting, chatId = start.chatId)
@@ -123,7 +134,7 @@ class WatchCalls(
         suspend fun end(error: String?) = tell(last.copy(phase = CallPhase.Ended, answerSdp = null, error = error, thinking = false, working = null))
 
         tell(last)
-        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope)) {
+        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }
@@ -140,9 +151,11 @@ class WatchCalls(
 
         val voice = MutableStateFlow(VoiceChatState(VoicePhase.Connecting, live = true))
         // A call the agent placed, picked up on the watch: the voice opens with why.
-        val conversation = LiveConversation(held, chat.session, voice, opener = openers.take(start.chatId)?.liveOpener())
+        val reason = agent?.reason ?: openers.take(start.chatId)
+        val conversation = LiveConversation(held, chat.session, voice, opener = reason?.liveOpener())
         var answer: String? = null
         held.onAnswer = { sdp ->
+            if (!held.over) agent?.end(CallOutcome.Answered)
             answer = sdp
             tell(last.copy(phase = CallPhase.Live, answerSdp = sdp))
         }

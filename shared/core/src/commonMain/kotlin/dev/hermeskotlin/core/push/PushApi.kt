@@ -80,6 +80,7 @@ data class PhoneRequest(
      * measured against it, never against the phone's own clock, which may be off.
      */
     @Transient val gatewayNow: Long = 0,
+    val profile: String? = null,
 )
 
 /** What the plugin answers to `/herald-push phone …`. */
