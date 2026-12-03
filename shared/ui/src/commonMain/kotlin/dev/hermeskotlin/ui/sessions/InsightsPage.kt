@@ -19,6 +19,7 @@ import dev.hermeskotlin.ui.isDesktop
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalDensity
@@ -276,7 +277,8 @@ private fun MetricStrip(tiles: List<Pair<String, String>>) {
             .background(Theme[colors][surface], shape)
             .border(1.dp, dividerColor, shape),
     ) {
-        if (LocalDensity.current.fontScale > 1.3f || maxWidth < 240.dp) {
+        val fontScale = LocalDensity.current.fontScale
+        if (fontScale > 1.3f || maxWidth < 252.dp * fontScale) {
             Column(Modifier.fillMaxWidth()) {
                 tiles.forEachIndexed { index, (value, caption) ->
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
@@ -298,7 +300,7 @@ private fun MetricStrip(tiles: List<Pair<String, String>>) {
                     MetricCell(
                         value,
                         caption,
-                        Modifier.weight(1f).fillMaxHeight().padding(horizontal = 10.dp, vertical = 10.dp),
+                        Modifier.weight(1f).fillMaxHeight().padding(horizontal = 8.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -322,7 +324,7 @@ private fun MetricCell(value: String, note: String, modifier: Modifier) {
             note,
             style = Theme[typography][caption].copy(fontSize = 11.sp, lineHeight = 14.sp),
             color = Theme[colors][textTertiary],
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -390,23 +392,26 @@ private fun DailyChart(report: UsageReport, days: List<UsageDay>) {
                 Modifier
                     .fillMaxWidth()
                     .height(120.dp)
-                    .drawBehind {
+                    .drawWithCache {
                         val strokePx = 1.dp.toPx()
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
                         val midY = size.height / 2f
-                        drawLine(
-                            color = guideColor,
-                            start = Offset(0f, midY),
-                            end = Offset(size.width, midY),
-                            strokeWidth = strokePx,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
-                        )
                         val baseY = size.height - strokePx / 2f
-                        drawLine(
-                            color = baselineColor,
-                            start = Offset(0f, baseY),
-                            end = Offset(size.width, baseY),
-                            strokeWidth = strokePx,
-                        )
+                        onDrawBehind {
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(0f, midY),
+                                end = Offset(size.width, midY),
+                                strokeWidth = strokePx,
+                                pathEffect = dash,
+                            )
+                            drawLine(
+                                color = baselineColor,
+                                start = Offset(0f, baseY),
+                                end = Offset(size.width, baseY),
+                                strokeWidth = strokePx,
+                            )
+                        }
                     }
                     .padding(bottom = 1.dp),
                 horizontalArrangement = Arrangement.spacedBy(gap),
@@ -488,30 +493,36 @@ internal data class ModelBreakdownRow(
     val tokens: Long,
     val cost: Double?,
     val shareFraction: Float,
-    val sharePercent: Int,
+    val sharePercent: Int?,
 )
 
 /** Top five models, ordered and scaled by cost when available, else by token count. */
 internal fun modelBreakdownRows(models: List<ModelUsage>): List<ModelBreakdownRow> {
-    val active = models.filter { it.tokens > 0 || it.estimatedCost > 0 }
+    fun ModelUsage.safeCost(): Double = estimatedCost.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    fun ModelUsage.safeTokens(): Long = tokens.coerceAtLeast(0L)
+
+    val active = models.filter { it.safeTokens() > 0L || it.safeCost() > 0.0 }
     if (active.isEmpty()) return emptyList()
-    val useCost = active.any { it.estimatedCost > 0 }
-    val totalBasis = if (useCost) active.sumOf { it.estimatedCost } else active.sumOf { it.tokens }.toDouble()
-    if (totalBasis <= 0.0) return emptyList()
+    val useCost = active.any { it.safeCost() > 0.0 }
+    val totalBasis = if (useCost) active.sumOf { it.safeCost() } else active.sumOf { it.safeTokens() }.toDouble()
+    if (!totalBasis.isFinite() || totalBasis <= 0.0) return emptyList()
     val sorted = if (useCost) {
-        active.sortedWith(compareByDescending<ModelUsage> { it.estimatedCost }.thenByDescending { it.tokens })
+        active.sortedWith(compareByDescending<ModelUsage> { it.safeCost() }.thenByDescending { it.safeTokens() })
     } else {
-        active.sortedByDescending { it.tokens }
+        active.sortedByDescending { it.safeTokens() }
     }
     return sorted.take(5).map { model ->
-        val basis = if (useCost) model.estimatedCost else model.tokens.toDouble()
-        val fraction = (basis / totalBasis).toFloat().coerceIn(0f, 1f)
+        val safeCost = model.safeCost()
+        val safeTokens = model.safeTokens()
+        val hasBasis = if (useCost) safeCost > 0.0 else safeTokens > 0L
+        val basis = if (useCost) safeCost else safeTokens.toDouble()
+        val fraction = if (hasBasis) (basis / totalBasis).toFloat().coerceIn(0f, 1f) else 0f
         ModelBreakdownRow(
             name = displayModelName(model.model),
-            tokens = model.tokens,
-            cost = model.estimatedCost.takeIf { useCost && it > 0 },
+            tokens = safeTokens,
+            cost = safeCost.takeIf { useCost && it > 0.0 },
             shareFraction = fraction,
-            sharePercent = (fraction * 100f).roundToInt().coerceIn(0, 100),
+            sharePercent = if (hasBasis) (fraction * 100f).roundToInt().coerceIn(0, 100) else null,
         )
     }
 }
@@ -557,33 +568,43 @@ private fun ModelsCard(models: List<ModelUsage>) {
                         maxLines = 1,
                     )
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (row.cost != null) tokensLabel else "",
-                        style = Theme[typography][caption].copy(fontSize = 11.sp),
-                        color = Theme[colors][textTertiary],
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "${row.sharePercent}%",
-                        style = Theme[typography][code].copy(fontSize = 11.sp),
-                        color = Theme[colors][textMuted],
-                        maxLines = 1,
-                    )
+                if (row.cost != null || row.sharePercent != null) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (row.cost != null) {
+                            Text(
+                                tokensLabel,
+                                style = Theme[typography][caption].copy(fontSize = 11.sp),
+                                color = Theme[colors][textTertiary],
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                        row.sharePercent?.let { share ->
+                            Text(
+                                "$share%",
+                                style = Theme[typography][code].copy(fontSize = 11.sp),
+                                color = Theme[colors][textMuted],
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
                 Box(Modifier.fillMaxWidth().height(6.dp).background(Theme[colors][surface3], CircleShape)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(row.shareFraction.coerceAtLeast(0.03f))
-                            .fillMaxHeight()
-                            .background(Theme[colors][accent], CircleShape),
-                    )
+                    if (row.shareFraction > 0f) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(row.shareFraction.coerceAtLeast(0.03f))
+                                .fillMaxHeight()
+                                .background(Theme[colors][accent], CircleShape),
+                        )
+                    }
                 }
             }
         }
