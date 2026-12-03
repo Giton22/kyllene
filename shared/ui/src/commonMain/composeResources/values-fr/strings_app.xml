@@ -386,4 +386,8 @@
     <string name="client_cert_storage_changed">Les réglages ont changé hors de cette fenêtre. Quittez et redémarrez Kyllene pour les recharger avant d’enregistrer.</string>
     <string name="client_cert_storage_legacy">Des réglages anciens contradictoires ou inachevés ont été trouvés. Les fichiers existants ont été conservés. Quittez et réglez l’ancienne copie avant de réessayer.</string>
     <string name="client_cert_storage_unsupported">Kyllene n’a pas pu vérifier son identité d’application Flatpak. Vérifiez l’installation avant de réessayer. Aucune solution de repli non chiffrée n’est disponible.</string>
+    <string name="time_reset_today">Réinitialisation à %1$s</string>
+    <string name="time_reset_tomorrow">Réinitialisation demain à %1$s</string>
+    <string name="time_reset_weekday">Réinitialisation %1$s à %2$s</string>
+    <string name="time_reset_date">Réinitialisation %1$s, %2$s à %3$s</string>
 </resources>

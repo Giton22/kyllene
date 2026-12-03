@@ -386,4 +386,8 @@
     <string name="client_cert_storage_changed">Die Einstellungen wurden außerhalb dieses Fensters geändert. Beende Kyllene und starte es neu, um sie vor dem Speichern neu zu laden.</string>
     <string name="client_cert_storage_legacy">Es wurden widersprüchliche oder unvollständige alte Einstellungen gefunden. Vorhandene Dateien wurden beibehalten. Beende Kyllene und kläre die ältere Kopie, bevor du es erneut versuchst.</string>
     <string name="client_cert_storage_unsupported">Kyllene konnte seine Flatpak-App-Identität nicht prüfen. Prüfe die Installation, bevor du es erneut versuchst. Eine unverschlüsselte Ausweichlösung gibt es nicht.</string>
+    <string name="time_reset_today">Zurücksetzung um %1$s</string>
+    <string name="time_reset_tomorrow">Zurücksetzung morgen um %1$s</string>
+    <string name="time_reset_weekday">Zurücksetzung am %1$s um %2$s</string>
+    <string name="time_reset_date">Zurücksetzung am %1$s, %2$s um %3$s</string>
 </resources>

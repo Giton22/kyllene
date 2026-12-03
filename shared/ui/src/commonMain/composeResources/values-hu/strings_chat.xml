@@ -625,7 +625,6 @@
     <string name="chat_cmd_help_group">Parancsok</string>
     <string name="chat_usage_subscription_unavailable">Nem érhető el</string>
     <string name="chat_usage_subscription_percent">%1$s% maradt · %2$s% felhasználva</string>
-    <string name="chat_usage_subscription_reset">Visszaállítás: %1$s (helyi idő)</string>
     <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
     <string name="chat_usage_subscription_account">%1$s. fiók</string>
 </resources>

@@ -14,6 +14,8 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.ChartColumn
 import dev.hermeskotlin.ui.components.EmptyState
+import dev.hermeskotlin.ui.components.resetTime
+import dev.hermeskotlin.ui.components.uses24HourClock
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.gateway.SavedGateway
@@ -85,6 +87,7 @@ private fun Subscription(usage: SubscriptionUsage) {
 
 @Composable
 private fun SubscriptionWindows(windows: List<dev.hermeskotlin.core.models.SubscriptionWindow>) {
+    val use24Hour = uses24HourClock()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (windows.isEmpty()) {
             Text(stringResource(Res.string.chat_usage_subscription_unavailable), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
@@ -99,8 +102,8 @@ private fun SubscriptionWindows(windows: List<dev.hermeskotlin.core.models.Subsc
                 Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Theme[colors][surface3])) {
                     Box(Modifier.fillMaxWidth((window.usedPercent / 100).toFloat()).fillMaxHeight().background(Theme[colors][accent]))
                 }
-                window.localReset()?.let { reset ->
-                    Text(stringResource(Res.string.chat_usage_subscription_reset, reset), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
+                window.resetsAtMillis?.let { reset ->
+                    Text(resetTime(reset, use24Hour), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
                 }
             }
         }

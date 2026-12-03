@@ -625,7 +625,6 @@
     <string name="chat_cmd_help_group">Befehle</string>
     <string name="chat_usage_subscription_unavailable">Nicht verfügbar</string>
     <string name="chat_usage_subscription_percent">%1$s% verbleibend · %2$s% verbraucht</string>
-    <string name="chat_usage_subscription_reset">Zurücksetzung: %1$s (Ortszeit)</string>
     <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
     <string name="chat_usage_subscription_account">Konto %1$s</string>
 </resources>

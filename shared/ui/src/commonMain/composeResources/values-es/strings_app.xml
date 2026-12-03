@@ -386,4 +386,8 @@
     <string name="client_cert_storage_changed">Los ajustes cambiaron fuera de esta ventana. Sal de Kyllene y reinícialo para volver a cargarlos antes de guardar.</string>
     <string name="client_cert_storage_legacy">Se encontraron ajustes antiguos en conflicto o sin terminar. Los archivos existentes se han conservado. Sal y resuelve la copia anterior antes de reintentar.</string>
     <string name="client_cert_storage_unsupported">Kyllene no pudo verificar su identidad de aplicación Flatpak. Comprueba la instalación antes de reintentar. No hay alternativa sin cifrar disponible.</string>
+    <string name="time_reset_today">Se restablece a las %1$s</string>
+    <string name="time_reset_tomorrow">Se restablece mañana a las %1$s</string>
+    <string name="time_reset_weekday">Se restablece el %1$s a las %2$s</string>
+    <string name="time_reset_date">Se restablece el %1$s, %2$s a las %3$s</string>
 </resources>

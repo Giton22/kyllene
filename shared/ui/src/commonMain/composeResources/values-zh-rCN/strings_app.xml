@@ -383,4 +383,8 @@
     <string name="client_cert_storage_changed">设置已在此窗口之外更改。请退出并重新启动 Kyllene 以在保存前重新加载。</string>
     <string name="client_cert_storage_legacy">发现了冲突或未完成的旧设置。现有文件已保留。请退出并处理较旧的副本后再重试。</string>
     <string name="client_cert_storage_unsupported">Kyllene 无法验证其 Flatpak 应用标识。请先检查安装再重试。没有未加密的备用方案。</string>
+    <string name="time_reset_today">%1$s 重置</string>
+    <string name="time_reset_tomorrow">明天 %1$s 重置</string>
+    <string name="time_reset_weekday">%1$s %2$s 重置</string>
+    <string name="time_reset_date">%1$s，%2$s %3$s 重置</string>
 </resources>

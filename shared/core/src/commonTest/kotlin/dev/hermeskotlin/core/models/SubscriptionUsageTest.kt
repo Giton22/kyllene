@@ -36,7 +36,7 @@ class SubscriptionUsageTest {
         assertEquals(listOf("openai-codex", "anthropic"), usage.map { it.provider })
         assertEquals(75.0, usage.first().windows.single().remainingPercent)
         assertEquals(60.0, usage.last().windows.single().usedPercent)
-        assertTrue(usage.first().windows.single().localReset()!!.contains("2098") || usage.first().windows.single().localReset()!!.contains("2099"))
+        assertEquals(kotlin.time.Instant.parse("2099-01-01T00:00:00Z").toEpochMilliseconds(), usage.first().windows.single().resetsAtMillis)
     }
 
     @Test

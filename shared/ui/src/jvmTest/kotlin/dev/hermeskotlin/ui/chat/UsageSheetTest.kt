@@ -105,7 +105,8 @@ class UsageSheetTest {
                     File(dir).mkdirs()
                     ImageIO.write(onNode(isRoot() and hasAnyDescendant(hasText("Claude"))).captureToImage().toAwtImage(), "png", File(dir, "usage-$theme.png"))
                 }
-                onAllNodesWithText("(local time)", substring = true).assertCountEquals(2)
+                onAllNodesWithText("Resets ", substring = true).assertCountEquals(2)
+                onNodeWithText("(local time)", substring = true).assertDoesNotExist()
             }
         }
     }

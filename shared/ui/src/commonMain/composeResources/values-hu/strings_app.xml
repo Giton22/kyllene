@@ -386,4 +386,8 @@
     <string name="client_cert_storage_changed">A beállítások ezen az ablakon kívül megváltoztak. Lépj ki, és indítsd újra a Kyllenét, hogy mentés előtt újratöltse őket.</string>
     <string name="client_cert_storage_legacy">Ütköző vagy befejezetlen régi beállítások kerültek elő. A meglévő fájlok megmaradtak. Lépj ki, és rendezd a régebbi másolatot, mielőtt újra próbálod.</string>
     <string name="client_cert_storage_unsupported">A Kyllene nem tudta ellenőrizni a Flatpak alkalmazás-azonosítóját. Ellenőrizd a telepítést, mielőtt újra próbálod. Titkosítatlan tartalék megoldás nincs.</string>
+    <string name="time_reset_today">Visszaállítás: %1$s</string>
+    <string name="time_reset_tomorrow">Visszaállítás holnap %1$s-kor</string>
+    <string name="time_reset_weekday">Visszaállítás: %1$s, %2$s</string>
+    <string name="time_reset_date">Visszaállítás: %1$s, %2$s %3$s</string>
 </resources>

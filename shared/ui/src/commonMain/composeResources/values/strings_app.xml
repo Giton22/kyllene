@@ -392,4 +392,8 @@
     <string name="client_cert_storage_changed">Settings changed outside this window. Quit and restart Kyllene to reload them before saving.</string>
     <string name="client_cert_storage_legacy">Conflicting or unfinished legacy settings were found. Existing files were preserved. Quit and resolve the older copy before retrying.</string>
     <string name="client_cert_storage_unsupported">Kyllene couldn’t verify its Flatpak application identity. Check the installation before retrying. No plaintext fallback is available.</string>
+    <string name="time_reset_today">Resets at %1$s</string>
+    <string name="time_reset_tomorrow">Resets tomorrow at %1$s</string>
+    <string name="time_reset_weekday">Resets %1$s at %2$s</string>
+    <string name="time_reset_date">Resets %1$s, %2$s at %3$s</string>
 </resources>

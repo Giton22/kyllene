@@ -1,6 +1,5 @@
 package dev.hermeskotlin.core.models
 
-import dev.hermeskotlin.core.threads.localStamp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -48,7 +47,6 @@ data class SubscriptionUsage(
 data class SubscriptionAccount(val label: String, val windows: List<SubscriptionWindow>)
 data class SubscriptionWindow(val label: String, val usedPercent: Double, val resetsAtMillis: Long? = null) {
     val remainingPercent: Double get() = 100.0 - usedPercent
-    fun localReset(): String? = resetsAtMillis?.let { localStamp(it, false) }
 }
 
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull

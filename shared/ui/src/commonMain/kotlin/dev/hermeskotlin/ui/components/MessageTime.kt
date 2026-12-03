@@ -55,6 +55,10 @@ class TimeWords(
     val savedJustNow: String = "Saved copy · just now",
     /** "Saved copy · 5m ago": how long ago. */
     val savedAgo: String = "Saved copy · %1\$s ago",
+    val resetToday: String = "Resets at %1\$s",
+    val resetTomorrow: String = "Resets tomorrow at %1\$s",
+    val resetWeekday: String = "Resets %1\$s at %2\$s",
+    val resetDate: String = "Resets %1\$s, %2\$s at %3\$s",
 ) {
     companion object {
         /** The words in use: the app's language once [rememberTimeWords] ran, English before. */
@@ -80,7 +84,11 @@ fun rememberTimeWords(): TimeWords {
     val weekdays = stringArrayResource(Res.array.time_weekdays)
     val savedJustNow = stringResource(Res.string.time_saved_just_now)
     val savedAgo = stringResource(Res.string.time_saved_ago)
-    return remember(today, yesterday, yesterdayAt, weekdayAt, monthDay, withYear, withClock, full, am, pm, months, weekdaysShort, weekdays, savedJustNow, savedAgo) {
+    val resetToday = stringResource(Res.string.time_reset_today)
+    val resetTomorrow = stringResource(Res.string.time_reset_tomorrow)
+    val resetWeekday = stringResource(Res.string.time_reset_weekday)
+    val resetDate = stringResource(Res.string.time_reset_date)
+    return remember(today, yesterday, yesterdayAt, weekdayAt, monthDay, withYear, withClock, full, am, pm, months, weekdaysShort, weekdays, savedJustNow, savedAgo, resetToday, resetTomorrow, resetWeekday, resetDate) {
         val english = TimeWords()
         TimeWords(
             today, yesterday, yesterdayAt, weekdayAt, monthDay, withYear, withClock, full, am, pm,
@@ -90,6 +98,7 @@ fun rememberTimeWords(): TimeWords {
             weekdays.takeIf { it.size == 7 } ?: english.weekdays,
             savedJustNow,
             savedAgo,
+            resetToday, resetTomorrow, resetWeekday, resetDate,
         )
     }
 }
@@ -137,6 +146,24 @@ private fun clockTime(at: LocalMoment, use24Hour: Boolean, words: TimeWords): St
     val hour = (at.hour % 12).let { if (it == 0) 12 else it }
     return "$hour:$minute ${if (at.hour < 12) words.am else words.pm}"
 }
+
+/** A reported future reset on the local calendar; never a countdown. */
+fun resetTime(at: LocalMoment, now: LocalMoment, use24Hour: Boolean, words: TimeWords = TimeWords.current): String {
+    val clock = clockTime(at, use24Hour, words)
+    return when (at.epochDay - now.epochDay) {
+        0L -> fill(words.resetToday, clock)
+        1L -> fill(words.resetTomorrow, clock)
+        in 2L..6L -> fill(words.resetWeekday, words.weekdays[at.dayOfWeek - 1], clock)
+        else -> {
+            val date = fill(words.withYear, fill(words.monthDay, words.monthsShort[at.month - 1], at.day), at.year)
+            fill(words.resetDate, words.weekdays[at.dayOfWeek - 1], date, clock)
+        }
+    }
+}
+
+/** Millisecond timestamps, converted with the same device-zone helper as message times. */
+fun resetTime(epochMillis: Long, use24Hour: Boolean, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String =
+    resetTime(localMoment(epochMillis), localMoment(nowMillis), use24Hour)
 
 /** A day heading for a list grouped by day: "Today", "Yesterday", "Monday" within the week, "Sep 3", "Sep 3, 2024". */
 fun dayHeading(at: LocalMoment, now: LocalMoment, words: TimeWords = TimeWords.current): String {
