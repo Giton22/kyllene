@@ -1,14 +1,21 @@
 package dev.hermeskotlin.desktop
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -17,15 +24,13 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -36,12 +41,22 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.MessageSquare
+import com.composables.icons.lucide.MessageSquarePlus
 import com.composables.icons.lucide.Sparkles
 import com.composeunstyled.Text
 import com.composeunstyled.TextInput
@@ -49,15 +64,25 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.UnstyledTextField
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.caption
+import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.SegmentedControl
+import dev.hermeskotlin.designsystem.components.handCursor
+import dev.hermeskotlin.designsystem.onAccent
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
+import dev.hermeskotlin.designsystem.stroke
 import dev.hermeskotlin.designsystem.strokeStrong
+import dev.hermeskotlin.designsystem.surface
+import dev.hermeskotlin.designsystem.surface2
+import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.surfaceElevated
 import dev.hermeskotlin.designsystem.text as textColor
+import dev.hermeskotlin.designsystem.textMuted
+import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.desktop.WindowChrome.dragsWindow
@@ -71,7 +96,7 @@ import java.awt.MouseInfo
 /** Where a quick entry prompt goes. */
 enum class QuickTarget(val label: StringResource) { NewChat(Res.string.quick_entry_new_chat), OpenChat(Res.string.quick_entry_this_chat) }
 
-private val SIZE = DpSize(620.dp, 132.dp)
+private val SIZE = DpSize(620.dp, 136.dp)
 
 /**
  * Hermes Desktop's quick entry: a small composer over whatever app is in front, summoned by Ctrl+Shift+Space.
@@ -121,69 +146,189 @@ private fun QuickEntry(window: java.awt.Window, framed: Boolean, onSend: (String
     val text = remember { TextFieldState() }
     val focus = remember { FocusRequester() }
     var target by remember { mutableStateOf(QuickTarget.NewChat) }
-    val fieldName = stringResource(Res.string.quick_entry_field)
-    val targetLabels = QuickTarget.entries.associateWith { stringResource(it.label) }
     LaunchedEffect(Unit) {
         text.clearText()
         focus.requestFocus()
     }
-    val shape = RoundedCornerShape(Theme[radii][radiusLarge])
     // Where the system rounds the window it isn't see-through, and shows its own background until the picture is in.
     val ground = Theme[colors][surfaceElevated]
     if (!framed) LaunchedEffect(ground) { paintWindowBackground(window, ground) }
+    QuickEntryContent(
+        text = text,
+        target = target,
+        onTargetChange = { target = it },
+        onSend = onSend,
+        framed = framed,
+        focusRequester = focus,
+        modifier = Modifier.dragsWindow(window),
+    )
+}
+
+@Composable
+internal fun QuickEntryContent(
+    text: TextFieldState,
+    target: QuickTarget,
+    onTargetChange: (QuickTarget) -> Unit,
+    onSend: (String, QuickTarget) -> Unit,
+    framed: Boolean = true,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+    modifier: Modifier = Modifier,
+) {
+    val fieldName = stringResource(Res.string.quick_entry_field)
+    val sendLabel = stringResource(Res.string.quick_entry_send)
+    val targetLabels = QuickTarget.entries.associateWith { stringResource(it.label) }
+    val shape = RoundedCornerShape(Theme[radii][radiusLarge])
+    val canSend = text.text.isNotBlank()
+    val submit = {
+        val prompt = text.text.toString().trim()
+        if (prompt.isNotEmpty()) onSend(prompt, target)
+    }
+    val promptStyle = Theme[typography][body].copy(fontSize = 15.5.sp, lineHeight = 22.sp)
     Column(
         Modifier.fillMaxSize()
             .then(
-                if (framed) Modifier.background(Theme[colors][surfaceElevated], shape).border(1.dp, Theme[colors][strokeStrong], shape)
-                else Modifier.background(Theme[colors][surfaceElevated]),
+                if (framed) {
+                    Modifier.clip(shape)
+                        .background(Theme[colors][surfaceElevated], shape)
+                        .border(1.dp, Theme[colors][strokeStrong], shape)
+                } else {
+                    Modifier.background(Theme[colors][surfaceElevated])
+                },
             )
             // Its free space moves it, as a title bar would.
-            .dragsWindow(window)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .then(modifier),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            UnstyledIcon(Lucide.Sparkles, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(18.dp))
+        Row(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(30.dp).background(Theme[colors][accentSoft], RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(Lucide.Sparkles, contentDescription = null, tint = Theme[colors][accent], modifier = Modifier.size(16.dp))
+            }
             UnstyledTextField(
                 state = text,
-                textStyle = Theme[typography][body],
+                textStyle = promptStyle,
                 textColor = Theme[colors][textColor],
                 cursorBrush = SolidColor(Theme[colors][accent]),
                 selectionColors = LocalTextSelectionColors.current,
-                lineLimits = TextFieldLineLimits.SingleLine,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 3),
                 // A screen reader names the field, as it doesn't read a placeholder as one.
-                modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = fieldName }.onPreviewKeyEvent { event ->
+                modifier = Modifier.weight(1f).focusRequester(focusRequester).semantics { contentDescription = fieldName }.onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when {
-                        (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed -> true.also {
-                            val prompt = text.text.toString().trim()
-                            if (prompt.isNotEmpty()) onSend(prompt, target)
-                        }
+                        (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed -> true.also { submit() }
                         // Tab switches where it goes, as the chips below do.
                         event.key == Key.Tab && !event.isCtrlPressed -> true.also {
-                            target = if (target == QuickTarget.NewChat) QuickTarget.OpenChat else QuickTarget.NewChat
+                            onTargetChange(if (target == QuickTarget.NewChat) QuickTarget.OpenChat else QuickTarget.NewChat)
                         }
                         else -> false
                     }
                 },
             ) {
-                TextInput(placeholder = { Text(stringResource(Res.string.quick_entry_placeholder), style = Theme[typography][body], color = Theme[colors][textTertiary]) })
+                TextInput(placeholder = { Text(stringResource(Res.string.quick_entry_placeholder), style = promptStyle, color = Theme[colors][textTertiary]) })
             }
+            SendButton(enabled = canSend, contentDescription = sendLabel, onClick = submit)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+        Row(
+            Modifier.fillMaxWidth().background(Theme[colors][surface]).padding(horizontal = 14.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SegmentedControl(
                 options = QuickTarget.entries,
                 selected = target,
-                onSelect = { target = it },
+                onSelect = onTargetChange,
                 optionLabel = { targetLabels.getValue(it) },
-                modifier = Modifier.weight(1f),
+                optionIcon = {
+                    when (it) {
+                        QuickTarget.NewChat -> Lucide.MessageSquarePlus
+                        QuickTarget.OpenChat -> Lucide.MessageSquare
+                    }
+                },
+                modifier = Modifier.width(232.dp),
             )
-            Text(
-                stringResource(Res.string.quick_entry_keys),
-                style = Theme[typography][caption],
-                color = Theme[colors][textTertiary],
-                modifier = Modifier.padding(start = 12.dp),
+            Spacer(Modifier.weight(1f))
+            ShortcutHints(stringResource(Res.string.quick_entry_keys))
+        }
+    }
+}
+
+@Composable
+private fun SendButton(enabled: Boolean, contentDescription: String, onClick: () -> Unit) {
+    val fill by animateColorAsState(if (enabled) Theme[colors][accent] else Theme[colors][surface3])
+    val iconTint by animateColorAsState(if (enabled) Theme[colors][onAccent] else Theme[colors][textMuted])
+    Box(
+        Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(fill, CircleShape)
+            .then(if (!enabled) Modifier.border(1.dp, Theme[colors][stroke], CircleShape) else Modifier)
+            .handCursor(enabled)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        UnstyledIcon(Lucide.ArrowUp, contentDescription = null, tint = iconTint, modifier = Modifier.size(16.dp))
+    }
+}
+
+internal data class ShortcutHint(val key: String, val label: String)
+
+/** Splits a localized `"Enter to send · Tab to switch · Esc to close"` string into keycap/label pairs. */
+internal fun parseShortcutHints(raw: String): List<ShortcutHint> = raw
+    .split(" · ")
+    .mapNotNull { part ->
+        val trimmed = part.trim()
+        if (trimmed.isEmpty()) return@mapNotNull null
+        val space = trimmed.indexOf(' ')
+        if (space <= 0) {
+            ShortcutHint(key = trimmed, label = "")
+        } else {
+            ShortcutHint(
+                key = trimmed.substring(0, space).trimEnd(':'),
+                label = trimmed.substring(space + 1).trim(),
             )
+        }
+    }
+
+@Composable
+private fun ShortcutHints(raw: String) {
+    val hints = remember(raw) { parseShortcutHints(raw) }
+    val capShape = RoundedCornerShape(5.dp)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        hints.forEach { hint ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    hint.key,
+                    style = Theme[typography][code].copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                    color = Theme[colors][textSecondary],
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(Theme[colors][surface2], capShape)
+                        .border(1.dp, Theme[colors][stroke], capShape)
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+                if (hint.label.isNotEmpty()) {
+                    Text(
+                        hint.label,
+                        style = Theme[typography][caption].copy(fontSize = 11.5.sp),
+                        color = Theme[colors][textTertiary],
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }
