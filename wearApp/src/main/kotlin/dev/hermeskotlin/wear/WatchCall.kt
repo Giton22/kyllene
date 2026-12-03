@@ -99,7 +99,11 @@ class WatchCall(context: Context) {
             .setSamplesReadyCallback { samples -> micLevel = level(samples.data) }
             .createAudioDeviceModule()
         this.adm = adm
-        val factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
+        // Over the phone's Bluetooth proxy alone, without libwebrtc's NetworkMonitor (watchCallOptions).
+        val options = watchCallOptions(connectivity?.let(::phoneProxiedOnly) == true)
+        val factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm)
+            .apply { if (options != null) setOptions(options) }
+            .createPeerConnectionFactory()
         this.factory = factory
 
         val config = PeerConnection.RTCConfiguration(emptyList()).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN }
@@ -376,3 +380,16 @@ private suspend fun PeerConnection.applySdp(refused: String, start: (SdpObserver
         override fun onCreateFailure(error: String?) = Unit
     })
 }
+
+/**
+ * A watch call's WebRTC factory options. Where its only Internet network is Bluetooth through the phone, the
+ * Android NetworkMonitor is off: started, libwebrtc's NetworkMonitorAutoDetect asks the system for a cellular network
+ * (requestMobileNetwork), which brings the watch's own mobile data up under the call. Off, WebRTC reads the interfaces
+ * itself, as the phone's live call does (liveCallOptions). Passing options replaces WebRTC's own default of ignoring
+ * loopback (kDefaultNetworkIgnoreMask), so that is set again, unchanged. Otherwise null: the factory is made as before.
+ */
+internal fun watchCallOptions(phoneProxiedOnly: Boolean): PeerConnectionFactory.Options? =
+    if (!phoneProxiedOnly) null else PeerConnectionFactory.Options().apply {
+        networkIgnoreMask = PeerConnectionFactory.Options.ADAPTER_TYPE_LOOPBACK
+        disableNetworkMonitor = true
+    }
