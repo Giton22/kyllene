@@ -191,6 +191,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Account (sign out, change gateway) and about (app and gateway versions, update check)
 - [x] Support Kyllene: star on GitHub, Ko-fi and GitHub Sponsors, and a Contributors and supporters page naming the maintainers, contributors and the supporters who want to be named, with new contributors and public GitHub sponsors added by a weekly pull request. A card at the top of the sidebar asks once for a star or a tip: at once for someone who already had a gateway saved, three weeks after a fresh install
 - [x] Manage several saved gateways: add, rename, remove (signs out of it), choose a primary (listed first, taken over when the gateway in use is removed). Switching keeps each one signed in and reopens where you left off on it; the app opens on the last one used
+- [x] Saved logins (Settings → Account): the logins in the credential vault of the gateway and profile in use (`vault.list`), with each one's account, site and a 2FA mark; add a login (`vault.add`: site, a name that defaults to the site's host, email, phone or username, a masked password with autofill hints, an optional 2FA key) and remove one behind a confirm (`vault.remove`). A password manager's logins show read-only. The password goes to the gateway only, and the form forgets it once saved or closed. Cards, addresses and unlocking password managers not yet
 
 ---
 
