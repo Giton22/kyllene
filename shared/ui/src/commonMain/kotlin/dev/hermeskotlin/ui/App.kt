@@ -1011,6 +1011,11 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
     // only while the sheet is up, as the palette's is: it changes on every status poll.
     val pendingShare by app.sharePicker.collectAsStateWithLifecycle()
     val shareList = if (pendingShare != null) sessions.state.collectAsStateWithLifecycle().value else null
+    val shareSeen = if (pendingShare != null) sessions.seen.collectAsStateWithLifecycle().value else null
+    val shareUnread = remember(shareList?.sessions, shareSeen) {
+        if (shareSeen == null) emptySet()
+        else shareList?.sessions.orEmpty().mapNotNull { if (shareSeen.isUnread(it)) it.id else null }.toSet()
+    }
     ShareTargetSheet(
         visible = pendingShare != null,
         chats = shareList?.sessions.orEmpty(),
@@ -1025,6 +1030,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
             closeDrawerToChat()
         },
         onDismiss = app::dismissShare,
+        unreadIds = shareUnread,
     )
 
     ChatMenu(

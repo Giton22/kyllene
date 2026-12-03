@@ -13,15 +13,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.ChevronRight
@@ -42,11 +41,11 @@ import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.BottomSheet
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
+import dev.hermeskotlin.designsystem.components.SectionLabel
 import dev.hermeskotlin.designsystem.components.SheetHeader
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
-import dev.hermeskotlin.designsystem.eyebrow
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
 import dev.hermeskotlin.designsystem.rememberHoverIndication
@@ -74,10 +73,14 @@ fun ShareTargetSheet(
     onPick: (SessionSummary) -> Unit,
     onNewChat: () -> Unit,
     onDismiss: () -> Unit,
+    unreadIds: Set<String> = emptySet(),
 ) {
-    val offered = chats.take(MAX_CHATS)
-    val pinned = offered.filter { it.pinned }
-    val recent = offered.filterNot { it.pinned }
+    // Partition before capping so older pinned chats stay visible ahead of recent ones.
+    val (pinned, recent) = remember(chats) {
+        val (allPinned, allRecent) = chats.partition { it.pinned }
+        val shownPinned = allPinned.take(MAX_CHATS)
+        shownPinned to allRecent.take((MAX_CHATS - shownPinned.size).coerceAtLeast(0))
+    }
 
     BottomSheet(visible, onDismiss, onEscape = onDismiss) {
         SheetHeader(stringResource(Res.string.chat_share_title))
@@ -90,18 +93,26 @@ fun ShareTargetSheet(
                 .padding(bottom = 12.dp),
         ) {
             if (pinned.isNotEmpty()) {
-                SectionLabel(stringResource(Res.string.sessions_section_pinned), topPadding = 4.dp)
+                SectionLabel(
+                    stringResource(Res.string.sessions_section_pinned),
+                    Modifier.padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 4.dp),
+                )
                 pinned.forEach { chat ->
-                    ShareChatRow(chat, onClick = { onPick(chat) })
+                    ShareChatRow(chat, unread = chat.id in unreadIds, onClick = { onPick(chat) })
                 }
             }
             if (recent.isNotEmpty()) {
                 SectionLabel(
-                    stringResource(Res.string.chat_model_recent),
-                    topPadding = if (pinned.isNotEmpty()) 12.dp else 4.dp,
+                    stringResource(Res.string.sessions_section_recent),
+                    Modifier.padding(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = if (pinned.isNotEmpty()) 12.dp else 4.dp,
+                        bottom = 4.dp,
+                    ),
                 )
                 recent.forEach { chat ->
-                    ShareChatRow(chat, onClick = { onPick(chat) })
+                    ShareChatRow(chat, unread = chat.id in unreadIds, onClick = { onPick(chat) })
                 }
             }
             if (loading && chats.isEmpty()) {
@@ -169,27 +180,17 @@ private fun NewChatAction(onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun SectionLabel(label: String, topPadding: Dp) {
-    Text(
-        label.uppercase(),
-        style = Theme[typography][eyebrow],
-        color = Theme[colors][textTertiary],
-        modifier = Modifier
-            .padding(start = 18.dp, end = 18.dp, top = topPadding, bottom = 4.dp)
-            .semantics {
-                heading()
-                contentDescription = label
-            },
-    )
-}
-
 /** An existing chat target: pin or chat icon, title, optional preview line, and compact recency age. */
 @Composable
-private fun ShareChatRow(chat: SessionSummary, onClick: () -> Unit) {
+private fun ShareChatRow(chat: SessionSummary, unread: Boolean, onClick: () -> Unit) {
     val age = shortAge(chat.activityAt)
     val subtitle = if (!chat.title.isNullOrBlank()) {
-        (chat.preview ?: chat.snippet)?.trim()?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() }
+        (chat.preview?.takeIf { it.isNotBlank() } ?: chat.snippet)
+            ?.trim()
+            ?.lineSequence()
+            ?.firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals(chat.displayTitle.trim(), ignoreCase = true) }
     } else {
         null
     }
@@ -221,7 +222,7 @@ private fun ShareChatRow(chat: SessionSummary, onClick: () -> Unit) {
                 Text(
                     chat.displayTitle,
                     style = Theme[typography][body].copy(
-                        fontWeight = if (chat.unread) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
                     ),
                     color = Theme[colors][textColor],
                     maxLines = 1,
@@ -237,13 +238,19 @@ private fun ShareChatRow(chat: SessionSummary, onClick: () -> Unit) {
                     )
                 }
             }
-            if (chat.unread || age.isNotEmpty()) {
+            if (unread || age.isNotEmpty()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (chat.unread) {
-                        Box(Modifier.size(6.dp).background(Theme[colors][accentText], CircleShape))
+                    if (unread) {
+                        val unreadLabel = stringResource(Res.string.sessions_status_new_reply)
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .background(Theme[colors][accentText], CircleShape)
+                                .clearAndSetSemantics { contentDescription = unreadLabel },
+                        )
                     }
                     if (age.isNotEmpty()) {
                         Text(
