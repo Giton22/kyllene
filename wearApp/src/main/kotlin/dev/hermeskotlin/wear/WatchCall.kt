@@ -247,9 +247,12 @@ class WatchCall(context: Context) {
     /**
      * Wi-Fi or mobile data for the call when the watch has it: through the phone over Bluetooth, the default, a
      * call's audio may not get through or keep up. Without either within a moment, the call tries the default.
+     * Where the watch's only Internet network is Bluetooth through the phone, the call leaves it alone: no
+     * request, no binding, so no Wi-Fi or mobile data brought up for the call moves it off that path mid-call.
      */
     private suspend fun fastNetwork() {
         val connectivity = connectivity ?: return
+        if (phoneProxiedOnly(connectivity)) return
         val got = CompletableDeferred<Network>()
         val callback = object : ConnectivityManager.NetworkCallback() {
             // Never after the call: binding then would hold the whole app on this network.
@@ -278,6 +281,18 @@ class WatchCall(context: Context) {
         }
         // None in time: the request goes, so a network that turns up later doesn't take the app over mid-call.
         if (withTimeoutOrNull(FAST_NETWORK_MS) { got.await() } == null) synchronized(lock) { releaseNetwork() }
+    }
+
+    /**
+     * The watch's Internet networks are Bluetooth through the phone and nothing of its own (Wi-Fi, mobile data,
+     * Ethernet). Read from every network the system reports, not the active one alone, which Wear may report otherwise.
+     */
+    @Suppress("DEPRECATION") // allNetworks: a one-off look at call start; a callback would only report them later.
+    private fun phoneProxiedOnly(connectivity: ConnectivityManager): Boolean {
+        val internet = connectivity.allNetworks.mapNotNull { connectivity.getNetworkCapabilities(it) }
+            .filter { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+        val own = listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET)
+        return internet.any { it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) } && internet.none { caps -> own.any(caps::hasTransport) }
     }
 
     /** A call goes to the watch's speaker, or earbuds when they're in, with the system's call processing. */
