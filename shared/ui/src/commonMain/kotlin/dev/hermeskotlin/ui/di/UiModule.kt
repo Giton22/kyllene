@@ -22,6 +22,7 @@ import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
 import dev.hermeskotlin.ui.settings.PhoneToolsViewModel
 import dev.hermeskotlin.ui.settings.SettingsViewModel
+import dev.hermeskotlin.ui.settings.VaultViewModel
 import dev.hermeskotlin.ui.signin.SignInViewModel
 import dev.hermeskotlin.core.phone.NoWatchedPlaces
 import dev.hermeskotlin.core.phone.WatchedPlaces
@@ -77,6 +78,7 @@ val uiModule = module {
         )
     }
     viewModelOf(::SettingsViewModel)
+    viewModelOf(::VaultViewModel)
     single { ReplySpeakerSource() }
     // Watched places are the platform's; one without them shows none.
     viewModel { PhoneToolsViewModel(get(), get(), getOrNull<WatchedPlaces>() ?: NoWatchedPlaces) }
