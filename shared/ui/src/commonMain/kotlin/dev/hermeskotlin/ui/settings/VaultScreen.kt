@@ -59,6 +59,7 @@ import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.components.halo
 import dev.hermeskotlin.designsystem.danger
+import dev.hermeskotlin.designsystem.label as labelStyle
 import dev.hermeskotlin.designsystem.text
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
@@ -192,7 +193,8 @@ private fun LoginRow(login: VaultLogin, removing: Boolean, onRemove: () -> Unit)
     ) {
         IconTile(Lucide.KeyRound)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(login.label, style = Theme[typography][body], color = Theme[colors][text], maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // On one line: a name with a line break in it would show only up to the break.
+            Text(login.label.lines().joinToString(" "), style = Theme[typography][body], color = Theme[colors][text], maxLines = 1, overflow = TextOverflow.Ellipsis)
             // The site only when the name isn't already it: a login saved from a page is named by its host.
             val facts = listOfNotNull(
                 login.identifier,
@@ -249,7 +251,8 @@ private fun LoginForm(state: VaultUiState, form: VaultForm, onIdentifierType: (L
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(Res.string.vault_sign_in_with), style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])
+            // Headed as the fields around it are.
+            Text(stringResource(Res.string.vault_sign_in_with), style = Theme[typography][labelStyle], color = Theme[colors][textSecondary], modifier = Modifier.padding(start = 4.dp))
             // The control takes its labels as a plain lambda, so the words are resolved first.
             val labels = LoginIdentifier.entries.associateWith { identifierLabel(it) }
             SegmentedControl(
@@ -295,7 +298,7 @@ private fun LoginForm(state: VaultUiState, form: VaultForm, onIdentifierType: (L
             onKeyboardAction = { onSave() },
         )
         state.formError?.let { error ->
-            CopyableOnDesktop { Text(error.text(), style = Theme[typography][bodySmall], color = Theme[colors][danger]) }
+            CopyableOnDesktop { Text(error.text(), style = Theme[typography][bodySmall], color = Theme[colors][danger], modifier = Modifier.padding(horizontal = 4.dp)) }
         }
         Button(
             stringResource(if (state.saving) Res.string.vault_saving else Res.string.vault_save),
