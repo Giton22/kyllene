@@ -59,6 +59,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.threads.ThreadsApi
 import dev.hermeskotlin.core.threads.ThreadsRepository
+import dev.hermeskotlin.core.vault.VaultApi
 import dev.hermeskotlin.core.bots.SidebarModeStore
 import dev.hermeskotlin.core.rooms.RoomLinks
 import dev.hermeskotlin.core.rooms.RoomSeenStore
@@ -133,6 +134,7 @@ val coreModule = module {
     single { BotsApi(get()) }
     single { ProjectsApi(get()) }
     single { ThreadsApi(get()) }
+    single { VaultApi(get()) }
     single {
         val settings = get<SettingsStore>()
         ThreadsRepository(get(), get(), get(), get(), startInstruction = { settings.startInstruction() })
