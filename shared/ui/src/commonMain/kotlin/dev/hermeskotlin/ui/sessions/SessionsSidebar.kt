@@ -456,6 +456,7 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
+    var subscriptionUsageOpen by remember { mutableStateOf(false) }
     /** Phone: the Hub tab in the bottom dock is showing instead of Chats or Bots. */
     var hubOpen by remember { mutableStateOf(false) }
     /** The bot whose routines are showing. */
@@ -525,6 +526,7 @@ fun SessionsSidebar(
         configOpen = false
         pluginsOpen = false
         insightsOpen = false
+        subscriptionUsageOpen = false
     }
     LaunchedEffect(inboxLink) {
         val link = inboxLink ?: return@LaunchedEffect
@@ -534,7 +536,7 @@ fun SessionsSidebar(
         inboxOpenKey = link.key
         onInboxLinkTaken(link)
     }
-    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen
+    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen || subscriptionUsageOpen
 
     val showHubTab = !isDesktop && navPages.isNotEmpty()
     // Don't poll the bots roster while mobile is on the Hub tab (the Bots tab is hidden behind Hub).
@@ -701,6 +703,7 @@ fun SessionsSidebar(
                     SidebarPage.Config -> configOpen = true
                     SidebarPage.Plugins -> pluginsOpen = true
                     SidebarPage.Insights -> insightsOpen = true
+                    SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 }
             }
             else -> false
@@ -740,6 +743,7 @@ fun SessionsSidebar(
         configOpen -> "config"
         pluginsOpen -> "plugins"
         insightsOpen -> "insights"
+        subscriptionUsageOpen -> "subscription-usage"
         else -> null
     }
     // Switching gateway, profile, filter, side, Hub or opening a subpage ends selection so ids from one view never act on another.
@@ -819,6 +823,7 @@ fun SessionsSidebar(
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
             )
+            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, onBack = { subscriptionUsageOpen = false })
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,
@@ -841,6 +846,7 @@ fun SessionsSidebar(
                     }
                     SidebarPage.Scheduled -> NavLink(icon, label, selected = pageInMain && scheduledOpen) { closePages(); scheduledOpen = true }
                     SidebarPage.Insights -> NavLink(icon, label, selected = pageInMain && insightsOpen) { closePages(); insightsOpen = true }
+                    SidebarPage.SubscriptionUsage -> NavLink(icon, label, selected = pageInMain && subscriptionUsageOpen) { closePages(); subscriptionUsageOpen = true }
                     SidebarPage.Capabilities -> NavLink(icon, label, selected = pageInMain && capabilitiesOpen) { closePages(); capabilitiesOpen = true }
                     SidebarPage.Plugins -> NavLink(icon, label, selected = pageInMain && pluginsOpen) { closePages(); pluginsOpen = true }
                     SidebarPage.Config -> NavLink(icon, label, selected = pageInMain && configOpen) { closePages(); configOpen = true }
@@ -865,6 +871,7 @@ fun SessionsSidebar(
             SidebarPage.Capabilities -> HubEntry(page, icon, title, subtitle) { closePages(); capabilitiesOpen = true }
             SidebarPage.Plugins -> HubEntry(page, icon, title, subtitle) { closePages(); pluginsOpen = true }
             SidebarPage.Insights -> HubEntry(page, icon, title, subtitle) { closePages(); insightsOpen = true }
+            SidebarPage.SubscriptionUsage -> HubEntry(page, icon, title, subtitle) { closePages(); subscriptionUsageOpen = true }
             SidebarPage.Config -> HubEntry(page, icon, title, subtitle) { closePages(); configOpen = true }
             SidebarPage.Chats, SidebarPage.Bots -> null
         }
@@ -2178,6 +2185,7 @@ internal val NAV_PAGES = listOf(
     SidebarPage.Inbox,
     SidebarPage.Scheduled,
     SidebarPage.Insights,
+    SidebarPage.SubscriptionUsage,
     SidebarPage.Capabilities,
     SidebarPage.Plugins,
     SidebarPage.Config,
@@ -2199,6 +2207,7 @@ internal fun navIcon(page: SidebarPage): ImageVector = when (page) {
     SidebarPage.Inbox -> Lucide.Inbox
     SidebarPage.Scheduled -> Lucide.CalendarClock
     SidebarPage.Insights -> Lucide.ChartColumn
+    SidebarPage.SubscriptionUsage -> Lucide.ChartColumn
     SidebarPage.Capabilities -> Lucide.Blocks
     SidebarPage.Plugins -> Lucide.Puzzle
     SidebarPage.Config -> Lucide.SlidersHorizontal
@@ -2212,6 +2221,7 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
     SidebarPage.Inbox -> Res.string.sessions_nav_inbox
     SidebarPage.Scheduled -> Res.string.sessions_nav_scheduled
     SidebarPage.Insights -> Res.string.sessions_nav_insights
+    SidebarPage.SubscriptionUsage -> Res.string.chat_usage_subscription_cached
     SidebarPage.Capabilities -> Res.string.sessions_nav_capabilities
     SidebarPage.Plugins -> Res.string.sessions_nav_plugins
     SidebarPage.Config -> Res.string.sessions_nav_config
@@ -2223,6 +2233,8 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
 private fun NavGrid(links: List<NavLink>, inset: Dp = 6.dp) {
     if (isDesktop) {
         Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
+            Text(stringResource(Res.string.sessions_tab_hub), style = Theme[typography][caption], color = Theme[colors][textTertiary],
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp).semantics { heading() })
             links.forEach { NavTile(it, Modifier.fillMaxWidth()) }
         }
         return

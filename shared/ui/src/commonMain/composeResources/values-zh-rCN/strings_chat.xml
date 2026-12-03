@@ -606,4 +606,9 @@
     <string name="chat_cmd_profile_already">你已经在 %1$s 中。</string>
     <string name="chat_cmd_help_failed">无法加载命令列表。输入 / 重试。</string>
     <string name="chat_cmd_help_group">命令</string>
+    <string name="chat_usage_subscription_unavailable">不可用</string>
+    <string name="chat_usage_subscription_percent">剩余 %1$s% · 已用 %2$s%</string>
+    <string name="chat_usage_subscription_reset">重置时间：%1$s（本地时间）</string>
+    <string name="chat_usage_subscription_cached">订阅用量</string>
+    <string name="chat_usage_subscription_account">账户 %1$s</string>
 </resources>

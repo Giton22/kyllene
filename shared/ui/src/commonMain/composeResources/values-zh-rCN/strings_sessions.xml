@@ -502,4 +502,7 @@
     </plurals>
     <string name="sessions_row_selected">已选中</string>
     <string name="sessions_row_not_selected">未选中</string>
+    <string name="sessions_hub_subscription_usage_detail">提供商配额和重置周期</string>
+    <string name="sessions_subscription_empty">暂无可用的配额周期</string>
+    <string name="sessions_subscription_empty_detail">仅显示报告了有效配额周期的提供商。请刷新以再次检查网关缓存。</string>
 </resources>

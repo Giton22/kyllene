@@ -537,4 +537,7 @@
     </plurals>
     <string name="sessions_row_selected">Selected</string>
     <string name="sessions_row_not_selected">Not selected</string>
+    <string name="sessions_hub_subscription_usage_detail">Provider quotas and reset windows</string>
+    <string name="sessions_subscription_empty">No quota windows available</string>
+    <string name="sessions_subscription_empty_detail">Only providers with valid quota windows are listed. Refresh to check the gateway cache again.</string>
 </resources>

@@ -108,20 +108,27 @@ class UsageController(private val sessions: SessionsApi, private val scope: Coro
 
     private var chat: ChatSession? = null
     private var refresh: Job? = null
+    private var load: Job? = null
+    private var generation = 0
 
     fun load(gateway: GatewayUrl, sessionId: String?, profile: String?, chat: ChatSession?) {
         this.chat = chat
+        val current = ++generation
+        load?.cancel()
         refresh?.cancel()
         _state.value = UsageSheetState(loading = true)
-        scope.launch {
+        load = scope.launch {
             val limits = async { chat?.accountLimits().orEmpty() }
             val breakdown = async { chat?.contextBreakdown()?.takeUnless { it.isEmpty } }
             // A new chat has no stored row until its first prompt.
             val totals = sessionId?.let { sessions.totals(gateway, it, profile) }
+            val accountLines = limits.await()
+            val split = breakdown.await()
+            if (generation != current) return@launch
             _state.value = UsageSheetState(
                 totals = (totals as? ApiResult.Success)?.value,
-                limits = limits.await(),
-                breakdown = breakdown.await(),
+                limits = accountLines,
+                breakdown = split,
                 // Empty when the gateway gave no reason; the sheet then says it in the app's words.
                 error = totals?.takeIf { it !is ApiResult.Success }?.let { it.errorMessage.orEmpty() },
             )
@@ -133,9 +140,10 @@ class UsageController(private val sessions: SessionsApi, private val scope: Coro
         val chat = chat ?: return
         if (_state.value.loading) return
         refresh?.cancel()
+        val current = generation
         refresh = scope.launch {
             val breakdown = chat.contextBreakdown()?.takeUnless { it.isEmpty } ?: return@launch
-            _state.update { if (it.loading) it else it.copy(breakdown = breakdown) }
+            _state.update { if (it.loading || generation != current) it else it.copy(breakdown = breakdown) }
         }
     }
 }

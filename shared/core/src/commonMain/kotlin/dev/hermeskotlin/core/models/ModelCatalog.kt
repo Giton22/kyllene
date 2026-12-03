@@ -47,6 +47,7 @@ data class ModelCatalog(
     val providers: List<ModelProvider>,
     val currentModel: String? = null,
     val currentProvider: String? = null,
+    val subscriptions: List<SubscriptionUsage> = emptyList(),
 ) {
     fun find(provider: String?, model: String?): ModelOption? {
         if (model.isNullOrBlank()) return null
@@ -73,7 +74,8 @@ data class ModelCatalog(
     companion object {
         /** Lenient: providers without credentials or without models are dropped, unknown fields ignored. */
         fun parse(result: JsonObject?): ModelCatalog {
-            val providers = result?.get("providers").asObjectList().mapNotNull { row ->
+            val rows = result?.get("providers").asObjectList()
+            val providers = rows.mapNotNull { row ->
                 val slug = row.string("slug") ?: return@mapNotNull null
                 if (row.boolean("authenticated") == false) return@mapNotNull null
                 val capabilities = row["capabilities"] as? JsonObject
@@ -103,6 +105,12 @@ data class ModelCatalog(
                 providers = providers,
                 currentModel = result.string("model")?.takeIf { it.isNotBlank() },
                 currentProvider = result.string("provider")?.takeIf { it.isNotBlank() },
+                subscriptions = rows.groupBy { (it["slug"] as? JsonPrimitive)?.takeIf { slug -> slug.isString }?.content }.mapNotNull { (slug, matching) ->
+                    if (slug.isNullOrBlank()) return@mapNotNull null
+                    val row = matching.singleOrNull() ?: return@mapNotNull null
+                    val name = (row["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() } ?: slug
+                    SubscriptionUsage.parse(slug, row["usage"] as? JsonObject).copy(name = name).takeIf { it.hasWindows }
+                },
             )
         }
     }
@@ -205,6 +213,7 @@ class ModelsApi(private val connection: GatewayConnection) {
                 if (refresh) put("refresh", true)
             },
         )
+        if (client() !== client) throw RpcException(0, "The gateway connection changed.")
         return ModelCatalog.parse(result as? JsonObject)
     }
 }

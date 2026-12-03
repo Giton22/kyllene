@@ -4,12 +4,17 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.param
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ModelsApiTest {
 
@@ -69,6 +74,44 @@ class ModelsApiTest {
         api.missingPrices(api.options(profile = "work"), profile = "work")
         assertEquals(2, gateway.refreshes())
         assertEquals("work", gateway.sent("model.options").last().param("profile"))
+    }
+
+    @Test
+    fun cachedQuotaUsesStockOptionsAndDoesNotRetainMissingWindows() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        var wire = """{"providers":[
+            {"slug":"openai-codex","name":"Codex","models":["codex"],"authenticated":true,"usage":{"windows":[{"label":"Session","used_percent":25,"scope":"account","resets_at":null}]}},
+            {"slug":"anthropic","name":"Anthropic","models":["claude"],"authenticated":true,"usage":{"windows":[{"label":"Current week","used_percent":60,"scope":"account","resets_at":null}]}}
+        ]}"""
+        gateway.answer = { call -> if (call.method == "model.options") wire else "{}" }
+        val api = ModelsApi(gateway.start())
+        val usage = api.options(profile = "work").subscriptions
+        assertEquals(listOf(25.0, 60.0), usage.map { it.windows.single().usedPercent })
+        val request = gateway.sent("model.options").single()
+        assertEquals("work", request.param("profile"))
+        assertNull(request.param("refresh"))
+        assertEquals(setOf("profile"), (request["params"] as kotlinx.serialization.json.JsonObject).keys)
+        assertEquals(0, gateway.sent("session.account_usage").size)
+        wire = """{"providers":[{"slug":"openai-codex","models":["codex"]},{"slug":"anthropic","models":["claude"],"usage":{"accounts":[{"id":"stale","state":"unknown","windows":[]}]}}]}"""
+        val missing = api.options(profile = "work").subscriptions
+        assertTrue(missing.isEmpty())
+        assertEquals(0, gateway.refreshes())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aDisconnectedQuotaReadCannotPublishItsOldCatalog() = runTest {
+        val gateway = FakeGateway(backgroundScope, reconnects = false)
+        val pending = CompletableDeferred<Unit>()
+        gateway.answer = { call ->
+            if (call.method == "model.options") { pending.complete(Unit); null } else "{}"
+        }
+        val api = ModelsApi(gateway.start())
+        val read = async { runCatching { api.options(profile = "work") } }
+        pending.await()
+        gateway.socket.serverClose(1006)
+        runCurrent()
+        assertTrue(read.await().isFailure)
     }
 
     @Test

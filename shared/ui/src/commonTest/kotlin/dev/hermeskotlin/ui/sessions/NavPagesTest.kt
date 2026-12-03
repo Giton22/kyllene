@@ -12,11 +12,20 @@ class NavPagesTest {
         SidebarPage.Inbox,
         SidebarPage.Scheduled,
         SidebarPage.Insights,
+        SidebarPage.SubscriptionUsage,
         SidebarPage.Capabilities,
         SidebarPage.Plugins,
         SidebarPage.Config,
         SidebarPage.Archived,
     )
+
+    @Test
+    fun subscriptionsAreAHubDestinationOnPhoneAndDesktop() {
+        kotlin.test.assertTrue(SidebarPage.SubscriptionUsage in navPages(desktop = false))
+        kotlin.test.assertTrue(SidebarPage.SubscriptionUsage in navPages(desktop = true))
+        val hidden = AppSettings().withSidebarPage(SidebarPage.SubscriptionUsage.name, shown = false)
+        kotlin.test.assertFalse(SidebarPage.SubscriptionUsage in shownNavPages(hidden, desktop = false))
+    }
 
     @Test
     fun byDefaultEveryPageHasItsButtonAsBefore() {
@@ -51,7 +60,7 @@ class NavPagesTest {
             .withSidebarPage(SidebarPage.Inbox.name, shown = false)
             .withSidebarPage(SidebarPage.Config.name, shown = false)
         assertEquals(
-            listOf(SidebarPage.Scheduled, SidebarPage.Insights, SidebarPage.Capabilities, SidebarPage.Plugins, SidebarPage.Archived),
+            listOf(SidebarPage.Scheduled, SidebarPage.Insights, SidebarPage.SubscriptionUsage, SidebarPage.Capabilities, SidebarPage.Plugins, SidebarPage.Archived),
             shownNavPages(settings, desktop = false),
         )
         // Back on, the section has them as they were left.

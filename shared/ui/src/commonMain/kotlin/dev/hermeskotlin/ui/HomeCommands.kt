@@ -157,6 +157,7 @@ private val PAGE_ICONS = listOf(
     SidebarPage.Config to Lucide.SlidersHorizontal,
     SidebarPage.Plugins to Lucide.Puzzle,
     SidebarPage.Insights to Lucide.ChartColumn,
+    SidebarPage.SubscriptionUsage to Lucide.ChartColumn,
 )
 
 /** Ctrl+/: every shortcut, by what it's for. */

@@ -522,4 +522,7 @@
     </plurals>
     <string name="sessions_row_selected">Ausgewählt</string>
     <string name="sessions_row_not_selected">Nicht ausgewählt</string>
+    <string name="sessions_hub_subscription_usage_detail">Anbieterkontingente und Zurücksetzungszeiten</string>
+    <string name="sessions_subscription_empty">Keine Kontingentfenster verfügbar</string>
+    <string name="sessions_subscription_empty_detail">Es werden nur Anbieter mit gültigen Kontingentfenstern angezeigt. Aktualisiere die Ansicht, um den Gateway-Cache erneut zu prüfen.</string>
 </resources>

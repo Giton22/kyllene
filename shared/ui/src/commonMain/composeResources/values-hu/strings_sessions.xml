@@ -522,4 +522,7 @@
     </plurals>
     <string name="sessions_row_selected">Kijelölve</string>
     <string name="sessions_row_not_selected">Nincs kijelölve</string>
+    <string name="sessions_hub_subscription_usage_detail">Szolgáltatói keretek és visszaállítási időszakok</string>
+    <string name="sessions_subscription_empty">Nincs elérhető keretidőszak</string>
+    <string name="sessions_subscription_empty_detail">Csak az érvényes keretidőszakkal rendelkező szolgáltatók jelennek meg. Frissíts a gateway gyorsítótárának újbóli ellenőrzéséhez.</string>
 </resources>
