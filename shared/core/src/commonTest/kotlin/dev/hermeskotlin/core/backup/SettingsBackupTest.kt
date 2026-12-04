@@ -248,6 +248,20 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun aRestoreWithoutABackgroundDropsTheOneKeptForTheLastUndo() = runTest {
+        val install = TestInstall(this)
+        install.wallpaper.set(byteArrayOf(9, 9))
+        install.backup.restore(filled().backup.export().value().bytes).value()
+        assertContentEquals(byteArrayOf(9, 9), install.undoFile.bytes)
+
+        // The next restore replaces that undo and has no background in it: the old image isn't kept for nothing.
+        install.backup.restore(backupFile("""{"settings":{"wrapCode":true}}""")).value()
+        assertNull(install.undoFile.bytes)
+        assertTrue(install.backup.undo())
+        assertContentEquals(byteArrayOf(1, 2, 3), install.wallpaper.wallpaper.value?.image)
+    }
+
+    @Test
     fun aFilesHeaderIsReadOffTheCallersThread() = runTest(UnconfinedTestDispatcher()) {
         val install = TestInstall(this)
         val file = backupFile("""{"settings":{}}""")

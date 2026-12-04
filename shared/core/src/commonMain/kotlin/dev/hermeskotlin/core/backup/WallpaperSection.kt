@@ -44,6 +44,9 @@ class WallpaperSection(private val store: WallpaperStore, private val undoFile: 
         undoFile.delete()
     }
 
+    /** The image an earlier restore replaced isn't its undo's any more. */
+    override suspend fun discardSnapshot() = undoFile.delete()
+
     private fun read(backup: JsonElement): ByteArray =
         Base64.decode(backup.jsonPrimitive.content).also { require(it.isNotEmpty()) { "an empty image" } }
 

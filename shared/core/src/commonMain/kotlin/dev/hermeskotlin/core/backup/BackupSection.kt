@@ -29,6 +29,9 @@ interface UndoableSection : BackupSection {
     suspend fun snapshot(backup: JsonElement): JsonElement
 
     suspend fun revert(snapshot: JsonElement)
+
+    /** A restore that leaves this section alone replaced the last one: what [snapshot] kept outside its value goes. */
+    suspend fun discardSnapshot() = Unit
 }
 
 /**
