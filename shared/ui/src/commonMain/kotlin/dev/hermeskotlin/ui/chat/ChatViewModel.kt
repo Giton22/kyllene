@@ -1368,6 +1368,8 @@ class ChatViewModel(
         val comments = _comments.value
         if (text.isBlank() && attachments.isEmpty() && comments.isEmpty()) return
         _editing.value?.let { key ->
+            // Text sent ends a live call in this chat, saying why.
+            voice.textSent()
             return if (_editingQueued.value) sendQueuedEdit(chat, key, text, comments) else sendEdit(chat, key, text, comments)
         }
         val command = SlashCommand.parse(text.trim()).takeIf { attachments.isEmpty() }
@@ -1379,6 +1381,8 @@ class ChatViewModel(
             runCommand(chat, command)
             return
         }
+        // A message typed and sent (a slash command isn't one) ends a live call in this chat, saying why.
+        voice.textSent()
         composer.clearText()
         _attachments.value = emptyList()
         _comments.value = emptyList()
@@ -1409,6 +1413,8 @@ class ChatViewModel(
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
+        // A prompt picked and sent is text too.
+        voice.textSent()
         val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
         viewModelScope.launch {
             val outcome = when (running) {

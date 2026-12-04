@@ -48,6 +48,7 @@
     <string name="voice_error_live_ended">Der Live-Anruf ist beendet.</string>
     <string name="voice_error_live_ended_because">Der Live-Anruf ist beendet: %1$s</string>
     <string name="voice_error_live_dropped">Der Live-Anruf ist abgebrochen.</string>
+    <string name="voice_error_live_text">Der Live-Anruf ist beendet, weil du eine Nachricht gesendet hast.</string>
     <string name="voice_said_unreachable">Entschuldige, ich konnte Hermes für diese Anfrage nicht erreichen.</string>
     <string name="watch_call_target_changed">Das Standard-Anrufziel hat sich geändert. Tippe erneut auf Anrufen.</string>
     <string name="watch_call_not_live">Live-Sprache ist auf deinem Gateway nicht mehr eingerichtet. Tippe, um jeweils eine Frage zu stellen.</string>

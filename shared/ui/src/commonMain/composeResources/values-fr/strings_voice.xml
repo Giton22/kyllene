@@ -48,6 +48,7 @@
     <string name="voice_error_live_ended">L’appel en direct est terminé.</string>
     <string name="voice_error_live_ended_because">L’appel en direct est terminé : %1$s</string>
     <string name="voice_error_live_dropped">L’appel en direct a été coupé.</string>
+    <string name="voice_error_live_text">L’appel en direct est terminé, car vous avez envoyé un message.</string>
     <string name="voice_said_unreachable">Désolé, je n’ai pas pu joindre Hermes pour cette demande.</string>
     <string name="voice_said_questions_in_chat">Hermes a quelques questions pour vous. Elles attendent dans le chat.</string>
     <string name="watch_call_target_changed">La cible d’appel par défaut a changé. Touchez à nouveau Appeler.</string>

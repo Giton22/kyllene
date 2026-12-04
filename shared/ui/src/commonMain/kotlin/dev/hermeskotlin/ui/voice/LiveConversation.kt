@@ -27,8 +27,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -107,10 +109,31 @@ internal class LiveConversation(
      * can't). Returns what went wrong, or null for an ending the person chose.
      */
     suspend fun run(connect: suspend () -> Unit): String? = coroutineScope {
+        var connected = false
+        val talk = async { talk(connect) { connected = true } }
+        // Hung up while it connects (text sent in the chat): it stops connecting, so the call never opens.
+        val early = launch {
+            hungUp.await()
+            if (!connected) talk.cancel()
+        }
+        try {
+            talk.await()
+        } catch (e: CancellationException) {
+            // Not this run cancelled from outside: the call was hung up.
+            ensureActive()
+            if (!hungUp.isCompleted) throw e
+            hungUp.await()
+        } finally {
+            early.cancel()
+        }
+    }
+
+    private suspend fun talk(connect: suspend () -> Unit, onConnected: () -> Unit): String? = coroutineScope {
         val ended = CompletableDeferred<String?>()
         val started = CompletableDeferred<Unit>()
         try {
             connect()
+            onConnected()
         } catch (e: CancellationException) {
             call.close()
             throw e
@@ -119,6 +142,8 @@ internal class LiveConversation(
             return@coroutineScope e.message ?: getString(Res.string.voice_error_live_start)
         }
         state.update { it.copy(phase = VoicePhase.Listening) }
+        // Ended from outside (text sent in the chat): as Hang up, saying why.
+        val ender = launch { ended.complete(hungUp.await()) }
         val poll = launch {
             while (isActive) {
                 val speaking = call.speaking()
@@ -251,6 +276,7 @@ internal class LiveConversation(
         try {
             ended.await()
         } finally {
+            ender.cancel()
             asker.cancel()
             poll.cancel()
             reader.cancel()
@@ -264,6 +290,17 @@ internal class LiveConversation(
     fun setMuted(muted: Boolean) {
         call.setMuted(muted)
         call.send(LiveCommands.mute(nextId(if (muted) "mute" else "unmute"), muted))
+    }
+
+    /** Ended from outside ([hangUp]), with the reason [run] returns. */
+    private val hungUp = CompletableDeferred<String?>()
+
+    /**
+     * Ends the call as Hang up does, with [reason] as what [run] returns: its voice stops and the call closes. One still
+     * connecting stops connecting and never opens.
+     */
+    fun hangUp(reason: String?) {
+        hungUp.complete(reason)
     }
 
     /** Shows [fragment] as captions: the speaker's words so far, or theirs anew once the other one spoke. */

@@ -201,6 +201,8 @@ class VoiceController(
      */
     @Volatile private var dictationFinished = false
     private var live: LiveConversation? = null
+    /** Text was sent while the chat still checked for a live call: none starts. */
+    private var textBeforeLive = false
     private var held = false
     /** The room's quiet floor as the chat's last listen over the voice left it, for the next one. */
     private var roomFloor = 0f
@@ -246,6 +248,7 @@ class VoiceController(
         _chat.value = VoiceChatState(VoicePhase.Connecting)
         stoppedByUser = false
         endedElsewhere = false
+        textBeforeLive = false
         roomFloor = 0f
         noSpeechStream = null
         // A new chat listens over its replies afresh, even one that starts by answering a question already asked.
@@ -400,6 +403,13 @@ class VoiceController(
         val calls = liveCalls ?: return false
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
+        // Text was sent while it checked: the call isn't made, saying why.
+        if (textBeforeLive) {
+            val why = liveEndedByText()
+            val mine = currentCoroutineContext().job
+            if (chatJob == null || chatJob === mine) _chat.value = VoiceChatState(error = why)
+            return true
+        }
         val call = calls.create() ?: return false
         _chat.value = VoiceChatState(VoicePhase.Connecting, live = true)
         val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
@@ -443,6 +453,23 @@ class VoiceController(
         chatJob = null
         chainedAudio?.let { chainedAudio = null; it() }
     }
+
+    /**
+     * Text was sent in this chat: a live call on here hangs up, as Hang up does, saying why. Nothing it was still to
+     * say plays, and the microphone isn't left listening; a new call needs a new start.
+     */
+    fun textSent() {
+        val conversation = live
+        if (conversation == null) {
+            // Still checking whether it can call live: no call is made. A chained chat isn't a live call.
+            if (chatJob?.isActive == true && chained == null) textBeforeLive = true
+            return
+        }
+        scope.launch { conversation.hangUp(liveEndedByText()) }
+    }
+
+    private suspend fun liveEndedByText() =
+        runCatching { getString(Res.string.voice_error_live_text) }.getOrNull() ?: LIVE_ENDED_BY_TEXT
 
     /** Cuts the reply being read aloud and listens again. */
     fun skipSpeech() {
@@ -1330,6 +1357,8 @@ class VoiceController(
         const val DICTATION_SILENCE_MS = 3_000L
         const val DICTATION_IDLE_MS = 15_000L
         const val DICTATION_MAX_MS = 120_000L
+        /** The words where the catalogue can't be read (host tests); the app says them in its language. */
+        const val LIVE_ENDED_BY_TEXT = "The live call ended because you sent a message."
     }
 }
 

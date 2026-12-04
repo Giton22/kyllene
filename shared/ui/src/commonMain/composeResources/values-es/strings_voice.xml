@@ -48,6 +48,7 @@
     <string name="voice_error_live_ended">La llamada en directo terminó.</string>
     <string name="voice_error_live_ended_because">La llamada en directo terminó: %1$s</string>
     <string name="voice_error_live_dropped">La llamada en directo se cortó.</string>
+    <string name="voice_error_live_text">La llamada en directo terminó porque enviaste un mensaje.</string>
     <string name="voice_said_unreachable">Perdona, no pude contactar con Hermes para esa solicitud.</string>
     <string name="voice_said_questions_in_chat">Hermes tiene algunas preguntas para ti. Están esperando en el chat.</string>
     <string name="watch_call_target_changed">Cambió el destino predeterminado de las llamadas. Vuelve a tocar Llamar.</string>

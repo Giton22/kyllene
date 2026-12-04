@@ -48,6 +48,7 @@
     <string name="voice_error_live_ended">Az élő hívás véget ért.</string>
     <string name="voice_error_live_ended_because">Az élő hívás véget ért: %1$s</string>
     <string name="voice_error_live_dropped">Az élő hívás megszakadt.</string>
+    <string name="voice_error_live_text">Az élő hívás véget ért, mert üzenetet küldtél.</string>
     <string name="voice_said_unreachable">Sajnálom, nem értem el a Hermest ezzel a kéréssel.</string>
     <string name="voice_said_questions_in_chat">A Hermesnek néhány kérdése van hozzád. A csevegésben várnak.</string>
     <string name="watch_call_target_changed">Az alapértelmezett hívási cél megváltozott. Koppints újra a Hívásra.</string>

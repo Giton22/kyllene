@@ -53,6 +53,7 @@
     <string name="voice_error_live_ended">The live call ended.</string>
     <string name="voice_error_live_ended_because">The live call ended: %1$s</string>
     <string name="voice_error_live_dropped">The live call dropped.</string>
+    <string name="voice_error_live_text">The live call ended because you sent a message.</string>
     <string name="voice_said_unreachable">Sorry, I couldn’t reach Hermes for that request.</string>
     <string name="watch_call_target_changed">Default Call Target changed. Tap Call again.</string>
     <string name="watch_call_not_live">Live voice isn’t set up on your gateway any more. Tap to ask one question at a time.</string>
