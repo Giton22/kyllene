@@ -124,8 +124,11 @@ class AttachmentUploads(private val client: HttpClient, private val clock: Clock
         }
     }
 
-    /** The managed files' default folder, asked once per gateway. */
-    private suspend fun home(gateway: GatewayUrl): String {
+    /**
+     * The managed files' default folder, asked once per gateway. Throws [AttachmentUploadException] when the
+     * gateway can't say; backups on the gateway go under it too.
+     */
+    internal suspend fun home(gateway: GatewayUrl): String {
         val key = gateway.toString()
         lock.withLock { homes[key] }?.let { return it }
         val home = when (val result = apiCall { client.get(gateway.resolve("api/files")) }) {
