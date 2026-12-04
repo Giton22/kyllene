@@ -1300,4 +1300,34 @@ class AppViewModelTest {
         val work = (app.route.first { it is Route.Chat && it.target.profile == "work" } as Route.Chat).target
         assertNull(work.storedSessionId)
     }
+
+    @Test
+    fun aBackupRestoredOnTheConnectPageMovesOnToItsGatewaysSignIn() = runTest {
+        val app = viewModel()
+        assertEquals(Route.Connect(), app.route.first { it !is Route.Loading })
+
+        // A backup with no gateways in it leaves the connect page where it is.
+        app.onBackupRestored()
+        assertEquals(Route.Connect(), app.route.value)
+
+        // As a restore saves them: signed out.
+        val restored = gateways.save(SavedGateway("https://gateway.test"))
+        app.onBackupRestored()
+        val signIn = app.route.first { it is Route.SignIn } as Route.SignIn
+        assertEquals(restored.url, signIn.gateway.url)
+        assertFalse(signIn.adding)
+    }
+
+    @Test
+    fun aBackupRestoredWhileAddingAGatewayKeepsTheUserWhereTheyAre() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        app.addGateway()
+        assertEquals(Route.Connect(canCancel = true), app.route.first { it is Route.Connect })
+
+        app.onBackupRestored()
+        assertEquals(Route.Connect(canCancel = true), app.route.value)
+    }
 }

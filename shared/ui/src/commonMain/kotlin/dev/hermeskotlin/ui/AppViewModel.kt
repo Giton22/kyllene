@@ -2,6 +2,8 @@ package dev.hermeskotlin.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.backup.GatewayBackups
+import dev.hermeskotlin.ui.backup.BackupOffers
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.BotChats
@@ -120,9 +122,18 @@ class AppViewModel(
     private val seen: SeenStore? = null,
     /** Each gateway's Inbox kept on the phone, which goes with the gateway. */
     private val inbox: InboxStore? = null,
+    /** The backups kept on gateways, asked after a sign-in whether one is there to restore. */
+    private val backups: GatewayBackups? = null,
     /** Aliases picked on the Connect screen before their gateway is saved; saved gateways carry their own. */
     private val certs: ClientCertAliases,
 ) : ViewModel() {
+
+    /** The offer to restore a backup found on the gateway just signed in to. */
+    val backupOffers = BackupOffers(
+        viewModelScope,
+        find = { backups?.offer(it) },
+        remember = { backups?.rememberOffered(it) },
+    )
 
     private val _route = MutableStateFlow<Route>(Route.Loading)
     val route: StateFlow<Route> = _route.asStateFlow()
@@ -222,6 +233,10 @@ class AppViewModel(
             connection.state.collect { state ->
                 if (state is ConnectionState.SessionExpired) onSessionExpired()
             }
+        }
+        // An offer is for the gateway whose chats are open: switching away or signing out drops it.
+        viewModelScope.launch {
+            _route.collect { route -> backupOffers.gatewayChanged((route as? Route.Chat)?.gateway?.gatewayUrl) }
         }
         viewModelScope.launch {
             _route.collect { cancelPendingCall() }
@@ -328,6 +343,21 @@ class AppViewModel(
             sessionsChanged.update { it + 1 }
             connection.start(saved.gatewayUrl)
             _route.value = home(saved)
+            // Only here, after a sign-in: a reconnect or a switch to a gateway still signed in to never asks.
+            backupOffers.signedIn(saved.gatewayUrl)
+        }
+    }
+
+    /**
+     * A backup was restored on [Route.Connect] with nothing saved before it: its gateways are saved now, signed
+     * out, so the app moves on to the sign-in of the primary one, where Change gateway lists the others.
+     */
+    fun onBackupRestored() {
+        if (_route.value != Route.Connect()) return
+        viewModelScope.launch {
+            val list = gateways.all()
+            val saved = list.current ?: list.primary?.also { gateways.select(it.url) } ?: return@launch
+            if (_route.value == Route.Connect()) _route.value = Route.SignIn(saved)
         }
     }
 

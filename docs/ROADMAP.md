@@ -191,6 +191,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Account (sign out, change gateway) and about (app and gateway versions, update check)
 - [x] Support Kyllene: star on GitHub, Ko-fi and GitHub Sponsors, and a Contributors and supporters page naming the maintainers, contributors and the supporters who want to be named, with new contributors and public GitHub sponsors added by a weekly pull request. A card at the top of the sidebar asks once for a star or a tip: at once for someone who already had a gateway saved, three weeks after a fresh install
 - [x] Manage several saved gateways: add, rename, remove (signs out of it), choose a primary (listed first, taken over when the gateway in use is removed). Switching keeps each one signed in and reopens where you left off on it; the app opens on the last one used
+- [x] Back up settings to a file or to the gateway and restore them on any device, encrypted with an optional passphrase; sign-ins are never included. Settings › Backup exports and imports through the system's own Save and Open dialogs (so Google Drive and iCloud Drive work with no account in the app), shows what a backup would change before restoring it, lists what was skipped and what to turn back on, and can undo the last restore. The connect page imports one on a fresh install, and a gateway that holds a backup from another device offers it once after sign-in
 
 ---
 
