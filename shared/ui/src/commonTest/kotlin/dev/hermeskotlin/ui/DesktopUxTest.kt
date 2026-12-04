@@ -14,7 +14,9 @@ import dev.hermeskotlin.ui.chat.refChoices
 import dev.hermeskotlin.ui.chat.resolveFoundMatch
 import dev.hermeskotlin.ui.chat.transcriptMarkdown
 import dev.hermeskotlin.ui.components.PaletteItem
+import dev.hermeskotlin.ui.components.paletteHighlightRanges
 import dev.hermeskotlin.ui.components.paletteMatches
+import dev.hermeskotlin.ui.components.shortcutKeycaps
 import dev.hermeskotlin.ui.sessions.ShownChats
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -119,6 +121,22 @@ class DesktopUxTest {
         // A label starting with it comes first; the rest keep their order.
         assertEquals(listOf("Search chats", "Old chats search"), paletteMatches("search ch", listOf(item("Old chats search")) + items).map { it.label })
         assertEquals(listOf("New chat", "Archived chats", "Search chats"), paletteMatches("ch", items).map { it.label })
+    }
+
+    @Test
+    fun paletteHighlightsMatchedWordsAndSplitsKeycaps() {
+        assertEquals(listOf(0..5, 7..8), paletteHighlightRanges("Search chats", "search ch"))
+        assertEquals(listOf(0..3), paletteHighlightRanges("Chat", "ch hat"))
+        assertEquals(emptyList(), paletteHighlightRanges("Settings", "   "))
+        assertEquals(listOf("Ctrl", "Shift", "F"), shortcutKeycaps("Ctrl+Shift+F"))
+        assertEquals(listOf("Ctrl", ","), shortcutKeycaps("Ctrl+,"))
+        assertEquals(listOf("Ctrl", "+"), shortcutKeycaps("Ctrl++"))
+        assertEquals(listOf("⌘", "+"), shortcutKeycaps("⌘+"))
+        assertEquals(listOf("⇧", "⌘", "+"), shortcutKeycaps("⇧⌘+"))
+        assertEquals(listOf("+"), shortcutKeycaps("+"))
+        assertEquals(listOf("⇧", "⌘", "F"), shortcutKeycaps("⇧⌘F"))
+        assertEquals(listOf("Esc"), shortcutKeycaps("Esc"))
+        assertEquals(emptyList(), shortcutKeycaps("  "))
     }
 
     @Test

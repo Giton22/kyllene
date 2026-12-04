@@ -16,6 +16,7 @@
     <string name="quick_entry_this_chat">This chat</string>
     <string name="quick_entry_field">Ask Hermes</string>
     <string name="quick_entry_placeholder">Ask Hermes anything…</string>
+    <string name="quick_entry_send">Send</string>
     <string name="quick_entry_keys">Enter to send · Tab to switch · Esc to close</string>
 
     <!-- System notifications while the window isn’t in use. -->
