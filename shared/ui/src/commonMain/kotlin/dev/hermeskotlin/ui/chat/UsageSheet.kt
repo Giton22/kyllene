@@ -36,7 +36,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -278,7 +280,7 @@ private fun Totals(totals: SessionTotals) {
                     val badgeShape = RoundedCornerShape(Theme[radii][radiusMedium])
                     Column(
                         Modifier
-                            .widthIn(min = 84.dp, max = 124.dp)
+                            .widthIn(min = 84.dp, max = 140.dp)
                             .clip(badgeShape)
                             .background(Theme[colors][surface2])
                             .border(1.dp, Theme[colors][stroke], badgeShape)
@@ -292,8 +294,7 @@ private fun Totals(totals: SessionTotals) {
                             pluralStringResource(Res.plurals.chat_usage_model_calls, calls.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),
                             style = Theme[typography][caption].copy(fontSize = 11.5.sp),
                             color = Theme[colors][textTertiary],
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.End,
                         )
                     }
                 }
@@ -308,11 +309,11 @@ private fun Totals(totals: SessionTotals) {
             totals.cacheReadTokens?.takeIf { it > 0 }?.let { add(Triple(Res.string.chat_usage_from_cache, Res.string.chat_usage_read_from_cache, it)) }
             totals.cacheWriteTokens?.takeIf { it > 0 }?.let { add(Triple(Res.string.chat_usage_to_cache, Res.string.chat_usage_written_to_cache, it)) }
         }
-        // Two across on narrow phones or large text so labels like "From cache" never wrap awkwardly;
+        // Two across on narrow phones or scaled text so localized labels like "From cache" never wrap awkwardly;
         // up to four across on wider viewports, avoiding a lonely 4+1 orphan row when five stats appear.
         val fontScale = LocalDensity.current.fontScale
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val maxPerRow = if (fontScale > 1.3f || maxWidth < 400.dp) 2 else 4
+            val maxPerRow = statGridMaxPerRow(maxWidth, fontScale)
             val rows = splitStatRows(stats, maxPerRow)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 rows.forEach { row ->
@@ -326,6 +327,10 @@ private fun Totals(totals: SessionTotals) {
         }
     }
 }
+
+/** Two columns on narrow viewports or scaled text so localized stat labels fit; four when roomy. */
+internal fun statGridMaxPerRow(maxWidth: Dp, fontScale: Float): Int =
+    if (fontScale > 1.3f || maxWidth < 460.dp * fontScale.coerceAtLeast(1f)) 2 else 4
 
 /** Splits stat tiles into balanced rows: e.g. 5 tiles at max 4/row become 3 + 2 instead of 4 + 1. */
 internal fun <T> splitStatRows(items: List<T>, maxPerRow: Int): List<List<T>> {
@@ -358,8 +363,6 @@ private fun StatTile(name: String, spoken: String, value: Long, modifier: Modifi
             name,
             style = Theme[typography][caption].copy(fontSize = 11.5.sp),
             color = Theme[colors][textTertiary],
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -493,8 +496,6 @@ private fun LegendItem(label: String, tokens: Long, color: Color, modifier: Modi
             label,
             style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp),
             color = Theme[colors][textSecondary],
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         Text(compactCount(tokens), style = Theme[typography][code].copy(fontSize = 11.5.sp), color = Theme[colors][textTertiary])

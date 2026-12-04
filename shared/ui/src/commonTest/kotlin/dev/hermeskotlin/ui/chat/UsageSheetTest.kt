@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -29,5 +30,14 @@ class UsageSheetTest {
             listOf(items),
             splitStatRows(items, maxPerRow = 4),
         )
+    }
+
+    @Test
+    fun statGridMaxPerRowUsesTwoColumnsOnPhonesAndScaledDesktop() {
+        assertEquals(2, statGridMaxPerRow(maxWidth = 320.dp, fontScale = 1.0f))
+        assertEquals(2, statGridMaxPerRow(maxWidth = 408.dp, fontScale = 1.0f))
+        assertEquals(4, statGridMaxPerRow(maxWidth = 520.dp, fontScale = 1.0f))
+        assertEquals(2, statGridMaxPerRow(maxWidth = 520.dp, fontScale = 1.25f))
+        assertEquals(2, statGridMaxPerRow(maxWidth = 700.dp, fontScale = 1.4f))
     }
 }
