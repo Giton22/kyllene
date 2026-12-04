@@ -49,6 +49,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.hermeskotlin.ui.chat.AttachSheet
 import dev.hermeskotlin.ui.chat.rememberAttachmentPicker
+import dev.hermeskotlin.ui.chat.ImageViewer
+import dev.hermeskotlin.ui.chat.LocalMediaLoader
+import dev.hermeskotlin.ui.chat.ViewerImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.hermeskotlin.designsystem.components.Toast
@@ -255,6 +258,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
                 PreviewScene.ImageGallery -> SampleChat(
                     ChatSamples.imageGallery,
+                    previewImageViewer = true,
                     mediaLoader = { source ->
                         when (val name = source.removePrefix("/preview/")) {
                             "alpine-lake.jpg", "red-rocks.jpg", "tidal-coast.jpg" -> Res.readBytes("files/gallery/$name")
@@ -841,8 +845,10 @@ private fun SampleChat(
     places: GreetingPlaces? = null,
     cwd: String? = null,
     mediaLoader: suspend (String) -> ByteArray? = { null },
+    previewImageViewer: Boolean = false,
     onAttach: () -> Unit = {},
 ) {
+    val viewer = remember { mutableStateOf<ViewerImage?>(null) }
     ChatView(
         title = state.title ?: "New chat",
         state = state,
@@ -869,12 +875,17 @@ private fun SampleChat(
         onDictate = {},
         onVoiceChat = {},
         onOpenPets = {},
-        onViewImage = {},
+        onViewImage = { if (previewImageViewer) viewer.value = it },
         onNotice = {},
         place = "homelab",
         places = places,
         cwd = cwd,
     )
+    viewer.value?.let { image ->
+        CompositionLocalProvider(LocalMediaLoader provides mediaLoader) {
+            ImageViewer(image) { viewer.value = null }
+        }
+    }
 }
 
 /** Made-up projects and profiles for the new chat's greeting. */

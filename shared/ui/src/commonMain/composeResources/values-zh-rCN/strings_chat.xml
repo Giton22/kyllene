@@ -96,6 +96,8 @@
     <string name="chat_load_failed_named">无法加载 %1$s</string>
     <string name="chat_picture_load_failed">无法加载这张图片。</string>
     <string name="chat_picture_show_failed">无法显示这张图片。</string>
+    <string name="chat_picture_show_controls">显示图片控件</string>
+    <string name="chat_picture_hide_controls">隐藏图片控件</string>
     <string name="chat_link_open">打开链接</string>
     <string name="chat_link_copy">复制链接</string>
 

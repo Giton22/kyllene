@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -66,9 +68,27 @@ internal class ReplyImageGalleryState {
     }
 }
 
+internal class ViewerGallery(val images: List<ReplyMedia>, private val state: ReplyImageGalleryState) {
+    val selected: ReplyMedia
+        get() = images.firstOrNull { it.source == state.chosenSource } ?: images.first()
+
+    fun select(item: ReplyMedia) {
+        state.chosenSource = item.source
+    }
+
+    fun move(direction: Int) {
+        select(images[(images.indexOf(selected) + direction).coerceIn(images.indices)])
+    }
+
+    fun canLoad(item: ReplyMedia): Boolean = replyImageWebHost(item) == null || state.isAllowed(item.source)
+
+    fun allow(item: ReplyMedia) = state.allow(item.source)
+}
+
 @Composable
 internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
-    val selected = images.firstOrNull { it.source == state.chosenSource } ?: images.first()
+    val gallery = remember(images, state) { ViewerGallery(images, state) }
+    val selected = gallery.selected
     val load = rememberGalleryLoader()
 
     CompositionLocalProvider(LocalMediaLoader provides load) {
@@ -76,30 +96,47 @@ internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGaller
             key(selected.source) {
                 ReplyImage(
                     selected,
-                    webImageAllowed = state.isAllowed(selected.source),
-                    onAllowWebImage = { state.allow(selected.source) },
+                    webImageAllowed = gallery.canLoad(selected),
+                    onAllowWebImage = { gallery.allow(selected) },
+                    viewerGallery = gallery,
                 )
             }
-            LazyRow(
-                Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(images, key = { it.source }, contentType = { "image" }) { item ->
-                    GalleryThumbnail(
-                        item,
-                        selected = item.source == selected.source,
-                        canLoad = replyImageWebHost(item) == null || state.isAllowed(item.source),
-                        onSelect = { state.chosenSource = item.source },
-                    )
-                }
-            }
+            GalleryThumbnails(gallery, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+internal fun GalleryThumbnails(gallery: ViewerGallery, modifier: Modifier = Modifier) {
+    val selected = gallery.selected
+    val list = rememberLazyListState()
+    LaunchedEffect(selected) {
+        val index = gallery.images.indexOf(selected)
+        val layout = list.layoutInfo
+        if (layout.visibleItemsInfo.none { it.index == index && it.offset >= layout.viewportStartOffset &&
+                it.offset + it.size <= layout.viewportEndOffset }) {
+            list.scrollToItem(index)
+        }
+    }
+    LazyRow(
+        modifier.selectableGroup(),
+        state = list,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(gallery.images, key = { it.source }, contentType = { "image" }) { item ->
+            GalleryThumbnail(
+                item,
+                selected = item.source == selected.source,
+                canLoad = gallery.canLoad(item),
+                onSelect = { gallery.select(item) },
+            )
         }
     }
 }
 
 /** The preview and its thumbnail may request the same bytes before the chat's cache has them. */
 @Composable
-private fun rememberGalleryLoader(): suspend (String) -> ByteArray? {
+internal fun rememberGalleryLoader(): suspend (String) -> ByteArray? {
     val load = LocalMediaLoader.current
     val scope = rememberCoroutineScope()
     return remember(load, scope) {

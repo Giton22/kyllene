@@ -10,6 +10,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -18,19 +22,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -45,6 +53,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
@@ -53,6 +63,8 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +114,7 @@ internal class ViewerImage(
     val source: String? = null,
     val bytes: ByteArray? = null,
     val fetch: (suspend () -> FileDownload)? = null,
+    val gallery: ViewerGallery? = null,
 )
 
 /** The pictures and files a reply delivered, under its text. */
@@ -139,6 +152,7 @@ internal fun ReplyImage(
     item: ReplyMedia,
     webImageAllowed: Boolean,
     onAllowWebImage: () -> Unit,
+    viewerGallery: ViewerGallery? = null,
 ) {
     val load = LocalMediaLoader.current
     val open = LocalOpenImage.current
@@ -148,29 +162,7 @@ internal fun ReplyImage(
     // address came from the image tool, so it loads like on Desktop.
     val remoteHost = remember(item) { replyImageWebHost(item) }
     if (remoteHost != null && !webImageAllowed) {
-        Row(
-            Modifier
-                .widthIn(max = 420.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .border(1.dp, Theme[colors][stroke], shape)
-                .background(Theme[colors][surface])
-                .handCursor()
-                .clickable(onClick = onAllowWebImage)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            UnstyledIcon(Lucide.Image, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (remoteHost.isEmpty()) stringResource(Res.string.chat_picture_from_web) else stringResource(Res.string.chat_picture_from, remoteHost),
-                    style = Theme[typography][bodySmall],
-                    color = Theme[colors][textSecondary],
-                )
-                Text(stringResource(if (isDesktop) Res.string.chat_picture_load_click else Res.string.chat_picture_load_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
-            }
-        }
+        WebImageConsent(remoteHost, onAllowWebImage)
         return
     }
     // Bumped by a tap on a failed card, to ask again (a dropped link, a file not there yet).
@@ -193,7 +185,7 @@ internal fun ReplyImage(
             .background(Theme[colors][surface])
             .handCursor(painter != null || failed)
             .clickable(enabled = painter != null || failed) {
-                if (painter != null) open(ViewerImage(item.name, source = item.source)) else attempt++
+                if (painter != null) open(ViewerImage(item.name, source = item.source, gallery = viewerGallery)) else attempt++
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -220,6 +212,34 @@ internal fun ReplyImage(
                 }
             }
             else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
+        }
+    }
+}
+
+@Composable
+private fun WebImageConsent(remoteHost: String, onAllowWebImage: () -> Unit) {
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Row(
+        Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, Theme[colors][stroke], shape)
+            .background(Theme[colors][surface])
+            .handCursor()
+            .clickable(onClick = onAllowWebImage)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UnstyledIcon(Lucide.Image, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (remoteHost.isEmpty()) stringResource(Res.string.chat_picture_from_web) else stringResource(Res.string.chat_picture_from, remoteHost),
+                style = Theme[typography][bodySmall],
+                color = Theme[colors][textSecondary],
+            )
+            Text(stringResource(if (isDesktop) Res.string.chat_picture_load_click else Res.string.chat_picture_load_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
         }
     }
 }
@@ -295,24 +315,30 @@ internal val LocalNotice = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 /** Full-screen picture with pinch-zoom (double-tap resets), Save and Share. */
 @Composable
-internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image) {
-    val load = LocalMediaLoader.current
+internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(request) {
+    val gallery = request.gallery
+    val selected = gallery?.selected
+    val image = remember(request, selected) { selected?.let { ViewerImage(it.name, source = it.source) } ?: request }
+    val remoteHost = selected?.takeUnless { gallery.canLoad(it) }?.let(::replyImageWebHost)
+    val load = if (gallery != null) rememberGalleryLoader() else LocalMediaLoader.current
     val actions = rememberMediaActions()
     val scope = rememberCoroutineScope()
-    // Why the picture couldn't be had, shown in place of a spinner that would never stop.
     var failed by remember(image) { mutableStateOf<String?>(null) }
-    val bytes by produceState(image.bytes, image) {
-        if (value != null) return@produceState
-        val fetch = image.fetch
-        if (fetch != null) {
-            when (val result = fetch()) {
-                is FileDownload.Ready -> value = result.bytes
-                is FileDownload.Failed -> failed = fileProblemWords(result.problem)
+    val bytes = key(image, remoteHost) {
+        val loaded by produceState(image.bytes) {
+            if (value != null || remoteHost != null) return@produceState
+            val fetch = image.fetch
+            if (fetch != null) {
+                when (val result = fetch()) {
+                    is FileDownload.Ready -> value = result.bytes
+                    is FileDownload.Failed -> failed = fileProblemWords(result.problem)
+                }
+            } else {
+                value = image.source?.let { load(it) }
+                if (value == null) failed = getString(Res.string.chat_picture_load_failed)
             }
-        } else {
-            value = image.source?.let { load(it) }
-            if (value == null) failed = getString(Res.string.chat_picture_load_failed)
         }
+        loaded
     }
     var notice by remember(image) { mutableStateOf<String?>(null) }
     var opening by remember(image) { mutableStateOf(false) }
@@ -322,50 +348,75 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
             notice = null
         }
     }
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(image) { mutableFloatStateOf(1f) }
+    var offset by remember(image) { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
         offset = if (scale == 1f) Offset.Zero else offset + pan
     }
 
+    val chrome = remember { ViewerChrome() }
+    val stripHover = remember { MutableInteractionSource() }
+    val stripHovered by stripHover.collectIsHoveredAsState()
+    AutoHideViewerChrome(chrome, stripHovered, enabled = gallery != null)
+    val compact = gallery != null
+
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = VIEWER_EDGE) }
-            val painter = picture?.painter
-            if (painter != null) {
-                Image(
-                    painter = painter,
-                    contentDescription = image.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onDoubleTap = {
-                                scale = if (scale > 1f) 1f else 2.5f
-                                offset = Offset.Zero
-                            })
+        val focus = remember { FocusRequester() }
+        fun toggleControls() {
+            chrome.toggle()
+            if (isDesktop) focus.requestFocus()
+        }
+        Box(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = compact, focus = focus)) {
+            val toggle = if (gallery != null) {
+                val label = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
+                Modifier.semantics { onClick(label) { toggleControls(); true } }
+            } else Modifier
+            Box(
+                Modifier.fillMaxSize().then(toggle).pointerInput(image, gallery) {
+                    detectTapGestures(
+                        onTap = if (gallery != null) ({ toggleControls() }) else null,
+                        onDoubleTap = {
+                            scale = if (scale > 1f) 1f else 2.5f
+                            offset = Offset.Zero
+                        },
+                    )
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = VIEWER_EDGE) }
+                val painter = picture?.painter
+                when {
+                    remoteHost != null && selected != null -> WebImageConsent(remoteHost) { gallery.allow(selected) }
+                    painter != null -> Image(
+                        painter = painter,
+                        contentDescription = image.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().transformable(transform)
+                            .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
+                    )
+                    else -> {
+                        val error = failed ?: stringResource(Res.string.chat_picture_show_failed).takeIf { picture?.decoding == false }
+                        if (error != null) {
+                            Text(error, modifier = Modifier.padding(32.dp), style = Theme[typography][bodySmall], color = Color.White, textAlign = TextAlign.Center)
+                        } else {
+                            Spinner()
                         }
-                        .transformable(transform)
-                        .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
-                )
-            } else {
-                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                    val error = failed ?: stringResource(Res.string.chat_picture_show_failed).takeIf { picture?.decoding == false }
-                    if (error != null) {
-                        Text(error, style = Theme[typography][bodySmall], color = Color.White, textAlign = TextAlign.Center)
-                    } else {
-                        Spinner()
                     }
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clearOfWindowControls()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            val toolbar = if (compact) {
+                Modifier.fillMaxWidth().clearOfWindowControls().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .wrapContentWidth(Alignment.Start).widthIn(max = 220.dp).fillMaxWidth()
+                    .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup()
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(Theme[radii][radiusMedium]))
+                    .padding(horizontal = 8.dp)
+            } else {
+                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).clearOfWindowControls()
+                    .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp)
+            }
+            if (chrome.visible) Row(
+                toolbar,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = onDismiss, tint = Color.White)
@@ -405,6 +456,20 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
                     tint = Color.White,
                 )
             }
+            if (chrome.visible && gallery != null) {
+                CompositionLocalProvider(LocalMediaLoader provides load) {
+                    GalleryThumbnails(
+                        gallery,
+                        Modifier.align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(8.dp).widthIn(max = 420.dp)
+                            .onFocusChanged { chrome.stripFocused = it.hasFocus }.focusGroup()
+                            .hoverable(stripHover)
+                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(Theme[radii][radiusMedium]))
+                            .padding(6.dp),
+                    )
+                }
+            }
             notice?.let {
                 Text(
                     it,
@@ -413,7 +478,7 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(24.dp)
+                        .padding(bottom = if (gallery != null && chrome.visible) 96.dp else 24.dp, start = 24.dp, end = 24.dp)
                         .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(Theme[radii][radiusMedium]))
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
