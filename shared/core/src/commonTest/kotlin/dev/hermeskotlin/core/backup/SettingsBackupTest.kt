@@ -236,6 +236,18 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun undoKeepsARestoredGatewaySignedInToSinceEvenWhenAnotherIsInUse() = runTest {
+        val export = filled().backup.export().value()
+        val install = TestInstall(this)
+        install.gateways.save(SavedGateway("https://other.gateway.test"))
+        install.backup.restore(export.bytes).value()
+        install.signedIn += "https://gateway.test"
+
+        assertTrue(install.backup.undo())
+        assertEquals(listOf("https://other.gateway.test", "https://gateway.test"), install.gateways.all().gateways.map { it.url })
+    }
+
+    @Test
     fun aFilesHeaderIsReadOffTheCallersThread() = runTest(UnconfinedTestDispatcher()) {
         val install = TestInstall(this)
         val file = backupFile("""{"settings":{}}""")

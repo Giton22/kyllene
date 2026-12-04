@@ -16,7 +16,10 @@ class GatewaysSectionTest {
             {"url":"https://second.gateway.test:9119","provider":"oidc","name":"Second","primary":true}]""",
     )
 
-    private fun section(repository: GatewayRepository) = GatewaysSection(repository)
+    /** The gateways the device is signed in to, by address. */
+    private val signedIn = mutableSetOf<String>()
+
+    private fun section(repository: GatewayRepository) = GatewaysSection(repository) { it.value in signedIn }
 
     @Test
     fun exportsAddressProviderNameAndPrimaryOnly() = runTest {
@@ -105,5 +108,28 @@ class GatewaysSectionTest {
         val result = section.restore(handmade, headerFrom())
         assertEquals(listOf(saved, "https://new.gateway.test"), repository.all().gateways.map { it.url })
         assertEquals(listOf("ftp://files.test"), result.skipped.map { it.key })
+    }
+
+    @Test
+    fun undoForgetsOnlyTheRestoredGatewaysThatStillWaitToBeSignedInTo() = runTest {
+        val repository = GatewayRepository(InMemoryKeyValueStore())
+        repository.save(SavedGateway("https://mine.gateway.test"))
+        val section = section(repository)
+        val three = Json.parseToJsonElement(
+            """[{"url":"https://gateway.test"},{"url":"https://second.gateway.test:9119"},{"url":"https://third.gateway.test"},{"url":"https://mine.gateway.test"}]""",
+        )
+        val snapshot = section.snapshot(three)
+        assertEquals(3, section.restore(three, headerFrom()).applied)
+
+        // Signed in to one and moved on to another, so the signed-in one isn't the gateway in use.
+        signedIn += "https://second.gateway.test:9119"
+        repository.select("https://third.gateway.test")
+
+        section.revert(snapshot)
+        // The one never signed in to goes; the signed-in one, the one in use and the one that was here before stay.
+        assertEquals(
+            listOf("https://mine.gateway.test", "https://second.gateway.test:9119", "https://third.gateway.test"),
+            repository.all().gateways.map { it.url },
+        )
     }
 }

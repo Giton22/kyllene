@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.backup
 
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.settings.BlobFile
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -62,12 +63,14 @@ fun appBackupSections(
     settings: SettingsStore,
     checks: BackupDeviceChecks,
     gateways: GatewayRepository,
+    /** Whether this device is signed in to a gateway (see [GatewaysSection]). */
+    holdsSignIn: suspend (GatewayUrl) -> Boolean,
     wallpaper: WallpaperStore,
     /** Where the chat background a restore replaced waits for its undo. */
     undoFile: BlobFile,
 ): List<BackupSection> = listOf(
     SettingsSection(settings, checks, gateways),
-    GatewaysSection(gateways),
+    GatewaysSection(gateways, holdsSignIn),
     WallpaperSection(wallpaper, undoFile),
 )
 

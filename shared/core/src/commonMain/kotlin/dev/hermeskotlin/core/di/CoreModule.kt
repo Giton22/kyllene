@@ -176,7 +176,9 @@ val coreModule = module {
     single { BackupCodec(get()) }
     single { BackupInstall(get()) }
     single {
-        val sections = appBackupSections(get(), get(), get(), get(), get(named(UNDO_WALLPAPER_FILE)))
+        val auth = get<AuthApi>()
+        // An undo keeps a restored gateway that was signed in to since: only removing it in Gateways signs out of it.
+        val sections = appBackupSections(get(), get(), get(), auth::hasStoredSession, get(), get(named(UNDO_WALLPAPER_FILE)))
         SettingsBackup(get(), sections, get(), get(), get(), get())
     }
     // Backups go to the gateway beside the chat's uploads, whose folder lookup they share.

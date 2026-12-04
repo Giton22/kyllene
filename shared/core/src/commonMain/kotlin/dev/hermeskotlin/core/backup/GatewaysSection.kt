@@ -28,8 +28,12 @@ internal data class BackupGateway(
  *
  * An address is written without any `user:password@`, which are credentials, and read without it too, so neither a
  * backup nor its preview ever carries one. A gateway saved here with one counts as the same gateway.
+ * [holdsSignIn] says whether this device is signed in to a gateway, which an undo then leaves alone.
  */
-class GatewaysSection(private val repository: GatewayRepository) : UndoableSection {
+class GatewaysSection(
+    private val repository: GatewayRepository,
+    private val holdsSignIn: suspend (GatewayUrl) -> Boolean,
+) : UndoableSection {
 
     override val id: String = ID
 
@@ -61,11 +65,17 @@ class GatewaysSection(private val repository: GatewayRepository) : UndoableSecti
     override suspend fun snapshot(backup: JsonElement): JsonElement =
         HermesJson.encodeToJsonElement(ListSerializer(String.serializer()), runCatching { read(backup).new().map { it.url } }.getOrDefault(emptyList()))
 
-    /** Forgets the gateways the restore added, except the one in use: it was signed in to since. */
+    /**
+     * Forgets the gateways the restore added and that still wait to be signed in to. One that's in use or holds a
+     * sign-in stays: forgetting it here would leave its sign-in and its chats behind, which only removing it in
+     * Gateways clears away.
+     */
     override suspend fun revert(snapshot: JsonElement) {
         val added = HermesJson.decodeFromJsonElement(ListSerializer(String.serializer()), snapshot)
-        val current = repository.all().currentUrl
-        for (url in added) if (url != current) repository.remove(url)
+        for (url in added) {
+            val gateway = GatewayUrl.parseOrNull(url) ?: continue
+            if (url != repository.all().currentUrl && !holdsSignIn(gateway)) repository.remove(url)
+        }
     }
 
     private class Read(val gateways: List<BackupGateway>, val unreadable: List<String>)

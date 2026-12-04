@@ -63,11 +63,14 @@ class TestInstall(scope: TestScope, deviceName: String = "Test Phone 8", val dis
     val device = BackupDevice("android", "1.42.0", { deviceName }) { "2026-12-04-1115" }
     val installs = BackupInstall(disk)
 
+    /** The gateways this install is signed in to, by address. */
+    val signedIn = mutableSetOf<String>()
+
     /** Where the facade does its work; only the test's scheduler runs it. */
     val work = StandardTestDispatcher(scope.testScheduler)
 
     /** The app's own list of sections, over this install's stores. */
-    val sections = appBackupSections(settings, checks, gateways, wallpaper, undoFile)
+    val sections = appBackupSections(settings, checks, gateways, { it.value in signedIn }, wallpaper, undoFile)
     val backup = SettingsBackup(
         codec = codec,
         sections = sections,
