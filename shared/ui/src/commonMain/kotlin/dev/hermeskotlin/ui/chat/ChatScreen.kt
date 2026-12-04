@@ -24,6 +24,8 @@ import dev.hermeskotlin.ui.hasSpeechPlayback
 import dev.hermeskotlin.ui.hasVoice
 import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.isDesktop
+import dev.hermeskotlin.ui.fullScreenDialogProperties
+import dev.hermeskotlin.ui.DialogStatusBarAppearance
 import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
@@ -44,9 +46,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.core.media.GatewayFileKind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.width
 import org.koin.compose.koinInject
 import com.composables.icons.lucide.File
@@ -288,6 +290,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.GatewayNotice
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.SendCheck
@@ -361,6 +364,7 @@ import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.labelledIconWidth
 import dev.hermeskotlin.designsystem.components.CopyButton
 import dev.hermeskotlin.designsystem.components.Dialog
+import androidx.compose.ui.window.Dialog as WindowDialog
 import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.IconButton
 import dev.hermeskotlin.designsystem.components.MenuAction
@@ -673,6 +677,10 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
+        onOpenSubagentTranscript = { if (docked) previewing = null },
+        loadSubagentTranscript = { id, cursor ->
+            if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
+        },
         onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
@@ -894,12 +902,75 @@ internal fun ChatView(
     imagePaste: Modifier = Modifier,
     /** A panel at the right, beside the conversation: the desktop's file rail. */
     rail: (@Composable () -> Unit)? = null,
+    onOpenSubagentTranscript: () -> Unit = {},
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
     onOpenToolDetails: () -> Unit = {},
     onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
+    val composerFocus = remember { FocusRequester() }
+    var focusComment by remember { mutableStateOf<Long?>(null) }
+    val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
+    val commentHost = remember(comments, actions, composerShown) {
+        if (!composerShown) return@remember null
+        object : CommentHost {
+            override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
+                when (action) {
+                    SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
+                    SelectionAction.Explain -> actions.explain(source, anchor)
+                    SelectionAction.AskAside -> {
+                        actions.askAside(source, anchor)
+                        composerFocus.requestFocus()
+                    }
+                }
+            }
+            override fun highlights(messageKey: String) =
+                comments.filter { it.source.messageKey == messageKey }.flatMap { it.highlights }
+        }
+    }
+    var selectedDelegationReply by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
+    var selectedSubagentKey by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
+    fun closeSubagents() {
+        selectedDelegationReply = null
+        selectedSubagentKey = null
+    }
+    val subagents = remember(state.messages, state.subagents) {
+        if (state.subagents.isEmpty()) state.subagents else {
+            val owners = state.messages.asSequence().filterIsInstance<ChatMessage.Assistant>()
+                .flatMap { it.tools.asSequence() }.filter { it.name == "delegate_task" }
+                .flatMap { call -> call.tasks.mapNotNull { task -> task.transcriptId?.let { it to call.id } } }
+                .toMap()
+            state.subagents.map { child -> owners[child.id]?.let { child.copy(toolId = it) } ?: child }
+        }
+    }
+    val inspected = remember(state.messages, subagents, selectedDelegationReply, selectedSubagentKey) {
+        val reply = selectedDelegationReply ?: return@remember null
+        val selected = selectedSubagentKey ?: return@remember null
+        selectedDelegationRow(state.messages, subagents, reply, selected)
+    }
+    val subagentInspector: (@Composable () -> Unit)? = inspected?.let { row ->
+        {
+            key(conversationKey, selectedDelegationReply, selectedSubagentKey) {
+                CompositionLocalProvider(
+                    LocalCommentHost provides commentHost,
+                    LocalMediaLoader provides actions::loadMedia,
+                    LocalOpenImage provides onViewImage,
+                    LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
+                ) {
+                    SubagentInspector(
+                        selected = row,
+                        runtimeId = state.runtimeSessionId.takeIf { connected },
+                        load = loadSubagentTranscript,
+                        onStop = actions::stopSubagent,
+                        onDismiss = ::closeSubagents,
+                        desktop = isDesktop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
     val density = LocalDensity.current
     var chatPaneWidth by remember { mutableStateOf(0.dp) }
-    val canDockTools = isDesktop
     var toolSelection by rememberSaveable(conversationKey) { mutableStateOf<Pair<String, String>?>(null) }
     val selectedTool = toolSelection
     val toolReplyKey = selectedTool?.first
@@ -910,12 +981,13 @@ internal fun ChatView(
                 ?.tools?.filter { it.name != MESSAGE_AGENT_TOOL }?.takeIf { it.isNotEmpty() }
         }
     }
-    // Opening a different inspector or losing the owning reply ends this selection.
     LaunchedEffect(rail != null, inspectedTools != null) {
         if (rail != null || inspectedTools == null) toolSelection = null
     }
-    val showToolDetails = inspectedTools != null && rail == null
-    val desktopDetailsOpen = isDesktop && (showToolDetails || rail != null)
+    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null
+    val inspectorInRail = isDesktop && rail == null && subagentInspector != null
+    val desktopRail = if (inspectorInRail) subagentInspector else rail
+    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null)
     val savedRailWidth = LocalAppSettings.current.detailRailWidth
     var preferredRailWidth by remember(savedRailWidth) { mutableStateOf(savedRailWidth?.dp) }
     var draggedRailWidth by remember(desktopDetailsOpen) { mutableStateOf<Dp?>(null) }
@@ -924,6 +996,16 @@ internal fun ChatView(
     val railWidth = if (desktopDetailsOpen) {
         (draggedRailWidth ?: preferredRailWidth ?: defaultRailWidth).coerceIn(railLimits)
     } else 0.dp
+    val fullTranscriptOpen = !isDesktop && subagentInspector != null
+    if (fullTranscriptOpen) {
+        WindowDialog(onDismissRequest = ::closeSubagents, properties = fullScreenDialogProperties()) {
+            val backgroundColor = Theme[colors][background]
+            DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
+            Box(Modifier.fillMaxSize().background(backgroundColor).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                subagentInspector?.invoke()
+            }
+        }
+    }
     val canAttach = attachmentPicker != null && connected && attachments.size < OutgoingAttachment.MAX_COUNT
     var dropping by remember { mutableStateOf(false) }
     // A chat that stops taking files mid-drag takes its drop target away, which then says nothing more.
@@ -961,36 +1043,16 @@ internal fun ChatView(
             val key = readAloud.key ?: return@LaunchedEffect
             if (state.historyLoaded && state.messages.none { it.key == key }) actions.stopReading()
         }
-        val composerFocus = remember { FocusRequester() }
-        var focusComment by remember { mutableStateOf<Long?>(null) }
-        val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
-        val commentHost = remember(comments, actions, composerShown) {
-            if (!composerShown) return@remember null
-            object : CommentHost {
-                override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
-                    when (action) {
-                        SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
-                        SelectionAction.Explain -> actions.explain(source, anchor)
-                        SelectionAction.AskAside -> {
-                            actions.askAside(source, anchor)
-                            composerFocus.requestFocus()
-                        }
-                    }
-                }
-                override fun highlights(messageKey: String) =
-                    comments.filter { it.source.messageKey == messageKey }.flatMap { it.highlights }
-            }
-        }
         // The rail takes the right of the screen; the conversation centres in what's left.
-        if (rail != null || showToolDetails) {
+        if (desktopRail != null || showToolDetails) {
             Box(
                 Modifier.align(Alignment.TopEnd).width(railWidth).fillMaxHeight()
                     .background(Theme[colors][background]).border(1.dp, Theme[colors][stroke]),
             ) {
-                if (rail != null) rail()
+                if (desktopRail != null) desktopRail()
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
                     CompositionLocalProvider(LocalCommentHost provides commentHost) {
-                        ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = canDockTools) {
+                        ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = isDesktop) {
                             toolSelection = null
                         }
                     }
@@ -1044,7 +1106,6 @@ internal fun ChatView(
             // up over the greeting like a menu and the box being typed in doesn't move.
             // The lists' own height, measured as they open and fade out, is taken off: a composer that grows (lines,
             // attachments) stays centred as a whole.
-            val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
             var slashListHeight by remember(composerShown) { mutableIntStateOf(0) }
             var referenceListsHeight by remember(composerShown) { mutableIntStateOf(0) }
             val restingDock = (dockHeight - slashListHeight - referenceListsHeight).coerceAtLeast(0)
@@ -1123,7 +1184,7 @@ internal fun ChatView(
             }
             val shortcutScope = rememberCoroutineScope()
             // The desktop's keys for the chat; a voice chat over it has the screen.
-            ShortcutHandler(enabled = keysEnabled && !voiceFull && !(showToolDetails && !canDockTools)) { shortcut ->
+            ShortcutHandler(enabled = keysEnabled && !fullTranscriptOpen && !voiceFull && !(showToolDetails && !isDesktop)) { shortcut ->
                 when (shortcut) {
                     Shortcut.FocusComposer -> composerShown.also { if (it) composerFocus.requestFocus() }
                     Shortcut.FindInChat -> true.also {
@@ -1212,7 +1273,15 @@ internal fun ChatView(
                             LocalOpenImage provides onViewImage,
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                             LocalNotice provides onNotice,
-                            LocalSubagents provides SubagentContext(state.subagents, actions::stopSubagent),
+                            LocalSubagents provides SubagentContext(
+                                subagents,
+                                onStop = (actions::stopSubagent).takeIf { connected && state.runtimeSessionId != null },
+                            ) { reply, selected ->
+                                toolSelection = null
+                                onOpenSubagentTranscript()
+                                selectedDelegationReply = reply
+                                selectedSubagentKey = selected
+                            },
                             LocalAgentScreenChat provides agentScreenChat,
                             LocalScreenViews provides LocalAgentScreens.current.let { screens ->
                                 // Worked out again when a tool call changes, not on every token of a reply.
@@ -1232,6 +1301,7 @@ internal fun ChatView(
                             LocalAgentScreenSend provides onCardAnswer,
                             LocalCommentHost provides commentHost,
                             LocalOpenToolDetails provides { replyKey, toolId ->
+                                closeSubagents()
                                 onOpenToolDetails()
                                 toolSelection = replyKey to toolId
                             },
@@ -3265,7 +3335,7 @@ internal fun AssistantReply(
         if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
         if (generated.isNotEmpty()) ReplyMediaList(remember(generated) { generated.map { it.asMedia() } })
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
-        message.tools.filter { it.name == "delegate_task" }.forEach { DelegationCard(it) }
+        DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
         message.tools.filter { it.name == MESSAGE_AGENT_TOOL }.forEach { MessagedLine(it) }
         if (text.isNotBlank()) {
