@@ -45,6 +45,15 @@ class ReplyMediaTest {
     }
 
     @Test
+    fun anImagePreviewDirectiveKeepsItsPositionAfterMarkdownIsRemoved() {
+        val (_, media) = extractReplyMedia(
+            "![First](/x.png) ::preview{file=\"/y.png\"}\nMEDIA:/z.png\n![Second](/y.png)",
+        )
+        assertEquals(listOf("x.png", "y.png", "z.png"), media.map { it.name })
+        assertTrue(media[1].isImage && media[1].preview)
+    }
+
+    @Test
     fun remoteAndInlineImagesAreKeptAsSources() {
         val (_, media) = extractReplyMedia("""![chart](https://example.com/c.png "Chart") ![](data:image/png;base64,AAAA)""")
         assertEquals(listOf("https://example.com/c.png", "data:image/png;base64,AAAA"), media.map { it.source })

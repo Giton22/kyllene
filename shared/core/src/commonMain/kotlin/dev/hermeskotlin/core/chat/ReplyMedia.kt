@@ -141,14 +141,16 @@ private fun deliveryPositions(text: String): Map<String, Int> {
     var masked = maskCode(text)
 
     fun record(match: MatchResult, sourceGroup: Int) {
-        val source = text.substring(match.groups[sourceGroup]!!.range)
-        val start = match.range.first
+        val range = match.groups[sourceGroup]!!.range
+        val source = text.substring(range)
+        val start = range.first
         positions[source] = minOf(start, positions[source] ?: start)
     }
 
     masked = MARKDOWN_IMAGE.replace(masked) {
         record(it, 2)
-        CODE_MASK.toString().repeat(it.value.length)
+        // Preserve offsets while allowing a following preview directive to be alone on the line.
+        " ".repeat(it.value.length)
     }
     masked = PREVIEW_DIRECTIVE.replace(masked) {
         record(it, 1)

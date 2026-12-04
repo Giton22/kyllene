@@ -87,7 +87,6 @@ import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.IconButton
-import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.label
@@ -159,6 +158,7 @@ internal fun ReplyImage(
     onAllowWebImage: () -> Unit,
     viewerGallery: ViewerGallery? = null,
     stablePreview: Boolean = false,
+    onRetry: () -> Unit = {},
 ) {
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
@@ -179,8 +179,8 @@ internal fun ReplyImage(
     val ratio = if (stablePreview) galleryRatio ?: pictureRatio else null
     val gallerySize = ratio?.let { aspect ->
         val showStatus = consentHost != null || (selected?.loading == false && shown?.painter == null)
-        // Fit the picture in the measured frame, with room for actionable status text when needed.
-        Modifier.heightIn(min = MinTouchTarget, max = 480.dp).layout { measurable, constraints ->
+        // Reserve room for a portrait even when the first picture is a panorama.
+        Modifier.heightIn(min = 160.dp, max = 480.dp).layout { measurable, constraints ->
             val height = constraints.constrainHeight((constraints.maxWidth / aspect).roundToInt())
             val frame = measurable.measure(
                 constraints.copy(minHeight = height, maxHeight = if (showStatus) constraints.maxHeight else height),
@@ -207,7 +207,10 @@ internal fun ReplyImage(
                 if (canOpen) {
                     viewerGallery?.select(item)
                     open(request)
-                } else selected?.retry?.invoke()
+                } else {
+                    selected?.retry?.invoke()
+                    onRetry()
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -337,11 +340,12 @@ internal val LocalNotice = staticCompositionLocalOf<(String) -> Unit> { {} }
 /** Full-screen picture with pinch-zoom (double-tap resets), Save and Share. */
 @Composable
 internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(request) {
-    val gallery = request.gallery
-    val selected = gallery?.selected
+    val liveGallery = request.gallery
+    val gallery = liveGallery?.takeIf { it.images.size > 1 }
+    val selected = liveGallery?.selected
     val image = remember(request, selected) { selected?.let { ViewerImage(it.name, source = it.source) } ?: request }
-    val remoteHost = selected?.takeUnless { gallery.canLoad(it) }?.let(::replyImageWebHost)
-    val load = if (gallery != null) rememberGalleryLoader() else LocalMediaLoader.current
+    val remoteHost = selected?.takeUnless { liveGallery.canLoad(it) }?.let(::replyImageWebHost)
+    val load = if (liveGallery != null) rememberGalleryLoader() else LocalMediaLoader.current
     val actions = rememberMediaActions()
     val scope = rememberCoroutineScope()
     val (selectedPicture, shownPicture) = rememberPictureTransition(
@@ -357,8 +361,9 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     }
     val shownImage = shownPicture?.image ?: image
     val canZoom = shownPicture?.painter != null
-    var scale by remember(shownImage) { mutableFloatStateOf(1f) }
-    var offset by remember(shownImage) { mutableStateOf(Offset.Zero) }
+    val zoomKey = shownImage.source ?: shownImage
+    var scale by remember(zoomKey) { mutableFloatStateOf(1f) }
+    var offset by remember(zoomKey) { mutableStateOf(Offset.Zero) }
     // The displayed picture can change while the detector is deciding between a tap and a double tap.
     val zoomOnDoubleTap by rememberUpdatedState<() -> Unit> {
         if (canZoom) {
@@ -401,7 +406,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             ) {
                 val painter = shownPicture?.painter
                 when {
-                    remoteHost != null && selected != null -> WebImageConsent(remoteHost) { gallery.allow(selected) }
+                    remoteHost != null && selected != null -> WebImageConsent(remoteHost) { liveGallery.allow(selected) }
                     painter != null -> Image(
                         painter = painter,
                         contentDescription = shownPicture.image.name,
@@ -524,7 +529,7 @@ private fun rememberPictureFrame(image: ViewerImage, maxEdge: Int, load: suspend
                 is FileDownload.Failed -> LoadedBytes(null, fileProblemWords(result.problem))
             }
         } else {
-            val bytes = if (maxEdge == INLINE_EDGE) withTimeoutOrNull(20_000) { image.source?.let { load(it) } }
+            val bytes = if (maxEdge == INLINE_EDGE) withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { image.source?.let { load(it) } }
                 else image.source?.let { load(it) }
             LoadedBytes(bytes)
         }

@@ -156,6 +156,111 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun morePicturesAppearInAnAlreadyOpenFullScreenGallery() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val dunes = ReplyMedia("/dunes.png", "Dunes", isImage = true)
+        val pictures = mutableStateOf(listOf(coast))
+        setContent {
+            HermesTheme {
+                var request by remember { mutableStateOf<ViewerImage?>(null) }
+                CompositionLocalProvider(LocalMediaLoader provides { png }, LocalOpenImage provides { request = it }) {
+                    ReplyMediaList(pictures.value)
+                    request?.let { ImageViewer(it) { request = null } }
+                }
+            }
+        }
+        val preview = hasContentDescription(coast.name) and hasClickAction() and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+        onNode(preview).performClick()
+        val inDialog = hasAnyAncestor(isDialog())
+        val first = inDialog and isSelectable() and hasContentDescription(coast.name)
+        onNode(first).assertDoesNotExist()
+        runOnIdle { pictures.value += hills }
+        onNode(first).assertIsSelected()
+        runOnIdle { pictures.value += dunes }
+        val third = onNode(inDialog and isSelectable() and hasContentDescription(dunes.name))
+        third.performClick()
+        third.assertIsSelected()
+        waitUntil {
+            onAllNodes(inDialog and !isSelectable() and hasContentDescription(dunes.name)).fetchSemanticsNodes().size == 1
+        }
+    }
+
+    @Test
+    fun aPortraitIsUsableInAGalleryThatStartsWithAPanorama() = runComposeUiTest {
+        val panorama = ReplyMedia("/panorama.png", "Panorama", isImage = true)
+        val portrait = ReplyMedia("/portrait.png", "Portrait", isImage = true)
+        val panoramaBytes = png(1280, 1)
+        val portraitBytes = png(8, 20)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == panorama.source) panoramaBytes else portraitBytes }) {
+                    ReplyMediaList(listOf(panorama, portrait))
+                }
+            }
+        }
+        val first = hasContentDescription(panorama.name) and !isSelectable()
+        val next = hasContentDescription(portrait.name) and !isSelectable()
+        waitUntil { onAllNodes(first).fetchSemanticsNodes().size == 1 }
+        val frame = onNode(first).fetchSemanticsNode().boundsInRoot
+        onNode(isSelectable() and hasContentDescription(portrait.name)).performClick()
+        waitUntil { onAllNodes(next).fetchSemanticsNodes().size == 1 }
+        val portraitFrame = onNode(next).fetchSemanticsNode().boundsInRoot
+        assertEquals(frame, portraitFrame)
+        assertTrue(portraitFrame.height >= 144f, "Portrait preview was only ${portraitFrame.height}px high")
+    }
+
+    @Test
+    fun anImageLoadExceptionDoesNotPreventSelectingTheNextPicture() = runComposeUiTest {
+        val missing = ReplyMedia("/missing.png", "Missing", isImage = true)
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides {
+                    if (it == missing.source) throw IllegalStateException("Image unavailable")
+                    png
+                }) {
+                    ReplyMediaList(listOf(missing, coast))
+                }
+            }
+        }
+        waitUntil { onAllNodes(hasText("Missing", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        onNode(isSelectable() and hasContentDescription(coast.name)).performClick()
+        val preview = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
+    fun retryingThePreviewAlsoRefreshesItsThumbnail() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val green = png(16, 12, 0x00ff00)
+        var available = false
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides {
+                    delay(100)
+                    if (it == coast.source && !available) null else green
+                }) {
+                    ReplyMediaList(listOf(coast, hills))
+                }
+            }
+        }
+        val retry = hasText("Coast", substring = true) and hasClickAction()
+        val coastThumbnail = onNode(isSelectable() and hasContentDescription(coast.name))
+        waitUntil { onAllNodes(retry).fetchSemanticsNodes().size == 1 }
+        runOnIdle { available = true }
+        onNode(retry).performClick()
+        val preview = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+        waitUntil {
+            val pixels = coastThumbnail.captureToImage().toPixelMap()
+            pixels[pixels.width / 3, pixels.height / 3] == Color.Green
+        }
+    }
+
+    @Test
     fun openingTheDefaultPictureKeepsItSelectedWhenAnEarlierPictureArrives() = runComposeUiTest {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val hills = ReplyMedia("/hills.png", "Hills", isImage = true)

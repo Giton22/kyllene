@@ -93,6 +93,7 @@ internal fun Modifier.viewerChromeInput(
     // Observe without consuming gestures so a tap, pan, pinch or thumbnail click still reaches its target.
     return then(keyboard).pointerInput(chrome, gallery) {
         awaitPointerEventScope {
+            var lastMoveActivity = -100L
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 chrome.pointerDown = event.changes.any { it.pressed }
@@ -103,7 +104,14 @@ internal fun Modifier.viewerChromeInput(
                             (event.type == PointerEventType.Move || event.type == PointerEventType.Enter))) {
                         chrome.visible = true
                     }
-                    if (chrome.visible) chrome.activity++
+                    if (chrome.visible && !chrome.pointerDown) {
+                        val move = event.type == PointerEventType.Move
+                        val time = event.changes.firstOrNull()?.uptimeMillis ?: 0L
+                        if (!move || time - lastMoveActivity >= 100L) {
+                            if (move) lastMoveActivity = time
+                            chrome.activity++
+                        }
+                    }
                 }
             }
         }
