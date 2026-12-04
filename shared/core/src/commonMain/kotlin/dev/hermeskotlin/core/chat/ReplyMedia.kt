@@ -67,11 +67,6 @@ private const val CODE_MASK = ''
 // Braces and brackets are escaped everywhere: Android's ICU regex rejects a bare `}` that the JVM allows.
 private val PREVIEW_DIRECTIVE = Regex("""(?m)^[ \t]*::preview\{[^\}]*?file="([^"]+)"[^\}]*\}[ \t]*$""")
 
-// Read positions without changing how the three delivery forms are extracted or removed.
-private val MEDIA_IN_DELIVERY_ORDER = Regex(
-    "${MARKDOWN_IMAGE.pattern}|${PREVIEW_DIRECTIVE.pattern}|${MEDIA_TOKEN.pattern}",
-)
-
 private val TRAILING_SPACE = Regex("""(?m)[ \t]+$""")
 
 private val BLANK_LINES = Regex("""\n{3,}""")
@@ -134,14 +129,33 @@ fun extractReplyMedia(text: String, generated: List<GeneratedImage> = emptyList(
     val images = delivered.filter { it.isImage }
     if (images.size < 2) return cleaned to delivered
 
-    val positions = mutableMapOf<String, Int>()
-    MEDIA_IN_DELIVERY_ORDER.findAll(maskCode(normalized)).forEach { match ->
-        val source = (match.groups[2] ?: match.groups[3] ?: match.groups[4])?.range?.let(normalized::substring)
-        if (source != null) positions.getOrPut(source) { match.range.first }
-    }
+    val positions = deliveryPositions(normalized)
     // Keep file and widget slots intact while putting the images in their original order.
     val ordered = images.sortedBy { positions[it.source] ?: Int.MAX_VALUE }.iterator()
     return cleaned to delivered.map { if (it.isImage) ordered.next() else it }
+}
+
+/** Read positions in extraction order, masking removed matches without shifting later offsets. */
+private fun deliveryPositions(text: String): Map<String, Int> {
+    val positions = mutableMapOf<String, Int>()
+    var masked = maskCode(text)
+
+    fun record(match: MatchResult, sourceGroup: Int) {
+        val source = text.substring(match.groups[sourceGroup]!!.range)
+        val start = match.range.first
+        positions[source] = minOf(start, positions[source] ?: start)
+    }
+
+    masked = MARKDOWN_IMAGE.replace(masked) {
+        record(it, 2)
+        CODE_MASK.toString().repeat(it.value.length)
+    }
+    masked = PREVIEW_DIRECTIVE.replace(masked) {
+        record(it, 1)
+        CODE_MASK.toString().repeat(it.value.length)
+    }
+    MEDIA_TOKEN.findAll(masked).forEach { record(it, 1) }
+    return positions
 }
 
 /**

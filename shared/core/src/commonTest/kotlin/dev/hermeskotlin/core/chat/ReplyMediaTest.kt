@@ -39,6 +39,12 @@ class ReplyMediaTest {
     }
 
     @Test
+    fun aMediaImageImmediatelyBeforeMarkdownStillComesFirst() {
+        val (_, media) = extractReplyMedia("MEDIA:/tmp/first.jpg.![Second](/tmp/second.jpg)")
+        assertEquals(listOf("first.jpg", "second.jpg"), media.map { it.name })
+    }
+
+    @Test
     fun remoteAndInlineImagesAreKeptAsSources() {
         val (_, media) = extractReplyMedia("""![chart](https://example.com/c.png "Chart") ![](data:image/png;base64,AAAA)""")
         assertEquals(listOf("https://example.com/c.png", "data:image/png;base64,AAAA"), media.map { it.source })
