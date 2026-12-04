@@ -14,9 +14,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,12 +38,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -60,10 +64,23 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Search
+import com.composables.icons.lucide.X
 import com.composeunstyled.DialogPanel
 import com.composeunstyled.Scrim
 import com.composeunstyled.Text
@@ -73,14 +90,21 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.UnstyledTextField
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.accentSoft
+import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.bodySmall
-import dev.hermeskotlin.designsystem.caption
+import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.SectionLabel
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
+import dev.hermeskotlin.designsystem.radiusMedium
 import dev.hermeskotlin.designsystem.radiusSmall
+import dev.hermeskotlin.designsystem.radiusXSmall
+import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.surface2
 import dev.hermeskotlin.designsystem.surfaceElevated
 import dev.hermeskotlin.designsystem.text as textColor
@@ -122,6 +146,72 @@ fun paletteMatches(query: String, items: List<PaletteItem>): List<PaletteItem> {
 }
 
 /**
+ * Character ranges in [label] that match any word in [query] (case-insensitive), merged and sorted.
+ * Used to highlight matched query terms inside palette rows.
+ */
+internal fun paletteHighlightRanges(label: String, query: String): List<IntRange> {
+    val words = query.trim().lowercase().split(' ').filter { it.isNotEmpty() }.distinct()
+    if (words.isEmpty() || label.isEmpty()) return emptyList()
+    val lower = label.lowercase()
+    // Guard against locale-dependent case folding changing string length.
+    if (lower.length != label.length) return emptyList()
+    val hits = mutableListOf<IntRange>()
+    for (word in words) {
+        var from = 0
+        while (from < lower.length) {
+            val at = lower.indexOf(word, from)
+            if (at < 0) break
+            hits.add(at until (at + word.length))
+            from = at + word.length
+        }
+    }
+    if (hits.isEmpty()) return emptyList()
+    hits.sortBy { it.first }
+    val merged = mutableListOf(hits.first())
+    for (i in 1 until hits.size) {
+        val prev = merged.last()
+        val cur = hits[i]
+        if (cur.first <= prev.last + 1) {
+            merged[merged.lastIndex] = prev.first..maxOf(prev.last, cur.last)
+        } else {
+            merged.add(cur)
+        }
+    }
+    return merged
+}
+
+/**
+ * Splits a formatted shortcut label into individual keycap tokens:
+ * `"Ctrl+Shift+F"` -> `["Ctrl", "Shift", "F"]`, `"⇧⌘F"` -> `["⇧", "⌘", "F"]`, `"Ctrl++"` -> `["Ctrl", "+"]`.
+ */
+internal fun shortcutKeycaps(hint: String): List<String> {
+    val trimmed = hint.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed == "+") return listOf("+")
+    if (trimmed.first() in MAC_MODIFIERS) {
+        val result = mutableListOf<String>()
+        var i = 0
+        while (i < trimmed.length && trimmed[i] in MAC_MODIFIERS) {
+            result.add(trimmed[i].toString())
+            i++
+        }
+        val tail = trimmed.substring(i).trim()
+        if (tail.isNotEmpty()) result.add(tail)
+        return result
+    }
+    if ('+' in trimmed) {
+        val endsWithPlus = trimmed.endsWith("++")
+        val body = if (endsWithPlus) trimmed.dropLast(1) else trimmed
+        val parts = body.split('+').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (endsWithPlus) parts.add("+")
+        return parts
+    }
+    return listOf(trimmed)
+}
+
+private val MAC_MODIFIERS = setOf('⌘', '⇧', '⌥', '⌃')
+
+/**
  * Hermes Desktop's Ctrl+K: one field to reach a chat, a page or an action. Up and Down pick, Enter runs,
  * Escape closes. [onSearchAll] adds a last row that searches every chat for what's typed.
  */
@@ -131,16 +221,20 @@ fun CommandPalette(
     items: List<PaletteItem>,
     onDismiss: () -> Unit,
     onSearchAll: ((String) -> Unit)? = null,
+    /** Starting text in the search field, for previews. */
+    initialQuery: String = "",
 ) {
-    val query = remember { TextFieldState() }
+    val query = remember { TextFieldState(initialQuery) }
     val focus = remember { FocusRequester() }
     var selected by remember { mutableIntStateOf(0) }
     // Whether the arrow keys or typing moved the highlight last: then the pointer takes it back only by moving,
     // not when rows slide under it as the list scrolls or filters.
     var byKeys by remember { mutableStateOf(true) }
+    var openedOnce by remember { mutableStateOf(false) }
     LaunchedEffect(visible) {
         if (visible) {
-            query.clearText()
+            if (openedOnce) query.clearText()
+            openedOnce = true
             selected = 0
             byKeys = true
         }
@@ -197,11 +291,21 @@ fun CommandPalette(
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .clip(shape)
                         .background(Theme[colors][surfaceElevated], shape)
                         .border(1.dp, Theme[colors][stroke], shape),
                 ) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        UnstyledIcon(Lucide.Search, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        UnstyledIcon(
+                            Lucide.Search,
+                            contentDescription = null,
+                            tint = if (typed.isNotEmpty()) Theme[colors][accentText] else Theme[colors][textTertiary],
+                            modifier = Modifier.size(18.dp),
+                        )
                         LaunchedEffect(visible) { if (visible) focus.requestFocus() }
                         UnstyledTextField(
                             state = query,
@@ -212,7 +316,6 @@ fun CommandPalette(
                             lineLimits = TextFieldLineLimits.SingleLine,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = 12.dp)
                                 .focusRequester(focus)
                                 .onPreviewKeyEvent { event ->
                                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -226,47 +329,125 @@ fun CommandPalette(
                                 },
                         ) {
                             TextInput(placeholder = {
-                                Text(stringResource(Res.string.app_palette_placeholder), style = Theme[typography][body], color = Theme[colors][textTertiary])
+                                Text(
+                                    stringResource(Res.string.app_palette_placeholder),
+                                    style = Theme[typography][body],
+                                    color = Theme[colors][textTertiary],
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             })
                         }
-                    }
-                    Box(Modifier.fillMaxWidth().background(Theme[colors][stroke]).heightIn(min = 1.dp, max = 1.dp))
-                    if (rows.isEmpty()) {
-                        Text(
-                            stringResource(Res.string.app_palette_nothing),
-                            style = Theme[typography][bodySmall],
-                            color = Theme[colors][textTertiary],
-                            modifier = Modifier.padding(16.dp),
+                        if (query.text.isNotEmpty()) {
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Theme[colors][surface2])
+                                    .handCursor()
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = rememberHoverIndication(Theme[colors][textSecondary], CircleShape),
+                                        role = Role.Button,
+                                    ) {
+                                        query.clearText()
+                                        runCatching { focus.requestFocus() }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                UnstyledIcon(
+                                    Lucide.X,
+                                    contentDescription = stringResource(Res.string.app_clear),
+                                    tint = Theme[colors][textSecondary],
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                        Keycap(
+                            text = "Esc",
+                            emphasized = false,
+                            onClick = onDismiss,
+                            contentDescription = stringResource(Res.string.app_dismiss),
                         )
                     }
-                    ScrollbarBox(
-                        list,
-                        // The panel doesn't scroll, so a new place on it is the pointer really moving.
-                        Modifier.fillMaxWidth().pointerInput(Unit) {
-                            var last: Offset? = null
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val at = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()?.position ?: continue
-                                    if (last != null && at != last) byKeys = false
-                                    last = at
-                                }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                    if (rows.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .background(Theme[colors][surface2], RoundedCornerShape(Theme[radii][radiusMedium])),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                UnstyledIcon(Lucide.Search, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp))
                             }
-                        },
-                    ) {
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp)) {
-                            itemsIndexed(rows) { index, item ->
-                                if (index == 0 || rows[index - 1].group != item.group) {
-                                    Text(
-                                        item.group,
-                                        style = Theme[typography][caption],
-                                        color = Theme[colors][textTertiary],
-                                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = if (index == 0) 4.dp else 12.dp, bottom = 4.dp),
+                            Text(
+                                stringResource(Res.string.app_palette_nothing),
+                                style = Theme[typography][bodySmall],
+                                color = Theme[colors][textTertiary],
+                            )
+                        }
+                    } else {
+                        ScrollbarBox(
+                            list,
+                            // The panel doesn't scroll, so a new place on it is the pointer really moving.
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .pointerInput(Unit) {
+                                var last: Offset? = null
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val at = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull()?.position ?: continue
+                                        if (last != null && at != last) byKeys = false
+                                        last = at
+                                    }
+                                }
+                            },
+                        ) {
+                            LazyColumn(
+                                Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                                state = list,
+                                contentPadding = PaddingValues(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+                            ) {
+                                itemsIndexed(rows) { index, item ->
+                                    val newGroup = index == 0 || rows[index - 1].group != item.group
+                                    if (newGroup) {
+                                        if (index > 0) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)
+                                                    .height(1.dp)
+                                                    .background(Theme[colors][stroke]),
+                                            )
+                                        }
+                                        SectionLabel(
+                                            item.group,
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    PaletteRow(
+                                        item = item,
+                                        query = typed,
+                                        selected = index == selected,
+                                        onHover = { if (!byKeys) selected = index },
+                                        onClick = { run(item) },
                                     )
                                 }
-                                PaletteRow(item, selected = index == selected, onHover = { if (!byKeys) selected = index }, onClick = { run(item) })
                             }
                         }
                     }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                    PaletteFooter(
+                        matchedCount = found.size,
+                        totalCount = kept.size,
+                        filtering = typed.isNotEmpty(),
+                    )
                 }
             }
         }
@@ -274,14 +455,34 @@ fun CommandPalette(
 }
 
 @Composable
-private fun PaletteRow(item: PaletteItem, selected: Boolean, onHover: () -> Unit, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Theme[radii][radiusSmall])
+private fun PaletteRow(
+    item: PaletteItem,
+    query: String,
+    selected: Boolean,
+    onHover: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val hover by rememberUpdatedState(onHover)
+    val accentColor = Theme[colors][accentText]
+    val highlightedLabel = remember(item.label, query, accentColor) {
+        val ranges = paletteHighlightRanges(item.label, query)
+        if (ranges.isEmpty()) {
+            AnnotatedString(item.label)
+        } else {
+            buildAnnotatedString {
+                append(item.label)
+                for (range in ranges) {
+                    addStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.SemiBold), range.first, range.last + 1)
+                }
+            }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) Theme[colors][surface2] else Color.Transparent, shape)
             .clip(shape)
+            .background(if (selected) Theme[colors][accentSoft] else Color.Transparent, shape)
             // One highlight, wherever it came from: the row under the mouse becomes the one Enter runs.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -293,20 +494,119 @@ private fun PaletteRow(item: PaletteItem, selected: Boolean, onHover: () -> Unit
             }
             .handCursor()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .semantics { this.selected = selected }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        UnstyledIcon(item.icon, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(16.dp))
+        Box(
+            Modifier
+                .size(28.dp)
+                .background(
+                    if (selected) Theme[colors][accent].copy(alpha = 0.16f) else Theme[colors][surface2],
+                    RoundedCornerShape(Theme[radii][radiusSmall]),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            UnstyledIcon(
+                item.icon,
+                contentDescription = null,
+                tint = if (selected) Theme[colors][accentText] else Theme[colors][textSecondary],
+                modifier = Modifier.size(15.dp),
+            )
+        }
         Text(
-            item.label,
-            style = Theme[typography][body],
+            highlightedLabel,
+            style = Theme[typography][body].copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
             color = Theme[colors][textColor],
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        item.hint?.let { Text(it, style = Theme[typography][caption], color = Theme[colors][textTertiary]) }
+        item.hint?.let { hint ->
+            val keys = remember(hint) { shortcutKeycaps(hint) }
+            if (keys.isNotEmpty()) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        keys.forEach { key -> Keycap(key, emphasized = selected) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A compact monospace keycap pill for keyboard shortcuts and footer hints. */
+@Composable
+private fun Keycap(
+    text: String,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentDescription: String? = null,
+) {
+    val shape = RoundedCornerShape(Theme[radii][radiusXSmall])
+    val interactive = if (onClick != null) {
+        Modifier
+            .handCursor()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = rememberHoverIndication(Theme[colors][textTertiary], shape),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
+    } else {
+        Modifier
+    }
+    Box(
+        modifier
+            .heightIn(min = 21.dp)
+            .clip(shape)
+            .background(if (emphasized) Theme[colors][surfaceElevated] else Theme[colors][surface2], shape)
+            .border(1.dp, Theme[colors][stroke], shape)
+            .then(interactive)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+            color = if (emphasized) Theme[colors][textSecondary] else Theme[colors][textTertiary],
+            maxLines = 1,
+        )
+    }
+}
+
+/** Quiet bottom strip with keyboard navigation keycaps and a compact match count. */
+@Composable
+private fun PaletteFooter(matchedCount: Int, totalCount: Int, filtering: Boolean) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Theme[colors][surface])
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            Modifier.clearAndSetSemantics {},
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Keycap("↑", emphasized = false)
+                Keycap("↓", emphasized = false)
+            }
+            Keycap("↵", emphasized = false)
+        }
+        if (totalCount > 0) {
+            Text(
+                if (filtering) "$matchedCount / $totalCount" else "$totalCount",
+                style = Theme[typography][code].copy(fontSize = 11.sp),
+                color = Theme[colors][textTertiary],
+            )
+        }
     }
 }
 
