@@ -8,7 +8,8 @@ import java.awt.Toolkit
  * after the main class (dev-hermeskotlin-desktop-MainKt), which no entry claims. Null keeps AWT's name: outside a
  * Flatpak there's no ID to use.
  */
-internal fun x11WindowClass(flatpakId: String?): String? = flatpakId?.trim()?.takeIf { it.isNotEmpty() }
+internal fun x11WindowClass(flatpakId: String?, inFlatpak: Boolean): String? =
+    if (inFlatpak) flatpakId?.trim()?.takeIf { it.isNotEmpty() } else null
 
 /**
  * Gives the windows opened after this the class [name]; only X11 has one. AWT keeps it in a private field that its
