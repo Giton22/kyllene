@@ -246,7 +246,13 @@ enum class PreviewScene(val label: String) {
  * [accent] is an [AccentPalette] name; [glow] is the Glow setting.
  */
 @Composable
-fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DEFAULT_ACCENT, glow: Boolean = true) {
+fun HeraldPreview(
+    scene: PreviewScene,
+    dark: Boolean = true,
+    accent: String = DEFAULT_ACCENT,
+    glow: Boolean = true,
+    galleryMediaLoader: suspend (String) -> ByteArray? = { null },
+) {
     val palette = AccentPalette.named(accent)
     hermesTheme(palette)(if (dark) ColorScheme.Dark else ColorScheme.Light) {
         CompositionLocalProvider(
@@ -259,12 +265,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 PreviewScene.ImageGallery -> SampleChat(
                     ChatSamples.imageGallery,
                     previewImageViewer = true,
-                    mediaLoader = { source ->
-                        when (val name = source.removePrefix("/preview/")) {
-                            "alpine-lake.jpg", "red-rocks.jpg", "tidal-coast.jpg" -> Res.readBytes("files/gallery/$name")
-                            else -> null
-                        }
-                    },
+                    mediaLoader = galleryMediaLoader,
                 )
                 PreviewScene.AgentReactions -> SampleChat(ChatSamples.agentReactions)
                 PreviewScene.Tables -> SampleChat(ChatSamples.tables)
