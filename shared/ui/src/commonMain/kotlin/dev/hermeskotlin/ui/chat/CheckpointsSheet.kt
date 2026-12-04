@@ -415,7 +415,13 @@ private fun DiffText(diff: CheckpointDiff) {
     val style = Theme[typography][code].copy(fontSize = 11.5.sp, lineHeight = 18.sp)
     val parsedStat = remember(diff.stat) { parseDiffStat(diff.stat) }
     val lines = remember(diff.diff) {
-        if (diff.diff.isBlank()) emptyList() else diff.diff.trimEnd().lines().take(DIFF_LINES)
+        if (diff.diff.isBlank()) {
+            emptyList()
+        } else {
+            val raw = diff.diff.trimEnd().lines().take(DIFF_LINES)
+            val kinds = classifyDiffLines(raw)
+            raw.zip(kinds) { line, kind -> trimDiffLine(line) to kind }
+        }
     }
     Column(Modifier.fillMaxWidth()) {
         if (diff.stat.isNotBlank()) {
@@ -436,8 +442,7 @@ private fun DiffText(diff: CheckpointDiff) {
                             .padding(vertical = 8.dp),
                     ) {
                         Column(Modifier.widthIn(min = minLineWidth).width(IntrinsicSize.Max)) {
-                            lines.forEach { line ->
-                                val kind = classifyDiffLine(line)
+                            lines.forEach { (line, kind) ->
                                 val color = when (kind) {
                                     DiffLineKind.Added -> added
                                     DiffLineKind.Removed -> removed
@@ -487,19 +492,28 @@ private fun DiffStatBar(rawStat: String, parsed: DiffStat?) {
     ) {
         UnstyledIcon(Lucide.FileDiff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(14.dp))
         if (parsed != null) {
-            val label = when {
-                parsed.files.isEmpty() -> rawStat.lines().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
-                parsed.files.size == 1 -> parsed.files.first()
-                else -> "${parsed.files.first()} +${parsed.files.size - 1}"
+            Row(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    parsed.files.first(),
+                    style = Theme[typography][code].copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                    color = Theme[colors][text],
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (parsed.extraFiles > 0) {
+                    Text(
+                        "+${parsed.extraFiles}",
+                        style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        color = Theme[colors][textTertiary],
+                        maxLines = 1,
+                    )
+                }
             }
-            Text(
-                label,
-                style = Theme[typography][code].copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                color = Theme[colors][text],
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
             if (parsed.insertions > 0) {
                 DiffCountPill("+${parsed.insertions}", Theme[colors][success], Theme[colors][successSoft])
             }
@@ -536,33 +550,89 @@ internal data class DiffStat(
     val files: List<String>,
     val insertions: Int,
     val deletions: Int,
-)
+    val fileCount: Int = files.size,
+) {
+    val extraFiles: Int get() = (fileCount - 1).coerceAtLeast(0)
+}
 
 internal enum class DiffLineKind { Added, Removed, Hunk, FileHeader, Context }
 
-internal fun classifyDiffLine(line: String): DiffLineKind = when {
+internal fun classifyDiffLine(line: String, inHunk: Boolean = false): DiffLineKind = when {
+    line.startsWith("diff --git ") -> DiffLineKind.FileHeader
+    !inHunk && isFileHeaderLine(line) -> DiffLineKind.FileHeader
     line.startsWith("@@") -> DiffLineKind.Hunk
-    line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git ") || line.startsWith("index ") -> DiffLineKind.FileHeader
     line.startsWith("+") -> DiffLineKind.Added
     line.startsWith("-") -> DiffLineKind.Removed
     else -> DiffLineKind.Context
 }
 
+internal fun classifyDiffLines(lines: List<String>): List<DiffLineKind> {
+    var inHunk = false
+    return List(lines.size) { index ->
+        val line = lines[index]
+        when {
+            line.startsWith("diff --git ") -> {
+                inHunk = false
+                DiffLineKind.FileHeader
+            }
+            inHunk && isNextFileHeaderStart(lines, index) -> {
+                inHunk = false
+                DiffLineKind.FileHeader
+            }
+            !inHunk && isFileHeaderLine(line) -> DiffLineKind.FileHeader
+            line.startsWith("@@") -> {
+                inHunk = true
+                DiffLineKind.Hunk
+            }
+            line.startsWith("+") -> DiffLineKind.Added
+            line.startsWith("-") -> DiffLineKind.Removed
+            else -> DiffLineKind.Context
+        }
+    }
+}
+
+private fun isFileHeaderLine(line: String): Boolean =
+    line.startsWith("+++ ") ||
+        line.startsWith("--- ") ||
+        line.startsWith("index ") ||
+        line.startsWith("new file mode ") ||
+        line.startsWith("deleted file mode ") ||
+        line.startsWith("old mode ") ||
+        line.startsWith("new mode ") ||
+        line.startsWith("similarity index ") ||
+        line.startsWith("rename from ") ||
+        line.startsWith("rename to ") ||
+        line.startsWith("Binary files ")
+
+private fun isNextFileHeaderStart(lines: List<String>, index: Int): Boolean =
+    lines[index].startsWith("--- ") &&
+        lines.getOrNull(index + 1)?.startsWith("+++ ") == true &&
+        lines.getOrNull(index + 2)?.startsWith("@@") == true
+
+internal fun trimDiffLine(line: String): String =
+    if (line.length <= DIFF_LINE_MAX_CHARS) line else line.take(DIFF_LINE_MAX_CHARS) + "…"
+
 internal fun parseDiffStat(stat: String): DiffStat? {
     val lines = stat.lines().map { it.trim() }.filter { it.isNotEmpty() }
     if (lines.isEmpty()) return null
     val summary = lines.last()
-    if (!STAT_FILES_RE.containsMatchIn(summary)) return null
+    val summaryFiles = STAT_FILES_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: return null
     val insertions = STAT_INSERTIONS_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val deletions = STAT_DELETIONS_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     val files = lines.dropLast(1).mapNotNull { line ->
-        val sep = line.indexOf(" | ")
+        val sep = line.lastIndexOf(" | ")
         if (sep > 0) line.substring(0, sep).trim().takeIf { it.isNotEmpty() } else null
     }
-    return DiffStat(files = files, insertions = insertions, deletions = deletions)
+    if (files.isEmpty()) return null
+    return DiffStat(
+        files = files,
+        insertions = insertions,
+        deletions = deletions,
+        fileCount = maxOf(summaryFiles, files.size),
+    )
 }
 
-private val STAT_FILES_RE = Regex("""\d+\s+files?\s+changed""")
+private val STAT_FILES_RE = Regex("""(\d+)\s+files?\s+changed""")
 private val STAT_INSERTIONS_RE = Regex("""(\d+)\s+insertions?\(\+\)""")
 private val STAT_DELETIONS_RE = Regex("""(\d+)\s+deletions?\(-\)""")
 
@@ -572,3 +642,5 @@ internal fun checkpointTime(checkpoint: Checkpoint, use24Hour: Boolean, nowMilli
 
 /** The gateway sends at most 4000 characters of diff; this many lines keeps the sheet light on a phone. */
 private const val DIFF_LINES = 400
+/** Caps any single line so horizontal intrinsic measurement stays well within Compose's Constraints limit. */
+internal const val DIFF_LINE_MAX_CHARS = 2_000
