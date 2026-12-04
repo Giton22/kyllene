@@ -52,9 +52,22 @@ data class GatewayEvent(
      * its [seq] counts in. Null on the legacy gateway, whose seqs count in `gateway.ready`'s epoch.
      */
     val replayEpoch: String? = null,
+    val execution: Execution? = null,
 ) {
     // Local to the receiving socket. The gateway's replay sequence is a separate counter.
     internal var receiveOrder: Long = 0
+
+    /** Canonical event-envelope stamp; an incomplete stamp confers no voice authority. */
+    data class Execution(val admissionId: String, val authorityEpoch: Long, val generation: Long) {
+        companion object {
+            internal fun fromEnvelope(fields: JsonObject): Execution? {
+                val id = (fields["admission_id"] as? JsonPrimitive)?.takeIf { it.isString }
+                    ?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+                fun number(key: String) = (fields[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                return Execution(id, number("authority_epoch") ?: return null, number("execution_generation") ?: return null)
+            }
+        }
+    }
 }
 
 /** A reconnect's events, handed to the chat in receive order while its attachment is prepared. */
@@ -392,6 +405,7 @@ class JsonRpcClient(
             executionGeneration = (params["execution_generation"] as? JsonPrimitive)?.longOrNull,
             admissionId = (params["admission_id"] as? JsonPrimitive)?.contentOrNull,
             replayEpoch = (params["replay_epoch"] as? JsonPrimitive)?.contentOrNull,
+            execution = GatewayEvent.Execution.fromEnvelope(params),
         ).also { it.receiveOrder = ++receivedEvents }
         if (event.sessionId != null) {
             pendingMutex.withLock { resumeBoundaries.forEach { it.record(event, sessionAuthority) } }
