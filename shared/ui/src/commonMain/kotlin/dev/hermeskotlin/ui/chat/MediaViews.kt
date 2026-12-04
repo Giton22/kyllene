@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -86,6 +87,7 @@ import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.label
@@ -175,11 +177,14 @@ internal fun ReplyImage(
     }
     val ratio = if (viewerGallery != null) galleryRatio ?: pictureRatio else null
     val gallerySize = ratio?.let { aspect ->
-        // A portrait can be taller than the cap at this width. Fit it in the measured frame.
-        Modifier.heightIn(max = 480.dp).layout { measurable, constraints ->
+        val showStatus = consentHost != null || (selected?.loading == false && shown?.painter == null)
+        // Fit the picture in the measured frame, with room for actionable status text when needed.
+        Modifier.heightIn(min = MinTouchTarget, max = 480.dp).layout { measurable, constraints ->
             val height = constraints.constrainHeight((constraints.maxWidth / aspect).roundToInt())
-            val frame = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-            layout(frame.width, height) { frame.placeRelative(0, 0) }
+            val frame = measurable.measure(
+                constraints.copy(minHeight = height, maxHeight = if (showStatus) constraints.maxHeight else height),
+            )
+            layout(frame.width, frame.height) { frame.placeRelative(0, 0) }
         }
     } ?: Modifier
     if (consentHost != null && ratio == null) {
@@ -198,7 +203,10 @@ internal fun ReplyImage(
             .background(Theme[colors][surface])
             .handCursor(canOpen || canRetry)
             .clickable(enabled = canOpen || canRetry) {
-                if (canOpen) open(request) else selected?.retry?.invoke()
+                if (canOpen) {
+                    viewerGallery?.select(item)
+                    open(request)
+                } else selected?.retry?.invoke()
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -338,16 +346,25 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     val (selectedPicture, shownPicture) = rememberPictureTransition(
         image, VIEWER_EDGE, canLoad = remoteHost == null, retainPrevious = gallery != null, load = load,
     )
-    var notice by remember(image) { mutableStateOf<String?>(null) }
-    var opening by remember(image) { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var opening by remember { mutableStateOf(false) }
     LaunchedEffect(notice) {
         if (notice != null) {
             delay(2_500)
             notice = null
         }
     }
-    var scale by remember(shownPicture?.image ?: image) { mutableFloatStateOf(1f) }
-    var offset by remember(shownPicture?.image ?: image) { mutableStateOf(Offset.Zero) }
+    val shownImage = shownPicture?.image ?: image
+    val canZoom = shownPicture?.painter != null
+    var scale by remember(shownImage) { mutableFloatStateOf(1f) }
+    var offset by remember(shownImage) { mutableStateOf(Offset.Zero) }
+    // The displayed picture can change while the detector is deciding between a tap and a double tap.
+    val zoomOnDoubleTap by rememberUpdatedState<() -> Unit> {
+        if (canZoom) {
+            scale = if (scale > 1f) 1f else 2.5f
+            offset = Offset.Zero
+        }
+    }
     val transform = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
         offset = if (scale == 1f) Offset.Zero else offset + pan
@@ -369,16 +386,16 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                 val label = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
                 Modifier.semantics { onClick(label) { toggleControls(); true } }
             } else Modifier
-            Box(
-                Modifier.fillMaxSize().then(toggle).pointerInput(image, gallery) {
+            val gestures = if (gallery != null || canZoom) {
+                Modifier.pointerInput(gallery) {
                     detectTapGestures(
                         onTap = if (gallery != null) ({ toggleControls() }) else null,
-                        onDoubleTap = {
-                            scale = if (scale > 1f) 1f else 2.5f
-                            offset = Offset.Zero
-                        },
+                        onDoubleTap = { zoomOnDoubleTap() },
                     )
-                },
+                }
+            } else Modifier
+            Box(
+                Modifier.fillMaxSize().then(toggle).then(gestures),
                 contentAlignment = Alignment.Center,
             ) {
                 val painter = shownPicture?.painter
