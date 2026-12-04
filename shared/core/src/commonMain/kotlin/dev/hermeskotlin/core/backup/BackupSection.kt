@@ -59,7 +59,7 @@ data class SectionResult(
 data class SkippedItem(val section: String, val key: String?, val reason: SkipReason)
 
 enum class SkipReason {
-    /** App lock needs a screen lock, and this device has none. */
+    /** App lock needs a screen lock, and this device has none. Not said on the desktop, which has no App lock. */
     NoScreenLock,
 
     /** The value doesn't read as this version's setting, or the gateway's address isn't one. */

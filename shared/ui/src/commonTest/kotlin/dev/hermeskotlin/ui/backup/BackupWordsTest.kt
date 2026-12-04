@@ -64,6 +64,15 @@ class BackupWordsTest {
     }
 
     @Test
+    fun aDesktopIsNotToldItHasNoScreenLockForAnAppLockItDoesNotHave() {
+        val skipped = summary.skipped.filter { it.reason != SkipReason.NoScreenLock }
+        assertEquals(2, skipped.size)
+        assertEquals(skipped, summaryLists(summary, phone = false, pushAvailable = true).skipped)
+        // A phone is: there the lock is a setting it has.
+        assertEquals(summary.skipped, summaryLists(summary, phone = true, pushAvailable = true).skipped)
+    }
+
+    @Test
     fun theSwitchesTurnedBackOnShowAsOnAndPhoneToolsKeepsItsPage() {
         assertEquals(emptySet(), turnedBackOn(AppSettings()))
         assertEquals(setOf(TurnBackOn.LiveUpdates), turnedBackOn(AppSettings(liveUpdates = true)))

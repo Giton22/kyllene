@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.backup.BackupHeader
 import dev.hermeskotlin.core.backup.BackupPreview
 import dev.hermeskotlin.core.backup.GatewayBackupEntry
 import dev.hermeskotlin.core.backup.RestoreSummary
+import dev.hermeskotlin.core.backup.SkipReason
 import dev.hermeskotlin.core.backup.SkippedItem
 import dev.hermeskotlin.core.backup.TurnBackOn
 import dev.hermeskotlin.core.backup.backupFileDevice
@@ -41,11 +42,12 @@ internal data class SummaryLists(
 
 /**
  * [summary] as the page lists it. Only what this device has is offered to turn back on: the phone's tools and
- * live updates on a [phone], notifications anywhere where [pushAvailable].
+ * live updates on a [phone], notifications anywhere where [pushAvailable]. Nor is a desktop told that App lock
+ * wasn't turned on for want of a screen lock: it has no App lock to turn on.
  */
 internal fun summaryLists(summary: RestoreSummary, phone: Boolean, pushAvailable: Boolean): SummaryLists = SummaryLists(
     applied = summary.applied.toList(),
-    skipped = summary.skipped,
+    skipped = summary.skipped.filter { phone || it.reason != SkipReason.NoScreenLock },
     unknownKeys = summary.unknownKeys.size,
     unknownSections = summary.unknownSections,
     turnBackOn = summary.turnBackOn.filter {
