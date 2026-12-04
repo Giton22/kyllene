@@ -422,7 +422,15 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 }
                 PreviewScene.ShareTarget -> {
                     SampleChat(ChatSamples.reply)
-                    ShareTargetSheet(visible = true, chats = ChatSamples.sessions(), loading = false, onPick = {}, onNewChat = {}, onDismiss = {})
+                    ShareTargetSheet(
+                        visible = true,
+                        chats = ChatSamples.sessions(),
+                        loading = false,
+                        onPick = {},
+                        onNewChat = {},
+                        onDismiss = {},
+                        unreadIds = ChatSamples.sessionStatuses.filterValues { it.unread }.keys,
+                    )
                 }
                 PreviewScene.Offline -> SampleChat(ChatSamples.reply, offline = true)
                 PreviewScene.EmptyPage -> OpenSidebar {
