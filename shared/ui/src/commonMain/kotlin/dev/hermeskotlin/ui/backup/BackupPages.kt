@@ -108,8 +108,13 @@ fun BackupPages(
     gatewayName: String? = null,
     /** Notifications anywhere can be set up on this device. */
     pushAvailable: Boolean = !isDesktop,
-    /** Opens the setup of something the restore left off; null where Settings can't be opened yet. */
+    /**
+     * Sets up something the restore left off, over the summary, which stays open under it: a switch turns on in
+     * place, and a page or a question the caller opens is drawn over it. Null where Settings can't be opened yet.
+     */
     onTurnBackOn: ((TurnBackOn) -> Unit)? = null,
+    /** What of that is on by now (see [turnedBackOn]), which the summary shows as done. */
+    turnedOn: Set<TurnBackOn> = emptySet(),
     /** The summary of a restore that wasn't undone was closed. */
     onRestored: () -> Unit = {},
 ) {
@@ -144,13 +149,14 @@ fun BackupPages(
                 onOpenEntry = viewModel::openEntry,
                 onDelete = viewModel::delete,
                 onReload = viewModel::reloadGatewayList,
-                onTurnBackOn = onTurnBackOn?.let { open -> { item -> close(); open(item) } },
+                onTurnBackOn = onTurnBackOn,
                 onNotificationSettings = notifications.openSettings,
         ),
         gatewayName = gatewayName,
         pushAvailable = pushAvailable,
         canUndo = canUndo,
         notificationsAllowed = notifications.allowed,
+        turnedOn = turnedOn,
     )
 }
 
@@ -189,6 +195,7 @@ internal fun BackupPageView(
     pushAvailable: Boolean = !isDesktop,
     canUndo: Boolean = false,
     notificationsAllowed: Boolean = true,
+    turnedOn: Set<TurnBackOn> = emptySet(),
 ) {
     when (step) {
         BackupStep.Closed -> Unit
@@ -215,7 +222,7 @@ internal fun BackupPageView(
         ) { Problem(backupFailureText(step.failure)) }
         is BackupStep.Passphrase -> PassphrasePage(step, fields.opening, actions)
         is BackupStep.Preview -> PreviewPage(step, actions)
-        is BackupStep.Summary -> SummaryPage(step, actions, pushAvailable, canUndo, notificationsAllowed)
+        is BackupStep.Summary -> SummaryPage(step, actions, pushAvailable, canUndo, notificationsAllowed, turnedOn)
         is BackupStep.Gateway -> GatewayPage(step, actions)
     }
 }
@@ -401,7 +408,14 @@ private fun NewerVersionNotes(unknownKeys: Int, unknownSections: List<String>) {
 }
 
 @Composable
-private fun SummaryPage(step: BackupStep.Summary, actions: BackupPageActions, pushAvailable: Boolean, canUndo: Boolean, notificationsAllowed: Boolean) {
+private fun SummaryPage(
+    step: BackupStep.Summary,
+    actions: BackupPageActions,
+    pushAvailable: Boolean,
+    canUndo: Boolean,
+    notificationsAllowed: Boolean,
+    turnedOn: Set<TurnBackOn>,
+) {
     val lists = summaryLists(step.summary, phone = !isDesktop, pushAvailable = pushAvailable)
     BackupPage(
         title = stringResource(Res.string.backup_summary_title),
@@ -461,9 +475,13 @@ private fun SummaryPage(step: BackupStep.Summary, actions: BackupPageActions, pu
                                 TurnBackOn.LiveUpdates -> Res.string.settings_live_updates
                             },
                         )
-                        // Phone tools has a page of its own to set up; the other two are switches.
+                        // Phone tools has a page of its own to set up; the other two are switches, and say so once on.
                         val label = stringResource(if (item == TurnBackOn.PhoneTools) Res.string.sessions_open else Res.string.common_turn_on)
-                        ButtonLine(name, label.takeIf { open != null }) { open?.invoke(item) }
+                        ButtonLine(
+                            name,
+                            button = label.takeIf { open != null && item !in turnedOn },
+                            done = stringResource(Res.string.config_on).takeIf { item in turnedOn },
+                        ) { open?.invoke(item) }
                     }
                 }
             }
@@ -699,9 +717,12 @@ private fun Waiting(message: String) {
     }
 }
 
-/** A line with a button at its end, when there's something to open ([button] null: only the line). */
+/**
+ * A line with a button at its end, when there's something to open ([button] null: only the line), or with [done]
+ * there once it needs nothing more.
+ */
 @Composable
-private fun ButtonLine(message: String, button: String?, onClick: () -> Unit) {
+private fun ButtonLine(message: String, button: String?, done: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -709,6 +730,7 @@ private fun ButtonLine(message: String, button: String?, onClick: () -> Unit) {
     ) {
         Text(message, style = Theme[typography][body], color = Theme[colors][text], modifier = Modifier.weight(1f))
         if (button != null) Button(button, onClick = onClick, variant = ButtonVariant.Secondary, size = ButtonSize.Small)
+        if (done != null) Text(done, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])
     }
 }
 

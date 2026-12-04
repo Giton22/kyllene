@@ -212,6 +212,7 @@ import dev.hermeskotlin.ui.backup.BackupStep
 import dev.hermeskotlin.ui.backup.BackupTarget
 import dev.hermeskotlin.ui.backup.BackupViewModel
 import dev.hermeskotlin.ui.backup.rememberBackupFilePicker
+import dev.hermeskotlin.ui.backup.turnedBackOn
 import dev.hermeskotlin.ui.bots.BotFaces
 import dev.hermeskotlin.ui.bots.BotAvatar
 import dev.hermeskotlin.ui.LocalAppVersion
@@ -368,7 +369,6 @@ fun SettingsScreen(
         viewModel.update { it.copy(callTargets = it.callTargets + (gateway.url to target)) }
         callTargetOpen = false
     }
-    if (phoneToolsOpen) PhoneToolsScreen(onBack = { phoneToolsOpen = false })
     if (startInstructionOpen) {
         StartInstructionScreen(
             text = settings.startInstruction,
@@ -387,6 +387,7 @@ fun SettingsScreen(
         backup,
         gatewayName = gateway.savedLabel(),
         pushAvailable = viewModel.pushAvailable,
+        // The summary stays open under each of these, so what's left on its list is still there afterwards.
         onTurnBackOn = { item ->
             when (item) {
                 TurnBackOn.PhoneTools -> phoneToolsOpen = true
@@ -394,7 +395,10 @@ fun SettingsScreen(
                 TurnBackOn.LiveUpdates -> viewModel.update { it.copy(liveUpdates = true) }
             }
         },
+        turnedOn = turnedBackOn(settings),
     )
+    // After the backup pages, so that opened from a restore's summary it's drawn over it, and Back returns there.
+    if (phoneToolsOpen) PhoneToolsScreen(onBack = { phoneToolsOpen = false })
     PluginInstallDialog(
         visible = pushAsked,
         feature = stringResource(Res.string.settings_notifications_anywhere),

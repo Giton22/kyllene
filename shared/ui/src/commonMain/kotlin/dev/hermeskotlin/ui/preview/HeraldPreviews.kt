@@ -748,6 +748,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     actions = BackupPageActions(onTurnBackOn = {}),
                     canUndo = true,
                     notificationsAllowed = false,
+                    turnedOn = setOf(TurnBackOn.LiveUpdates),
                 )
                 PreviewScene.BackupGatewayList -> BackupPageView(
                     step = BackupStep.Gateway(BackupSamples.entries),

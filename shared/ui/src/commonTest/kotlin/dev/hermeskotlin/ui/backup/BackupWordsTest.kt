@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.backup.SkipReason
 import dev.hermeskotlin.core.backup.SkippedItem
 import dev.hermeskotlin.core.backup.TurnBackOn
 import dev.hermeskotlin.core.backup.WallpaperSection
+import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.ui.components.LocalMoment
 import dev.hermeskotlin.ui.components.TimeWords
 import kotlin.test.Test
@@ -60,6 +61,16 @@ class BackupWordsTest {
     fun aDesktopIsNotAskedToTurnOnWhatOnlyAPhoneHas() {
         assertEquals(listOf(TurnBackOn.PushAnywhere), summaryLists(summary, phone = false, pushAvailable = true).turnBackOn)
         assertEquals(emptyList(), summaryLists(summary, phone = false, pushAvailable = false).turnBackOn)
+    }
+
+    @Test
+    fun theSwitchesTurnedBackOnShowAsOnAndPhoneToolsKeepsItsPage() {
+        assertEquals(emptySet(), turnedBackOn(AppSettings()))
+        assertEquals(setOf(TurnBackOn.LiveUpdates), turnedBackOn(AppSettings(liveUpdates = true)))
+        assertEquals(
+            setOf(TurnBackOn.PushAnywhere, TurnBackOn.LiveUpdates),
+            turnedBackOn(AppSettings(pushAnywhere = true, liveUpdates = true, phoneTools = true)),
+        )
     }
 
     @Test

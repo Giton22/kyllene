@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.backup.RestoreSummary
 import dev.hermeskotlin.core.backup.SkippedItem
 import dev.hermeskotlin.core.backup.TurnBackOn
 import dev.hermeskotlin.core.backup.backupFileDevice
+import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.ui.components.LocalMoment
 import dev.hermeskotlin.ui.components.TimeWords
 import dev.hermeskotlin.ui.components.fill
@@ -54,6 +55,15 @@ internal fun summaryLists(summary: RestoreSummary, phone: Boolean, pushAvailable
         }
     },
 )
+
+/**
+ * What a summary's **Turn these back on** shows as on by now, from the [settings] as they are: the switches among
+ * them. The phone's tools are a page of several, so their line keeps its button.
+ */
+internal fun turnedBackOn(settings: AppSettings): Set<TurnBackOn> = buildSet {
+    if (settings.pushAnywhere) add(TurnBackOn.PushAnywhere)
+    if (settings.liveUpdates) add(TurnBackOn.LiveUpdates)
+}
 
 /** The device a gateway's backup is from: its header's when the file was read, else the one in its name. */
 internal fun GatewayBackupEntry.deviceLabel(): String = header?.device ?: backupFileDevice(name) ?: name
