@@ -54,6 +54,9 @@ android {
         buildConfig = true
     }
 
+    // The call's network handling is tested on Robolectric's ConnectivityManager.
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     // As androidApp: WebRTC's native libraries stay compressed, so the watch app downloads smaller.
     packaging { jniLibs.useLegacyPackaging = true }
 
@@ -103,4 +106,8 @@ dependencies {
     implementation(libs.play.services.wearable)
     implementation(libs.kotlinx.coroutines.play.services)
     testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
 }
+
+apply(from = rootProject.file("gradle/robolectric.gradle.kts"))
