@@ -89,6 +89,73 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun aReplyKeepsItsFirstPreviewWhileImagesArriveOneAtATime() = runComposeUiTest {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val dunes = ReplyMedia("/dunes.png", "Dunes", isImage = true)
+        val pictures = mutableStateOf(listOf(coast))
+        val pending = CompletableDeferred<ByteArray>()
+        var firstLoad = true
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides {
+                    if (it == coast.source && firstLoad) {
+                        firstLoad = false
+                        png
+                    } else pending.await()
+                }) {
+                    ReplyMediaList(pictures.value)
+                }
+            }
+        }
+        val preview = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+        val frame = onNode(preview).fetchSemanticsNode().boundsInRoot
+        for (picture in listOf(hills, dunes)) {
+            runOnIdle { pictures.value += picture }
+            onNode(isSelectable() and hasContentDescription(picture.name)).assertExists()
+            assertEquals(frame, onNode(preview).fetchSemanticsNode().boundsInRoot)
+            onNode(isSelectable() and hasContentDescription(coast.name)).assertIsSelected()
+        }
+        runOnIdle { pending.complete(png) }
+    }
+
+    @Test
+    fun aGeneratedPictureCanMoveTheGalleryWithoutReloadingItsPreview() = runComposeUiTest {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val dunes = ReplyMedia("/dunes.png", "Dunes", isImage = true, generated = true)
+        val generated = mutableStateOf(emptyList<ReplyMedia>())
+        val pending = CompletableDeferred<ByteArray>()
+        var firstLoad = true
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides {
+                    if (it == coast.source && firstLoad) {
+                        firstLoad = false
+                        png
+                    } else pending.await()
+                }) {
+                    val state = remember { ReplyImageGalleryState() }
+                    val gallery = replyGalleryImages(generated.value + coast)
+                    Column {
+                        if (generated.value.isNotEmpty()) ReplyMediaList(generated.value, gallery, imageState = state)
+                        Text("Here are the pictures.")
+                        ReplyMediaList(listOf(coast), gallery, showGallery = generated.value.isEmpty(), imageState = state)
+                    }
+                }
+            }
+        }
+        val preview = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+        val height = onNode(preview).fetchSemanticsNode().boundsInRoot.height
+        runOnIdle { generated.value = listOf(dunes) }
+        onNode(isSelectable() and hasContentDescription(dunes.name)).assertExists()
+        onNode(isSelectable() and hasContentDescription(coast.name)).assertIsSelected()
+        assertEquals(height, onNode(preview).fetchSemanticsNode().boundsInRoot.height)
+        runOnIdle { pending.complete(png) }
+    }
+
+    @Test
     fun openingTheDefaultPictureKeepsItSelectedWhenAnEarlierPictureArrives() = runComposeUiTest {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val hills = ReplyMedia("/hills.png", "Hills", isImage = true)

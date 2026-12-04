@@ -139,7 +139,7 @@ internal fun ReplyMediaList(
             when {
                 file != null && files != null -> InlineWidget(item, file, files)
                 item.isImage && item.source in gallerySources -> {
-                    if (showGallery && item.source == gallery.first().source) ReplyImageGallery(gallery, imageState)
+                    if (showGallery && item.source == gallery.first().source) imageState.content(gallery)
                 }
                 item.isImage -> ReplyImage(
                     item,
@@ -158,6 +158,7 @@ internal fun ReplyImage(
     webImageAllowed: Boolean,
     onAllowWebImage: () -> Unit,
     viewerGallery: ViewerGallery? = null,
+    stablePreview: Boolean = false,
 ) {
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
@@ -165,17 +166,17 @@ internal fun ReplyImage(
     // An external image waits for consent even if it is a thumbnail selection.
     val consentHost = replyImageWebHost(item).takeUnless { webImageAllowed }
     val (selected, shown) = rememberPictureTransition(
-        request, INLINE_EDGE, canLoad = consentHost == null, retainPrevious = viewerGallery != null,
+        request, INLINE_EDGE, canLoad = consentHost == null, retainPrevious = stablePreview,
     )
-    var galleryRatio by remember(viewerGallery != null) { mutableStateOf<Float?>(null) }
+    var galleryRatio by remember { mutableStateOf<Float?>(null) }
     val pictureRatio = shown?.painter?.let { painter ->
         val size = painter.intrinsicSize
         if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else 1f
     }
-    if (viewerGallery != null && galleryRatio == null && pictureRatio != null) {
+    if (stablePreview && galleryRatio == null && pictureRatio != null) {
         SideEffect { galleryRatio = pictureRatio }
     }
-    val ratio = if (viewerGallery != null) galleryRatio ?: pictureRatio else null
+    val ratio = if (stablePreview) galleryRatio ?: pictureRatio else null
     val gallerySize = ratio?.let { aspect ->
         val showStatus = consentHost != null || (selected?.loading == false && shown?.painter == null)
         // Fit the picture in the measured frame, with room for actionable status text when needed.

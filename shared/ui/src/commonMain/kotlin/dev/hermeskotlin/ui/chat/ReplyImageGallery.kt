@@ -20,7 +20,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,12 +55,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun replyGalleryImages(media: List<ReplyMedia>): List<ReplyMedia> =
-    media.filter { it.isImage && widgetFile(it) == null }.distinctBy { it.source }.takeIf { it.size >= 2 }.orEmpty()
+    media.filter { it.isImage && widgetFile(it) == null }.distinctBy { it.source }
 
 /** Belongs to one reply, even when a newly delivered image moves the gallery above the text. */
 internal class ReplyImageGalleryState {
     var chosenSource by mutableStateOf<String?>(null)
     private var allowedSources by mutableStateOf(emptySet<String>())
+
+    // A tool result can move the gallery to the earlier media slot in the same reply.
+    val content = movableContentOf { images: List<ReplyMedia> -> ReplyImageGallery(images, this) }
 
     fun isAllowed(source: String): Boolean = source in allowedSources
 
@@ -85,9 +90,10 @@ internal class ViewerGallery(val images: List<ReplyMedia>, private val state: Re
 }
 
 @Composable
-internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
+private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
     val gallery = remember(images, state) { ViewerGallery(images, state) }
     val selected = gallery.selected
+    if (state.chosenSource == null) SideEffect { gallery.select(selected) }
     val load = rememberGalleryLoader()
 
     CompositionLocalProvider(LocalMediaLoader provides load) {
@@ -96,9 +102,10 @@ internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGaller
                 selected,
                 webImageAllowed = gallery.canLoad(selected),
                 onAllowWebImage = { gallery.allow(selected) },
-                viewerGallery = gallery,
+                viewerGallery = gallery.takeIf { images.size > 1 },
+                stablePreview = true,
             )
-            GalleryThumbnails(gallery, Modifier.fillMaxWidth())
+            if (images.size > 1) GalleryThumbnails(gallery, Modifier.fillMaxWidth())
         }
     }
 }
