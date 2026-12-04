@@ -11,6 +11,7 @@ import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.CloudOff
 import com.composables.icons.lucide.Plus
 import dev.hermeskotlin.ui.components.EmptyState
+import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.sessions.InsightsUiState
 import dev.hermeskotlin.ui.sessions.SubpageHeader
 import com.composables.icons.lucide.Lucide
@@ -146,6 +147,7 @@ import dev.hermeskotlin.ui.voice.VoiceChatState
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
     Approval("An approval"),
@@ -251,6 +253,15 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.ImageGallery -> SampleChat(
+                    ChatSamples.imageGallery,
+                    mediaLoader = { source ->
+                        when (val name = source.removePrefix("/preview/")) {
+                            "alpine-lake.jpg", "red-rocks.jpg", "tidal-coast.jpg" -> Res.readBytes("files/gallery/$name")
+                            else -> null
+                        }
+                    },
+                )
                 PreviewScene.AgentReactions -> SampleChat(ChatSamples.agentReactions)
                 PreviewScene.Tables -> SampleChat(ChatSamples.tables)
                 PreviewScene.Notices -> SampleChat(ChatSamples.notices)
@@ -829,6 +840,7 @@ private fun SampleChat(
     /** An empty new chat's projects and profiles to pick from on its greeting. */
     places: GreetingPlaces? = null,
     cwd: String? = null,
+    mediaLoader: suspend (String) -> ByteArray? = { null },
     onAttach: () -> Unit = {},
 ) {
     ChatView(
@@ -848,7 +860,7 @@ private fun SampleChat(
         sprite = null,
         placeholder = placeholder,
         notice = null,
-        actions = remember(composerText) { PreviewChatActions(composerText) },
+        actions = remember(composerText, mediaLoader) { PreviewChatActions(composerText, mediaLoader) },
         onOpenSidebar = {},
         onNewChat = {},
         onOpenMenu = {},

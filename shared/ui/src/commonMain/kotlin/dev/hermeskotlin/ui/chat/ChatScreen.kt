@@ -3161,6 +3161,9 @@ internal fun AssistantReply(
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
     val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
+    val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
+    val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
+    val imageState = remember(message.key) { ReplyImageGalleryState() }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3210,7 +3213,7 @@ internal fun AssistantReply(
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the pill.
         if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
-        if (generated.isNotEmpty()) ReplyMediaList(remember(generated) { generated.map { it.asMedia() } })
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         message.tools.filter { it.name == "delegate_task" }.forEach { DelegationCard(it) }
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3241,7 +3244,7 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media)
+        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState)
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))

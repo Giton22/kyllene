@@ -1,0 +1,147 @@
+package dev.hermeskotlin.ui.chat
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.Lucide
+import com.composeunstyled.UnstyledIcon
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.handCursor
+import dev.hermeskotlin.designsystem.radii
+import dev.hermeskotlin.designsystem.radiusMedium
+import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.surface
+import dev.hermeskotlin.designsystem.textTertiary
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal fun replyGalleryImages(media: List<ReplyMedia>): List<ReplyMedia> =
+    media.filter { it.isImage && widgetFile(it) == null }.distinctBy { it.source }.takeIf { it.size >= 2 }.orEmpty()
+
+/** Belongs to one reply, even when a newly delivered image moves the gallery above the text. */
+internal class ReplyImageGalleryState {
+    var chosenSource by mutableStateOf<String?>(null)
+    private var allowedSources by mutableStateOf(emptySet<String>())
+
+    fun isAllowed(source: String): Boolean = source in allowedSources
+
+    fun allow(source: String) {
+        allowedSources = allowedSources + source
+    }
+}
+
+@Composable
+internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
+    val selected = images.firstOrNull { it.source == state.chosenSource } ?: images.first()
+    val load = rememberGalleryLoader()
+
+    CompositionLocalProvider(LocalMediaLoader provides load) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            key(selected.source) {
+                ReplyImage(
+                    selected,
+                    webImageAllowed = state.isAllowed(selected.source),
+                    onAllowWebImage = { state.allow(selected.source) },
+                )
+            }
+            LazyRow(
+                Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(images, key = { it.source }, contentType = { "image" }) { item ->
+                    GalleryThumbnail(
+                        item,
+                        selected = item.source == selected.source,
+                        canLoad = replyImageWebHost(item) == null || state.isAllowed(item.source),
+                        onSelect = { state.chosenSource = item.source },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The preview and its thumbnail may request the same bytes before the chat's cache has them. */
+@Composable
+private fun rememberGalleryLoader(): suspend (String) -> ByteArray? {
+    val load = LocalMediaLoader.current
+    val scope = rememberCoroutineScope()
+    return remember(load, scope) {
+        val inFlight = mutableMapOf<String, Deferred<ByteArray?>>()
+        val sharedLoad: suspend (String) -> ByteArray? = { source ->
+            inFlight.getOrPut(source) {
+                scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        withTimeoutOrNull(20_000) { load(source) }
+                    } finally {
+                        inFlight.remove(source)
+                    }
+                }
+            }.await()
+        }
+        sharedLoad
+    }
+}
+
+@Composable
+private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, onSelect: () -> Unit) {
+    val load = LocalMediaLoader.current
+    val bytes by produceState<ByteArray?>(null, item.source, canLoad) {
+        if (canLoad) value = load(item.source)
+    }
+    val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Box(
+        Modifier.size(width = 72.dp, height = 58.dp)
+            .clip(shape)
+            .background(Theme[colors][surface])
+            .border(if (selected) 2.dp else 1.dp, Theme[colors][if (selected) accent else stroke], shape)
+            .handCursor()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .semantics { contentDescription = item.name }
+            .padding(3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        } else {
+            UnstyledIcon(Lucide.Image, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+        }
+    }
+}

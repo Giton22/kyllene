@@ -67,6 +67,11 @@ private const val CODE_MASK = ''
 // Braces and brackets are escaped everywhere: Android's ICU regex rejects a bare `}` that the JVM allows.
 private val PREVIEW_DIRECTIVE = Regex("""(?m)^[ \t]*::preview\{[^\}]*?file="([^"]+)"[^\}]*\}[ \t]*$""")
 
+// Read positions without changing how the three delivery forms are extracted or removed.
+private val MEDIA_IN_DELIVERY_ORDER = Regex(
+    "${MARKDOWN_IMAGE.pattern}|${PREVIEW_DIRECTIVE.pattern}|${MEDIA_TOKEN.pattern}",
+)
+
 private val TRAILING_SPACE = Regex("""(?m)[ \t]+$""")
 
 private val BLANK_LINES = Regex("""\n{3,}""")
@@ -96,7 +101,8 @@ fun extractReplyMedia(text: String, generated: List<GeneratedImage> = emptyList(
     val echoes = generated.flatMap { it.echoes }.toSet()
     if ("![" !in text && "MEDIA:" !in text && "::preview" !in text && echoes.none { it in text }) return text to emptyList()
     val media = LinkedHashMap<String, ReplyMedia>()
-    var cleaned = MARKDOWN_IMAGE.replaceOutsideCode(text.replace("\r\n", "\n")) { groups ->
+    val normalized = text.replace("\r\n", "\n")
+    var cleaned = MARKDOWN_IMAGE.replaceOutsideCode(normalized) { groups ->
         val source = groups[2]
         media.getOrPut(source) { ReplyMedia(source, nameOf(source, groups[1]), isImage = true) }
         ""
@@ -124,7 +130,18 @@ fun extractReplyMedia(text: String, generated: List<GeneratedImage> = emptyList(
     // Lines left empty by the removal shouldn't leave gaps in the reply; code keeps its blank lines.
     cleaned = TRAILING_SPACE.replaceOutsideCode(cleaned) { "" }
     cleaned = BLANK_LINES.replaceOutsideCode(cleaned) { "\n\n" }.trim()
-    return cleaned to media.values.filterNot { it.gatewayPath in echoes || it.source in echoes }
+    val delivered = media.values.filterNot { it.gatewayPath in echoes || it.source in echoes }
+    val images = delivered.filter { it.isImage }
+    if (images.size < 2) return cleaned to delivered
+
+    val positions = mutableMapOf<String, Int>()
+    MEDIA_IN_DELIVERY_ORDER.findAll(maskCode(normalized)).forEach { match ->
+        val source = (match.groups[2] ?: match.groups[3] ?: match.groups[4])?.range?.let(normalized::substring)
+        if (source != null) positions.getOrPut(source) { match.range.first }
+    }
+    // Keep file and widget slots intact while putting the images in their original order.
+    val ordered = images.sortedBy { positions[it.source] ?: Int.MAX_VALUE }.iterator()
+    return cleaned to delivered.map { if (it.isImage) ordered.next() else it }
 }
 
 /**

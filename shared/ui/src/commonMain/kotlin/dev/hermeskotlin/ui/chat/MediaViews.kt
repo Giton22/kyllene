@@ -106,7 +106,13 @@ internal class ViewerImage(
 
 /** The pictures and files a reply delivered, under its text. */
 @Composable
-internal fun ReplyMediaList(media: List<ReplyMedia>) {
+internal fun ReplyMediaList(
+    media: List<ReplyMedia>,
+    gallery: List<ReplyMedia> = remember(media) { replyGalleryImages(media) },
+    showGallery: Boolean = true,
+    imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
+) {
+    val gallerySources = remember(gallery) { gallery.map { it.source }.toSet() }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Keyed, so a picture's loaded bytes never show under another one when the list changes.
         media.forEach { item -> key(item.source) {
@@ -114,7 +120,14 @@ internal fun ReplyMediaList(media: List<ReplyMedia>) {
             val files = LocalWidgetFiles.current
             when {
                 file != null && files != null -> InlineWidget(item, file, files)
-                item.isImage -> ReplyImage(item)
+                item.isImage && item.source in gallerySources -> {
+                    if (showGallery && item.source == gallery.first().source) ReplyImageGallery(gallery, imageState)
+                }
+                item.isImage -> ReplyImage(
+                    item,
+                    webImageAllowed = imageState.isAllowed(item.source),
+                    onAllowWebImage = { imageState.allow(item.source) },
+                )
                 else -> ReplyFile(item)
             }
         } }
@@ -122,16 +135,19 @@ internal fun ReplyMediaList(media: List<ReplyMedia>) {
 }
 
 @Composable
-private fun ReplyImage(item: ReplyMedia) {
+internal fun ReplyImage(
+    item: ReplyMedia,
+    webImageAllowed: Boolean,
+    onAllowWebImage: () -> Unit,
+) {
     val load = LocalMediaLoader.current
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     // A picture from the web waits for a tap: fetching it tells that site you read the reply, and a
     // reply steered by something the agent read could put data in the address. A generated picture's
     // address came from the image tool, so it loads like on Desktop.
-    val remoteHost = remember(item.source) { webHost(item.source).takeUnless { item.generated } }
-    var allowed by remember(item.source) { mutableStateOf(remoteHost == null) }
-    if (!allowed) {
+    val remoteHost = remember(item) { replyImageWebHost(item) }
+    if (remoteHost != null && !webImageAllowed) {
         Row(
             Modifier
                 .widthIn(max = 420.dp)
@@ -140,7 +156,7 @@ private fun ReplyImage(item: ReplyMedia) {
                 .border(1.dp, Theme[colors][stroke], shape)
                 .background(Theme[colors][surface])
                 .handCursor()
-                .clickable { allowed = true }
+                .clickable(onClick = onAllowWebImage)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +164,7 @@ private fun ReplyImage(item: ReplyMedia) {
             UnstyledIcon(Lucide.Image, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (remoteHost.isNullOrEmpty()) stringResource(Res.string.chat_picture_from_web) else stringResource(Res.string.chat_picture_from, remoteHost),
+                    if (remoteHost.isEmpty()) stringResource(Res.string.chat_picture_from_web) else stringResource(Res.string.chat_picture_from, remoteHost),
                     style = Theme[typography][bodySmall],
                     color = Theme[colors][textSecondary],
                 )
@@ -207,6 +223,8 @@ private fun ReplyImage(item: ReplyMedia) {
         }
     }
 }
+
+internal fun replyImageWebHost(item: ReplyMedia): String? = webHost(item.source).takeUnless { item.generated }
 
 /**
  * The site an `http(s)://` picture would be fetched from, empty when the link names none; null for the gateway's
