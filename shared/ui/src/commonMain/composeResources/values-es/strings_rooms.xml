@@ -121,7 +121,6 @@
     <string name="bots_start_fresh_title">¿Empezar de cero con %1$s?</string>
     <string name="bots_start_fresh_detail">El chat de %1$s se archiva y empieza uno nuevo y vacío. %1$s conserva su memoria, sus skills y sus ajustes, y el chat antiguo queda archivado en el Gateway.</string>
     <string name="bots_edit_named">Editar %1$s</string>
-    <string name="bots_face">Cara</string>
     <string name="bots_photo_choose">Elegir foto</string>
     <string name="bots_photo_change">Cambiar foto</string>
     <string name="bots_photo_remove">Quitar foto</string>
