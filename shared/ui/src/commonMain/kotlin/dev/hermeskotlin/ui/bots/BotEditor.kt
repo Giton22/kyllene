@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -71,6 +72,7 @@ import dev.hermeskotlin.core.bots.BotShape
 import dev.hermeskotlin.core.bots.botIdentity
 import dev.hermeskotlin.core.bots.botLook
 import dev.hermeskotlin.core.bots.cssHex
+import dev.hermeskotlin.core.bots.displayNameFor
 import dev.hermeskotlin.core.models.displayModelName
 import dev.hermeskotlin.core.models.displayProviderName
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
@@ -142,6 +144,8 @@ fun BotEditor(
     onConfig: () -> Unit = {},
     /** The bot's picture now, as the roster shows it; null when it wears its shape. */
     picture: ByteArray? = null,
+    /** Whether desktop keyboard shortcuts (Ctrl+S) are active; disable while an overlay covers the editor. */
+    keysEnabled: Boolean = true,
 ) {
     PlatformBackHandler(enabled = busy == null, onBack = onBack)
     val meta = bot?.meta ?: BotMeta()
@@ -237,77 +241,93 @@ fun BotEditor(
             )
         }
     }
-    ShortcutHandler(enabled = canSubmit) { (it == Shortcut.Save).also { save -> if (save) submit() } }
+    ShortcutHandler(enabled = keysEnabled && canSubmit) { (it == Shortcut.Save).also { save -> if (save) submit() } }
 
     val scroll = rememberScrollState()
     val desktopLayout = LocalDesktopLayout.current
-    val previewTitle = typedTitle.trim().ifEmpty {
-        autoTitle.ifEmpty { bot?.label ?: stringResource(Res.string.bots_new_bot) }
+    val previewTitle = botPreviewTitle(
+        bot = bot,
+        slug = slug,
+        autoTitle = autoTitle,
+        typedTitle = typedTitle,
+        emptyFallback = stringResource(Res.string.bots_new_bot),
+    )
+    val actionLabel = stringResource(if (bot == null) Res.string.bots_make else Res.string.bots_save)
+    val statusNote = busy?.text() ?: if (bot != null && details == null) {
+        stringResource(Res.string.bots_reading_details, bot.label)
+    } else {
+        null
     }
-    Box(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(Theme[colors][background]).windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.TopCenter,
     ) {
-        Column(Modifier.widthIn(max = 640.dp).fillMaxSize().imePadding()) {
-            SubpageHeader(
-                if (bot == null) stringResource(Res.string.bots_new_bot) else stringResource(Res.string.bots_edit_named, bot.label),
-                onBack = { if (busy == null) onBack() },
-            )
-            Column(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(scroll)
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                val cardShape = RoundedCornerShape(Theme[radii][radiusLarge])
+        // Keep the action bar pinned unless a very short viewport (such as phone landscape with the IME up)
+        // needs the full height for the form fields.
+        val pinFooter = maxHeight >= 340.dp
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.widthIn(max = 640.dp).fillMaxWidth()) {
+                SubpageHeader(
+                    if (bot == null) stringResource(Res.string.bots_new_bot) else stringResource(Res.string.bots_edit_named, bot.label),
+                    onBack = { if (busy == null) onBack() },
+                )
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Column(
                     Modifier
+                        .widthIn(max = 640.dp)
                         .fillMaxWidth()
-                        .clip(cardShape)
-                        .background(Theme[colors][surface])
-                        .border(1.dp, Theme[colors][stroke], cardShape),
+                        .verticalScroll(scroll)
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        val compactHeader = maxWidth < 380.dp
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BotAvatar(preview, picture = shownPicture, size = 56.dp)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        previewTitle,
-                                        style = Theme[typography][body].copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                                        color = Theme[colors][text],
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (profile.isNotEmpty()) {
+                    val cardShape = RoundedCornerShape(Theme[radii][radiusLarge])
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(Theme[colors][surface])
+                            .border(1.dp, Theme[colors][stroke], cardShape),
+                    ) {
+                        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            // Keep title and @handle roomy across locales: only place photo buttons inline when
+                            // there is enough width for the avatar, readable identity text, and the visible actions.
+                            val inlinePhotoButtons = maxWidth >= if (shownPicture != null) 500.dp else 400.dp
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BotAvatar(preview, picture = shownPicture, size = 56.dp)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            "@$profile",
-                                            style = Theme[typography][code].copy(fontSize = 12.sp),
-                                            color = Theme[colors][textTertiary],
+                                            previewTitle,
+                                            style = Theme[typography][body].copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                                            color = Theme[colors][text],
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
+                                        if (profile.isNotEmpty()) {
+                                            Text(
+                                                "@$profile",
+                                                style = Theme[typography][code].copy(fontSize = 12.sp),
+                                                color = Theme[colors][textTertiary],
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
-                                    // On narrow widths, photo buttons tuck directly below the handle when a second action is shown.
-                                    if (bot != null && compactHeader && shownPicture != null) {
+                                    // A picture is saved with the bot, so a new one gets it once it's made.
+                                    if (bot != null && inlinePhotoButtons) {
                                         PhotoButtons(
-                                            hasPhoto = true,
+                                            hasPhoto = shownPicture != null,
                                             enabled = busy == null,
                                             onPick = pickPhoto,
                                             onRemove = { photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed },
-                                            modifier = Modifier.padding(top = 4.dp),
                                         )
                                     }
                                 }
-                                // A picture is saved with the bot, so a new one gets it once it's made.
-                                if (bot != null && (!compactHeader || shownPicture == null)) {
+                                if (bot != null && !inlinePhotoButtons) {
                                     PhotoButtons(
                                         hasPhoto = shownPicture != null,
                                         enabled = busy == null,
@@ -315,223 +335,296 @@ fun BotEditor(
                                         onRemove = { photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed },
                                     )
                                 }
+                                photoProblem?.let { Text(it, style = Theme[typography][caption], color = Theme[colors][danger]) }
                             }
-                            photoProblem?.let { Text(it, style = Theme[typography][caption], color = Theme[colors][danger]) }
                         }
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
-                    BoxWithConstraints(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                            .alpha(if (shownPicture != null) 0.55f else 1f),
-                    ) {
-                        val wide = maxWidth >= 460.dp
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                BotShape.entries.forEach { option ->
-                                    val look = Bot(
-                                        name = profile.ifEmpty { "agent" },
-                                        uiMeta = JsonObject(
-                                            mapOf(
-                                                BotMeta.KEY to JsonObject(
-                                                    mapOf(
-                                                        "shape" to JsonPrimitive(option.name.lowercase()),
-                                                        "custom" to JsonPrimitive(true),
-                                                    ) + (color?.let { mapOf("color" to JsonPrimitive(cssHex(it))) } ?: emptyMap()),
-                                                ),
-                                            ),
-                                        ),
-                                    )
-                                    Choice(
-                                        selected = shownPicture == null && option == (shape ?: botLook(preview).shape),
-                                        label = shapeName(option),
-                                        onClick = {
-                                            shape = option
-                                            if (shownPicture != null) photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed
-                                        },
-                                        modifier = Modifier.weight(1f).height(if (wide) 42.dp else 38.dp),
-                                    ) {
-                                        BotAvatar(look, picture = null, size = if (wide) 26.dp else 24.dp)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                        val minTarget = MinTouchTarget
+                        val tileGap = if (desktopLayout) 6.dp else 4.dp
+                        BoxWithConstraints(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (desktopLayout) 14.dp else 10.dp, vertical = 12.dp)
+                                .alpha(if (shownPicture != null) 0.55f else 1f),
+                        ) {
+                            val shapeCols = if (maxWidth >= minTarget * BotShape.entries.size + tileGap * (BotShape.entries.size - 1)) {
+                                BotShape.entries.size
+                            } else {
+                                4
+                            }
+                            val shapeHeight = if (desktopLayout) 42.dp else minTarget
+                            val shapeAvatarSize = if (desktopLayout) 26.dp else 24.dp
+                            val swatchCols = when {
+                                maxWidth >= minTarget * BOT_SWATCHES.size + tileGap * (BOT_SWATCHES.size - 1) -> BOT_SWATCHES.size
+                                maxWidth >= minTarget * 6 + tileGap * 5 -> 6
+                                else -> 4
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(tileGap)) {
+                                    BotShape.entries.chunked(shapeCols).forEach { row ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(tileGap),
+                                        ) {
+                                            row.forEach { option ->
+                                                val look = Bot(
+                                                    name = profile.ifEmpty { "agent" },
+                                                    uiMeta = JsonObject(
+                                                        mapOf(
+                                                            BotMeta.KEY to JsonObject(
+                                                                mapOf(
+                                                                    "shape" to JsonPrimitive(option.name.lowercase()),
+                                                                    "custom" to JsonPrimitive(true),
+                                                                ) + (color?.let { mapOf("color" to JsonPrimitive(cssHex(it))) } ?: emptyMap()),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                )
+                                                Choice(
+                                                    selected = shownPicture == null && option == (shape ?: botLook(preview).shape),
+                                                    label = shapeName(option),
+                                                    onClick = {
+                                                        shape = option
+                                                        if (shownPicture != null) photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed
+                                                    },
+                                                    modifier = Modifier.weight(1f).height(shapeHeight),
+                                                ) {
+                                                    BotAvatar(look, picture = null, size = shapeAvatarSize)
+                                                }
+                                            }
+                                            repeat(shapeCols - row.size) { Spacer(Modifier.weight(1f)) }
+                                        }
                                     }
                                 }
-                            }
-                            val swatchRows = if (wide) listOf(BOT_SWATCHES) else BOT_SWATCHES.chunked(6)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                swatchRows.forEach { row ->
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        row.forEach { swatch ->
-                                            Choice(
-                                                selected = shownPicture == null && color == swatch,
-                                                label = cssHex(swatch),
-                                                onClick = {
-                                                    color = swatch
-                                                    if (shownPicture != null) photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed
-                                                },
-                                                modifier = Modifier.weight(1f).height(if (wide) 36.dp else 34.dp),
-                                            ) {
-                                                Box(Modifier.size(20.dp).background(Color(0xFF000000 or swatch.toLong()), CircleShape))
+                                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(tileGap)) {
+                                    BOT_SWATCHES.chunked(swatchCols).forEach { row ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(tileGap),
+                                        ) {
+                                            row.forEach { swatch ->
+                                                Choice(
+                                                    selected = shownPicture == null && color == swatch,
+                                                    label = cssHex(swatch),
+                                                    onClick = {
+                                                        color = swatch
+                                                        if (shownPicture != null) photo = if (picture == null) PhotoEdit.Unchanged else PhotoEdit.Removed
+                                                    },
+                                                    modifier = Modifier.weight(1f).height(minTarget),
+                                                ) {
+                                                    Box(Modifier.size(20.dp).background(Color(0xFF000000 or swatch.toLong()), CircleShape))
+                                                }
                                             }
+                                            repeat(swatchCols - row.size) { Spacer(Modifier.weight(1f)) }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (bot == null) {
-                    // With a keyboard, a new bot's page opens ready for its name to be typed.
-                    val nameFocus = remember { FocusRequester() }
-                    if (isDesktop) LaunchedEffect(Unit) { nameFocus.requestFocus() }
+                    if (bot == null) {
+                        // With a keyboard, a new bot's page opens ready for its name to be typed.
+                        val nameFocus = remember { FocusRequester() }
+                        if (isDesktop) LaunchedEffect(Unit) { nameFocus.requestFocus() }
+                        TextField(
+                            name,
+                            focusRequester = nameFocus,
+                            label = stringResource(Res.string.bots_name),
+                            placeholder = stringResource(Res.string.bots_name_example),
+                            supportingText = when {
+                                typedName.isBlank() -> stringResource(Res.string.bots_name_detail)
+                                problem == null -> stringResource(Res.string.bots_profile_named, slug)
+                                else -> null
+                            },
+                            error = problem,
+                        )
+                    }
+                    val titleExample = stringResource(Res.string.bots_title_example)
+                    TextField(title, label = stringResource(Res.string.bots_title), placeholder = autoTitle.ifEmpty { titleExample })
                     TextField(
-                        name,
-                        focusRequester = nameFocus,
-                        label = stringResource(Res.string.bots_name),
-                        placeholder = stringResource(Res.string.bots_name_example),
-                        supportingText = when {
-                            typedName.isBlank() -> stringResource(Res.string.bots_name_detail)
-                            problem == null -> stringResource(Res.string.bots_profile_named, slug)
-                            else -> null
-                        },
-                        error = problem,
+                        description,
+                        label = stringResource(Res.string.bots_description),
+                        placeholder = stringResource(Res.string.bots_description_placeholder),
+                        singleLine = false,
+                        maxLines = 5,
                     )
-                }
-                val titleExample = stringResource(Res.string.bots_title_example)
-                TextField(title, label = stringResource(Res.string.bots_title), placeholder = autoTitle.ifEmpty { titleExample })
-                TextField(
-                    description,
-                    label = stringResource(Res.string.bots_description),
-                    placeholder = stringResource(Res.string.bots_description_placeholder),
-                    singleLine = false,
-                    maxLines = 5,
-                )
-                TextField(
-                    soul,
-                    label = stringResource(Res.string.bots_persona),
-                    placeholder = if (bot == null) stringResource(Res.string.bots_persona_placeholder) else null,
-                    supportingText = stringResource(Res.string.bots_persona_detail),
-                    singleLine = false,
-                    maxLines = 12,
-                )
-                // What it runs and can do: each saved as soon as it's picked, apart from the form.
-                if (bot != null) {
-                    val now = live ?: bot
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel(stringResource(Res.string.bots_how_it_works))
-                        // The settings on one ringed card, split by hairlines.
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(cardShape)
-                                .background(Theme[colors][surface])
-                                .border(1.dp, Theme[colors][stroke], cardShape),
-                        ) {
-                            SettingRow(
-                                Lucide.Cpu,
-                                stringResource(Res.string.bots_model),
-                                now.model?.takeIf { it.isNotBlank() }?.let { model ->
-                                    listOfNotNull(displayModelName(model), now.provider?.takeIf { it.isNotBlank() }?.let { displayProviderName(it) })
-                                        .joinToString(" · ")
-                                } ?: stringResource(Res.string.bots_model_default),
-                                onClick = onPickModel,
-                            )
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
-                            SettingRow(
-                                Lucide.Blocks,
-                                stringResource(Res.string.bots_capabilities),
-                                stringResource(Res.string.bots_capabilities_detail, bot.label),
-                                onClick = onCapabilities,
-                            )
-                            Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
-                            SettingRow(
-                                Lucide.SlidersHorizontal,
-                                stringResource(Res.string.bots_config),
-                                stringResource(Res.string.bots_config_detail, bot.label),
-                                onClick = onConfig,
-                            )
+                    TextField(
+                        soul,
+                        label = stringResource(Res.string.bots_persona),
+                        placeholder = if (bot == null) stringResource(Res.string.bots_persona_placeholder) else null,
+                        supportingText = stringResource(Res.string.bots_persona_detail),
+                        singleLine = false,
+                        maxLines = 12,
+                    )
+                    // What it runs and can do: each saved as soon as it's picked, apart from the form.
+                    if (bot != null) {
+                        val now = live ?: bot
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionLabel(stringResource(Res.string.bots_how_it_works))
+                            // The settings on one ringed card, split by hairlines.
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(cardShape)
+                                    .background(Theme[colors][surface])
+                                    .border(1.dp, Theme[colors][stroke], cardShape),
+                            ) {
+                                SettingRow(
+                                    Lucide.Cpu,
+                                    stringResource(Res.string.bots_model),
+                                    now.model?.takeIf { it.isNotBlank() }?.let { model ->
+                                        listOfNotNull(displayModelName(model), now.provider?.takeIf { it.isNotBlank() }?.let { displayProviderName(it) })
+                                            .joinToString(" · ")
+                                    } ?: stringResource(Res.string.bots_model_default),
+                                    onClick = onPickModel,
+                                )
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                                SettingRow(
+                                    Lucide.Blocks,
+                                    stringResource(Res.string.bots_capabilities),
+                                    stringResource(Res.string.bots_capabilities_detail, bot.label),
+                                    onClick = onCapabilities,
+                                )
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                                SettingRow(
+                                    Lucide.SlidersHorizontal,
+                                    stringResource(Res.string.bots_config),
+                                    stringResource(Res.string.bots_config_detail, bot.label),
+                                    onClick = onConfig,
+                                )
+                            }
                         }
                     }
-                }
-            }
-            // Anchored action bar so Save / Make bot stays within one tap regardless of scroll position.
-            val actionLabel = stringResource(if (bot == null) Res.string.bots_make else Res.string.bots_save)
-            val statusNote = busy?.text() ?: if (bot != null && details == null) {
-                stringResource(Res.string.bots_reading_details, bot.label)
-            } else {
-                null
-            }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Theme[colors][background]),
-            ) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
-                if (desktopLayout) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (statusNote != null) {
-                            Text(
-                                statusNote,
-                                style = Theme[typography][caption],
-                                color = Theme[colors][textTertiary],
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Button(
-                            stringResource(Res.string.common_cancel),
-                            onClick = onBack,
-                            variant = ButtonVariant.Ghost,
-                            enabled = busy == null,
-                        )
-                        Tooltip(keysLabel("Ctrl+S")) {
-                            Button(
-                                actionLabel,
-                                onClick = submit,
-                                leadingIcon = Lucide.Check,
-                                enabled = canSubmit,
-                                loading = busy != null,
-                                modifier = Modifier.widthIn(min = 120.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (statusNote != null) {
-                            Text(
-                                statusNote,
-                                style = Theme[typography][caption],
-                                color = Theme[colors][textTertiary],
-                            )
-                        }
-                        Button(
-                            actionLabel,
-                            onClick = submit,
-                            leadingIcon = Lucide.Check,
-                            enabled = canSubmit,
-                            loading = busy != null,
-                            size = ButtonSize.Large,
-                            modifier = Modifier.fillMaxWidth(),
+                    if (!pinFooter) {
+                        ActionFooter(
+                            desktopLayout = desktopLayout,
+                            actionLabel = actionLabel,
+                            statusNote = statusNote,
+                            canSubmit = canSubmit,
+                            busy = busy != null,
+                            onBack = onBack,
+                            onSubmit = submit,
+                            pinned = false,
                         )
                     }
                 }
+                // The desktop's scrollbar, at the window's edge and bounded to the scrollable form.
+                VerticalScrollbar(scroll, Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 2.dp, horizontal = 1.dp))
+            }
+            if (pinFooter) {
+                // Anchored action bar so Save / Make bot stays within one tap regardless of scroll position.
+                ActionFooter(
+                    desktopLayout = desktopLayout,
+                    actionLabel = actionLabel,
+                    statusNote = statusNote,
+                    canSubmit = canSubmit,
+                    busy = busy != null,
+                    onBack = onBack,
+                    onSubmit = submit,
+                    pinned = true,
+                    modifier = Modifier.widthIn(max = 640.dp),
+                )
             }
         }
-        // The desktop's scrollbar, at the window's edge as a page's is.
-        VerticalScrollbar(scroll, Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(vertical = 2.dp, horizontal = 1.dp))
+    }
+}
+
+/** The live name shown in the Appearance card header as the user types a new bot's name or edits its title. */
+internal fun botPreviewTitle(
+    bot: Bot?,
+    slug: String,
+    autoTitle: String,
+    typedTitle: String,
+    emptyFallback: String,
+): String = typedTitle.trim().ifEmpty {
+    autoTitle.ifEmpty {
+        when {
+            bot != null -> bot.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (bot.name.equals(Bot.DEFAULT, ignoreCase = true)) "Hermes" else displayNameFor(bot.name, "")
+            slug.isNotEmpty() -> displayNameFor(slug, "")
+            else -> emptyFallback
+        }
+    }
+}
+
+@Composable
+private fun ActionFooter(
+    desktopLayout: Boolean,
+    actionLabel: String,
+    statusNote: String?,
+    canSubmit: Boolean,
+    busy: Boolean,
+    onBack: () -> Unit,
+    onSubmit: () -> Unit,
+    pinned: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Theme[colors][background]),
+    ) {
+        if (pinned) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+        }
+        val horizontalPadding = if (pinned) 16.dp else 0.dp
+        val verticalPadding = if (pinned) 12.dp else 4.dp
+        if (desktopLayout) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (statusNote != null) {
+                    Text(
+                        statusNote,
+                        style = Theme[typography][caption],
+                        color = Theme[colors][textTertiary],
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Button(
+                    stringResource(Res.string.common_cancel),
+                    onClick = onBack,
+                    variant = ButtonVariant.Ghost,
+                    enabled = !busy,
+                )
+                Tooltip(keysLabel("Ctrl+S")) {
+                    Button(
+                        actionLabel,
+                        onClick = onSubmit,
+                        leadingIcon = Lucide.Check,
+                        enabled = canSubmit,
+                        loading = busy,
+                        modifier = Modifier.widthIn(min = 120.dp),
+                    )
+                }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (statusNote != null) {
+                    Text(
+                        statusNote,
+                        style = Theme[typography][caption],
+                        color = Theme[colors][textTertiary],
+                    )
+                }
+                Button(
+                    actionLabel,
+                    onClick = onSubmit,
+                    leadingIcon = Lucide.Check,
+                    enabled = canSubmit,
+                    loading = busy,
+                    size = ButtonSize.Large,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
@@ -616,22 +709,19 @@ private fun Choice(
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    // Layout weight / sizing applies outside Tooltip so the tile fills its grid cell evenly.
-    Box(modifier) {
-        // Its name, for a pointer that rests on it.
-        Tooltip(label) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(if (selected) Theme[colors][accentSoft] else Theme[colors][surface2], shape)
-                    .border(if (selected) 1.5.dp else 1.dp, if (selected) Theme[colors][accentText] else Theme[colors][stroke], shape)
-                    .handCursor()
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-                    .semantics { contentDescription = label },
-                contentAlignment = Alignment.Center,
-            ) { content() }
-        }
+    // Its name, for a pointer that rests on it.
+    Tooltip(label, modifier) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .background(if (selected) Theme[colors][accentSoft] else Theme[colors][surface2], shape)
+                .border(if (selected) 1.5.dp else 1.dp, if (selected) Theme[colors][accentText] else Theme[colors][stroke], shape)
+                .handCursor()
+                .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { content() }
     }
 }
 
