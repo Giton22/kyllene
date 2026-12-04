@@ -247,7 +247,8 @@ class BackupViewModel(private val ops: BackupOps) : ViewModel() {
     /** A backup file was picked: reads where it's from, then asks for its passphrase or shows what it would change. */
     fun openFile(picked: ByteArray) {
         close()
-        read(picked, from = null)
+        _step.value = BackupStep.Opening
+        work { current -> read(picked, from = null, current) }
     }
 
     /** The file picked couldn't be read. */
@@ -256,18 +257,14 @@ class BackupViewModel(private val ops: BackupOps) : ViewModel() {
         _step.value = BackupStep.Failed(BackupFailure.File(problem))
     }
 
-    private fun read(picked: ByteArray, from: GatewayUrl?) {
+    /** Reads [picked]'s header, which parses the whole file, off this thread; dropped once [current] is false. */
+    private suspend fun read(picked: ByteArray, from: GatewayUrl?, current: () -> Boolean) {
+        val read = attempt { ops.readHeader(picked) }
+        if (!current()) return
+        val header = read.valueOr { return show(BackupStep.Failed(it)) }
         bytes = picked
         source = from
         opening.clearText()
-        val header = when (val read = ops.readHeader(picked)) {
-            is BackupResult.Success -> read.value
-            is BackupResult.Failure -> {
-                bytes = null
-                _step.value = BackupStep.Failed(BackupFailure.Engine(read.error))
-                return
-            }
-        }
         if (header.encrypted) {
             _step.value = BackupStep.Passphrase(header)
         } else {
@@ -396,7 +393,7 @@ class BackupViewModel(private val ops: BackupOps) : ViewModel() {
             val result = attempt { ops.download(from, entry.path) }
             if (!current()) return@work
             val fetched = result.valueOr { return@work show(BackupStep.Failed(it)) }
-            read(fetched, from)
+            read(fetched, from, current)
         }
     }
 

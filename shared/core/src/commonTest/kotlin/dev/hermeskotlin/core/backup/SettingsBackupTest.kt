@@ -4,18 +4,25 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -225,6 +232,39 @@ class SettingsBackupTest {
         restarted.backup.restore(backupFile("""{"settings":{"glow":false}}""")).value()
         assertTrue(restarted.backup.undo())
         assertEquals(AppSettings(wrapCode = true), restarted.current())
+    }
+
+    @Test
+    fun aFilesHeaderIsReadOffTheCallersThread() = runTest(UnconfinedTestDispatcher()) {
+        val install = TestInstall(this)
+        val file = backupFile("""{"settings":{}}""")
+        // Started on the caller's thread and run until it first waits: with the parsing here, it would be done.
+        val reading = async(start = CoroutineStart.UNDISPATCHED) { install.backup.readHeader(file) }
+        assertFalse(reading.isCompleted)
+        assertEquals("test-laptop", reading.await().value().device)
+    }
+
+    @Test
+    fun theSectionsAreReadAndWrittenOffTheCallersThread() = runTest {
+        val install = TestInstall(this)
+        val seen = mutableListOf<Pair<String, ContinuationInterceptor?>>()
+        val probe = object : UndoableSection {
+            override val id = "probe"
+            private suspend fun note(what: String) = seen.add(what to currentCoroutineContext()[ContinuationInterceptor])
+            override suspend fun export() = JsonPrimitive(1).also { note("export") }
+            override suspend fun preview(backup: JsonElement) = SectionPreview(0).also { note("preview") }
+            override suspend fun restore(backup: JsonElement) = SectionResult(0).also { note("restore") }
+            override suspend fun snapshot(backup: JsonElement) = JsonPrimitive(1).also { note("snapshot") }
+            override suspend fun revert(snapshot: JsonElement) { note("revert") }
+        }
+        val backup = SettingsBackup(install.codec, listOf(probe), install.device, install.installs, install.disk, backgroundScope, work = install.work)
+
+        val file = backup.export().value().bytes
+        backup.preview(file).value()
+        backup.restore(file).value()
+        assertTrue(backup.undo())
+        assertEquals(listOf("export", "preview", "snapshot", "restore", "revert"), seen.map { it.first })
+        for ((what, dispatcher) in seen) assertSame(install.work, dispatcher, what)
     }
 
     @Test

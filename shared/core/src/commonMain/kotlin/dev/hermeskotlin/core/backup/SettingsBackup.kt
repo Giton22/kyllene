@@ -65,7 +65,10 @@ class SettingsBackup(
     private val store: KeyValueStore,
     scope: CoroutineScope,
     private val clock: Clock = Clock.System,
-    /** Where files are sealed and opened: deriving a key from a passphrase takes a moment. */
+    /**
+     * Where files are parsed, sealed and opened and the sections read and written, off the caller's thread: a
+     * backup can be tens of megabytes, and deriving a key from a passphrase takes a moment.
+     */
     private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
@@ -90,11 +93,11 @@ class SettingsBackup(
      */
     suspend fun export(include: Set<String> = sectionIds.toSet(), passphrase: String? = null): BackupResult<BackupExport> {
         if (passphrase != null && passphrase.length < BACKUP_MIN_PASSPHRASE) return BackupResult.Failure(BackupError.PassphraseTooShort)
-        val contents = LinkedHashMap<String, JsonElement>()
-        for (section in sections) if (section.id in include) section.export()?.let { contents[section.id] = it }
-        val now = Instant.fromEpochSeconds(clock.now().epochSeconds)
-        val installId = install.id()
         return withContext(work) {
+            val contents = LinkedHashMap<String, JsonElement>()
+            for (section in sections) if (section.id in include) section.export()?.let { contents[section.id] = it }
+            val now = Instant.fromEpochSeconds(clock.now().epochSeconds)
+            val installId = install.id()
             val header = BackupHeader(
                 appVersion = device.appVersion,
                 platform = device.platform,
@@ -108,7 +111,7 @@ class SettingsBackup(
     }
 
     /** Where and when [bytes] is from, and whether opening it takes a passphrase ([BackupHeader.encrypted]). */
-    fun readHeader(bytes: ByteArray): BackupResult<BackupHeader> = reading { codec.readHeader(bytes) }
+    suspend fun readHeader(bytes: ByteArray): BackupResult<BackupHeader> = withContext(work) { reading { codec.readHeader(bytes) } }
 
     /** What restoring [bytes] would change here. Changes nothing. */
     suspend fun preview(bytes: ByteArray, passphrase: String? = null): BackupResult<BackupPreview> {
@@ -116,19 +119,21 @@ class SettingsBackup(
             is BackupResult.Success -> opened.value
             is BackupResult.Failure -> return opened
         }
-        val previews = LinkedHashMap<String, SectionPreview>()
-        val unreadable = mutableListOf<String>()
-        for (section in sections) {
-            val backup = contents.sections[section.id] ?: continue
-            try {
-                previews[section.id] = section.preview(backup)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                unreadable += section.id
+        return withContext(work) {
+            val previews = LinkedHashMap<String, SectionPreview>()
+            val unreadable = mutableListOf<String>()
+            for (section in sections) {
+                val backup = contents.sections[section.id] ?: continue
+                try {
+                    previews[section.id] = section.preview(backup)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    unreadable += section.id
+                }
             }
+            BackupResult.Success(BackupPreview(contents.header, previews, unknownSections(contents), unreadable))
         }
-        return BackupResult.Success(BackupPreview(contents.header, previews, unknownSections(contents), unreadable))
     }
 
     /**
@@ -140,7 +145,11 @@ class SettingsBackup(
             is BackupResult.Success -> opened.value
             is BackupResult.Failure -> return opened
         }
-        return lock.withLock {
+        return withContext(work) { restore(contents, chosen) }
+    }
+
+    private suspend fun restore(contents: BackupContents, chosen: Set<String>): BackupResult<RestoreSummary> =
+        lock.withLock {
             val restoring = sections.filter { it.id in chosen && it.id in contents.sections }
             val skipped = mutableListOf<SkippedItem>()
             // Everything is saved for the undo before anything changes; a section that can't be saved isn't touched.
@@ -170,19 +179,20 @@ class SettingsBackup(
                 ),
             )
         }
-    }
 
     /** Puts back what the last restore changed. False when there was nothing to take back. */
-    suspend fun undo(): Boolean = lock.withLock {
-        val snapshots = store.get(UNDO_KEY)?.let { runCatching { HermesJson.parseToJsonElement(it).jsonObject }.getOrNull() }
-        store.remove(UNDO_KEY)
-        _canUndo.value = false
-        if (snapshots == null) return@withLock false
-        for (section in sections) {
-            val snapshot = snapshots[section.id] ?: continue
-            if (section is UndoableSection) attempt { section.revert(snapshot) }
+    suspend fun undo(): Boolean = withContext(work) {
+        lock.withLock {
+            val snapshots = store.get(UNDO_KEY)?.let { runCatching { HermesJson.parseToJsonElement(it).jsonObject }.getOrNull() }
+            store.remove(UNDO_KEY)
+            _canUndo.value = false
+            if (snapshots == null) return@withLock false
+            for (section in sections) {
+                val snapshot = snapshots[section.id] ?: continue
+                if (section is UndoableSection) attempt { section.revert(snapshot) }
+            }
+            true
         }
-        true
     }
 
     private suspend fun open(bytes: ByteArray, passphrase: String?): BackupResult<BackupContents> =

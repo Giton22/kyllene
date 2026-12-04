@@ -80,8 +80,13 @@ internal class FakeBackupOps : BackupOps {
         return exportResult
     }
 
-    override fun readHeader(bytes: ByteArray): BackupResult<BackupHeader> =
-        if (bytes.isEmpty()) BackupResult.Failure(BackupError.NotABackup) else BackupResult.Success(header(encrypted))
+    /** When set, [readHeader] waits for it, as parsing a large file takes a while. */
+    var headerGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun readHeader(bytes: ByteArray): BackupResult<BackupHeader> {
+        headerGate?.await()
+        return if (bytes.isEmpty()) BackupResult.Failure(BackupError.NotABackup) else BackupResult.Success(header(encrypted))
+    }
 
     override suspend fun preview(bytes: ByteArray, passphrase: String?): BackupResult<BackupPreview> = when {
         encrypted && passphrase != secret -> BackupResult.Failure(BackupError.WrongPassphraseOrDamaged)

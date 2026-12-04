@@ -146,6 +146,22 @@ class BackupViewModelTest {
     }
 
     @Test
+    fun aPickedFileIsReadBehindThePageAndDroppedOnceThePageIsClosed() {
+        // Reading where a backup is from parses the whole file, so the page waits for it instead of freezing.
+        val gate = CompletableDeferred<Unit>().also { ops.headerGate = it }
+        vm.openFile(byteArrayOf(1))
+        assertEquals(BackupStep.Opening, vm.step.value)
+        gate.complete(Unit)
+        assertIs<BackupStep.Preview>(vm.step.value)
+
+        val late = CompletableDeferred<Unit>().also { ops.headerGate = it }
+        vm.openFile(byteArrayOf(1))
+        vm.close()
+        late.complete(Unit)
+        assertEquals(BackupStep.Closed, vm.step.value)
+    }
+
+    @Test
     fun aFileThatIsNotABackupSaysSo() {
         vm.openFile(byteArrayOf())
         assertEquals(BackupStep.Failed(BackupFailure.Engine(BackupError.NotABackup)), vm.step.value)

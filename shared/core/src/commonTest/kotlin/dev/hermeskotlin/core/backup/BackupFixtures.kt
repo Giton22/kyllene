@@ -62,6 +62,9 @@ class TestInstall(scope: TestScope, deviceName: String = "Test Phone 8", val dis
     val codec = BackupCodec(FakeBackupCipher())
     val device = BackupDevice("android", "1.42.0", { deviceName }) { "2026-12-04-1115" }
     val installs = BackupInstall(disk)
+
+    /** Where the facade does its work; only the test's scheduler runs it. */
+    val work = StandardTestDispatcher(scope.testScheduler)
     val backup = SettingsBackup(
         codec = codec,
         sections = listOf(SettingsSection(settings, checks), GatewaysSection(gateways), WallpaperSection(wallpaper, undoFile)),
@@ -70,7 +73,7 @@ class TestInstall(scope: TestScope, deviceName: String = "Test Phone 8", val dis
         store = disk,
         scope = scope.backgroundScope,
         clock = FixedClock(),
-        work = StandardTestDispatcher(scope.testScheduler),
+        work = work,
     )
 
     suspend fun current() = settings.settings.filterNotNull().first()

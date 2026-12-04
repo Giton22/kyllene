@@ -28,7 +28,7 @@ interface BackupOps {
 
     suspend fun export(include: Set<String>, passphrase: String?): BackupResult<BackupExport>
 
-    fun readHeader(bytes: ByteArray): BackupResult<BackupHeader>
+    suspend fun readHeader(bytes: ByteArray): BackupResult<BackupHeader>
 
     suspend fun preview(bytes: ByteArray, passphrase: String?): BackupResult<BackupPreview>
 
@@ -65,7 +65,7 @@ class EngineBackupOps(
     }
 
     override suspend fun export(include: Set<String>, passphrase: String?) = backup.export(include, passphrase)
-    override fun readHeader(bytes: ByteArray) = backup.readHeader(bytes)
+    override suspend fun readHeader(bytes: ByteArray) = backup.readHeader(bytes)
     override suspend fun preview(bytes: ByteArray, passphrase: String?) = backup.preview(bytes, passphrase)
     override suspend fun restore(bytes: ByteArray, passphrase: String?, chosen: Set<String>) = backup.restore(bytes, passphrase, chosen)
     override suspend fun undo() = backup.undo()
