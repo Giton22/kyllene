@@ -63,10 +63,12 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.Download
@@ -95,6 +97,7 @@ import dev.hermeskotlin.designsystem.text as textColor
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -171,7 +174,14 @@ internal fun ReplyImage(
         SideEffect { galleryRatio = pictureRatio }
     }
     val ratio = if (viewerGallery != null) galleryRatio ?: pictureRatio else null
-    val gallerySize = ratio?.let { Modifier.heightIn(max = 480.dp).aspectRatio(it) } ?: Modifier
+    val gallerySize = ratio?.let { aspect ->
+        // A portrait can be taller than the cap at this width. Fit it in the measured frame.
+        Modifier.heightIn(max = 480.dp).layout { measurable, constraints ->
+            val height = constraints.constrainHeight((constraints.maxWidth / aspect).roundToInt())
+            val frame = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(frame.width, height) { frame.placeRelative(0, 0) }
+        }
+    } ?: Modifier
     if (consentHost != null && ratio == null) {
         WebImageConsent(consentHost, onAllowWebImage)
         return

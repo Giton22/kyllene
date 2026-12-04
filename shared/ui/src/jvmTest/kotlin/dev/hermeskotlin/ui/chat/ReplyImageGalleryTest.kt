@@ -1,21 +1,30 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.Key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
@@ -27,6 +36,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.dp
+import com.composeunstyled.Text
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.designsystem.HermesTheme
 import java.awt.image.BufferedImage
@@ -194,6 +205,29 @@ class ReplyImageGalleryTest {
         runOnIdle { next.complete(png(8, 20)) }
         waitUntil { onAllNodes(hillsPreview).fetchSemanticsNodes().size == 1 }
         assertEquals(before, onNode(hillsPreview).fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun tallGalleryPreviewDoesNotPaintOverTheReplyAboveIt() = runDesktopComposeUiTest(width = 900, height = 720) {
+        val portrait = ReplyMedia("/portrait.png", "Portrait", isImage = true)
+        val landscape = ReplyMedia("/landscape.png", "Landscape", isImage = true)
+        val portraitBytes = png(8, 20)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == portrait.source) portraitBytes else png }) {
+                    Column {
+                        Box(Modifier.size(420.dp, 72.dp).background(Color.Magenta).testTag("reply above gallery")) {
+                            Text("Here are the images.")
+                        }
+                        ReplyMediaList(listOf(portrait, landscape))
+                    }
+                }
+            }
+        }
+        val preview = hasContentDescription(portrait.name) and !isSelectable()
+        waitUntil { onAllNodes(preview).fetchSemanticsNodes().size == 1 }
+        val reply = onNodeWithTag("reply above gallery").captureToImage().toPixelMap()
+        assertEquals(Color.Magenta, reply[reply.width / 2, reply.height - 2])
     }
 
     @Test
