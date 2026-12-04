@@ -6,6 +6,13 @@ import dev.hermeskotlin.core.auth.SignInKeepAlive
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.auth.WebCookieJar
+import dev.hermeskotlin.core.backup.BackupCodec
+import dev.hermeskotlin.core.backup.BackupInstall
+import dev.hermeskotlin.core.backup.GatewayBackups
+import dev.hermeskotlin.core.backup.GatewaysSection
+import dev.hermeskotlin.core.backup.SettingsBackup
+import dev.hermeskotlin.core.backup.SettingsSection
+import dev.hermeskotlin.core.backup.WallpaperSection
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.OfflineDatabase
 import dev.hermeskotlin.core.chat.AttentionTracker
@@ -76,7 +83,14 @@ import org.koin.dsl.module
 
 private const val OUTSIDE_CLIENT = "outside"
 
-/** Platform bindings: a [dev.hermeskotlin.core.storage.KeyValueStore] implementation and the file behind the [dev.hermeskotlin.core.settings.WallpaperStore]. */
+/** The platform's file for the chat background a restore replaced, kept for its undo (a [dev.hermeskotlin.core.settings.BlobFile]). */
+internal const val UNDO_WALLPAPER_FILE = "backup.undo.wallpaper"
+
+/**
+ * Platform bindings: a [dev.hermeskotlin.core.storage.KeyValueStore] implementation, the file behind the
+ * [dev.hermeskotlin.core.settings.WallpaperStore], and what backups need of the device (its cipher, its name and
+ * version, its checks, and the [UNDO_WALLPAPER_FILE]).
+ */
 expect val platformModule: Module
 
 val coreModule = module {
@@ -161,4 +175,12 @@ val coreModule = module {
     single { PushApi(get()) }
     single { InboxStore(get()) }
     single { InboxLinks() }
+    single { BackupCodec(get()) }
+    single { BackupInstall(get()) }
+    single {
+        val sections = listOf(SettingsSection(get(), get()), GatewaysSection(get()), WallpaperSection(get(), get(named(UNDO_WALLPAPER_FILE))))
+        SettingsBackup(get(), sections, get(), get(), get(), get())
+    }
+    // Backups go to the gateway beside the chat's uploads, whose folder lookup they share.
+    single { GatewayBackups(get(), get<SessionsApi>().uploads, get(), get(), get(), get()) }
 }
