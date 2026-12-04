@@ -5,24 +5,34 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.FileDiff
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Lucide
 import com.composeunstyled.UnstyledIcon
+import dev.hermeskotlin.designsystem.accentSoft
+import dev.hermeskotlin.designsystem.accentText
+import dev.hermeskotlin.designsystem.dangerSoft
 import dev.hermeskotlin.designsystem.radiusLarge
+import dev.hermeskotlin.designsystem.strokeStrong
+import dev.hermeskotlin.designsystem.successSoft
 import dev.hermeskotlin.designsystem.surface2
 import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.textTertiary
-import dev.hermeskotlin.designsystem.title
 import dev.hermeskotlin.designsystem.well
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +74,7 @@ import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.designsystem.components.ButtonSize
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.Dialog
+import dev.hermeskotlin.designsystem.components.SheetHeader
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.radii
@@ -218,17 +229,13 @@ internal fun CheckpointsSheetView(
     val use24Hour = uses24HourClock()
     BottomSheet(visible = visible, onDismiss = onDismiss) {
         val list = state.list
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(Res.string.chat_checkpoints_title), style = Theme[typography][title], color = Theme[colors][text], modifier = Modifier.semantics { heading() })
-            Text(
-                when {
-                    list == null || !list.enabled || list.checkpoints.isEmpty() -> stringResource(Res.string.chat_checkpoints_subtitle)
-                    else -> pluralStringResource(Res.plurals.chat_checkpoints_count, list.checkpoints.size, list.checkpoints.size)
-                },
-                style = Theme[typography][bodySmall].copy(fontSize = 13.sp),
-                color = Theme[colors][textTertiary],
-            )
-        }
+        SheetHeader(
+            title = stringResource(Res.string.chat_checkpoints_title),
+            subtitle = when {
+                list == null || !list.enabled || list.checkpoints.isEmpty() -> stringResource(Res.string.chat_checkpoints_subtitle)
+                else -> pluralStringResource(Res.plurals.chat_checkpoints_count, list.checkpoints.size, list.checkpoints.size)
+            },
+        )
         when {
             list == null && state.error != null ->
                 Note(state.error.ifEmpty { stringResource(Res.string.chat_checkpoints_read_failed) }, error = true)
@@ -304,19 +311,29 @@ private fun CheckpointRow(
             .fillMaxWidth()
             .clip(shape)
             .background(Theme[colors][surface2])
-            .border(1.dp, Theme[colors][stroke], shape),
+            .border(1.dp, Theme[colors][if (expanded) strokeStrong else stroke], shape),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .handCursor()
                 .clickable(role = Role.Button, onClickLabel = stringResource(if (expanded) Res.string.chat_checkpoints_hide_changes else Res.string.chat_checkpoints_show_changes), onClick = onToggle)
-                .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 10.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(28.dp).background(Theme[colors][surface3], CircleShape), contentAlignment = Alignment.Center) {
-                UnstyledIcon(Lucide.History, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(14.dp))
+            Box(
+                Modifier
+                    .size(24.dp)
+                    .background(Theme[colors][if (expanded) accentSoft else surface3], CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(
+                    Lucide.History,
+                    contentDescription = null,
+                    tint = Theme[colors][if (expanded) accentText else textTertiary],
+                    modifier = Modifier.size(13.dp),
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
@@ -334,6 +351,12 @@ private fun CheckpointRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            UnstyledIcon(
+                if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
+                contentDescription = null,
+                tint = Theme[colors][if (expanded) accentText else textTertiary],
+                modifier = Modifier.size(14.dp),
+            )
             Button(
                 stringResource(Res.string.chat_restore),
                 onClick = onRestore,
@@ -375,40 +398,243 @@ private fun Well(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** The stat lines, then the diff itself with added lines green and removed ones red; long lines scroll sideways. */
+/**
+ * A compact summary header for [CheckpointDiff.stat], followed by the unified diff with full-width
+ * tinted lines for additions, removals, and hunk headers. Long lines scroll sideways.
+ */
 @Composable
 private fun DiffText(diff: CheckpointDiff) {
     val added = Theme[colors][success]
+    val addedBg = Theme[colors][successSoft]
     val removed = Theme[colors][danger]
+    val removedBg = Theme[colors][dangerSoft]
+    val hunk = Theme[colors][accentText]
+    val hunkBg = Theme[colors][accentSoft]
+    val header = Theme[colors][textTertiary]
     val plain = Theme[colors][textSecondary]
     val style = Theme[typography][code].copy(fontSize = 11.5.sp, lineHeight = 18.sp)
-    val sideways = rememberScrollState()
-    // On the desktop the diff can be selected and copied, and a bar along its foot scrolls the long lines.
-    Box {
-    CopyableOnDesktop {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(max = 320.dp)
-            .verticalScrollWithBar()
-            .horizontalScroll(sideways)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    ) {
-        if (diff.stat.isNotBlank()) Text(diff.stat.trimEnd(), style = style, color = Theme[colors][text])
-        diff.diff.trimEnd().lines().take(DIFF_LINES).forEach { line ->
-            val color = when {
-                line.startsWith("+++") || line.startsWith("---") -> plain
-                line.startsWith("+") -> added
-                line.startsWith("-") -> removed
-                else -> plain
-            }
-            Text(line, style = style, color = color)
+    val parsedStat = remember(diff.stat) { parseDiffStat(diff.stat) }
+    val lines = remember(diff.diff) {
+        if (diff.diff.isBlank()) {
+            emptyList()
+        } else {
+            val raw = diff.diff.trimEnd().lines().take(DIFF_LINES)
+            val kinds = classifyDiffLines(raw)
+            raw.zip(kinds) { line, kind -> trimDiffLine(line) to kind }
         }
     }
-    }
-    if (isDesktop) Box(Modifier.matchParentSize()) { HorizontalScrollbar(sideways, Modifier.align(Alignment.BottomStart).fillMaxWidth()) }
+    Column(Modifier.fillMaxWidth()) {
+        if (diff.stat.isNotBlank()) {
+            DiffStatBar(rawStat = diff.stat, parsed = parsedStat)
+        }
+        if (lines.isNotEmpty()) {
+            val sideways = rememberScrollState()
+            // On the desktop the diff can be selected and copied, and a bar along its foot scrolls the long lines.
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val minLineWidth = maxWidth
+                CopyableOnDesktop {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScrollWithBar()
+                            .horizontalScroll(sideways)
+                            .padding(vertical = 8.dp),
+                    ) {
+                        Column(Modifier.widthIn(min = minLineWidth).width(IntrinsicSize.Max)) {
+                            lines.forEach { (line, kind) ->
+                                val color = when (kind) {
+                                    DiffLineKind.Added -> added
+                                    DiffLineKind.Removed -> removed
+                                    DiffLineKind.Hunk -> hunk
+                                    DiffLineKind.FileHeader -> header
+                                    DiffLineKind.Context -> plain
+                                }
+                                val bg = when (kind) {
+                                    DiffLineKind.Added -> addedBg
+                                    DiffLineKind.Removed -> removedBg
+                                    DiffLineKind.Hunk -> hunkBg
+                                    DiffLineKind.FileHeader, DiffLineKind.Context -> Color.Transparent
+                                }
+                                val verticalPad = if (kind == DiffLineKind.Hunk) 2.dp else 0.dp
+                                Text(
+                                    line,
+                                    style = if (kind == DiffLineKind.Hunk) style.copy(fontWeight = FontWeight.Medium) else style,
+                                    color = color,
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(bg)
+                                        .padding(horizontal = 12.dp, vertical = verticalPad),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (isDesktop) Box(Modifier.matchParentSize()) { HorizontalScrollbar(sideways, Modifier.align(Alignment.BottomStart).fillMaxWidth()) }
+            }
+        }
     }
 }
+
+/** Pinned stat strip above the diff: changed file names and compact +N / -M pills, falling back to raw stat text. */
+@Composable
+private fun DiffStatBar(rawStat: String, parsed: DiffStat?) {
+    val line = Theme[colors][stroke]
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Theme[colors][surface2].copy(alpha = 0.55f))
+            .drawBehind { drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        UnstyledIcon(Lucide.FileDiff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(14.dp))
+        if (parsed != null) {
+            Row(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    parsed.files.first(),
+                    style = Theme[typography][code].copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                    color = Theme[colors][text],
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (parsed.extraFiles > 0) {
+                    Text(
+                        "+${parsed.extraFiles}",
+                        style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        color = Theme[colors][textTertiary],
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (parsed.insertions > 0) {
+                DiffCountPill("+${parsed.insertions}", Theme[colors][success], Theme[colors][successSoft])
+            }
+            if (parsed.deletions > 0) {
+                DiffCountPill("-${parsed.deletions}", Theme[colors][danger], Theme[colors][dangerSoft])
+            }
+        } else {
+            Text(
+                rawStat.trim(),
+                style = Theme[typography][code].copy(fontSize = 11.5.sp),
+                color = Theme[colors][textSecondary],
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiffCountPill(text: String, tint: Color, container: Color) {
+    Text(
+        text,
+        style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+        color = tint,
+        maxLines = 1,
+        modifier = Modifier
+            .background(container, CircleShape)
+            .padding(horizontal = 7.dp, vertical = 1.dp),
+    )
+}
+
+internal data class DiffStat(
+    val files: List<String>,
+    val insertions: Int,
+    val deletions: Int,
+    val fileCount: Int = files.size,
+) {
+    val extraFiles: Int get() = (fileCount - 1).coerceAtLeast(0)
+}
+
+internal enum class DiffLineKind { Added, Removed, Hunk, FileHeader, Context }
+
+internal fun classifyDiffLine(line: String, inHunk: Boolean = false): DiffLineKind = when {
+    line.startsWith("diff --git ") -> DiffLineKind.FileHeader
+    !inHunk && isFileHeaderLine(line) -> DiffLineKind.FileHeader
+    line.startsWith("@@") -> DiffLineKind.Hunk
+    line.startsWith("+") -> DiffLineKind.Added
+    line.startsWith("-") -> DiffLineKind.Removed
+    else -> DiffLineKind.Context
+}
+
+internal fun classifyDiffLines(lines: List<String>): List<DiffLineKind> {
+    var inHunk = false
+    return List(lines.size) { index ->
+        val line = lines[index]
+        when {
+            line.startsWith("diff --git ") -> {
+                inHunk = false
+                DiffLineKind.FileHeader
+            }
+            inHunk && isNextFileHeaderStart(lines, index) -> {
+                inHunk = false
+                DiffLineKind.FileHeader
+            }
+            !inHunk && isFileHeaderLine(line) -> DiffLineKind.FileHeader
+            line.startsWith("@@") -> {
+                inHunk = true
+                DiffLineKind.Hunk
+            }
+            line.startsWith("+") -> DiffLineKind.Added
+            line.startsWith("-") -> DiffLineKind.Removed
+            else -> DiffLineKind.Context
+        }
+    }
+}
+
+private fun isFileHeaderLine(line: String): Boolean =
+    line.startsWith("+++ ") ||
+        line.startsWith("--- ") ||
+        line.startsWith("index ") ||
+        line.startsWith("new file mode ") ||
+        line.startsWith("deleted file mode ") ||
+        line.startsWith("old mode ") ||
+        line.startsWith("new mode ") ||
+        line.startsWith("similarity index ") ||
+        line.startsWith("rename from ") ||
+        line.startsWith("rename to ") ||
+        line.startsWith("Binary files ")
+
+private fun isNextFileHeaderStart(lines: List<String>, index: Int): Boolean =
+    lines[index].startsWith("--- ") &&
+        lines.getOrNull(index + 1)?.startsWith("+++ ") == true &&
+        lines.getOrNull(index + 2)?.startsWith("@@") == true
+
+internal fun trimDiffLine(line: String): String =
+    if (line.length <= DIFF_LINE_MAX_CHARS) line else line.take(DIFF_LINE_MAX_CHARS) + "…"
+
+internal fun parseDiffStat(stat: String): DiffStat? {
+    val lines = stat.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return null
+    val summary = lines.last()
+    val summaryFiles = STAT_FILES_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+    val insertions = STAT_INSERTIONS_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val deletions = STAT_DELETIONS_RE.find(summary)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    val files = lines.dropLast(1).mapNotNull { line ->
+        val sep = line.lastIndexOf(" | ")
+        if (sep > 0) line.substring(0, sep).trim().takeIf { it.isNotEmpty() } else null
+    }
+    if (files.isEmpty()) return null
+    return DiffStat(
+        files = files,
+        insertions = insertions,
+        deletions = deletions,
+        fileCount = maxOf(summaryFiles, files.size),
+    )
+}
+
+private val STAT_FILES_RE = Regex("""(\d+)\s+files?\s+changed""")
+private val STAT_INSERTIONS_RE = Regex("""(\d+)\s+insertions?\(\+\)""")
+private val STAT_DELETIONS_RE = Regex("""(\d+)\s+deletions?\(-\)""")
 
 /** When [checkpoint] was taken, in the phone's time zone and as a message's time reads; its hash without a time. */
 internal fun checkpointTime(checkpoint: Checkpoint, use24Hour: Boolean, nowMillis: Long = Clock.System.now().toEpochMilliseconds()): String =
@@ -416,3 +642,5 @@ internal fun checkpointTime(checkpoint: Checkpoint, use24Hour: Boolean, nowMilli
 
 /** The gateway sends at most 4000 characters of diff; this many lines keeps the sheet light on a phone. */
 private const val DIFF_LINES = 400
+/** Caps any single line so horizontal intrinsic measurement stays well within Compose's Constraints limit. */
+internal const val DIFF_LINE_MAX_CHARS = 2_000
