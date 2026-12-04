@@ -64,7 +64,7 @@ class AesGcmBackupCipher(private val iterations: Int = DEFAULT_ITERATIONS) : Bac
     companion object {
         const val DEFAULT_ITERATIONS = 600_000
 
-        private const val MAX_ITERATIONS = 20_000_000
+        private const val MAX_ITERATIONS = 5_000_000
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val SALT_BYTES = 16
         private const val NONCE_BYTES = 12
