@@ -57,7 +57,11 @@ class WatchCall(context: Context) {
     private var audioSource: org.webrtc.AudioSource? = null
     private var previousMode = AudioManager.MODE_NORMAL
     private var routed = false
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    // The call's network requests, one per transport, and the network it's bound to; once a network is bound, no other
+    // is (boundOnce), even after that one is lost.
+    private val networkCallbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+    private var boundNetwork: Network? = null
+    private var boundOnce = false
     private val waiting = ArrayDeque<String>()
     // Guards the native objects against close(), which frees them. No WebRTC callback may take it: close() holds it
     // while peer.close() waits on WebRTC's threads, so one blocked here would deadlock (flush() goes off-thread).
@@ -99,10 +103,9 @@ class WatchCall(context: Context) {
             .setSamplesReadyCallback { samples -> micLevel = level(samples.data) }
             .createAudioDeviceModule()
         this.adm = adm
-        // Over the phone's Bluetooth proxy alone, without libwebrtc's NetworkMonitor (watchCallOptions).
-        val options = watchCallOptions(connectivity?.let(::phoneProxiedOnly) == true)
+        // Without libwebrtc's NetworkMonitor (watchCallOptions).
         val factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm)
-            .apply { if (options != null) setOptions(options) }
+            .setOptions(watchCallOptions())
             .createPeerConnectionFactory()
         this.factory = factory
 
@@ -240,63 +243,66 @@ class WatchCall(context: Context) {
         releaseNetwork()
     }
 
+    // Under the lock.
     private fun releaseNetwork() {
-        networkCallback?.let {
-            connectivity?.bindProcessToNetwork(null)
-            runCatching { connectivity?.unregisterNetworkCallback(it) }
-        }
-        networkCallback = null
+        if (boundNetwork != null) connectivity?.bindProcessToNetwork(null)
+        boundNetwork = null
+        networkCallbacks.forEach { runCatching { connectivity?.unregisterNetworkCallback(it) } }
+        networkCallbacks.clear()
     }
 
     /**
-     * Wi-Fi or mobile data for the call when the watch has it: through the phone over Bluetooth, the default, a
-     * call's audio may not get through or keep up. Without either within a moment, the call tries the default.
-     * Where the watch's only Internet network is Bluetooth through the phone, the call leaves it alone: no
-     * request, no binding, so no Wi-Fi or mobile data brought up for the call moves it off that path mid-call.
+     * Wi-Fi or mobile data for the call: through the phone over Bluetooth, the default, a call's audio may not get
+     * through or keep up. Asked for whatever networks the watch reports, since a paired watch keeps its own radios off
+     * until an app asks. The first network bound carries the whole call: later ones don't rebind it, and only the
+     * request for its own transport stays held, since a network nothing requests may be torn down, and a request that
+     * also allowed the other transport may be moved by the platform to a newer network. Without either within a
+     * moment, the call tries the default.
      */
     private suspend fun fastNetwork() {
         val connectivity = connectivity ?: return
-        if (phoneProxiedOnly(connectivity)) return
         val got = CompletableDeferred<Network>()
-        val callback = object : ConnectivityManager.NetworkCallback() {
+        fun callback() = object : ConnectivityManager.NetworkCallback() {
             // Never after the call: binding then would hold the whole app on this network.
-            override fun onAvailable(network: Network) = synchronized(lock) {
-                // Still the call's request: one let go at the timeout may yet call back.
-                if (!closed && networkCallback === this && connectivity.bindProcessToNetwork(network)) got.complete(network)
+            override fun onAvailable(network: Network) {
+                synchronized(lock) {
+                    // Still the call's request (one let go may yet call back), and no network bound in this call yet.
+                    if (closed || boundOnce || this !in networkCallbacks || !connectivity.bindProcessToNetwork(network)) return
+                    boundOnce = true
+                    boundNetwork = network
+                    // The other transport's request goes; this one stays held, so the system keeps its network up.
+                    networkCallbacks.filter { it !== this }.forEach { runCatching { connectivity.unregisterNetworkCallback(it) } }
+                    networkCallbacks.retainAll { it === this }
+                }
+                got.complete(network)
             }
 
             override fun onLost(network: Network) = synchronized(lock) {
-                if (connectivity.boundNetworkForProcess == network) connectivity.bindProcessToNetwork(null)
+                if (boundNetwork == network) {
+                    connectivity.bindProcessToNetwork(null)
+                    boundNetwork = null
+                }
             }
         }
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-            .build()
         try {
             synchronized(lock) {
                 if (closed) return
-                connectivity.requestNetwork(request, callback)
-                networkCallback = callback
+                for (transport in listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                    val request = NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .addTransportType(transport)
+                        .build()
+                    val callback = callback()
+                    connectivity.requestNetwork(request, callback)
+                    networkCallbacks += callback
+                }
             }
         } catch (_: RuntimeException) {
+            synchronized(lock) { releaseNetwork() }
             return
         }
-        // None in time: the request goes, so a network that turns up later doesn't take the app over mid-call.
-        if (withTimeoutOrNull(FAST_NETWORK_MS) { got.await() } == null) synchronized(lock) { releaseNetwork() }
-    }
-
-    /**
-     * The watch's Internet networks are Bluetooth through the phone and nothing of its own (Wi-Fi, mobile data,
-     * Ethernet). Read from every network the system reports, not the active one alone, which Wear may report otherwise.
-     */
-    @Suppress("DEPRECATION") // allNetworks: a one-off look at call start; a callback would only report them later.
-    private fun phoneProxiedOnly(connectivity: ConnectivityManager): Boolean {
-        val internet = connectivity.allNetworks.mapNotNull { connectivity.getNetworkCapabilities(it) }
-            .filter { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) }
-        val own = listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_ETHERNET)
-        return internet.any { it.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) } && internet.none { caps -> own.any(caps::hasTransport) }
+        // None in time: the requests go, so a network that turns up later doesn't take the app over mid-call.
+        if (withTimeoutOrNull(FAST_NETWORK_MS) { got.await() } == null) synchronized(lock) { if (!boundOnce) releaseNetwork() }
     }
 
     /** A call goes to the watch's speaker, or earbuds when they're in, with the system's call processing. */
@@ -382,14 +388,13 @@ private suspend fun PeerConnection.applySdp(refused: String, start: (SdpObserver
 }
 
 /**
- * A watch call's WebRTC factory options. Where its only Internet network is Bluetooth through the phone, the
- * Android NetworkMonitor is off: started, libwebrtc's NetworkMonitorAutoDetect asks the system for a cellular network
- * (requestMobileNetwork), which brings the watch's own mobile data up under the call. Off, WebRTC reads the interfaces
- * itself, as the phone's live call does (liveCallOptions). Passing options replaces WebRTC's own default of ignoring
- * loopback (kDefaultNetworkIgnoreMask), so that is set again, unchanged. Otherwise null: the factory is made as before.
+ * A watch call's WebRTC factory options: the Android NetworkMonitor is off for every call, as on the phone
+ * (liveCallOptions). Started, libwebrtc's NetworkMonitorAutoDetect asks the system for a cellular network
+ * (requestMobileNetwork) and follows network changes, apart from the one network the call binds. Off, WebRTC reads the
+ * interfaces itself. Passing options replaces WebRTC's own default of ignoring loopback (kDefaultNetworkIgnoreMask), so
+ * that is set again, unchanged.
  */
-internal fun watchCallOptions(phoneProxiedOnly: Boolean): PeerConnectionFactory.Options? =
-    if (!phoneProxiedOnly) null else PeerConnectionFactory.Options().apply {
-        networkIgnoreMask = PeerConnectionFactory.Options.ADAPTER_TYPE_LOOPBACK
-        disableNetworkMonitor = true
-    }
+internal fun watchCallOptions(): PeerConnectionFactory.Options = PeerConnectionFactory.Options().apply {
+    networkIgnoreMask = PeerConnectionFactory.Options.ADAPTER_TYPE_LOOPBACK
+    disableNetworkMonitor = true
+}
