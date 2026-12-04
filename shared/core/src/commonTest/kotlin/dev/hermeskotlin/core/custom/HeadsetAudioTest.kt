@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Fork behaviour: which route the phone's chained voice chat takes for the earphones connected. */
+/** Behaviour: which route the phone's chained voice chat takes for the earphones connected. */
 class HeadsetAudioTest {
     private val bluetoothHeadset = Ports(headsetWithMic = true, privateOutput = true, earphonesWithoutUsableMic = true)
     private val musicOnlyEarbuds = Ports(headsetWithMic = false, privateOutput = true, earphonesWithoutUsableMic = true)

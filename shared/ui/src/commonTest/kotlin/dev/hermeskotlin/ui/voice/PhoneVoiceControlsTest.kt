@@ -35,7 +35,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fork behaviour on the phone's real voice paths: the chained chat asking for the earphones' microphone and stopping
+ * Behaviour on the phone's real voice paths: the chained chat asking for the earphones' microphone and stopping
  * when they go.
  */
 class PhoneVoiceControlsTest {

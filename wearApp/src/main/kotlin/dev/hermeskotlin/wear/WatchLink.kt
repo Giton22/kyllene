@@ -312,7 +312,7 @@ class WatchLink(
     @Volatile private var silenced: String? = null
 
     init {
-        // Fork: earbuds gone mid-reply silence it, here and on the phone making its clips; never on the watch's speaker.
+        // Earbuds gone mid-reply silence it, here and on the phone making its clips; never on the watch's speaker.
         speech.onOutputLost = ::quiet
     }
 

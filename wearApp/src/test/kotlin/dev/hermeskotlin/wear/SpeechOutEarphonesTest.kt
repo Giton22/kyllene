@@ -19,7 +19,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Fork: the watch's reply voice and its earbuds, through the real [SpeechOut] on Robolectric's MediaPlayer: earbuds
+ * The watch's reply voice and its earbuds, through the real [SpeechOut] on Robolectric's MediaPlayer: earbuds
  * going away mid-reply silence it (never on to the watch's own speaker); with nothing playing, nothing is listened for.
  */
 @RunWith(RobolectricTestRunner::class)

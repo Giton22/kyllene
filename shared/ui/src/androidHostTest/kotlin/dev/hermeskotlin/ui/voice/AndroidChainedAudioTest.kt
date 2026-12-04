@@ -83,7 +83,7 @@ class AndroidChainedAudioTest {
     }
 
     /**
-     * Headphones plugged in mid-chat take the reply. Fork: unplugged, the chat is silenced rather than given speaker
+     * Headphones plugged in mid-chat take the reply. Unplugged, the chat is silenced rather than given speaker
      * call routing again (HeadsetAudio.Tracker; a lost headset stops speech).
      */
     @Test

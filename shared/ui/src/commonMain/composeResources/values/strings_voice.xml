@@ -83,7 +83,7 @@
     <string name="call_thinking">Thinking</string>
     <string name="call_working">Working: %1$s</string>
     <string name="call_speaking">Speaking</string>
-    <!-- Fork: earphones lost or unusable in a voice chat or Talk. -->
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
     <string name="voice_error_headset_lost">Your earphones disconnected, so the voice chat stopped instead of playing on the phone's speaker.</string>
     <string name="voice_error_headset_mic_unavailable">Your earphones' microphone can't be used here, so the phone's microphone is listening.</string>
 </resources>

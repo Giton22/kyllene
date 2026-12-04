@@ -161,9 +161,9 @@ class VoiceController(
     val reading: StateFlow<ReadAloudState> = _reading.asStateFlow()
 
     private var chatJob: Job? = null
-    /** Fork: the chat started last on this screen, ended or not; an older chat's end never writes over its panel. */
+    /** The chat started last on this screen, ended or not; an older chat's end never writes over its panel. */
     private var lastChat: Job? = null
-    /** Fork: the chat its earphones ended ([headsetLost]); its own end says why, in the state that ends it. */
+    /** The chat its earphones ended ([headsetLost]); its own end says why, in the state that ends it. */
     private var headsetEnded: Job? = null
     private var stoppedByUser = false
     /** The chat was ended by one started on another screen ([VoiceChats.endOthers]), which its panel says. */
@@ -290,7 +290,7 @@ class VoiceController(
                 // another screen says so. A newer chat keeps its own.
                 // Looked up past the cancel that ended it, before it's known whose panel this is. Without the catalogue
                 // (Android host tests have no resources) it ends as if hung up, as before.
-                // Fork: earphones gone ended it: that's said in this same state, the first Off anyone sees, in the
+                // Earphones gone ended it: that's said in this same state, the first Off anyone sees, in the
                 // catalogue's words or, without it, the default ones.
                 val mine = coroutineContext.job
                 val why = when {
@@ -299,7 +299,7 @@ class VoiceController(
                     else -> null
                 }
                 if (headsetEnded === mine) headsetEnded = null
-                // Fork: and only while no newer chat has started here, even one already over.
+                // And only while no newer chat has started here, even one already over.
                 if ((chatJob == null || chatJob === mine) && lastChat === mine) {
                     _chat.update { VoiceChatState(error = why ?: it.error.takeUnless { stoppedByUser }) }
                 }
@@ -347,7 +347,7 @@ class VoiceController(
         // Only talk-over needs call audio, for its echo cancelling. The route is settled before the first listen or
         // the opener, since changing it under a recording or a voice clips them. A gateway that can't say has
         // talk-over on, so it gets call audio.
-        // Fork: every chained chat asks, talk-over on or not, so earphones with a microphone take it as a live call
+        // Every chained chat asks, talk-over on or not, so earphones with a microphone take it as a live call
         // takes them, and a pair that goes away ends it rather than moving it to the speaker (HeadsetAudio).
         val chat = chatJob
         val closeAudio: () -> Unit = player.chainedChatAudio(settings.await().enabled) { headsetLost(chat) }
@@ -459,7 +459,7 @@ class VoiceController(
     }
 
     /**
-     * Fork: the earphones [chat] was talking through went away. Its sound has stopped already; the chat ends, saying
+     * The earphones [chat] was talking through went away. Its sound has stopped already; the chat ends, saying
      * why, rather than going on from the phone's speaker. A Talk reply still to come is retired with it, never read.
      */
     private fun headsetLost(chat: Job?) {

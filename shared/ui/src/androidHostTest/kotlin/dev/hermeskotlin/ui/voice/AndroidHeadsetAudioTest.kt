@@ -19,7 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fork behaviour of the real Android player ([AndroidSpeechPlayer]) on Robolectric's audio manager: earphones with a
+ * Behaviour of the real Android player ([AndroidSpeechPlayer]) on Robolectric's audio manager: earphones with a
  * microphone take the chained chat, and the output a chat plays through going away silences it on every route, the
  * phone's speaker never taking over.
  */

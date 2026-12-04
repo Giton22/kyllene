@@ -42,13 +42,13 @@ class SpeechOut(private val context: Context) {
     private var pendingSay: String? = null
 
     /**
-     * Fork: the earbuds a reply was playing through are gone, mid-reply: the reply is silenced ([WatchLink.quiet]), never
+     * The earbuds a reply was playing through are gone, mid-reply: the reply is silenced ([WatchLink.quiet]), never
      * moved on to the watch's own speaker. Unset, it only stops.
      */
     var onOutputLost: (() -> Unit)? = null
 
     /**
-     * Fork: Android's warning that audio is about to move to the watch's own speaker (earbuds disconnected), listened
+     * Android's warning that audio is about to move to the watch's own speaker (earbuds disconnected), listened
      * for only while a reply plays, as Android's guide on outputs advises
      * (https://developer.android.com/media/platform/output#becoming-noisy).
      */
@@ -185,7 +185,7 @@ class SpeechOut(private val context: Context) {
         // The engine takes at most getMaxSpeechInputLength() at a time; the rest of a long reply waits in its queue.
         val most = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(MAX_TTS_PIECE)
         val pieces = text.chunked(most)
-        // Fork: the reply is read once its last piece is; one piece ending leaves the rest stoppable and earbud-guarded.
+        // The reply is read once its last piece is; one piece ending leaves the rest stoppable and earbud-guarded.
         val lastPiece = "reply-${pieces.lastIndex}"
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {

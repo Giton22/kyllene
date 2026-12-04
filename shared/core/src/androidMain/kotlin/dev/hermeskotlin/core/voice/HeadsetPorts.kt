@@ -7,7 +7,7 @@ import android.os.Build
 import dev.hermeskotlin.core.custom.HeadsetAudio
 
 /**
- * Fork customization: what's connected to the phone, as [HeadsetAudio] reads it, for the chained chat's and Talk's
+ * What's connected to the phone, as [HeadsetAudio] reads it, for the chained chat's and Talk's
  * player ([AndroidSpeechPlayer]).
  */
 internal object HeadsetPorts {

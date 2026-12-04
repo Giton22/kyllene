@@ -30,7 +30,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Fork behaviour of the real Android player's playback after the output a chat plays through goes away
+ * Behaviour of the real Android player's playback after the output a chat plays through goes away
  * (AndroidSpeechPlayer's mute): no let-go hold, stream, clip or late "prepared" callback makes sound until the
  * silenced chats have closed and their playback has ended; a new chat then plays as usual.
  */

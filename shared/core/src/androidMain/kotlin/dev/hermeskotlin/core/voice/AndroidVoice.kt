@@ -291,12 +291,12 @@ class AndroidSpeechPlayer(
     private val chatAudioOwners = mutableMapOf<Any, ChatAudio>()
     /** Puts the usual route back; set while the chained chats have call routing. */
     private var restoreChatAudio: (() -> Unit)? = null
-    /** Fork: where the held call routing goes ([HeadsetAudio.Route.Usual] while none is held). */
+    /** Where the held call routing goes ([HeadsetAudio.Route.Usual] while none is held). */
     private var heldRoute = HeadsetAudio.Route.Usual
-    /** Fork: decides each route, and when what the chats play through has gone ([HeadsetAudio.Tracker]). */
+    /** Decides each route, and when what the chats play through has gone ([HeadsetAudio.Tracker]). */
     private val tracker = HeadsetAudio.Tracker()
     /**
-     * Fork: Android's warning that audio is about to move to the phone's speaker (headphones unplugged, a Bluetooth
+     * Android's warning that audio is about to move to the phone's speaker (headphones unplugged, a Bluetooth
      * sink gone), which can come before the device callback: the chats are silenced on it. Exported, as the docs
      * advise for system broadcasts; a forged one can only end this app's own chat.
      */
@@ -333,18 +333,18 @@ class AndroidSpeechPlayer(
     private var holding = false
 
     /**
-     * Fork: silenced ([silence]): what the chats were playing through went away and the stream now goes to the phone's
+     * Silenced ([silence]): what the chats were playing through went away and the stream now goes to the phone's
      * speaker, so nothing may make sound: no let-go hold, no new clip or stream, no clip that gets ready, no track
      * played out. Set under [lock] before the chats are even told; let go only once they've all closed and no playback
      * that began before then is still running ([releaseMute]), so an old reply's late callback can't sound either.
      */
     private var muted = false
-    /** Fork: [play] and [playPcm] calls running now. */
+    /** [play] and [playPcm] calls running now. */
     private var playing = 0
-    /** Fork: ends the clip being played now, quietly, when it's silenced. */
+    /** Ends the clip being played now, quietly, when it's silenced. */
     private var endClip: (() -> Unit)? = null
 
-    /** Fork: lets [muted] go once nothing silenced can still sound. Under [lock]. */
+    /** Lets [muted] go once nothing silenced can still sound. Under [lock]. */
     private fun releaseMute() {
         if (muted && chatAudioOwners.isEmpty() && playing == 0) muted = false
     }
@@ -362,7 +362,7 @@ class AndroidSpeechPlayer(
     override fun chainedChatAudio(): () -> Unit = chainedChatAudio(talkOver = true) {}
 
     /**
-     * Fork: every chained chat comes here, talk-over on or not. Earphones whose microphone the phone can talk through
+     * Every chained chat comes here, talk-over on or not. Earphones whose microphone the phone can talk through
      * (Bluetooth, a wired or USB headset) take the chat as a live call takes them: call routing to them, so the
      * recorder listens through their microphone and the voice plays in them ([HeadsetAudio.route]). Without them the
      * stock rules above hold. If they go away mid-chat, what plays stops at once and [onHeadsetLost] is told; the
@@ -391,10 +391,10 @@ class AndroidSpeechPlayer(
         }
     }
 
-    /** Fork: earphones are in whose microphone this chat can't use; it listens through the phone's own. */
+    /** Earphones are in whose microphone this chat can't use; it listens through the phone's own. */
     override fun headsetMicUnavailable(): Boolean = synchronized(lock) { HeadsetAudio.micUnavailable(ports()) }
 
-    /** Fork: what's connected, as [HeadsetAudio] reads it. */
+    /** What's connected, as [HeadsetAudio] reads it. */
     private fun ports(): HeadsetAudio.Ports = HeadsetPorts.of(audioManager)
 
     /** Call routing while a chained chat is open on the phone's own speaker, the usual route otherwise. */
@@ -402,7 +402,7 @@ class AndroidSpeechPlayer(
     private fun reroute() {
         val lost = mutableListOf<() -> Unit>()
         synchronized(lock) {
-            // Fork: whatever the route, the earphones (or other private output) the chats were playing through going
+            // Whatever the route, the earphones (or other private output) the chats were playing through going
             // away silences them here, before a route is chosen: never on to the phone's speaker.
             when (val step = tracker.change(chatAudioOwners.isNotEmpty(), chatAudioOwners.values.any { it.talkOver }, ports())) {
                 HeadsetAudio.Step.Silence -> silence(lost)
@@ -415,7 +415,7 @@ class AndroidSpeechPlayer(
         lost.forEach { runCatching { it() } }
     }
 
-    /** Fork: stops what plays now, lets the routing go, and collects the chats to tell into [lost]. Under [lock]. */
+    /** Stops what plays now, lets the routing go, and collects the chats to tell into [lost]. Under [lock]. */
     private fun silence(lost: MutableList<() -> Unit>) {
         // First: from here on nothing this player holds or starts makes sound (see [muted]).
         muted = true
@@ -491,7 +491,7 @@ class AndroidSpeechPlayer(
     override fun hold(on: Boolean): Boolean {
         synchronized(lock) {
             holding = on
-            // Fork: silenced, a let-go hold stays silent.
+            // Silenced, a let-go hold stays silent.
             if (muted && !on) return true
             track?.let { runCatching { if (on) it.pause() else it.play() } }
             clip?.let { runCatching { if (on) { if (it.isPlaying) it.pause() } else if (!it.isPlaying) it.start() } }
@@ -500,7 +500,7 @@ class AndroidSpeechPlayer(
     }
 
     override suspend fun playPcm(sampleRate: Int, channels: Int, chunks: ReceiveChannel<ByteArray>, onSound: (Boolean) -> Unit) {
-        // Fork: counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
+        // Counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
         if (!synchronized(lock) { playing++; !muted }) return synchronized(lock) { playing--; releaseMute() }
         try {
             streamPcm(sampleRate, channels, chunks, onSound)
@@ -563,13 +563,13 @@ class AndroidSpeechPlayer(
             withContext(Dispatchers.IO) {
                 synchronized(lock) {
                     this@AndroidSpeechPlayer.track = track
-                    // Held, it fills its buffer and waits to be let go. Fork: silenced meanwhile, it never plays.
+                    // Held, it fills its buffer and waits to be let go. Silenced meanwhile, it never plays.
                     if (!holding && !muted) track.play()
                 }
                 // Provider chunks needn't end on a whole frame; what's left over waits for the next chunk.
                 var carry = ByteArray(0)
                 for (chunk in chunks) {
-                    // Fork: silenced, the rest of the reply isn't written, nor the track played out.
+                    // Silenced, the rest of the reply isn't written, nor the track played out.
                     if (synchronized(lock) { muted }) break
                     val bytes = if (carry.isEmpty()) chunk else carry + chunk
                     val usable = bytes.size - bytes.size % frameBytes
@@ -584,7 +584,7 @@ class AndroidSpeechPlayer(
                         if (n == 0) delay(WRITE_WAIT_MS)
                     }
                 }
-                // Fork: stopping plays out what the track holds; silenced, it's let go unplayed instead (finally).
+                // Stopping plays out what the track holds; silenced, it's let go unplayed instead (finally).
                 if (synchronized(lock) { muted }) return@withContext
                 // What the track still holds, counted before stopping: a stopped track's position can read 0, so
                 // waiting for it to catch up would sit through the whole reply's length again in silence.
@@ -615,7 +615,7 @@ class AndroidSpeechPlayer(
     }
 
     override suspend fun play(audio: SpokenAudio) {
-        // Fork: counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
+        // Counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
         if (!synchronized(lock) { playing++; !muted }) return synchronized(lock) { playing--; releaseMute() }
         try {
             playClip(audio)
@@ -653,11 +653,11 @@ class AndroidSpeechPlayer(
                     true
                 }
                 player.setDataSource(file.absolutePath)
-                // Fork: silenced, the clip ends quietly here rather than waiting for a completion that won't come.
+                // Silenced, the clip ends quietly here rather than waiting for a completion that won't come.
                 val endQuietly = { if (continuation.isActive) continuation.resume(Unit) }
                 player.setOnPreparedListener {
                     synchronized(lock) {
-                        // Fork: a clip that's done already (silenced, or cancelled) is never started by a late callback.
+                        // A clip that's done already (silenced, or cancelled) is never started by a late callback.
                         if (!continuation.isActive) return@synchronized
                         clip = it
                         when {

@@ -1,7 +1,7 @@
 package dev.hermeskotlin.core.custom
 
 /**
- * Fork customization: the phone's chained voice chat (its Talk) uses earphones' microphone as a live call does, and a
+ * The phone's chained voice chat (its Talk) uses earphones' microphone as a live call does, and a
  * pair that goes away mid-chat silences it rather than moving its sound to the phone's speaker.
  *
  * The platform player says what's connected; these rules say which route the chat takes.
