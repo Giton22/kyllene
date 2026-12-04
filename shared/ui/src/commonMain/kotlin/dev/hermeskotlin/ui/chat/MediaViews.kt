@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -359,7 +358,6 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     val stripHover = remember { MutableInteractionSource() }
     val stripHovered by stripHover.collectIsHoveredAsState()
     AutoHideViewerChrome(chrome, stripHovered, enabled = gallery != null)
-    val compact = gallery != null
 
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
         val focus = remember { FocusRequester() }
@@ -367,7 +365,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             chrome.toggle()
             if (isDesktop) focus.requestFocus()
         }
-        Box(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = compact, focus = focus)) {
+        Box(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = gallery != null, focus = focus)) {
             val toggle = if (gallery != null) {
                 val label = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
                 Modifier.semantics { onClick(label) { toggleControls(); true } }
@@ -405,18 +403,10 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                     }
                 }
             }
-            val toolbar = if (compact) {
-                Modifier.fillMaxWidth().clearOfWindowControls().windowInsetsPadding(WindowInsets.safeDrawing)
-                    .wrapContentWidth(Alignment.Start).widthIn(max = 220.dp).fillMaxWidth()
-                    .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup()
-                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(Theme[radii][radiusMedium]))
-                    .padding(horizontal = 8.dp)
-            } else {
+            if (chrome.visible) Row(
                 Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).clearOfWindowControls()
                     .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp)
-            }
-            if (chrome.visible) Row(
-                toolbar,
+                    .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = onDismiss, tint = Color.White)
