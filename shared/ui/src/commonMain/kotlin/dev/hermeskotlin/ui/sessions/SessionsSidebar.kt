@@ -106,6 +106,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -457,9 +458,9 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
-    var subscriptionUsageOpen by remember { mutableStateOf(false) }
+    var subscriptionUsageOpen by rememberSaveable { mutableStateOf(false) }
     /** Phone: the Hub tab in the bottom dock is showing instead of Chats or Bots. */
-    var hubOpen by remember { mutableStateOf(false) }
+    var hubOpen by rememberSaveable { mutableStateOf(false) }
     /** The bot whose routines are showing. */
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }

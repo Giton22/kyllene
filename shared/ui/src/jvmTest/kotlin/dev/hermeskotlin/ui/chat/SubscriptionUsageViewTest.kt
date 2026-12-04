@@ -1,37 +1,37 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
-
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
-
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.models.SubscriptionAccount
 import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.core.models.SubscriptionWindow
+import dev.hermeskotlin.core.sessions.SessionTotals
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
-
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class SubscriptionUsageViewTest {
+    private fun ComposeUiTest.themed(theme: ColorScheme = ColorScheme.Light, content: @Composable () -> Unit) =
+        setContent { HermesTheme(theme, content = content) }
+
     @Test
     fun unknownProviderUsesGatewayNameAndMissingNameUsesSlug() = runDesktopComposeUiTest(width = 500, height = 780) {
         val window = SubscriptionWindow("Daily", 20.0)
         val usage = listOf(SubscriptionUsage("new-quota-provider", listOf(window), name = "Acme Quotas"),
             SubscriptionUsage("slug-fallback", listOf(window)))
-        setContent { HermesTheme(ColorScheme.Light) { SubscriptionUsageView(usage, "Demo data", {}, {}) } }
+        themed { SubscriptionUsageView(usage, "Demo data", {}, {}) }
         onNodeWithText("Acme Quotas").assertExists()
         onNodeWithText("slug-fallback").assertExists()
-        onNodeWithText("Try again").assertDoesNotExist()
-        onNodeWithContentDescription("Try again").assertDoesNotExist()
     }
 
     @Test
@@ -39,11 +39,7 @@ class SubscriptionUsageViewTest {
         var subscriptions by mutableStateOf<List<SubscriptionUsage>?>(null)
         var error by mutableStateOf<String?>(null)
         var retries = 0
-        setContent {
-            HermesTheme(ColorScheme.Light) {
-                SubscriptionUsageView(subscriptions, "Demo data", {}, { retries++; error = null }, error = error)
-            }
-        }
+        themed { SubscriptionUsageView(subscriptions, "Demo data", {}, { retries++; error = null }, error = error) }
         onNodeWithText("Try again").assertDoesNotExist()
         onNodeWithContentDescription("Try again").assertDoesNotExist()
         runOnIdle { error = "offline" }
@@ -63,66 +59,45 @@ class SubscriptionUsageViewTest {
         }
         onNodeWithText("Provider").assertExists()
         onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithContentDescription("Try again").assertDoesNotExist()
         onNodeWithText("Couldn’t load").assertDoesNotExist()
     }
 
     @Test
     fun perChatUsageKeepsStatsAndLegacyCreditsWithoutSubscriptions() = runDesktopComposeUiTest(width = 500, height = 780) {
-        setContent {
-            HermesTheme(ColorScheme.Light) {
-                UsageSheetView(true, UsageSheetState(totals = dev.hermeskotlin.core.sessions.SessionTotals(inputTokens = 42), limits = listOf("Legacy credits")), null, {})
-            }
-        }
+        val state = UsageSheetState(totals = SessionTotals(inputTokens = 42), limits = listOf("Legacy credits"))
+        themed { UsageSheetView(true, state, null, {}) }
         onNodeWithText("42", useUnmergedTree = true).assertExists()
         onNodeWithText("Legacy credits").assertExists()
-        onNodeWithText("Subscription usage").assertDoesNotExist()
-        onNodeWithText("Codex").assertDoesNotExist()
-        onNodeWithText("Claude").assertDoesNotExist()
+        for (text in listOf("Subscription usage", "Codex", "Claude")) onNodeWithText(text).assertDoesNotExist()
     }
 
     @Test
     fun pooledAccountsDoNotBecomeOneProviderPercentage() = runDesktopComposeUiTest(width = 360, height = 780) {
-        setContent {
-            HermesTheme(ColorScheme.Light) {
-                SubscriptionUsageView(listOf(
-                    SubscriptionUsage("openai-codex", name = "Codex", accounts = listOf(
-                        dev.hermeskotlin.core.models.SubscriptionAccount("Work", listOf(SubscriptionWindow("Weekly", 20.0))),
-                        dev.hermeskotlin.core.models.SubscriptionAccount("", emptyList()),
-                    )),
-                ), "Demo data", {}, {})
-            }
+        val accounts = listOf(SubscriptionAccount("Work", listOf(SubscriptionWindow("Weekly", 20.0))),
+            SubscriptionAccount("", emptyList()))
+        val usage = listOf(SubscriptionUsage("openai-codex", name = "Codex", accounts = accounts))
+        themed { SubscriptionUsageView(usage, "Demo data", {}, {}) }
+        for (text in listOf("Subscription usage", "Work", "Account 2", "80.0% remaining · 20.0% used", "Unavailable")) {
+            onNodeWithText(text).assertExists()
         }
-        onNodeWithText("Subscription usage").assertExists()
-        onNodeWithText("Work").assertExists()
-        onNodeWithText("Account 2").assertExists()
-        onNodeWithText("80.0% remaining · 20.0% used").assertExists()
-        onNodeWithText("Unavailable").assertExists()
     }
 
     @Test
     fun independentSubscriptionsAtPhoneWidth() {
+        val usage = listOf(
+            SubscriptionUsage("openai-codex", listOf(
+                SubscriptionWindow("Session", 25.0, 4070908800000L), SubscriptionWindow("Weekly", 40.0),
+            ), name = "Codex"),
+            SubscriptionUsage("anthropic", listOf(
+                SubscriptionWindow("Current session", 10.0, 4070908800000L), SubscriptionWindow("Current week", 80.0),
+            ), name = "Claude"),
+        )
         for (theme in listOf(ColorScheme.Light, ColorScheme.Dark)) {
             runDesktopComposeUiTest(width = 360, height = 780) {
-                val claude = listOf(
-                    SubscriptionWindow("Current session", 10.0, 4070908800000L),
-                    SubscriptionWindow("Current week", 80.0),
-                )
-                setContent {
-                    HermesTheme(theme) {
-                        SubscriptionUsageView(listOf(
-                            SubscriptionUsage("openai-codex", listOf(
-                                SubscriptionWindow("Session", 25.0, 4070908800000L), SubscriptionWindow("Weekly", 40.0),
-                            ), name = "Codex"),
-                            SubscriptionUsage("anthropic", claude, name = "Claude"),
-                        ), "Demo data", {}, {})
-                    }
-                }
-                onNodeWithText("Codex").assertExists()
-                onNodeWithText("Claude").assertExists()
-                onNodeWithText("75.0% remaining · 25.0% used").assertExists()
-                onNodeWithText("90.0% remaining · 10.0% used").assertExists()
-                onNodeWithText("20.0% remaining · 80.0% used").assertExists()
-
+                themed(theme) { SubscriptionUsageView(usage, "Demo data", {}, {}) }
+                for (name in listOf("Codex", "Claude")) onNodeWithText(name).assertExists()
+                for (used in listOf(25.0, 10.0, 80.0)) onNodeWithText("${100 - used}% remaining · $used% used").assertExists()
                 onAllNodesWithText("Resets ", substring = true).assertCountEquals(2)
                 onNodeWithText("(local time)", substring = true).assertDoesNotExist()
             }

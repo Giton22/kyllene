@@ -32,7 +32,6 @@ class SubscriptionUsageSkeletonTest {
                 }, useUnmergedTree = true)
                 tracks.assertCountEquals(4)
                 tracks.fetchSemanticsNodes().forEach { assertEquals(20f, it.boundsInRoot.left) }
-
             }
         }
     }

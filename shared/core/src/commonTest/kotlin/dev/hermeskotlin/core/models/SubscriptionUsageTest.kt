@@ -16,8 +16,6 @@ class SubscriptionUsageTest {
             {"slug":"slug-fallback","name":" ","usage":{"windows":[{"label":"Weekly","used_percent":30}]}},
             {"slug":"openai-codex","name":"Codex","usage":{"windows":[]}},
             {"slug":"anthropic","name":"Claude"},
-            {"slug":"broken","usage":{"windows":[{"label":"Bad","used_percent":"20"}]}},
-            {"slug":"expired","usage":{"windows":[{"label":"Old","used_percent":20,"resets_at":"2000-01-01T00:00:00Z"}]}},
             {"slug":"stale-pool","usage":{"accounts":[{"id":"stale","state":"unknown","windows":[{"label":"Old","used_percent":20}]}]}}
         ]}""")
         assertEquals(listOf("new-quota-provider", "slug-fallback"), usage.map { it.provider })

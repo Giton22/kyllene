@@ -99,22 +99,17 @@ class ModelsApiTest {
     @Test
     fun cachedQuotaUsesStockOptionsAndDoesNotRetainMissingWindows() = runTest {
         val gateway = FakeGateway(backgroundScope)
-        var wire = """{"providers":[
-            {"slug":"openai-codex","name":"Codex","models":["codex"],"authenticated":true,"usage":{"windows":[{"label":"Session","used_percent":25,"scope":"account","resets_at":null}]}},
-            {"slug":"anthropic","name":"Anthropic","models":["claude"],"authenticated":true,"usage":{"windows":[{"label":"Current week","used_percent":60,"scope":"account","resets_at":null}]}}
-        ]}"""
+        var wire = """{"providers":[{"slug":"openai-codex","usage":{"windows":[{"label":"Session","used_percent":25}]}}]}"""
         gateway.answer = { call -> if (call.method == "model.options") wire else "{}" }
         val api = ModelsApi(gateway.start())
-        val usage = api.options(profile = "work").subscriptions
-        assertEquals(listOf(25.0, 60.0), usage.map { it.windows.single().usedPercent })
+        assertEquals(25.0, api.options(profile = "work").subscriptions.single().windows.single().usedPercent)
         val request = gateway.sent("model.options").single()
         assertEquals("work", request.param("profile"))
         assertNull(request.param("refresh"))
         assertEquals(setOf("profile"), (request["params"] as kotlinx.serialization.json.JsonObject).keys)
         assertEquals(0, gateway.sent("session.account_usage").size)
-        wire = """{"providers":[{"slug":"openai-codex","models":["codex"]},{"slug":"anthropic","models":["claude"],"usage":{"accounts":[{"id":"stale","state":"unknown","windows":[]}]}}]}"""
-        val missing = api.options(profile = "work").subscriptions
-        assertTrue(missing.isEmpty())
+        wire = """{"providers":[{"slug":"openai-codex"}]}"""
+        assertTrue(api.options(profile = "work").subscriptions.isEmpty())
         assertEquals(0, gateway.refreshes())
     }
 

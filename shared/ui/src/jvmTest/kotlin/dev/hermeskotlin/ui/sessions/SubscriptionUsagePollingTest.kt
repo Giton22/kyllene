@@ -69,14 +69,10 @@ class SubscriptionUsagePollingTest {
         runCurrent()
         assertEquals(null, shown)
         assertEquals(listOf("offline"), errors)
-        tick()
-        assertEquals(older, shown)
-        tick()
-        assertEquals(older, shown)
-        tick()
-        assertEquals(emptyList(), shown)
-        tick()
-        assertEquals(emptyList(), shown)
+        for (expected in listOf(older, older, emptyList(), emptyList())) {
+            tick()
+            assertEquals(expected, shown)
+        }
         assertEquals(listOf("offline"), errors)
     }
 

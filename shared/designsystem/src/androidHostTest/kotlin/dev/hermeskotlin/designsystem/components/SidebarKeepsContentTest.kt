@@ -176,6 +176,19 @@ class SidebarKeepsContentTest {
     }
 
     @Test
+    fun openDrawerSurvivesActivityRestoration() {
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            val drawer = rememberSidebarState()
+            val scope = rememberCoroutineScope()
+            BasicText("${drawer.isOpen}", Modifier.testTag(SAVED).clickable { scope.launch { drawer.open() } })
+        }
+        composeRule.onNodeWithTag(SAVED).performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag(SAVED).assertTextEquals("true")
+    }
+
+    @Test
     fun dockedTheContentSitsBesideTheSidebarAndItsHairlineAndTakesTheWholeWidthWhenItsClosed() {
         width = WIDE
         show { Box(Modifier.fillMaxSize().testTag(CONTENT)) }
