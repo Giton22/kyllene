@@ -156,7 +156,7 @@ internal fun ReplyImage(
 ) {
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    val request = remember(item) { ViewerImage(item.name, source = item.source, gallery = viewerGallery) }
+    val request = remember(item, viewerGallery) { ViewerImage(item.name, source = item.source, gallery = viewerGallery) }
     // An external image waits for consent even if it is a thumbnail selection.
     val consentHost = replyImageWebHost(item).takeUnless { webImageAllowed }
     val (selected, shown) = rememberPictureTransition(
