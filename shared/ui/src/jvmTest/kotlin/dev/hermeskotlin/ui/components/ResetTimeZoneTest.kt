@@ -30,12 +30,12 @@ class ResetTimeZoneTest {
 
     @Test
     fun daylightSavingDoesNotTurnSevenCalendarDaysIntoSix() = inChicago {
-        assertEquals("Resets Sunday, Mar 15, 2026 at 12:15 AM", label("2026-03-08T06:30:00Z", "2026-03-15T05:15:00Z"))
+        assertEquals("Resets Sunday, Mar 15 at 12:15 AM", label("2026-03-08T06:30:00Z", "2026-03-15T05:15:00Z"))
         assertEquals("Resets tomorrow at 12:15 AM", label("2026-11-01T05:30:00Z", "2026-11-02T06:15:00Z"))
     }
 
     @Test
-    fun farFutureDateIncludesTheNewYear() = inChicago {
-        assertEquals("Resets Monday, Jan 5, 2026 at 9:00 AM", label("2025-12-28T16:00:00Z", "2026-01-05T15:00:00Z"))
+    fun dateOmitsYearAcrossNewYear() = inChicago {
+        assertEquals("Resets Monday, Jan 5 at 9:00 AM", label("2025-12-28T16:00:00Z", "2026-01-05T15:00:00Z"))
     }
 }

@@ -155,7 +155,7 @@ fun resetTime(at: LocalMoment, now: LocalMoment, use24Hour: Boolean, words: Time
         1L -> fill(words.resetTomorrow, clock)
         in 2L..6L -> fill(words.resetWeekday, words.weekdays[at.dayOfWeek - 1], clock)
         else -> {
-            val date = fill(words.withYear, fill(words.monthDay, words.monthsShort[at.month - 1], at.day), at.year)
+            val date = fill(words.monthDay, words.monthsShort[at.month - 1], at.day)
             fill(words.resetDate, words.weekdays[at.dayOfWeek - 1], date, clock)
         }
     }

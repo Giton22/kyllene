@@ -22,13 +22,13 @@ class ResetTimeTest {
         assertEquals("Resets Wednesday at 9:00 AM", label(at(2)))
         assertEquals("Resets tomorrow at 12:01 AM", label(at(1, 0, 1), current = now.copy(hour = 23, minute = 59)))
         assertEquals("Resets Sunday at 11:59 PM", label(at(6, 23, 59), current = now.copy(hour = 0, minute = 1)))
-        assertEquals("Resets Monday, Oct 13, 2025 at 9:00 AM", label(at(7)))
+        assertEquals("Resets Monday, Oct 13 at 9:00 AM", label(at(7)))
     }
 
     @Test
     fun wordsDateOrderAndTwentyFourHourClockAreLocalized() {
         val words = TimeWords(
-            monthDay = "%2\$s. %1\$s", withYear = "%1\$s %2\$s",
+            monthDay = "%2\$s. %1\$s",
             monthsShort = List(12) { "Okt" }, weekdays = listOf("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"),
             resetToday = "Zurücksetzung um %1\$s", resetTomorrow = "Zurücksetzung morgen um %1\$s",
             resetWeekday = "Zurücksetzung %1\$s um %2\$s", resetDate = "Zurücksetzung %1\$s, %2\$s um %3\$s",
@@ -36,6 +36,6 @@ class ResetTimeTest {
         assertEquals("Zurücksetzung um 16:30", label(at(0, 16, 30), use24Hour = true, words = words))
         assertEquals("Zurücksetzung morgen um 09:00", label(at(1), use24Hour = true, words = words))
         assertEquals("Zurücksetzung Mittwoch um 09:00", label(at(2), use24Hour = true, words = words))
-        assertEquals("Zurücksetzung Montag, 13. Okt 2025 um 09:00", label(at(7), use24Hour = true, words = words))
+        assertEquals("Zurücksetzung Montag, 13. Okt um 09:00", label(at(7), use24Hour = true, words = words))
     }
 }
