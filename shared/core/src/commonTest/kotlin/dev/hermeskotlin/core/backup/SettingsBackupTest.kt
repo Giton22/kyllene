@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.backup
 
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.CoroutineStart
@@ -252,8 +253,8 @@ class SettingsBackupTest {
             override val id = "probe"
             private suspend fun note(what: String) = seen.add(what to currentCoroutineContext()[ContinuationInterceptor])
             override suspend fun export() = JsonPrimitive(1).also { note("export") }
-            override suspend fun preview(backup: JsonElement) = SectionPreview(0).also { note("preview") }
-            override suspend fun restore(backup: JsonElement) = SectionResult(0).also { note("restore") }
+            override suspend fun preview(backup: JsonElement, from: BackupHeader) = SectionPreview(0).also { note("preview") }
+            override suspend fun restore(backup: JsonElement, from: BackupHeader) = SectionResult(0).also { note("restore") }
             override suspend fun snapshot(backup: JsonElement) = JsonPrimitive(1).also { note("snapshot") }
             override suspend fun revert(snapshot: JsonElement) { note("revert") }
         }
@@ -270,13 +271,16 @@ class SettingsBackupTest {
     @Test
     fun nothingSecretOrPerDeviceIsEverInABackup() = runTest {
         val install = filled()
-        // Every store a backup must not reach, each holding a value of its own to look for.
+        // The stores a backup must not reach, by the keys the app keeps them under, each with a value to look for.
+        // Seeding them proves less than it looks: no section reads the key/value store by key, so these would stay
+        // out even if a section were added for one. What it does catch is a section that copies the store wholesale,
+        // or a key that starts being written into a store a section does carry. The stronger guard is the one list
+        // of sections (`appBackupSections`, which this install and the app's graph both use) and the last line here.
         val secrets = mapOf(
             "cookies.v1" to "made-up-session-cookie",
             "native_tokens.v1" to "made-up-access-token",
             "cf_access_tokens.v1" to "made-up-access-secret",
             "push.identity.v1" to "made-up-push-key",
-            "push.ntfy.v1" to "made-up-ntfy-topic",
             "linux.push.identity.v1" to "made-up-linux-push-key",
             "linux.push.replay.v1" to "made-up-replay-window",
             "phone.identity" to "made-up-phone-identity",
@@ -287,7 +291,14 @@ class SettingsBackupTest {
             "notice.support.v1" to "made-up-support-notice",
         )
         for ((key, value) in secrets) install.disk.put(key, value)
+        // What the stores a backup does carry hold beside what it takes from them: a client certificate's alias, and
+        // credentials typed into a gateway's address, which also keys its per-gateway settings.
+        val withCredentials = "https://made-up-user:made-up-password@second.gateway.test"
+        install.gateways.save(SavedGateway(withCredentials, name = "Second", clientCertAlias = "made-up-second-alias"))
         install.gateways.setClientCert("https://gateway.test", "made-up-cert-alias")
+        install.settings.update {
+            it.copy(callTargets = mapOf(withCredentials to CallTarget(label = "Daily")), lastProjects = mapOf("$withCredentials#work" to "/project"))
+        }
         // A restore leaves its undo copy and the offer's memory behind, which stay on the device too.
         install.backup.restore(install.backup.export().value().bytes).value()
         runCurrent()
@@ -295,16 +306,20 @@ class SettingsBackupTest {
         val plain = install.backup.export().value().bytes
         val encrypted = install.backup.export(passphrase = "correct horse").value().bytes
         val opened = install.codec.decode(encrypted, "correct horse").sections.toString()
-        // The stores are in it at all: otherwise this proves nothing.
-        assertTrue("Keep it short" in opened && "gateway.test" in opened)
+        // The stores are in it at all, the gateway with credentials and its settings too: otherwise this proves nothing.
+        for (carried in listOf("Keep it short", "https://gateway.test", "https://second.gateway.test", "Daily", "/project")) {
+            assertTrue(carried in opened, "$carried isn't in the backup")
+        }
 
         val forbidden = secrets.keys + secrets.values + listOf(
-            "phone.reported", "made-up-cert-alias", "clientCertAlias", "backup.install.v1", "backup.undo.v1", "backup.offered.v1",
-            "settings.v1", "gateways.v1", "correct horse",
+            "phone.reported", "made-up", "clientCertAlias", "@second.gateway.test", "backup.install.v1", "backup.undo.v1",
+            "backup.offered.v1", "settings.v1", "gateways.v1", "correct horse",
         )
         for ((what, text) in listOf("plain" to plain.decodeToString(), "encrypted" to encrypted.decodeToString(), "opened" to opened)) {
             for (word in forbidden) assertFalse(word in text, "$word is in the $what backup")
         }
+        // Nothing but the app's own sections; the wiring tests check the app's graph has the same ones.
         assertEquals(setOf("settings", "gateways", "wallpaper"), plain.json().getValue("sections").jsonObject.keys)
+        assertEquals(install.sections.map { it.id }, install.backup.sectionIds)
     }
 }

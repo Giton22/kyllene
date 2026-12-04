@@ -11,8 +11,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
 
 /**
- * A saved gateway as a backup carries it: where it is, how to sign in, and the name it was given. No sign-in and no
- * client certificate, which only exist on the device that made them.
+ * A saved gateway as a backup carries it: where it is, how to sign in, and the name it was given. No sign-in, no
+ * `user:password@` in the address and no client certificate, which only exist on the device that made them.
  */
 @Serializable
 internal data class BackupGateway(
@@ -25,6 +25,9 @@ internal data class BackupGateway(
 /**
  * The saved gateways in a backup. A restore merges by address: a gateway already here keeps its own name and
  * sign-in, new ones are added signed out, and the backup's primary becomes primary only when there was none.
+ *
+ * An address is written without any `user:password@`, which are credentials, and read without it too, so neither a
+ * backup nor its preview ever carries one. A gateway saved here with one counts as the same gateway.
  */
 class GatewaysSection(private val repository: GatewayRepository) : UndoableSection {
 
@@ -35,19 +38,20 @@ class GatewaysSection(private val repository: GatewayRepository) : UndoableSecti
         val primary = list.primary?.url
         return HermesJson.encodeToJsonElement(
             ListSerializer(BackupGateway.serializer()),
-            list.ordered.map { BackupGateway(it.url, it.provider, it.name, primary = it.url == primary) },
+            list.ordered.map { BackupGateway(bare(it.url), it.provider, it.name, primary = it.url == primary) }.distinctBy { it.url },
         )
     }
 
-    override suspend fun preview(backup: JsonElement): SectionPreview {
+    override suspend fun preview(backup: JsonElement, from: BackupHeader): SectionPreview {
         val added = read(backup).new().map { it.url.substringAfter("://") }
         return SectionPreview(changes = added.size, added = added)
     }
 
-    override suspend fun restore(backup: JsonElement): SectionResult {
+    override suspend fun restore(backup: JsonElement, from: BackupHeader): SectionResult {
         val read = read(backup)
+        // The backup's primary only counts when there's none here, and then it's one of the new ones.
         val added = repository.merge(
-            read.gateways.map { SavedGateway(it.url, it.provider, it.name?.trim()?.takeIf(String::isNotEmpty)) },
+            read.new().map { SavedGateway(it.url, it.provider, it.name?.trim()?.takeIf(String::isNotEmpty)) },
             read.gateways.firstOrNull { it.primary }?.url,
         )
         return SectionResult(applied = added.size, skipped = read.unreadable.map { SkippedItem(ID, it, SkipReason.Unreadable) })
@@ -66,14 +70,18 @@ class GatewaysSection(private val repository: GatewayRepository) : UndoableSecti
 
     private class Read(val gateways: List<BackupGateway>, val unreadable: List<String>)
 
-    /** The backup's gateways with their addresses as the app writes them; one that isn't an address is left out. */
+    /**
+     * The backup's gateways with their addresses as the app writes them, less any `user:password@`; one that isn't
+     * an address is left out.
+     */
     private fun read(backup: JsonElement): Read {
         val unreadable = mutableListOf<String>()
         val read = backup.jsonArray.mapNotNull { item ->
             val gateway = runCatching { HermesJson.decodeFromJsonElement(BackupGateway.serializer(), item) }.getOrNull()
-            val url = gateway?.let { runCatching { GatewayUrl.parse(it.url).value }.getOrNull() }
+            val url = gateway?.let { GatewayUrl.parseOrNull(it.url)?.withoutUserInfo()?.value }
             if (gateway == null || url == null) {
-                unreadable += gateway?.url.orEmpty()
+                // Named by what's left of it without the credentials: the summary shows this.
+                unreadable += gateway?.url.orEmpty().replace(USER_INFO, "$1")
                 null
             } else {
                 gateway.copy(url = url)
@@ -82,12 +90,18 @@ class GatewaysSection(private val repository: GatewayRepository) : UndoableSecti
         return Read(read.distinctBy { it.url }, unreadable)
     }
 
+    /** The backup's gateways that aren't saved here, whether or not the saved one has a `user:password@`. */
     private suspend fun Read.new(): List<BackupGateway> {
-        val here = repository.all()
-        return gateways.filter { here.find(it.url) == null }
+        val here = repository.all().gateways.mapTo(HashSet()) { bare(it.url) }
+        return gateways.filter { it.url !in here }
     }
+
+    private fun bare(url: String): String = GatewayUrl.parseOrNull(url)?.withoutUserInfo()?.value ?: url
 
     companion object {
         const val ID = "gateways"
+
+        /** A `user:password@` before the host of something that may not be an address at all, with its scheme kept. */
+        private val USER_INFO = Regex("""^(\w[\w+.-]*://)?[^/?#]*@""")
     }
 }

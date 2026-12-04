@@ -65,9 +65,12 @@ class TestInstall(scope: TestScope, deviceName: String = "Test Phone 8", val dis
 
     /** Where the facade does its work; only the test's scheduler runs it. */
     val work = StandardTestDispatcher(scope.testScheduler)
+
+    /** The app's own list of sections, over this install's stores. */
+    val sections = appBackupSections(settings, checks, gateways, wallpaper, undoFile)
     val backup = SettingsBackup(
         codec = codec,
-        sections = listOf(SettingsSection(settings, checks), GatewaysSection(gateways), WallpaperSection(wallpaper, undoFile)),
+        sections = sections,
         device = device,
         install = installs,
         store = disk,
@@ -79,6 +82,10 @@ class TestInstall(scope: TestScope, deviceName: String = "Test Phone 8", val dis
     suspend fun current() = settings.settings.filterNotNull().first()
 }
 
+/** The header of a backup made on [platform], for a section asked on its own. */
+fun headerFrom(platform: String = "android") =
+    BackupHeader(appVersion = "1.50.0", platform = platform, device = "test-device", installId = "b3RoZXItaW5zdGFsbA", createdAt = "2026-12-01T08:00:00Z")
+
 fun <T> BackupResult<T>.value(): T = when (this) {
     is BackupResult.Success -> value
     is BackupResult.Failure -> error("failed: $error")
@@ -89,7 +96,7 @@ fun <T> BackupResult<T>.error(): BackupError = (this as BackupResult.Failure).er
 fun ByteArray.json(): JsonObject = Json.parseToJsonElement(decodeToString()).jsonObject
 
 /** A plain backup file holding [sections], as another install would have written it. */
-fun backupFile(sections: String, formatVersion: Int = 1): ByteArray = """
-    {"format":"kyllene-backup","formatVersion":$formatVersion,"appVersion":"1.50.0","platform":"linux","device":"test-laptop",
+fun backupFile(sections: String, formatVersion: Int = 1, platform: String = "linux"): ByteArray = """
+    {"format":"kyllene-backup","formatVersion":$formatVersion,"appVersion":"1.50.0","platform":"$platform","device":"test-laptop",
      "installId":"b3RoZXItaW5zdGFsbA","createdAt":"2026-12-01T08:00:00Z","sections":$sections}
 """.trimIndent().encodeToByteArray()

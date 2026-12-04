@@ -20,10 +20,10 @@ class WallpaperSection(private val store: WallpaperStore, private val undoFile: 
 
     override suspend fun export(): JsonElement? = current()?.let { JsonPrimitive(Base64.encode(it)) }
 
-    override suspend fun preview(backup: JsonElement): SectionPreview =
+    override suspend fun preview(backup: JsonElement, from: BackupHeader): SectionPreview =
         SectionPreview(changes = if (read(backup).contentEquals(current())) 0 else 1)
 
-    override suspend fun restore(backup: JsonElement): SectionResult {
+    override suspend fun restore(backup: JsonElement, from: BackupHeader): SectionResult {
         val image = read(backup)
         if (image.contentEquals(current())) return SectionResult(applied = 0)
         store.set(image)

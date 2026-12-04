@@ -1,6 +1,10 @@
 package dev.hermeskotlin.core.backup
 
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.network.HermesJson
+import dev.hermeskotlin.core.settings.BlobFile
+import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.core.settings.WallpaperStore
 import dev.hermeskotlin.core.storage.KeyValueStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -48,6 +52,23 @@ data class RestoreSummary(
     val unknownSections: List<String> = emptyList(),
     /** Settings a newer version wrote that this one doesn't know. */
     val unknownKeys: List<String> = emptyList(),
+)
+
+/**
+ * The sections the app's backups hold, in the order they're restored. The one list of them: the app's graph and the
+ * tests that check what a backup carries both build theirs here, so a store that isn't named here is in no backup.
+ */
+fun appBackupSections(
+    settings: SettingsStore,
+    checks: BackupDeviceChecks,
+    gateways: GatewayRepository,
+    wallpaper: WallpaperStore,
+    /** Where the chat background a restore replaced waits for its undo. */
+    undoFile: BlobFile,
+): List<BackupSection> = listOf(
+    SettingsSection(settings, checks, gateways),
+    GatewaysSection(gateways),
+    WallpaperSection(wallpaper, undoFile),
 )
 
 /**
@@ -125,7 +146,7 @@ class SettingsBackup(
             for (section in sections) {
                 val backup = contents.sections[section.id] ?: continue
                 try {
-                    previews[section.id] = section.preview(backup)
+                    previews[section.id] = section.preview(backup, contents.header)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -165,7 +186,7 @@ class SettingsBackup(
 
             val results = LinkedHashMap<String, SectionResult>()
             for (section in safe) {
-                val result = attempt { section.restore(contents.sections.getValue(section.id)) }
+                val result = attempt { section.restore(contents.sections.getValue(section.id), contents.header) }
                 if (result == null) skipped += SkippedItem(section.id, null, SkipReason.SectionFailed) else results[section.id] = result
             }
             BackupResult.Success(

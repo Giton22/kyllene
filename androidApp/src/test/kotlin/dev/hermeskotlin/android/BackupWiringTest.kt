@@ -41,6 +41,8 @@ class BackupWiringTest {
             modules(sharedModules + module { single<KeyValueStore> { InMemoryKeyValueStore() } })
         }.koin
         val backup = koin.get<SettingsBackup>()
+        // The app's graph backs up these and nothing else: the sections the never-in-a-backup test exports from.
+        assertEquals(listOf("settings", "gateways", "wallpaper"), backup.sectionIds)
 
         val export = (backup.export() as BackupResult.Success).value
         val header = (backup.readHeader(export.bytes) as BackupResult.Success).value

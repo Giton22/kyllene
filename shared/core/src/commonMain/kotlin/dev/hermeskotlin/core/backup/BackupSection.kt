@@ -12,11 +12,11 @@ interface BackupSection {
     /** This device's copy, or null when there's nothing to back up (no chat background). */
     suspend fun export(): JsonElement?
 
-    /** What restoring [backup] would change here, without changing it. */
-    suspend fun preview(backup: JsonElement): SectionPreview
+    /** What restoring [backup] would change here, without changing it. [from] is the header of the file it's in. */
+    suspend fun preview(backup: JsonElement, from: BackupHeader): SectionPreview
 
     /** Applies [backup]; a section that can't be read at all throws, and the others still apply. */
-    suspend fun restore(backup: JsonElement): SectionResult
+    suspend fun restore(backup: JsonElement, from: BackupHeader): SectionResult
 }
 
 /** A section whose restore can be taken back. */

@@ -71,8 +71,19 @@ enum class RunningSend { Steer, Queue, StopAndSend }
 annotation class DeviceLocal
 
 /**
+ * A setting that only means something on a phone, such as the Pebble's prompts: a backup carries it, and a restore
+ * takes it only from a backup a phone made. Without it, a desktop's backup would reset the phone's, since defaults are
+ * written too.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@SerialInfo
+@Target(AnnotationTarget.PROPERTY)
+annotation class PhoneOnly
+
+/**
  * App-side preferences, kept on the device (not on the gateway). New fields need defaults. A renamed field keeps its
- * old name with `@JsonNames`. A field that belongs to this device only gets [DeviceLocal].
+ * old name with `@JsonNames`. A field that belongs to this device only gets [DeviceLocal]. A field that only a phone
+ * shows or uses gets [PhoneOnly].
  */
 @Serializable
 data class AppSettings(
@@ -113,6 +124,7 @@ data class AppSettings(
     /** Automatically fetch linked webpages and thumbnails; off until the user opts in. */
     val showLinkPreviews: Boolean = false,
     /** Android: web links open in the browser app instead of a Custom Tab over the app. Mail and APK links are unaffected. */
+    @PhoneOnly
     val openWebLinksInBrowser: Boolean = false,
     /** The gateway's Next Prompt plugin's suggested next message, over the composer once a turn ends. */
     val suggestedReplies: Boolean = true,
@@ -121,6 +133,7 @@ data class AppSettings(
     val callTargets: Map<String, CallTarget> = emptyMap(),
     /** The mic for dictation in the composer and on an empty chat. Off, it goes, and the model name gets the room. */
     val dictation: Boolean = true,
+    @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
@@ -153,6 +166,7 @@ data class AppSettings(
     /** With [otherChatsAlerts], a strip over the chat when another chat replies or starts waiting on the user. */
     val otherChatsBanner: Boolean = true,
     /** With [otherChatsAlerts], a short buzz when another chat starts waiting on the user (not for replies). */
+    @PhoneOnly
     val otherChatsVibrate: Boolean = true,
     /**
      * Bot messages reach the phone off the gateway's network too, end-to-end encrypted through ntfy (herald-push).
@@ -165,37 +179,47 @@ data class AppSettings(
     /** The phone tools switched on, by gateway name (`PhoneTool.id`). Each starts off. */
     val phoneToolsOn: List<String> = emptyList(),
     /** Per-tool write/action confirmation preferences, keyed by `PhoneTool.id`; does not enable a tool or grant Android access. */
+    @PhoneOnly
     val phoneToolsAsk: Map<String, Boolean> = emptyMap(),
     /**
      * An approval or a question from a chat out of sight rings like an incoming call instead of a plain notification.
      * Only with [phoneTools] on (see [ringsForAnswers]). It only ever rings this phone: the agent never calls anyone.
      */
+    @PhoneOnly
     val phoneRings: Boolean = false,
     /** Answering such a call puts Hermes on the line to ask it aloud, with no chat on screen; off, Answer opens the chat. */
+    @PhoneOnly
     val phoneRingsTalk: Boolean = true,
     /**
      * Such a call rings Herald on the watch too, where answering puts Hermes on the line in a live call. Only when the
      * gateway talks live, since the watch has no chat to open instead.
      */
+    @PhoneOnly
     val watchRings: Boolean = true,
     /**
      * Herald talks to its Pebble watchapp. Off, the watchapp is told so and nothing goes to it: no turns, no rings,
      * no requests.
      */
+    @PhoneOnly
     val pebble: Boolean = true,
     /**
      * Approvals and questions can be answered on a Pebble, as they come or when it rings. Off by default: a watch's
      * answer doesn't ask for the phone's unlock. Off, the Pebble says to answer on the phone.
      */
+    @PhoneOnly
     val pebbleAnswers: Boolean = false,
     /** What the Pebble's hold-Select menu offers to ask with a press, in order (Settings → Connected devices). */
+    @PhoneOnly
     val pebblePrompts: List<String> = DEFAULT_PEBBLE_PROMPTS,
     /**
      * Nothing rings from [quietFrom] to [quietUntil], minutes into the day on this phone's clock: the agent's calls
      * don't get through, and an approval or a question is the usual notification (see `quietNow`).
      */
+    @PhoneOnly
     val quietHours: Boolean = false,
+    @PhoneOnly
     val quietFrom: Int = 22 * 60,
+    @PhoneOnly
     val quietUntil: Int = 7 * 60,
     /** Ask GitHub, where the app is published, whether a newer release is out. */
     val checkForUpdates: Boolean = true,

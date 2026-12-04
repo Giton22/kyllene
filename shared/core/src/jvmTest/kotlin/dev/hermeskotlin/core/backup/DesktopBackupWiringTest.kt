@@ -38,6 +38,8 @@ class DesktopBackupWiringTest {
             })
         }.koin
         val backup = koin.get<SettingsBackup>()
+        // The app's graph backs up these and nothing else: the sections the never-in-a-backup test exports from.
+        assertEquals(listOf("settings", "gateways", "wallpaper"), backup.sectionIds)
 
         val export = backup.export(passphrase = "correct horse battery").value()
         val header = backup.readHeader(export.bytes).value()

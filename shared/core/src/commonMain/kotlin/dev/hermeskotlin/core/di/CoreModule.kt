@@ -9,10 +9,8 @@ import dev.hermeskotlin.core.auth.WebCookieJar
 import dev.hermeskotlin.core.backup.BackupCodec
 import dev.hermeskotlin.core.backup.BackupInstall
 import dev.hermeskotlin.core.backup.GatewayBackups
-import dev.hermeskotlin.core.backup.GatewaysSection
 import dev.hermeskotlin.core.backup.SettingsBackup
-import dev.hermeskotlin.core.backup.SettingsSection
-import dev.hermeskotlin.core.backup.WallpaperSection
+import dev.hermeskotlin.core.backup.appBackupSections
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.OfflineDatabase
 import dev.hermeskotlin.core.chat.AttentionTracker
@@ -178,7 +176,7 @@ val coreModule = module {
     single { BackupCodec(get()) }
     single { BackupInstall(get()) }
     single {
-        val sections = listOf(SettingsSection(get(), get()), GatewaysSection(get()), WallpaperSection(get(), get(named(UNDO_WALLPAPER_FILE))))
+        val sections = appBackupSections(get(), get(), get(), get(), get(named(UNDO_WALLPAPER_FILE)))
         SettingsBackup(get(), sections, get(), get(), get(), get())
     }
     // Backups go to the gateway beside the chat's uploads, whose folder lookup they share.
