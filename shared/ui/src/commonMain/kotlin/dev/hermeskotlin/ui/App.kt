@@ -1083,6 +1083,7 @@ private fun Home(route: Route.Chat, app: AppViewModel, onOpenGateways: () -> Uni
             onCapabilities = { capabilitiesOpen = true },
             onConfig = { configOpen = true },
             picture = target.bot?.let { edited -> faces.picture(live ?: edited) },
+            keysEnabled = !pickingModel && modelPicker.confirm == null && !capabilitiesOpen && !configOpen && !settingsOpen && pluginUrl == null,
         )
         live?.let { bot ->
             ModelSheet(
