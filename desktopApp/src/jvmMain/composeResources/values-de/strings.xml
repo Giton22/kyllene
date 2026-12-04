@@ -10,6 +10,7 @@
     <string name="quick_entry_this_chat">Dieser Chat</string>
     <string name="quick_entry_field">Hermes fragen</string>
     <string name="quick_entry_placeholder">Frag Hermes, was du willst…</string>
+    <string name="quick_entry_send">Senden</string>
     <string name="quick_entry_keys">Enter sendet · Tab wechselt · Esc schließt</string>
 
     <string name="notice_reply_failed">Hermes ist auf ein Problem gestoßen</string>
