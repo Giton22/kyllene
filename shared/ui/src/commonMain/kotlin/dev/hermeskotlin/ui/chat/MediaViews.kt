@@ -10,6 +10,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,14 +52,25 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -171,10 +188,14 @@ private fun ReplyImage(item: ReplyMedia) {
     }
     val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = INLINE_EDGE) }
     val painter = picture?.painter
-    InlineFilePreviewFrame(
-        item,
-        maxWidth = 420.dp,
-        download = bytes?.let { loaded -> suspend { FileDownload.Ready(loaded) } },
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(min = MinTouchTarget)
+            .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface])
+            .then(if (isDesktop) Modifier.hoverable(hover).onFocusChanged { focused = it.hasFocus }.focusGroup() else Modifier),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
@@ -210,6 +231,14 @@ private fun ReplyImage(item: ReplyMedia) {
                 else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
             }
         }
+        ReplyFile(
+            item,
+            download = bytes?.let { loaded -> suspend { FileDownload.Ready(loaded) } },
+            insidePreview = true,
+            modifier = Modifier.align(Alignment.BottomEnd).widthIn(max = IMAGE_TOOLBAR_WIDTH)
+                .background(Theme[colors][surface].copy(alpha = 0.94f), shape),
+            visible = !isDesktop || hovered || focused,
+        )
     }
 }
 
@@ -247,6 +276,8 @@ internal fun ReplyFile(
     item: ReplyMedia,
     download: (suspend () -> FileDownload)? = null,
     insidePreview: Boolean = false,
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
 ) {
     val load = LocalMediaLoader.current
     val actions = rememberMediaActions()
@@ -275,7 +306,9 @@ internal fun ReplyFile(
         }
     }
 
-    val container = if (insidePreview) Modifier.fillMaxWidth() else Modifier
+    // Keep an in-flight file action alive when the pointer leaves the image.
+    if (!visible) return
+    val container = if (insidePreview) modifier.fillMaxWidth() else Modifier
         .widthIn(max = 420.dp)
         .fillMaxWidth()
         .clip(shape)
@@ -345,8 +378,48 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
         offset = if (scale == 1f) Offset.Zero else offset + pan
     }
 
+    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsFocused by remember { mutableStateOf(false) }
+    var pointerDown by remember { mutableStateOf(false) }
+    var interaction by remember { mutableIntStateOf(0) }
+    val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+        2_000L, containsIcons = true, containsText = true, containsControls = true,
+    ) ?: 2_000L
+    LaunchedEffect(interaction, controlsFocused, pointerDown, timeout) {
+        if (controlsVisible && !controlsFocused && !pointerDown) {
+            delay(timeout)
+            controlsVisible = false
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val focus = remember { FocusRequester() }
+        if (isDesktop) LaunchedEffect(Unit) { focus.requestFocus() }
+        val keyboard = if (isDesktop) Modifier.onPreviewKeyEvent {
+            if (it.key == Key.Tab && it.type == KeyEventType.KeyDown && !controlsVisible) {
+                controlsVisible = true
+                interaction++
+                true
+            } else false
+        }.focusRequester(focus).focusable() else Modifier
+        Box(
+            Modifier.fillMaxSize().background(Color.Black).then(keyboard)
+                // Observe the gestures without consuming them, so the image still pans and zooms.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (isDesktop && event.type == PointerEventType.Exit) {
+                                if (!controlsFocused && !pointerDown) controlsVisible = false
+                            } else {
+                                pointerDown = event.changes.any { it.pressed }
+                                controlsVisible = true
+                                interaction++
+                            }
+                        }
+                    }
+                },
+        ) {
             val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = VIEWER_EDGE) }
             val painter = picture?.painter
             if (painter != null) {
@@ -375,13 +448,12 @@ internal fun ImageViewer(image: ViewerImage, onDismiss: () -> Unit) = key(image)
                     }
                 }
             }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clearOfWindowControls()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            if (controlsVisible) Row(
+                Modifier.fillMaxWidth().clearOfWindowControls().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .wrapContentWidth(Alignment.Start).widthIn(max = IMAGE_TOOLBAR_WIDTH).fillMaxWidth()
+                    .onFocusChanged { controlsFocused = it.hasFocus }.focusGroup()
+                    .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(Theme[radii][radiusMedium]))
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = onDismiss, tint = Color.White)
@@ -462,6 +534,8 @@ private fun String.withImageExtension(bytes: ByteArray): String {
     }
     return "$this.$ext"
 }
+
+private val IMAGE_TOOLBAR_WIDTH = 220.dp
 
 /** Long edge of a reply's inline picture: sharp on a phone, light on memory. */
 private const val INLINE_EDGE = 1280

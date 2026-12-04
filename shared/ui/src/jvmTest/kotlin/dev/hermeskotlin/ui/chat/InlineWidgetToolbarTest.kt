@@ -4,11 +4,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -65,7 +69,7 @@ class InlineWidgetToolbarTest {
     }
 
     @Test
-    fun remoteImageGetsTheToolbarOnlyAfterOptInAndStillOpens() = runComposeUiTest {
+    fun remoteImageToolbarFollowsHoverAfterOptInAndImageStillOpens() = runComposeUiTest {
         val item = ReplyMedia("https://example.com/chart.png", "chart.png", isImage = true)
         val bytes = ByteArrayOutputStream().use { output ->
             ImageIO.write(BufferedImage(16, 8, BufferedImage.TYPE_INT_RGB), "png", output)
@@ -79,7 +83,9 @@ class InlineWidgetToolbarTest {
                     LocalMediaLoader provides { source -> requests.add(source); bytes },
                     LocalOpenImage provides { opened = it },
                 ) {
-                    ReplyMediaList(listOf(item), "reply")
+                    Box(Modifier.size(700.dp, 400.dp).testTag("chat")) {
+                        ReplyMediaList(listOf(item), "reply")
+                    }
                 }
             }
         }
@@ -92,9 +98,20 @@ class InlineWidgetToolbarTest {
 
         onNodeWithText("example.com", substring = true).performClick()
         waitUntil { onAllNodes(hasContentDescription(item.name)).fetchSemanticsNodes().size == 1 }
+        val image = onNodeWithContentDescription(item.name)
+        val chat = onNodeWithTag("chat")
+        val unhoveredBounds = image.fetchSemanticsNode().boundsInRoot
+        chat.performMouseInput { moveTo(Offset(right - 5, bottom - 5)) }
+        save.assertDoesNotExist()
+        image.performMouseInput { moveTo(center) }
         save.assertIsDisplayed()
         openInApp.assertIsDisplayed()
-        onNodeWithContentDescription(item.name).performClick()
+        assertEquals(unhoveredBounds, image.fetchSemanticsNode().boundsInRoot)
+        openInApp.performMouseInput { moveTo(center) }
+        save.assertIsDisplayed()
+        chat.performMouseInput { moveTo(Offset(right - 5, bottom - 5)) }
+        save.assertDoesNotExist()
+        image.performClick()
         runOnIdle {
             assertEquals(listOf(item.source), requests)
             assertEquals(item.source, opened?.source)
