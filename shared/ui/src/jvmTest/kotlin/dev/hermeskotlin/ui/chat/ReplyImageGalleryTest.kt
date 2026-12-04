@@ -32,6 +32,7 @@ import dev.hermeskotlin.designsystem.HermesTheme
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -171,8 +172,58 @@ class ReplyImageGalleryTest {
         runOnIdle { assertTrue(web.source in requests) }
     }
 
-    private val png = ByteArrayOutputStream().use { output ->
-        ImageIO.write(BufferedImage(16, 12, BufferedImage.TYPE_INT_RGB), "png", output)
+    @Test
+    fun chatGalleryKeepsItsPreviewAndBoundsWhileSwitchingAspectRatios() = runComposeUiTest {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val next = CompletableDeferred<ByteArray>()
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == coast.source) png else next.await() }) {
+                    ReplyMediaList(listOf(coast, hills))
+                }
+            }
+        }
+        val coastPreview = hasContentDescription(coast.name) and !isSelectable()
+        val hillsPreview = hasContentDescription(hills.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPreview).fetchSemanticsNodes().size == 1 }
+        val before = onNode(coastPreview).fetchSemanticsNode().boundsInRoot
+        onNode(isSelectable() and hasContentDescription(hills.name)).performClick()
+        onNode(coastPreview).assertExists()
+        onNode(hillsPreview).assertDoesNotExist()
+        runOnIdle { next.complete(png(8, 20)) }
+        waitUntil { onAllNodes(hillsPreview).fetchSemanticsNodes().size == 1 }
+        assertEquals(before, onNode(hillsPreview).fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun fullScreenKeepsThePreviousPictureButDisablesSaveUntilTheNextIsReady() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val next = CompletableDeferred<ByteArray>()
+        val gallery = ViewerGallery(listOf(coast, hills), ReplyImageGalleryState())
+        val request = ViewerImage(coast.name, coast.source, gallery = gallery)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == coast.source) png else next.await() }) {
+                    ImageViewer(request, onDismiss = {})
+                }
+            }
+        }
+        val coastPicture = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPicture).fetchSemanticsNodes().size == 1 }
+        onNode(isSelectable() and hasContentDescription(hills.name)).performClick()
+        onNode(coastPicture).assertExists()
+        onNodeWithContentDescription("Save").assertIsNotEnabled()
+        runOnIdle { next.complete(png(8, 20)) }
+        waitUntil { onAllNodes(hasContentDescription(hills.name) and !isSelectable()).fetchSemanticsNodes().size == 1 }
+        onNode(coastPicture).assertDoesNotExist()
+    }
+
+    private val png = png(16, 12)
+
+    private fun png(width: Int, height: Int) = ByteArrayOutputStream().use { output ->
+        ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", output)
         output.toByteArray()
     }
 }

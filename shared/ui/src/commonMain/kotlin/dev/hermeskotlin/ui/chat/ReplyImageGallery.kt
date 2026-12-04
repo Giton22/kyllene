@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,14 +92,12 @@ internal fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGaller
 
     CompositionLocalProvider(LocalMediaLoader provides load) {
         Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            key(selected.source) {
-                ReplyImage(
-                    selected,
-                    webImageAllowed = gallery.canLoad(selected),
-                    onAllowWebImage = { gallery.allow(selected) },
-                    viewerGallery = gallery,
-                )
-            }
+            ReplyImage(
+                selected,
+                webImageAllowed = gallery.canLoad(selected),
+                onAllowWebImage = { gallery.allow(selected) },
+                viewerGallery = gallery,
+            )
             GalleryThumbnails(gallery, Modifier.fillMaxWidth())
         }
     }

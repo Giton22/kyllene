@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -153,53 +154,55 @@ internal fun ReplyImage(
     onAllowWebImage: () -> Unit,
     viewerGallery: ViewerGallery? = null,
 ) {
-    val load = LocalMediaLoader.current
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    // A picture from the web waits for a tap: fetching it tells that site you read the reply, and a
-    // reply steered by something the agent read could put data in the address. A generated picture's
-    // address came from the image tool, so it loads like on Desktop.
-    val remoteHost = remember(item) { replyImageWebHost(item) }
-    if (remoteHost != null && !webImageAllowed) {
-        WebImageConsent(remoteHost, onAllowWebImage)
+    val request = remember(item) { ViewerImage(item.name, source = item.source, gallery = viewerGallery) }
+    // An external image waits for consent even if it is a thumbnail selection.
+    val consentHost = replyImageWebHost(item).takeUnless { webImageAllowed }
+    val (selected, shown) = rememberPictureTransition(
+        request, INLINE_EDGE, canLoad = consentHost == null, retainPrevious = viewerGallery != null,
+    )
+    var galleryRatio by remember(viewerGallery != null) { mutableStateOf<Float?>(null) }
+    val pictureRatio = shown?.painter?.let { painter ->
+        val size = painter.intrinsicSize
+        if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else 1f
+    }
+    if (viewerGallery != null && galleryRatio == null && pictureRatio != null) {
+        SideEffect { galleryRatio = pictureRatio }
+    }
+    val ratio = if (viewerGallery != null) galleryRatio ?: pictureRatio else null
+    val gallerySize = ratio?.let { Modifier.heightIn(max = 480.dp).aspectRatio(it) } ?: Modifier
+    if (consentHost != null && ratio == null) {
+        WebImageConsent(consentHost, onAllowWebImage)
         return
     }
-    // Bumped by a tap on a failed card, to ask again (a dropped link, a file not there yet).
-    var attempt by remember(item.source) { mutableIntStateOf(0) }
-    var failed by remember(item.source) { mutableStateOf(false) }
-    val bytes by produceState<ByteArray?>(null, item.source, attempt) {
-        failed = false
-        // A gateway that won't hand the file over shouldn't leave a spinner forever.
-        value = withTimeoutOrNull(20_000) { load(item.source) }
-        if (value == null) failed = true
-    }
-    val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = INLINE_EDGE) }
-    val painter = picture?.painter
+    val canOpen = selected?.painter != null
+    val canRetry = selected?.loadFailed == true
     Box(
         Modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
+            .then(gallerySize)
             .clip(shape)
             .border(1.dp, Theme[colors][stroke], shape)
             .background(Theme[colors][surface])
-            .handCursor(painter != null || failed)
-            .clickable(enabled = painter != null || failed) {
-                if (painter != null) open(ViewerImage(item.name, source = item.source, gallery = viewerGallery)) else attempt++
+            .handCursor(canOpen || canRetry)
+            .clickable(enabled = canOpen || canRetry) {
+                if (canOpen) open(request) else selected?.retry?.invoke()
             },
         contentAlignment = Alignment.Center,
     ) {
+        val painter = shown?.painter
         when {
-            painter != null -> {
-                val size = painter.intrinsicSize
-                val ratio = if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else 1f
-                Image(
-                    painter = painter,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(ratio).heightIn(max = 480.dp),
-                )
-            }
-            failed || picture?.decoding == false -> Row(
+            consentHost != null -> WebImageConsent(consentHost, onAllowWebImage)
+            painter != null -> Image(
+                painter = painter,
+                contentDescription = shown.image.name,
+                contentScale = ContentScale.Fit,
+                modifier = if (ratio != null) Modifier.fillMaxSize() else
+                    Modifier.fillMaxWidth().aspectRatio(pictureRatio ?: 1f).heightIn(max = 480.dp),
+            )
+            selected?.loading == false -> Row(
                 Modifier.padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -207,7 +210,7 @@ internal fun ReplyImage(
                 UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
                 Column {
                     Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
-                    if (failed) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+                    if (canRetry) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
                 }
             }
             else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
@@ -322,23 +325,9 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     val load = if (gallery != null) rememberGalleryLoader() else LocalMediaLoader.current
     val actions = rememberMediaActions()
     val scope = rememberCoroutineScope()
-    var failed by remember(image) { mutableStateOf<String?>(null) }
-    val bytes = key(image, remoteHost) {
-        val loaded by produceState(image.bytes) {
-            if (value != null || remoteHost != null) return@produceState
-            val fetch = image.fetch
-            if (fetch != null) {
-                when (val result = fetch()) {
-                    is FileDownload.Ready -> value = result.bytes
-                    is FileDownload.Failed -> failed = fileProblemWords(result.problem)
-                }
-            } else {
-                value = image.source?.let { load(it) }
-                if (value == null) failed = getString(Res.string.chat_picture_load_failed)
-            }
-        }
-        loaded
-    }
+    val (selectedPicture, shownPicture) = rememberPictureTransition(
+        image, VIEWER_EDGE, canLoad = remoteHost == null, retainPrevious = gallery != null, load = load,
+    )
     var notice by remember(image) { mutableStateOf<String?>(null) }
     var opening by remember(image) { mutableStateOf(false) }
     LaunchedEffect(notice) {
@@ -347,8 +336,8 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             notice = null
         }
     }
-    var scale by remember(image) { mutableFloatStateOf(1f) }
-    var offset by remember(image) { mutableStateOf(Offset.Zero) }
+    var scale by remember(shownPicture?.image ?: image) { mutableFloatStateOf(1f) }
+    var offset by remember(shownPicture?.image ?: image) { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
         offset = if (scale == 1f) Offset.Zero else offset + pan
@@ -382,19 +371,23 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                val picture = bytes?.let { rememberAttachmentPicture(it, maxEdge = VIEWER_EDGE) }
-                val painter = picture?.painter
+                val painter = shownPicture?.painter
                 when {
                     remoteHost != null && selected != null -> WebImageConsent(remoteHost) { gallery.allow(selected) }
                     painter != null -> Image(
                         painter = painter,
-                        contentDescription = image.name,
+                        contentDescription = shownPicture.image.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize().transformable(transform)
                             .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
                     )
                     else -> {
-                        val error = failed ?: stringResource(Res.string.chat_picture_show_failed).takeIf { picture?.decoding == false }
+                        val error = when {
+                            selectedPicture?.loadFailed == true ->
+                                selectedPicture.data?.reason ?: stringResource(Res.string.chat_picture_load_failed)
+                            selectedPicture?.loading == false -> stringResource(Res.string.chat_picture_show_failed)
+                            else -> null
+                        }
                         if (error != null) {
                             Text(error, modifier = Modifier.padding(32.dp), style = Theme[typography][bodySmall], color = Color.White, textAlign = TextAlign.Center)
                         } else {
@@ -418,7 +411,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
-                val ready = bytes
+                val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || selectedPicture.painter != null }
                 IconButton(
                     Lucide.Download,
                     contentDescription = stringResource(Res.string.chat_save),
@@ -475,6 +468,67 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             }
         }
     }
+}
+
+private data class LoadedBytes(val bytes: ByteArray?, val reason: String? = null)
+
+private class PictureFrame(
+    val image: ViewerImage,
+    val data: LoadedBytes?,
+    private val picture: AttachmentPicture?,
+    val retry: () -> Unit,
+) {
+    val painter: Painter? get() = picture?.painter
+    val loadFailed: Boolean get() = data != null && data.bytes == null
+    val loading: Boolean get() = data == null || picture?.decoding == true
+}
+
+@Composable
+private fun rememberPictureFrame(image: ViewerImage, maxEdge: Int, load: suspend (String) -> ByteArray?): PictureFrame {
+    var attempt by remember { mutableIntStateOf(0) }
+    val data by produceState<LoadedBytes?>(image.bytes?.let(::LoadedBytes), attempt) {
+        if (image.bytes != null) return@produceState
+        value = null
+        val fetch = image.fetch
+        value = if (fetch != null) {
+            when (val result = fetch()) {
+                is FileDownload.Ready -> LoadedBytes(result.bytes)
+                is FileDownload.Failed -> LoadedBytes(null, fileProblemWords(result.problem))
+            }
+        } else {
+            val bytes = if (maxEdge == INLINE_EDGE) withTimeoutOrNull(20_000) { image.source?.let { load(it) } }
+                else image.source?.let { load(it) }
+            LoadedBytes(bytes)
+        }
+    }
+    val picture = data?.bytes?.let { rememberAttachmentPicture(it, maxEdge) }
+    return PictureFrame(image, data, picture) { attempt++ }
+}
+
+/** Keep the displayed decoder alive until the next gallery image is ready, including animated images. */
+@Composable
+private fun rememberPictureTransition(
+    image: ViewerImage,
+    maxEdge: Int,
+    canLoad: Boolean,
+    retainPrevious: Boolean,
+    load: suspend (String) -> ByteArray? = LocalMediaLoader.current,
+): Pair<PictureFrame?, PictureFrame?> {
+    var presented by remember { mutableStateOf<ViewerImage?>(null) }
+    val previous = presented?.takeIf { retainPrevious && canLoad && it.source != image.source }
+    var selected: PictureFrame? = null
+    var fallback: PictureFrame? = null
+    if (canLoad) {
+        for (request in listOfNotNull(previous, image)) {
+            val frame = key(request.source ?: request) { rememberPictureFrame(request, maxEdge, load) }
+            if (request === image) selected = frame else fallback = frame
+        }
+    }
+    if (retainPrevious && selected?.loading != true) {
+        val ready = image.takeIf { selected?.painter != null }
+        SideEffect { presented = ready }
+    }
+    return selected to if (selected?.loading == true && fallback?.painter != null) fallback else selected
 }
 
 internal class AttachmentPicture(val painter: Painter?, val decoding: Boolean)
