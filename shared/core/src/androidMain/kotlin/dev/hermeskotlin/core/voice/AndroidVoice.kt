@@ -1,7 +1,10 @@
 package dev.hermeskotlin.core.voice
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -15,6 +18,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import androidx.core.content.ContextCompat
+import dev.hermeskotlin.core.custom.HeadsetAudio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -278,10 +283,33 @@ class AndroidSpeechPlayer(
 
     private val lock = Any()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    /** Each chained chat open. The chat, a phone call and the assistant panel share this player. */
-    private val chatAudioOwners = mutableSetOf<Any>()
+    /**
+     * Each chained chat open, with whether it has talk-over on and what to do if its earphones go away. The chat, a
+     * phone call and the assistant panel share this player.
+     */
+    private class ChatAudio(val talkOver: Boolean, val onHeadsetLost: () -> Unit)
+    private val chatAudioOwners = mutableMapOf<Any, ChatAudio>()
     /** Puts the usual route back; set while the chained chats have call routing. */
     private var restoreChatAudio: (() -> Unit)? = null
+    /** Where the held call routing goes ([HeadsetAudio.Route.Usual] while none is held). */
+    private var heldRoute = HeadsetAudio.Route.Usual
+    /** Decides each route, and when what the chats play through has gone ([HeadsetAudio.Tracker]). */
+    private val tracker = HeadsetAudio.Tracker()
+    /**
+     * Android's warning that audio is about to move to the phone's speaker (headphones unplugged, a Bluetooth
+     * sink gone), which can come before the device callback: the chats are silenced on it. Exported, as the docs
+     * advise for system broadcasts; a forged one can only end this app's own chat.
+     */
+    private val becomingNoisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            val lost = mutableListOf<() -> Unit>()
+            synchronized(lock) {
+                if (tracker.becomingNoisy(open = chatAudioOwners.isNotEmpty()) == HeadsetAudio.Step.Silence) silence(lost)
+            }
+            lost.forEach { runCatching { it() } }
+        }
+    }
     /** Headphones or earbuds that come or go during a chained chat change its route. */
     private val outputsChanged = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = reroute()
@@ -303,6 +331,23 @@ class AndroidSpeechPlayer(
 
     /** Held ([hold]): what plays now is paused, and what's ready meanwhile waits to start. */
     private var holding = false
+
+    /**
+     * Silenced ([silence]): what the chats were playing through went away and the stream now goes to the phone's
+     * speaker, so nothing may make sound: no let-go hold, no new clip or stream, no clip that gets ready, no track
+     * played out. Set under [lock] before the chats are even told; let go only once they've all closed and no playback
+     * that began before then is still running ([releaseMute]), so an old reply's late callback can't sound either.
+     */
+    private var muted = false
+    /** [play] and [playPcm] calls running now. */
+    private var playing = 0
+    /** Ends the clip being played now, quietly, when it's silenced. */
+    private var endClip: (() -> Unit)? = null
+
+    /** Lets [muted] go once nothing silenced can still sound. Under [lock]. */
+    private fun releaseMute() {
+        if (muted && chatAudioOwners.isEmpty() && playing == 0) muted = false
+    }
     private var track: AudioTrack? = null
     /** A clip once it's ready to play. */
     private var clip: MediaPlayer? = null
@@ -314,45 +359,99 @@ class AndroidSpeechPlayer(
      * take leaves the chat on its usual one, never on the earpiece. Headphones that come or go mid-chat change the
      * route. The returned close action is safe to call again; the route goes back once every chat has closed.
      */
-    override fun chainedChatAudio(): () -> Unit = synchronized(lock) {
+    override fun chainedChatAudio(): () -> Unit = chainedChatAudio(talkOver = true) {}
+
+    /**
+     * Every chained chat comes here, talk-over on or not. Earphones whose microphone the phone can talk through
+     * (Bluetooth, a wired or USB headset) take the chat as a live call takes them: call routing to them, so the
+     * recorder listens through their microphone and the voice plays in them ([HeadsetAudio.route]). Without them the
+     * stock rules above hold. If they go away mid-chat, what plays stops at once and [onHeadsetLost] is told; the
+     * chat's sound is never moved to the phone's speaker.
+     */
+    override fun chainedChatAudio(talkOver: Boolean, onHeadsetLost: () -> Unit): () -> Unit = synchronized(lock) {
         val owner = Any()
-        if (chatAudioOwners.isEmpty()) runCatching { audioManager.registerAudioDeviceCallback(outputsChanged, null) }
-        chatAudioOwners += owner
+        if (chatAudioOwners.isEmpty()) {
+            runCatching { audioManager.registerAudioDeviceCallback(outputsChanged, null) }
+            runCatching {
+                ContextCompat.registerReceiver(context, becomingNoisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_EXPORTED)
+            }
+        }
+        chatAudioOwners[owner] = ChatAudio(talkOver, onHeadsetLost)
         reroute()
         return@synchronized {
             synchronized(lock) {
                 // An old chat's finally must not restore under a newer one, here or in another controller.
-                if (chatAudioOwners.remove(owner) && chatAudioOwners.isEmpty()) {
+                if (chatAudioOwners.remove(owner) != null && chatAudioOwners.isEmpty()) {
                     runCatching { audioManager.unregisterAudioDeviceCallback(outputsChanged) }
+                    runCatching { context.unregisterReceiver(becomingNoisy) }
                     reroute()
+                    releaseMute()
                 }
             }
         }
     }
 
+    /** Earphones are in whose microphone this chat can't use; it listens through the phone's own. */
+    override fun headsetMicUnavailable(): Boolean = synchronized(lock) { HeadsetAudio.micUnavailable(ports()) }
+
+    /** What's connected, as [HeadsetAudio] reads it. */
+    private fun ports(): HeadsetAudio.Ports = HeadsetPorts.of(audioManager)
+
     /** Call routing while a chained chat is open on the phone's own speaker, the usual route otherwise. */
     @Suppress("DEPRECATION")
-    private fun reroute(): Unit = synchronized(lock) {
-        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull()
-        val wanted = chatAudioOwners.isNotEmpty() && outputs != null && outputs.none { it.type in OWN_OUTPUTS }
+    private fun reroute() {
+        val lost = mutableListOf<() -> Unit>()
+        synchronized(lock) {
+            // Whatever the route, the earphones (or other private output) the chats were playing through going
+            // away silences them here, before a route is chosen: never on to the phone's speaker.
+            when (val step = tracker.change(chatAudioOwners.isNotEmpty(), chatAudioOwners.values.any { it.talkOver }, ports())) {
+                HeadsetAudio.Step.Silence -> silence(lost)
+                is HeadsetAudio.Step.Use -> {
+                    applyRoute(step.route)
+                    tracker.held(heldRoute)
+                }
+            }
+        }
+        lost.forEach { runCatching { it() } }
+    }
+
+    /** Stops what plays now, lets the routing go, and collects the chats to tell into [lost]. Under [lock]. */
+    private fun silence(lost: MutableList<() -> Unit>) {
+        // First: from here on nothing this player holds or starts makes sound (see [muted]).
+        muted = true
+        runCatching { track?.pause(); track?.flush() }
+        runCatching { clip?.let { if (it.isPlaying) it.pause() } }
+        endClip?.let { endClip = null; runCatching { it() } }
+        restoreChatAudio?.invoke()
+        restoreChatAudio = null
+        heldRoute = HeadsetAudio.Route.Usual
+        tracker.held(heldRoute)
+        chatAudioOwners.values.mapTo(lost) { it.onHeadsetLost }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun applyRoute(wanted: HeadsetAudio.Route) {
         val held = restoreChatAudio
-        if (wanted && held != null) {
+        if (wanted != HeadsetAudio.Route.Usual && held != null && wanted == heldRoute) {
             // The system puts the mode back to normal once no call audio has played or listened for a few seconds,
             // as between a reply and the next turn (#408). Held routing is taken up again from there, or let go if it
             // won't take; a mode someone else holds, such as a phone call ringing or in progress, is left alone.
             if (audioManager.mode != AudioManager.MODE_NORMAL) return
-            if (!runCatching { callRouting() }.getOrDefault(false)) {
+            if (!runCatching { callRouting(wanted) }.getOrDefault(false)) {
                 held()
                 restoreChatAudio = null
+                heldRoute = HeadsetAudio.Route.Usual
             }
             return
         }
-        if (wanted == (held != null)) return
-        if (!wanted) {
-            held?.invoke()
+        if (wanted == HeadsetAudio.Route.Usual && held == null) return
+        // Another route than the one held: back to the usual one first, then the new one from there.
+        if (held != null) {
+            held()
             restoreChatAudio = null
-            return
+            heldRoute = HeadsetAudio.Route.Usual
         }
+        if (wanted == HeadsetAudio.Route.Usual) return
         val mode = audioManager.mode
         val speaker = audioManager.isSpeakerphoneOn
         val restore = {
@@ -362,21 +461,25 @@ class AndroidSpeechPlayer(
             Unit
         }
         try {
-            check(callRouting())
+            check(callRouting(wanted))
             restoreChatAudio = restore
+            heldRoute = wanted
         } catch (_: Exception) {
             restore()
         }
     }
 
-    /** Call mode on the phone's speaker; false (or a throw) when the speaker can't be the call's. */
+    /** Call mode on [to]: the earphones talked through, or the phone's speaker; false (or a throw) when it can't be. */
     @Suppress("DEPRECATION")
-    private fun callRouting(): Boolean {
+    private fun callRouting(to: HeadsetAudio.Route): Boolean {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         if (Build.VERSION.SDK_INT >= 31) {
-            val builtIn = audioManager.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            return builtIn != null && audioManager.setCommunicationDevice(builtIn)
+            val devices = audioManager.availableCommunicationDevices
+            val device = if (to == HeadsetAudio.Route.Headset) devices.firstOrNull { it.type in HeadsetPorts.HEADSETS_WITH_MIC }
+                else devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            return device != null && audioManager.setCommunicationDevice(device)
         }
+        if (to == HeadsetAudio.Route.Headset) return false
         audioManager.isSpeakerphoneOn = true
         return true
     }
@@ -388,13 +491,25 @@ class AndroidSpeechPlayer(
     override fun hold(on: Boolean): Boolean {
         synchronized(lock) {
             holding = on
+            // Silenced, a let-go hold stays silent.
+            if (muted && !on) return true
             track?.let { runCatching { if (on) it.pause() else it.play() } }
             clip?.let { runCatching { if (on) { if (it.isPlaying) it.pause() } else if (!it.isPlaying) it.start() } }
         }
         return true
     }
 
-    override suspend fun playPcm(sampleRate: Int, channels: Int, chunks: ReceiveChannel<ByteArray>, onSound: (Boolean) -> Unit) = coroutineScope {
+    override suspend fun playPcm(sampleRate: Int, channels: Int, chunks: ReceiveChannel<ByteArray>, onSound: (Boolean) -> Unit) {
+        // Counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
+        if (!synchronized(lock) { playing++; !muted }) return synchronized(lock) { playing--; releaseMute() }
+        try {
+            streamPcm(sampleRate, channels, chunks, onSound)
+        } finally {
+            synchronized(lock) { playing--; releaseMute() }
+        }
+    }
+
+    private suspend fun streamPcm(sampleRate: Int, channels: Int, chunks: ReceiveChannel<ByteArray>, onSound: (Boolean) -> Unit) = coroutineScope {
         val mask = when (channels) {
             1 -> AudioFormat.CHANNEL_OUT_MONO
             2 -> AudioFormat.CHANNEL_OUT_STEREO
@@ -448,12 +563,14 @@ class AndroidSpeechPlayer(
             withContext(Dispatchers.IO) {
                 synchronized(lock) {
                     this@AndroidSpeechPlayer.track = track
-                    // Held, it fills its buffer and waits to be let go.
-                    if (!holding) track.play()
+                    // Held, it fills its buffer and waits to be let go. Silenced meanwhile, it never plays.
+                    if (!holding && !muted) track.play()
                 }
                 // Provider chunks needn't end on a whole frame; what's left over waits for the next chunk.
                 var carry = ByteArray(0)
                 for (chunk in chunks) {
+                    // Silenced, the rest of the reply isn't written, nor the track played out.
+                    if (synchronized(lock) { muted }) break
                     val bytes = if (carry.isEmpty()) chunk else carry + chunk
                     val usable = bytes.size - bytes.size % frameBytes
                     carry = bytes.copyOfRange(usable, bytes.size)
@@ -467,6 +584,8 @@ class AndroidSpeechPlayer(
                         if (n == 0) delay(WRITE_WAIT_MS)
                     }
                 }
+                // Stopping plays out what the track holds; silenced, it's let go unplayed instead (finally).
+                if (synchronized(lock) { muted }) return@withContext
                 // What the track still holds, counted before stopping: a stopped track's position can read 0, so
                 // waiting for it to catch up would sit through the whole reply's length again in silence.
                 val left = (written.get() - played()).coerceAtLeast(0)
@@ -479,6 +598,7 @@ class AndroidSpeechPlayer(
                 while (draining > 0) {
                     val step = min(draining, DRAIN_STEP_MS)
                     delay(step)
+                    if (synchronized(lock) { muted }) break
                     if (!synchronized(lock) { holding }) draining -= step
                 }
             }
@@ -495,6 +615,16 @@ class AndroidSpeechPlayer(
     }
 
     override suspend fun play(audio: SpokenAudio) {
+        // Counted while it runs, so the mute outlasts it; silenced already, it plays nothing.
+        if (!synchronized(lock) { playing++; !muted }) return synchronized(lock) { playing--; releaseMute() }
+        try {
+            playClip(audio)
+        } finally {
+            synchronized(lock) { playing--; releaseMute() }
+        }
+    }
+
+    private suspend fun playClip(audio: SpokenAudio) {
         val extension = when {
             "ogg" in audio.mimeType || "opus" in audio.mimeType -> "ogg"
             "wav" in audio.mimeType -> "wav"
@@ -523,17 +653,28 @@ class AndroidSpeechPlayer(
                     true
                 }
                 player.setDataSource(file.absolutePath)
+                // Silenced, the clip ends quietly here rather than waiting for a completion that won't come.
+                val endQuietly = { if (continuation.isActive) continuation.resume(Unit) }
                 player.setOnPreparedListener {
                     synchronized(lock) {
+                        // A clip that's done already (silenced, or cancelled) is never started by a late callback.
+                        if (!continuation.isActive) return@synchronized
                         clip = it
-                        if (!holding) it.start()
+                        when {
+                            muted -> endQuietly()
+                            !holding -> it.start()
+                        }
                     }
                 }
+                synchronized(lock) { endClip = endQuietly }
                 player.prepareAsync()
                 continuation.invokeOnCancellation { runCatching { player.stop() } }
             }
         } finally {
-            synchronized(lock) { if (clip === player) clip = null }
+            synchronized(lock) {
+                if (clip === player) clip = null
+                endClip = null
+            }
             player.release()
             file.delete()
         }
@@ -546,16 +687,6 @@ class AndroidSpeechPlayer(
         const val DRAIN_SLACK_MS = 400L
         /** How often the drain looks whether it's held. */
         const val DRAIN_STEP_MS = 50L
-
-        /** Outputs that aren't the phone itself: with one in, a chained chat leaves the route alone. */
-        @SuppressLint("InlinedApi") // A device only reports the types its Android knows.
-        val OWN_OUTPUTS = setOf(
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_LINE_ANALOG,
-            AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_HDMI,
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
-            AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST,
-        )
     }
 }
 
