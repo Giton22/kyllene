@@ -77,4 +77,8 @@
     <string name="call_thinking">正在思考</string>
     <string name="call_working">正在处理：%1$s</string>
     <string name="call_speaking">正在说话</string>
+    <!-- live call transcripts kept on the phone. -->
+    <string name="voice_error_transcript_unsaved">此通话的转写暂时无法保存到手机；已保留并会重试。</string>
+    <string name="voice_error_transcript_unreadable">此聊天中较早的实时通话转写有部分无法读取。它已按原样保留在手机上。</string>
+    <string name="voice_error_transcript_tail_unsaved">此通话转写的末尾部分无法保存到手机。</string>
 </resources>

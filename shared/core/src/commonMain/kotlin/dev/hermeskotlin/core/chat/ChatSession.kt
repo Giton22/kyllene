@@ -2753,6 +2753,25 @@ class ChatSession(
         return true
     }
 
+    /**
+     * Makes a new chat's session on the gateway now, as its first send would, but without a prompt or a model
+     * turn (`session.create`), so what a live call says has a chat of its own. The gateway mints the stored id and
+     * keeps the chat as a draft until it is resumed or prompted. A send racing it shares the same session. Its stored
+     * id; null when there's no connection or it can't be made.
+     */
+    suspend fun startStored(): String? {
+        _state.value.storedSessionId?.let { return it }
+        val client = connectedClient() ?: return null
+        return try {
+            ensureAttached(client)
+            _state.value.storedSessionId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Not made on the gateway yet, nor being made: [startIn] can still move it. */
     val unstarted: Boolean
         get() = _state.value.let { !rowExists && it.storedSessionId == null && it.attachment == Attachment.Detached }

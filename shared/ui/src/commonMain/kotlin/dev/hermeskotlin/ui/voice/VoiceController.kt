@@ -19,6 +19,7 @@ import dev.hermeskotlin.core.voice.BargeInSettings
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceDictationUnavailable
 import dev.hermeskotlin.core.voice.LiveCalls
+import dev.hermeskotlin.core.voice.LiveTranscripts
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
 import dev.hermeskotlin.core.voice.ReadAloudControls
@@ -149,6 +150,8 @@ class VoiceController(
     private val deviceLock: DeviceLock = DeviceLock.None,
     /** Holds Read aloud up while Herald is out of sight; without it, leaving the app stops the reading. */
     private val readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /** Live call transcripts kept on the phone, and given to the session's next call (LiveTranscripts). */
+    private val liveTranscripts: LiveTranscripts? = null,
     private val liveCalls: LiveCalls? = null,
 ) {
     private val _chat = MutableStateFlow(VoiceChatState())
@@ -226,6 +229,9 @@ class VoiceController(
     private var chained: Job? = null
     private var chainedAudio: (() -> Unit)? = null
 
+    /** What the chat's end says even when the person ended it: a live call's transcript tail left unsaved. */
+    private var endNotice: String? = null
+
     /**
      * [pauseMs] is how long a quiet spell after speech has to last before it's sent. [opener]: a call the agent placed,
      * which the voice opens by saying why.
@@ -246,6 +252,7 @@ class VoiceController(
         _chat.value = VoiceChatState(VoicePhase.Connecting)
         stoppedByUser = false
         endedElsewhere = false
+        endNotice = null
         roomFloor = 0f
         noSpeechStream = null
         // A new chat listens over its replies afresh, even one that starts by answering a question already asked.
@@ -288,7 +295,7 @@ class VoiceController(
                 // (Android host tests have no resources) it ends as if hung up, as before.
                 val why = if (endedElsewhere) withContext(NonCancellable) { runCatching { getString(Res.string.voice_error_ended_elsewhere) }.getOrNull() } else null
                 if (chatJob == null || chatJob === coroutineContext.job) {
-                    _chat.update { VoiceChatState(error = why ?: it.error.takeUnless { stoppedByUser }) }
+                    _chat.update { VoiceChatState(error = why ?: it.error.takeUnless { stoppedByUser } ?: endNotice) }
                 }
             }
         }
@@ -401,14 +408,28 @@ class VoiceController(
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
         val call = calls.create() ?: return false
-        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true)
-        val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
+        // This call is kept on the phone under the chat's verified account and session, and opens with that
+        // session's earlier calls. Some of them that can't be read stay on disk, and the panel says so.
+        val sessionId = session.state.value.storedSessionId
+        val earlier = liveTranscripts?.earlier(gateway, sessionId)
+        val recording = liveTranscripts?.begin(gateway, sessionId, LiveTranscripts.Device.Phone)
+        val earlierNotice = if (earlier != null && (earlier.unreadable > 0 || earlier.failed)) {
+            runCatching { getString(Res.string.voice_error_transcript_unreadable) }.getOrNull() ?: TRANSCRIPT_UNREADABLE
+        } else null
+        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, error = earlierNotice)
+        val conversation = LiveConversation(
+            call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult,
+            recording = recording,
+            // Only those read for the same sign-in as this call's own recording.
+            earlier = recording?.opening(earlier).orEmpty(),
+        )
         live = conversation
         var error: String? = null
         try {
             error = conversation.run {
                 call.connect { offer ->
-                    when (val answer = audio.startVoiceLive(gateway, offer, conversation.history(), profile)) {
+                    // Sent only on the sign-in its account was read for.
+                    when (val answer = audio.startVoiceLive(gateway, offer, conversation.history(), profile, authority = recording?.authority)) {
                         is ApiResult.Success -> answer.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(answer))
                     }
@@ -418,7 +439,15 @@ class VoiceController(
             // A chat started again on this screen meanwhile has its own call and panel; this one leaves them be.
             if (live === conversation) live = null
             val mine = currentCoroutineContext().job
-            if (chatJob == null || chatJob === mine) _chat.value = VoiceChatState(error = error.takeUnless { stoppedByUser })
+            // The call's last transcript pieces were tried once more as it ended; any still unsaved are said, a
+            // hang-up too, since they're gone with the call.
+            val unsaved = if (recording?.saved == false) {
+                withContext(NonCancellable) { runCatching { getString(Res.string.voice_error_transcript_tail_unsaved) }.getOrNull() } ?: TRANSCRIPT_TAIL_UNSAVED
+            } else null
+            if (chatJob == null || chatJob === mine) {
+                endNotice = unsaved
+                _chat.value = VoiceChatState(error = listOfNotNull(error.takeUnless { stoppedByUser }, unsaved).joinToString(" ").ifEmpty { null })
+            }
         }
         return true
     }
@@ -1313,6 +1342,9 @@ class VoiceController(
     }
 
     private companion object {
+        /** The words where the catalogue can't be read (host tests); the app says them in its language. */
+        const val TRANSCRIPT_TAIL_UNSAVED = "The end of this call's transcript couldn't be saved on the phone."
+        const val TRANSCRIPT_UNREADABLE = "Some earlier live call transcript in this chat couldn't be read. It's kept on the phone as it was."
         const val MAX_FAILURES = 3
         /**
          * How long a new chat waits for earlier ones to let their route go. Past it, it goes on regardless: the

@@ -40,6 +40,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.TimeSource
+import dev.hermeskotlin.core.voice.LiveTranscripts
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -60,6 +61,8 @@ class WatchCalls(
     private val outbox: WatchOutbox,
     appScope: CoroutineScope,
     private val openers: CallOpeners = CallOpeners(),
+    /** The watch's live calls are kept on the phone with its own, and given to the session's next call. */
+    private val transcripts: LiveTranscripts? = null,
 ) {
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + serial)
@@ -140,7 +143,22 @@ class WatchCalls(
 
         val voice = MutableStateFlow(VoiceChatState(VoicePhase.Connecting, live = true))
         // A call the agent placed, picked up on the watch: the voice opens with why.
-        val conversation = LiveConversation(held, chat.session, voice, opener = openers.take(start.chatId)?.liveOpener())
+        // Kept under the chat's verified account and session; it opens with that session's earlier calls, the
+        // phone's and the watch's alike. Some that can't be read stay on disk, and the watch's call line says so.
+        val sessionId = chat.session.state.value.storedSessionId
+        val earlier = transcripts?.earlier(chat.gateway, sessionId)
+        val recording = transcripts?.begin(chat.gateway, sessionId, LiveTranscripts.Device.Watch)
+        if (earlier != null && (earlier.unreadable > 0 || earlier.failed)) {
+            voice.value = voice.value.copy(error = getString(Res.string.voice_error_transcript_unreadable))
+        }
+        val conversation = LiveConversation(
+            held, chat.session, voice, opener = openers.take(start.chatId)?.liveOpener(),
+            recording = recording,
+            // Only those read for the same sign-in as this call's own recording.
+            earlier = recording?.opening(earlier).orEmpty(),
+            // A watch New chat answered without a hand-over is still a chat its next call can open in.
+            startsChat = true,
+        )
         var answer: String? = null
         held.onAnswer = { sdp ->
             answer = sdp
@@ -192,7 +210,8 @@ class WatchCalls(
                     if (defaultRequest != null && !relay.defaultCallCurrent(node, defaultRequest)) {
                         error(getString(Res.string.watch_call_target_changed))
                     }
-                    when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
+                    // Sent only on the sign-in its account was read for.
+                    when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile, authority = recording?.authority)) {
                         is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(result))
                     }
@@ -207,7 +226,10 @@ class WatchCalls(
         }
         // Hung up on the watch: nothing to tell. Otherwise ("stop" said, the call dropped, the watch gone quiet)
         // it's told, in case it's still there.
-        if (!held.hungUp) end(if (held.lost) getString(Res.string.watch_call_lost) else error?.let(::briefError))
+        // The call's last transcript pieces were tried once more as it ended; any still unsaved are told too.
+        val unsaved = if (recording?.saved == false) getString(Res.string.voice_error_transcript_tail_unsaved) else null
+        val why = if (held.hungUp) null else if (held.lost) getString(Res.string.watch_call_lost) else error?.let(::briefError)
+        if (!held.hungUp || unsaved != null) end(listOfNotNull(why, unsaved).joinToString(" ").ifEmpty { null })
     }
 
     /** The watch's call as [LiveConversation] sees it: the model's events come from the watch, and go back to it. */

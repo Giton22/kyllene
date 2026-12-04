@@ -1,5 +1,9 @@
 package dev.hermeskotlin.core.di
 
+import dev.hermeskotlin.core.voice.LiveTranscriptDatabase
+import dev.hermeskotlin.core.voice.LiveTranscripts
+import dev.hermeskotlin.core.auth.VerifiedAccounts
+import dev.hermeskotlin.core.voice.liveTranscriptDatabase
 import dev.hermeskotlin.core.auth.LoopbackHttpReceiver
 import dev.hermeskotlin.core.auth.LoopbackReceiver
 import dev.hermeskotlin.core.cache.KeystoreSealer
@@ -49,4 +53,10 @@ actual val platformModule: Module = module {
     }
     single { offlineDatabase(androidContext()) }
     single<Sealer> { KeystoreSealer(get()) }
+    // Live call transcripts, kept by verified account, gateway and session, in their own sealed database.
+    single { liveTranscriptDatabase(androidContext()) }
+    single {
+        val accounts = get<VerifiedAccounts>()
+        LiveTranscripts(get<LiveTranscriptDatabase>().dao(), get(), owner = { gateway -> accounts.verified(gateway) }, now = { System.currentTimeMillis() })
+    }
 }

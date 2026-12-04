@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.di
 
+import dev.hermeskotlin.core.auth.VerifiedAccounts
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.BrowserSignIn
 import dev.hermeskotlin.core.auth.SignInKeepAlive
@@ -94,6 +95,8 @@ val coreModule = module {
         ConnectionCheck(get(), get(), openSocket = { url, ticket -> client.openGatewaySocket(url, ticket) })
     }
     single { AuthApi(get(), get(), get()) }
+    // Which account each gateway's session is, as the gateway says (live call transcripts).
+    single { VerifiedAccounts(get()) { url -> get<AuthApi>().me(url) } }
     // The Android app holds itself up while the browser is in front; nothing needs to on the desktop.
     single { BrowserSignIn(get(), get(), getOrNull() ?: SignInKeepAlive.None) }
     single { GatewayRepository(get()) }
