@@ -77,13 +77,13 @@
     <string name="settings_projects_as_list">Proyectos como lista</string>
     <string name="settings_projects_as_list_detail">Muestra los proyectos de la lista de chats como un botón que abre una lista, en lugar de una fila de chips que se desplaza de lado.</string>
     <string name="settings_sidebar_switch">Selector de Chats y Bots</string>
-    <string name="settings_sidebar_switch_detail">El selector de la parte superior de la barra lateral. Desactivado, la barra lateral solo muestra la vista que elijas.</string>
+    <string name="settings_sidebar_switch_detail">Muestra Chats y Bots en la barra inferior. Si lo desactivas, solo aparece la vista que elijas.</string>
     <string name="settings_sidebar_view">La barra lateral muestra</string>
     <string name="settings_sidebar_view_detail">Con el selector oculto, la barra lateral siempre muestra esta vista.</string>
     <string name="settings_sidebar_pages">Páginas de la barra lateral</string>
-    <string name="settings_sidebar_pages_intro">Los botones encima de tus chats en la barra lateral, como Programado y Archivadas. Ocultar uno solo quita su botón.</string>
+    <string name="settings_sidebar_pages_intro">Elige qué páginas aparecen en Centro, como Programado y Archivadas. Las páginas ocultas se pueden abrir desde otros lugares.</string>
     <string name="settings_sidebar_pages_show">Mostrar botones de páginas</string>
-    <string name="settings_sidebar_pages_show_detail">Desactivado, la barra lateral no tiene ninguno y empieza con tus chats.</string>
+    <string name="settings_sidebar_pages_show_detail">Desactiva esta opción para ocultar la pestaña Centro.</string>
     <string name="settings_sidebar_pages_each">Páginas</string>
     <string name="settings_sidebar_pages_off">Ocultas.</string>
     <string name="settings_sidebar_pages_all">Todas visibles.</string>
