@@ -4,12 +4,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.ChartPie
@@ -19,16 +23,19 @@ import dev.hermeskotlin.ui.components.uses24HourClock
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.gateway.SavedGateway
-import dev.hermeskotlin.core.models.ModelCatalog
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.designsystem.*
 import dev.hermeskotlin.designsystem.components.IconButton
-import dev.hermeskotlin.designsystem.components.Spinner
+import dev.hermeskotlin.designsystem.components.Skeleton
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import kotlin.math.roundToLong
@@ -37,18 +44,37 @@ import kotlin.math.roundToLong
 @Composable
 internal fun SubscriptionUsagePage(gateway: SavedGateway, profile: String?, onBack: () -> Unit, models: ModelsApi = koinInject()) {
     var revision by remember { mutableIntStateOf(0) }
-    var subscriptions by remember(gateway, profile) { mutableStateOf<List<SubscriptionUsage>?>(null) }
-    LaunchedEffect(gateway, profile, revision) {
-        subscriptions = null
-        subscriptions = try {
-            models.options(profile = profile).subscriptions
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            ModelCatalog.parse(null).subscriptions
-        }
+    var subscriptions by remember(gateway, profile, models) { mutableStateOf<List<SubscriptionUsage>?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(gateway, profile, models, lifecycle, revision) {
+        pollSubscriptionUsage(lifecycle, subscriptions, { models.options(profile = profile).subscriptions }) { subscriptions = it }
     }
     SubscriptionUsageView(subscriptions, gateway.savedLabel(), onBack, onRefresh = { revision++ })
+}
+
+/** Cached reads only, serialized while visible; a failed refresh keeps the last answer. */
+internal suspend fun pollSubscriptionUsage(
+    lifecycle: Lifecycle,
+    previous: List<SubscriptionUsage>?,
+    load: suspend () -> List<SubscriptionUsage>,
+    onLoaded: (List<SubscriptionUsage>) -> Unit,
+) {
+    var latest = previous
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+        while (currentCoroutineContext().isActive) {
+            val loaded = try {
+                load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                latest ?: emptyList()
+            }
+            currentCoroutineContext().ensureActive()
+            latest = loaded
+            onLoaded(loaded)
+            delay(120_000)
+        }
+    }
 }
 
 @Composable
@@ -58,7 +84,31 @@ internal fun SubscriptionUsageView(subscriptions: List<SubscriptionUsage>?, plac
             IconButton(Lucide.RefreshCw, stringResource(Res.string.sessions_try_again), onClick = onRefresh)
         }
         if (subscriptions == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
+            val loading = stringResource(Res.string.app_loading)
+            val headingHeight = with(LocalDensity.current) { Theme[typography][label].lineHeight.toDp() }
+            val labelHeight = with(LocalDensity.current) { Theme[typography][bodySmall].lineHeight.toDp() }
+            val valueHeight = with(LocalDensity.current) { Theme[typography][code].lineHeight.toDp() }
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(20.dp)
+                    .semantics(mergeDescendants = true) { contentDescription = loading },
+                verticalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                repeat(2) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Skeleton(Modifier.fillMaxWidth(0.3f).height(headingHeight))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(2) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Skeleton(Modifier.fillMaxWidth(0.32f).height(labelHeight))
+                                    Skeleton(Modifier.fillMaxWidth(0.75f).height(valueHeight))
+                                    Skeleton(Modifier.fillMaxWidth().height(6.dp), CircleShape)
+                                    Skeleton(Modifier.fillMaxWidth(0.55f).height(labelHeight))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         } else if (subscriptions.isEmpty()) {
             EmptyState(Lucide.ChartPie, stringResource(Res.string.sessions_subscription_empty), stringResource(Res.string.sessions_subscription_empty_detail))
         } else {
