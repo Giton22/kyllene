@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
-import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.ChartPie
 import dev.hermeskotlin.ui.components.EmptyState
 import dev.hermeskotlin.ui.components.resetTime
 import dev.hermeskotlin.ui.components.uses24HourClock
@@ -60,7 +60,7 @@ internal fun SubscriptionUsageView(subscriptions: List<SubscriptionUsage>?, plac
         if (subscriptions == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
         } else if (subscriptions.isEmpty()) {
-            EmptyState(Lucide.ChartColumn, stringResource(Res.string.sessions_subscription_empty), stringResource(Res.string.sessions_subscription_empty_detail))
+            EmptyState(Lucide.ChartPie, stringResource(Res.string.sessions_subscription_empty), stringResource(Res.string.sessions_subscription_empty_detail))
         } else {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 subscriptions.forEach { Subscription(it) }

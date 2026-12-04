@@ -15,6 +15,7 @@ import com.composables.icons.lucide.Blocks
 import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Globe
@@ -157,7 +158,7 @@ private val PAGE_ICONS = listOf(
     SidebarPage.Config to Lucide.SlidersHorizontal,
     SidebarPage.Plugins to Lucide.Puzzle,
     SidebarPage.Insights to Lucide.ChartColumn,
-    SidebarPage.SubscriptionUsage to Lucide.ChartColumn,
+    SidebarPage.SubscriptionUsage to Lucide.ChartPie,
 )
 
 /** Ctrl+/: every shortcut, by what it's for. */

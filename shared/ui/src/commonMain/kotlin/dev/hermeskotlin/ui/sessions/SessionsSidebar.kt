@@ -169,6 +169,7 @@ import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.CircleUser
 import com.composables.icons.lucide.CloudOff
@@ -2207,7 +2208,7 @@ internal fun navIcon(page: SidebarPage): ImageVector = when (page) {
     SidebarPage.Inbox -> Lucide.Inbox
     SidebarPage.Scheduled -> Lucide.CalendarClock
     SidebarPage.Insights -> Lucide.ChartColumn
-    SidebarPage.SubscriptionUsage -> Lucide.ChartColumn
+    SidebarPage.SubscriptionUsage -> Lucide.ChartPie
     SidebarPage.Capabilities -> Lucide.Blocks
     SidebarPage.Plugins -> Lucide.Puzzle
     SidebarPage.Config -> Lucide.SlidersHorizontal
