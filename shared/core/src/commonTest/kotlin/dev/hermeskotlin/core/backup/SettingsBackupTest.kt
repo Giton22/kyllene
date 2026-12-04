@@ -1,0 +1,270 @@
+package dev.hermeskotlin.core.backup
+
+import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.core.settings.ThemeMode
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SettingsBackupTest {
+
+    /** An install with something in every section. */
+    private suspend fun TestScope.filled(deviceName: String = "Test Phone 8"): TestInstall {
+        val install = TestInstall(this, deviceName)
+        install.current()
+        install.settings.update { it.copy(theme = ThemeMode.Dark, startInstruction = "Keep it short", zoom = 125) }
+        install.gateways.save(SavedGateway("https://gateway.test", name = "Home"))
+        install.wallpaper.set(byteArrayOf(1, 2, 3))
+        return install
+    }
+
+    @Test
+    fun exportsEverySectionUnderAHeaderAndANameForTheFile() = runTest {
+        val install = filled()
+        val export = install.backup.export().value()
+
+        assertEquals("kyllene-backup-test-phone-8-2026-12-04-1115.json", export.fileName)
+        val header = install.backup.readHeader(export.bytes).value()
+        assertEquals(BackupHeader(1, "1.42.0", "android", "test-phone-8", install.installs.id(), "2026-12-04T10:15:42Z"), header)
+
+        val sections = export.bytes.json().getValue("sections").jsonObject
+        assertEquals(setOf("settings", "gateways", "wallpaper"), sections.keys)
+        assertEquals(JsonPrimitive("Dark"), sections.getValue("settings").jsonObject["theme"])
+        assertEquals(JsonPrimitive("AQID"), sections["wallpaper"])
+    }
+
+    @Test
+    fun exportsOnlyWhatIsChosenAndLeavesOutAMissingBackground() = runTest {
+        val install = filled()
+        assertEquals(setOf("gateways"), install.backup.export(setOf("gateways")).value().bytes.json().getValue("sections").jsonObject.keys)
+
+        install.wallpaper.clear()
+        assertEquals(setOf("settings", "gateways"), install.backup.export().value().bytes.json().getValue("sections").jsonObject.keys)
+    }
+
+    @Test
+    fun aPassphraseEncryptsAndAShortOneIsTurnedDown() = runTest {
+        val install = filled()
+        assertEquals(BackupError.PassphraseTooShort, install.backup.export(passphrase = "short").error())
+
+        val export = install.backup.export(passphrase = "correct horse").value()
+        assertTrue(install.backup.readHeader(export.bytes).value().encrypted)
+        assertFalse("gateway.test" in export.bytes.decodeToString())
+        assertEquals(BackupError.PassphraseNeeded, install.backup.preview(export.bytes).error())
+        assertEquals(BackupError.WrongPassphraseOrDamaged, install.backup.restore(export.bytes, "wrong horse").error())
+        assertFalse(install.backup.canUndo.value)
+    }
+
+    @Test
+    fun theInstallIdIsMadeOnceAndANewInstallGetsAnother() = runTest {
+        val install = TestInstall(this)
+        assertNull(install.disk.get("backup.install.v1"))
+        val first = install.backup.readHeader(install.backup.export().value().bytes).value().installId
+        assertEquals(first, install.disk.get("backup.install.v1"))
+        // 16 random bytes, base64url without padding.
+        assertTrue(Regex("[A-Za-z0-9_-]{22}").matches(first), first)
+        assertEquals(first, install.backup.readHeader(install.backup.export().value().bytes).value().installId)
+
+        // The same model after a reinstall: the same label and file name, another install.
+        val reinstalled = TestInstall(this)
+        val again = reinstalled.backup.readHeader(reinstalled.backup.export().value().bytes).value()
+        assertEquals("test-phone-8", again.device)
+        assertNotEquals(first, again.installId)
+    }
+
+    @Test
+    fun aBackupFromOneInstallRestoresOnAnother() = runTest {
+        val export = filled().backup.export(passphrase = "correct horse").value()
+
+        val laptop = TestInstall(this, "test-laptop")
+        laptop.current()
+        laptop.settings.update { it.copy(zoom = 150) }
+        laptop.gateways.save(SavedGateway("https://other.gateway.test"))
+
+        val preview = laptop.backup.preview(export.bytes, "correct horse").value()
+        assertEquals("test-phone-8", preview.header.device)
+        assertEquals(SectionPreview(changes = 2), preview.sections["settings"])
+        assertEquals(SectionPreview(changes = 1, added = listOf("gateway.test")), preview.sections["gateways"])
+        assertEquals(SectionPreview(changes = 1), preview.sections["wallpaper"])
+        // Looking changed nothing.
+        assertEquals(AppSettings(zoom = 150), laptop.current())
+        assertFalse(laptop.backup.canUndo.value)
+
+        val summary = laptop.backup.restore(export.bytes, "correct horse").value()
+        assertEquals(mapOf("settings" to 2, "gateways" to 1, "wallpaper" to 1), summary.applied)
+        assertTrue(summary.skipped.isEmpty())
+        assertEquals(AppSettings(theme = ThemeMode.Dark, startInstruction = "Keep it short", zoom = 150), laptop.current())
+        val list = laptop.gateways.all()
+        assertEquals(listOf("https://other.gateway.test", "https://gateway.test"), list.gateways.map { it.url })
+        assertEquals("https://other.gateway.test", list.currentUrl)
+        assertContentEquals(byteArrayOf(1, 2, 3), laptop.wallpaper.wallpaper.value?.image)
+    }
+
+    @Test
+    fun onlyTheChosenSectionsAreRestored() = runTest {
+        val export = filled().backup.export().value()
+        val other = TestInstall(this)
+        val summary = other.backup.restore(export.bytes, chosen = setOf("gateways")).value()
+        assertEquals(mapOf("gateways" to 1), summary.applied)
+        assertEquals(AppSettings(), other.current())
+        assertNull(other.wallpaper.wallpaper.value?.image)
+    }
+
+    @Test
+    fun importingWithNoGatewaySavedAddsThemSignedOut() = runTest {
+        val export = filled().backup.export().value()
+        val fresh = TestInstall(this)
+        fresh.backup.restore(export.bytes).value()
+        val list = fresh.gateways.all()
+        assertEquals(listOf(SavedGateway("https://gateway.test", name = "Home")), list.gateways)
+        assertEquals("https://gateway.test", list.primaryUrl)
+        assertNull(list.currentUrl)
+        // No sign-in came with it.
+        assertNull(fresh.disk.get("cookies.v1"))
+        assertNull(fresh.disk.get("native_tokens.v1"))
+    }
+
+    @Test
+    fun anUnknownSectionIsNamedAndAFailedOneIsSkippedWhileTheRestApply() = runTest {
+        val install = TestInstall(this)
+        val file = backupFile("""{"settings":{"theme":"Sepia","wrapCode":true,"holograms":1},"gateways":"not a list","stickers":{"a":1}}""")
+
+        val preview = install.backup.preview(file).value()
+        assertEquals(listOf("stickers"), preview.unknownSections)
+        assertEquals(listOf("gateways"), preview.unreadableSections)
+        assertEquals(SectionPreview(changes = 1, unknownKeys = listOf("holograms")), preview.sections["settings"])
+
+        val summary = install.backup.restore(file).value()
+        assertEquals(mapOf("settings" to 1), summary.applied)
+        assertEquals(listOf(SkippedItem("gateways", null, SkipReason.SectionFailed)), summary.skipped)
+        assertEquals(listOf("stickers"), summary.unknownSections)
+        assertEquals(listOf("holograms"), summary.unknownKeys)
+        assertEquals(AppSettings(wrapCode = true), install.current())
+    }
+
+    @Test
+    fun theSummaryCarriesWhatWasSkippedAndWhatToTurnBackOn() = runTest {
+        val install = TestInstall(this)
+        install.checks.screenLock = false
+        install.checks.notifications = false
+        val summary = install.backup.restore(backupFile("""{"settings":{"appLock":true,"pushAnywhere":true,"phoneTools":true}}""")).value()
+        assertEquals(listOf(SkippedItem("settings", "appLock", SkipReason.NoScreenLock)), summary.skipped)
+        assertEquals(listOf(TurnBackOn.PhoneTools, TurnBackOn.PushAnywhere), summary.turnBackOn)
+        assertTrue(summary.notificationPermissionWanted)
+        assertEquals(AppSettings(), install.current())
+    }
+
+    @Test
+    fun undoGivesBackWhatWasHereBeforeTheRestore() = runTest {
+        val export = filled().backup.export().value()
+
+        val install = TestInstall(this)
+        install.current()
+        install.settings.update { it.copy(startInstruction = "Mine", zoom = 110) }
+        install.gateways.save(SavedGateway("https://other.gateway.test", name = "Mine"))
+        install.wallpaper.set(byteArrayOf(9, 9))
+        val before = install.current()
+        assertFalse(install.backup.canUndo.value)
+        assertFalse(install.backup.undo())
+
+        install.backup.restore(export.bytes).value()
+        assertTrue(install.backup.canUndo.value)
+        assertNotEquals(before, install.current())
+        // The copy for the undo is on the device, and a later export doesn't carry it.
+        assertContentEquals(byteArrayOf(9, 9), install.undoFile.bytes)
+        assertFalse("backup.undo" in install.backup.export().value().bytes.decodeToString())
+
+        assertTrue(install.backup.undo())
+        assertFalse(install.backup.canUndo.value)
+        assertEquals(before, install.current())
+        assertEquals(listOf(SavedGateway("https://other.gateway.test", name = "Mine")), install.gateways.all().gateways)
+        assertContentEquals(byteArrayOf(9, 9), install.wallpaper.wallpaper.value?.image)
+        assertFalse(install.backup.undo())
+    }
+
+    @Test
+    fun undoTakesAwayARestoredBackgroundAndKeepsAGatewaySignedInToSince() = runTest {
+        val export = filled().backup.export().value()
+        val install = TestInstall(this)
+        install.backup.restore(export.bytes).value()
+        // The restored gateway was signed in to, which makes it the one in use.
+        install.gateways.save(SavedGateway("https://gateway.test"))
+
+        assertTrue(install.backup.undo())
+        assertNull(install.wallpaper.wallpaper.value?.image)
+        assertEquals(listOf("https://gateway.test"), install.gateways.all().gateways.map { it.url })
+        assertEquals(AppSettings(), install.current())
+    }
+
+    @Test
+    fun theUndoOutlivesARestartAndTheNextRestoreReplacesIt() = runTest {
+        val disk = InMemoryKeyValueStore()
+        val install = TestInstall(this, disk = disk)
+        install.backup.restore(backupFile("""{"settings":{"wrapCode":true}}""")).value()
+        runCurrent()
+
+        val restarted = TestInstall(this, disk = disk)
+        runCurrent()
+        assertTrue(restarted.backup.canUndo.value)
+        assertTrue(restarted.current().wrapCode)
+
+        // A second restore: undo now goes back to just before it, not to the start.
+        restarted.backup.restore(backupFile("""{"settings":{"glow":false}}""")).value()
+        assertTrue(restarted.backup.undo())
+        assertEquals(AppSettings(wrapCode = true), restarted.current())
+    }
+
+    @Test
+    fun nothingSecretOrPerDeviceIsEverInABackup() = runTest {
+        val install = filled()
+        // Every store a backup must not reach, each holding a value of its own to look for.
+        val secrets = mapOf(
+            "cookies.v1" to "made-up-session-cookie",
+            "native_tokens.v1" to "made-up-access-token",
+            "cf_access_tokens.v1" to "made-up-access-secret",
+            "push.identity.v1" to "made-up-push-key",
+            "push.ntfy.v1" to "made-up-ntfy-topic",
+            "linux.push.identity.v1" to "made-up-linux-push-key",
+            "linux.push.replay.v1" to "made-up-replay-window",
+            "phone.identity" to "made-up-phone-identity",
+            "phone.reported.https://gateway.test" to "made-up-reported-tools",
+            "offline_cache_key" to "made-up-cache-key",
+            "chat.toolRisk.v1" to "made-up-tool-risk",
+            "update.dismissed.v1" to "made-up-dismissed-release",
+            "notice.support.v1" to "made-up-support-notice",
+        )
+        for ((key, value) in secrets) install.disk.put(key, value)
+        install.gateways.setClientCert("https://gateway.test", "made-up-cert-alias")
+        // A restore leaves its undo copy and the offer's memory behind, which stay on the device too.
+        install.backup.restore(install.backup.export().value().bytes).value()
+        runCurrent()
+
+        val plain = install.backup.export().value().bytes
+        val encrypted = install.backup.export(passphrase = "correct horse").value().bytes
+        val opened = install.codec.decode(encrypted, "correct horse").sections.toString()
+        // The stores are in it at all: otherwise this proves nothing.
+        assertTrue("Keep it short" in opened && "gateway.test" in opened)
+
+        val forbidden = secrets.keys + secrets.values + listOf(
+            "phone.reported", "made-up-cert-alias", "clientCertAlias", "backup.install.v1", "backup.undo.v1", "backup.offered.v1",
+            "settings.v1", "gateways.v1", "correct horse",
+        )
+        for ((what, text) in listOf("plain" to plain.decodeToString(), "encrypted" to encrypted.decodeToString(), "opened" to opened)) {
+            for (word in forbidden) assertFalse(word in text, "$word is in the $what backup")
+        }
+        assertEquals(setOf("settings", "gateways", "wallpaper"), plain.json().getValue("sections").jsonObject.keys)
+    }
+}

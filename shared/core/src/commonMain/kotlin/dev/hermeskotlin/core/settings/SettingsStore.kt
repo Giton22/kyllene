@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialInfo
 import kotlinx.serialization.Serializable
 
 enum class ThemeMode { System, Light, Dark }
@@ -59,7 +61,19 @@ enum class DictationEngine { Device, Gateway }
  */
 enum class RunningSend { Steer, Queue, StopAndSend }
 
-/** App-side preferences, kept on the device (not on the gateway). New fields need defaults. */
+/**
+ * A setting that belongs to this device only, such as the desktop's zoom: a backup leaves it out, and a restore keeps
+ * the value here. Without it, a phone's backup would reset the laptop's, since defaults are written too.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@SerialInfo
+@Target(AnnotationTarget.PROPERTY)
+annotation class DeviceLocal
+
+/**
+ * App-side preferences, kept on the device (not on the gateway). New fields need defaults. A renamed field keeps its
+ * old name with `@JsonNames`. A field that belongs to this device only gets [DeviceLocal].
+ */
 @Serializable
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.System,
@@ -82,6 +96,7 @@ data class AppSettings(
      * on the desktop and on Android 12 and older; Android 13 and later keep the app's language themselves, so there
      * this stays unused. A tag for a language the app no longer ships reads as null.
      */
+    @DeviceLocal
     val language: String? = null,
     /** How strongly the chat background (kept by [WallpaperStore]) shows, when there is one. */
     val wallpaperStrength: WallpaperStrength = WallpaperStrength.Faint,
@@ -208,12 +223,16 @@ data class AppSettings(
      */
     val sidebarNavHidden: List<String> = emptyList(),
     /** Desktop: closing the window keeps Herald in the tray, still telling of replies and questions. */
+    @DeviceLocal
     val closeToTray: Boolean = false,
     /** Desktop: Ctrl+Shift+Space from any app opens a small composer that sends to the open chat. */
+    @DeviceLocal
     val quickEntry: Boolean = true,
     /** Desktop: how big everything is drawn, in percent (Ctrl+= and Ctrl+-). */
+    @DeviceLocal
     val zoom: Int = 100,
     /** Desktop: the sidebar's width in dp, as its edge was last dragged to. */
+    @DeviceLocal
     val sidebarWidth: Int = 304,
 )
 
