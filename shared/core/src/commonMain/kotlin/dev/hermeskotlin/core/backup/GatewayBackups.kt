@@ -31,8 +31,11 @@ import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.io.readByteArray
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -86,6 +89,8 @@ class GatewayBackups(
     private val codec: BackupCodec,
     private val install: BackupInstall,
     private val device: BackupDevice,
+    /** Where a file's header is read: it parses the whole file, so not on the caller's (often the main) thread. */
+    private val work: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
     private val lock = Mutex()
@@ -98,8 +103,10 @@ class GatewayBackups(
         val folder = folder(gateway)
         val result = apiCall { client.get(gateway.resolve("api/files")) { parameter("path", folder.path) } }
         if (result !is ApiResult.Success) {
-            // "Path not found": nothing was ever backed up to this gateway.
-            if (result is ApiResult.Failed && result.status == 404) return@calling BackupResult.Success(emptyList())
+            // The gateway's own "Path not found": nothing was ever backed up to it. Any other 404 (a proxy's page) fails.
+            if (result is ApiResult.Failed && result.status == 404 && result.message == PATH_NOT_FOUND) {
+                return@calling BackupResult.Success(emptyList())
+            }
             return@calling result.failure()
         }
         val files = result.value.json<BackupFolder>()?.entries ?: return@calling BackupResult.Failure(BackupError.FilesNotForwarded)
@@ -118,7 +125,7 @@ class GatewayBackups(
         val uploaded = calling {
             // Only a backup under a backup's name goes up: the name is also where on the gateway it's written.
             if (!isBackupFileName(name)) return@calling BackupResult.Failure(BackupError.NotABackup)
-            val header = codec.readHeader(bytes)
+            val header = withContext(work) { codec.readHeader(bytes) }
             val folder = folder(gateway)
             var result = put(gateway, folder.file(name), name, bytes)
             if (result is ApiResult.Failed && result.status == 409) {
@@ -230,7 +237,7 @@ class GatewayBackups(
         if (entry.size > BACKUP_MAX_BYTES) return null
         val bytes = (download(gateway, entry.path) as? BackupResult.Success)?.value ?: return null
         val header = try {
-            codec.readHeader(bytes)
+            withContext(work) { codec.readHeader(bytes) }
         } catch (_: BackupException) {
             return null
         }
@@ -269,10 +276,7 @@ class GatewayBackups(
         val home = try {
             uploads.home(gateway)
         } catch (e: AttachmentUploadException) {
-            // Its own words for a reply that wasn't JSON, which is all it gives to tell that by.
-            throw BackupException(
-                if (NOT_FORWARDED in e.message.orEmpty()) BackupError.FilesNotForwarded else BackupError.Gateway(e.message.orEmpty()),
-            )
+            throw BackupException(if (e.notForwarded) BackupError.FilesNotForwarded else BackupError.Gateway(e.message.orEmpty()))
         }
         // A Windows gateway gives its home with backslashes.
         val separator = if ('/' !in home && '\\' in home) "\\" else "/"
@@ -324,7 +328,9 @@ class GatewayBackups(
         const val KEEP = 10
 
         private const val JSON = ".json"
-        private const val NOT_FORWARDED = "proxy forwards /api/files"
+
+        /** `list_managed_files`' detail for a folder that isn't there (hermes_cli/web_routers/files.py). */
+        private const val PATH_NOT_FOUND = "Path not found"
         private const val OFFERED_KEY = "backup.offered.v1"
         private val URLS = SetSerializer(String.serializer())
     }

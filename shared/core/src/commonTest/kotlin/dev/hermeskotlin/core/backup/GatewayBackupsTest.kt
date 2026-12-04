@@ -6,8 +6,11 @@ import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondOk
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -127,6 +130,21 @@ class GatewayBackupsTest {
         val setup = Setup(this)
 
         assertEquals(emptyList(), setup.backups.list(home).value())
+    }
+
+    @Test
+    fun aProxysOwnNotFoundOnTheListingIsAFailureNotAnEmptyFolder() = runTest {
+        val files = FakeGatewayFiles()
+        val engine = MockEngine { request ->
+            if (request.url.parameters["path"] != null) {
+                respond("<html>Not Found</html>", HttpStatusCode.NotFound, headersOf(HttpHeaders.ContentType, "text/html"))
+            } else {
+                with(files) { answer(request) }
+            }
+        }
+        val setup = Setup(this, files, engine)
+
+        assertIs<BackupError.Gateway>(setup.backups.list(home).error())
     }
 
     @Test
