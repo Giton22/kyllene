@@ -118,6 +118,22 @@ import dev.hermeskotlin.ui.settings.AppIconScreen
 import dev.hermeskotlin.ui.settings.ConnectedDevicesView
 import dev.hermeskotlin.ui.settings.CreditsView
 import dev.hermeskotlin.ui.settings.ConnectionCheckSheet
+import dev.hermeskotlin.core.backup.BackupHeader
+import dev.hermeskotlin.core.backup.BackupPreview
+import dev.hermeskotlin.core.backup.GatewayBackupEntry
+import dev.hermeskotlin.core.backup.GatewaysSection
+import dev.hermeskotlin.core.backup.RestoreSummary
+import dev.hermeskotlin.core.backup.SectionPreview
+import dev.hermeskotlin.core.backup.SettingsSection
+import dev.hermeskotlin.core.backup.SkipReason
+import dev.hermeskotlin.core.backup.SkippedItem
+import dev.hermeskotlin.core.backup.TurnBackOn
+import dev.hermeskotlin.core.backup.WallpaperSection
+import dev.hermeskotlin.ui.backup.BackupFields
+import dev.hermeskotlin.ui.backup.BackupPageActions
+import dev.hermeskotlin.ui.backup.BackupPageView
+import dev.hermeskotlin.ui.backup.BackupStep
+import dev.hermeskotlin.ui.backup.BackupTarget
 import dev.hermeskotlin.ui.settings.GatewayInfo
 import dev.hermeskotlin.ui.settings.SettingsView
 import dev.hermeskotlin.ui.settings.StartInstructionView
@@ -176,6 +192,10 @@ enum class PreviewScene(val label: String) {
     AppIcons("The app icons"),
     Credits("Contributors and supporters"),
     StartInstruction("The starting instruction for new chats"),
+    BackupExport("Exporting a backup: what to include, and its passphrase"),
+    BackupPreview("A backup about to be restored: where it's from and what it changes"),
+    BackupSummary("A restore's summary: applied, skipped, and what to turn back on"),
+    BackupGatewayList("The backups kept on the gateway"),
     ConnectedDevices("Connected devices: the Pebble and its prompts"),
     SidebarPages("The sidebar's page buttons, a few hidden"),
     Gateways("Saved gateways"),
@@ -708,6 +728,32 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     onChange = {},
                     onBack = {},
                 )
+                PreviewScene.BackupExport -> BackupPageView(
+                    step = BackupStep.Export(
+                        target = BackupTarget.File,
+                        sections = listOf(SettingsSection.ID, GatewaysSection.ID, WallpaperSection.ID),
+                        include = setOf(SettingsSection.ID, GatewaysSection.ID),
+                    ),
+                    fields = remember { BackupFields(passphrase = TextFieldState("correct horse"), confirm = TextFieldState("correct hors")) },
+                    actions = BackupPageActions(),
+                )
+                PreviewScene.BackupPreview -> BackupPageView(
+                    step = BackupStep.Preview(BackupSamples.preview, chosen = setOf(SettingsSection.ID, GatewaysSection.ID)),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(),
+                )
+                PreviewScene.BackupSummary -> BackupPageView(
+                    step = BackupStep.Summary(BackupSamples.summary),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(onTurnBackOn = {}),
+                    canUndo = true,
+                    notificationsAllowed = false,
+                )
+                PreviewScene.BackupGatewayList -> BackupPageView(
+                    step = BackupStep.Gateway(BackupSamples.entries),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(),
+                )
                 PreviewScene.ConnectedDevices -> ConnectedDevicesView(
                     settings = AppSettings(theme = if (dark) ThemeMode.Dark else ThemeMode.Light, glow = glow, pebbleAnswers = true),
                     onUpdate = {},
@@ -968,9 +1014,59 @@ private fun SettingsPreview() = HeraldPreview(PreviewScene.Settings)
 @Composable
 private fun StartInstructionPreview() = HeraldPreview(PreviewScene.StartInstruction)
 
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupExportPreview() = HeraldPreview(PreviewScene.BackupExport)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupPreviewPreview() = HeraldPreview(PreviewScene.BackupPreview)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupSummaryPreview() = HeraldPreview(PreviewScene.BackupSummary, dark = false)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupGatewayListPreview() = HeraldPreview(PreviewScene.BackupGatewayList)
+
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun ConnectedDevicesPreview() = HeraldPreview(PreviewScene.ConnectedDevices)
+
+/** Made-up backups for the previews: a phone's, restored onto this device. */
+private object BackupSamples {
+    private val header = BackupHeader(
+        appVersion = "1.42.0",
+        platform = "android",
+        device = "pixel-8",
+        installId = "sample",
+        createdAt = "2026-12-03T10:15:00Z",
+    )
+
+    val preview = BackupPreview(
+        header = header,
+        sections = linkedMapOf(
+            SettingsSection.ID to SectionPreview(changes = 12, unknownKeys = listOf("futureToggle", "futureMode")),
+            GatewaysSection.ID to SectionPreview(changes = 2, added = listOf("gateway.test", "studio.gateway.test:9119")),
+            WallpaperSection.ID to SectionPreview(changes = 1),
+        ),
+    )
+
+    val summary = RestoreSummary(
+        applied = linkedMapOf(SettingsSection.ID to 12, GatewaysSection.ID to 2, WallpaperSection.ID to 1),
+        skipped = listOf(SkippedItem(SettingsSection.ID, "appLock", SkipReason.NoScreenLock)),
+        turnBackOn = listOf(TurnBackOn.PhoneTools, TurnBackOn.PushAnywhere, TurnBackOn.LiveUpdates),
+        notificationPermissionWanted = true,
+        unknownKeys = listOf("futureToggle", "futureMode"),
+    )
+
+    val entries = listOf(
+        GatewayBackupEntry("kyllene-backup-pixel-8-2026-12-03-1015.json", "/home/agent/.kyllene-backups/kyllene-backup-pixel-8-2026-12-03-1015.json", size = 18_432, mtime = 1_796_292_900.0),
+        GatewayBackupEntry("kyllene-backup-studio-laptop-2026-11-28-2140.json", "/home/agent/.kyllene-backups/kyllene-backup-studio-laptop-2026-11-28-2140.json", size = 1_482_752, mtime = 1_795_902_000.0),
+        GatewayBackupEntry("kyllene-backup-pixel-8-2026-11-02-0805.json", "/home/agent/.kyllene-backups/kyllene-backup-pixel-8-2026-11-02-0805.json", size = 17_920, mtime = 1_793_606_700.0),
+    )
+}
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
