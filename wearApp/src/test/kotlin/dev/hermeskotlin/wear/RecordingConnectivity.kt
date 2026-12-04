@@ -24,28 +24,42 @@ class RecordingConnectivity : ShadowConnectivityManager() {
     /** Binding to one of these fails. */
     val failBind = mutableSetOf<Network>()
 
+    /** Optional failure thrown before a matching request is registered. */
+    var failRequest: ((NetworkRequest) -> RuntimeException?)? = null
+
+    /** Optional hook run right after a request is registered (can fire callbacks synchronously). */
+    var onRequest: ((NetworkRequest, ConnectivityManager.NetworkCallback) -> Unit)? = null
+
     @Implementation
     override fun requestNetwork(request: NetworkRequest, networkCallback: ConnectivityManager.NetworkCallback) {
+        failRequest?.invoke(request)?.let { throw it }
         requests[networkCallback] = request
         super.requestNetwork(request, networkCallback)
+        onRequest?.invoke(request, networkCallback)
     }
 
     @Implementation
     override fun requestNetwork(request: NetworkRequest, networkCallback: ConnectivityManager.NetworkCallback, timeoutMs: Int) {
+        failRequest?.invoke(request)?.let { throw it }
         requests[networkCallback] = request
         super.requestNetwork(request, networkCallback, timeoutMs)
+        onRequest?.invoke(request, networkCallback)
     }
 
     @Implementation
     override fun requestNetwork(request: NetworkRequest, networkCallback: ConnectivityManager.NetworkCallback, handler: Handler) {
+        failRequest?.invoke(request)?.let { throw it }
         requests[networkCallback] = request
         super.requestNetwork(request, networkCallback, handler)
+        onRequest?.invoke(request, networkCallback)
     }
 
     @Implementation
     override fun requestNetwork(request: NetworkRequest, networkCallback: ConnectivityManager.NetworkCallback, handler: Handler, timeoutMs: Int) {
+        failRequest?.invoke(request)?.let { throw it }
         requests[networkCallback] = request
         super.requestNetwork(request, networkCallback, handler, timeoutMs)
+        onRequest?.invoke(request, networkCallback)
     }
 
     @Implementation

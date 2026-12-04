@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -278,31 +279,34 @@ class WatchCall(context: Context) {
             }
 
             override fun onLost(network: Network) = synchronized(lock) {
-                if (boundNetwork == network) {
-                    connectivity.bindProcessToNetwork(null)
-                    boundNetwork = null
-                }
+                if (boundNetwork == network) releaseNetwork()
             }
         }
-        try {
-            synchronized(lock) {
-                if (closed) return
+        synchronized(lock) {
+            if (closed) return
+            try {
                 for (transport in listOf(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_CELLULAR)) {
                     val request = NetworkRequest.Builder()
                         .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         .addTransportType(transport)
                         .build()
                     val callback = callback()
-                    connectivity.requestNetwork(request, callback)
                     networkCallbacks += callback
+                    connectivity.requestNetwork(request, callback)
+                    if (boundOnce) break
                 }
+            } catch (_: RuntimeException) {
+                releaseNetwork()
+                return
             }
-        } catch (_: RuntimeException) {
-            synchronized(lock) { releaseNetwork() }
-            return
         }
         // None in time: the requests go, so a network that turns up later doesn't take the app over mid-call.
-        if (withTimeoutOrNull(FAST_NETWORK_MS) { got.await() } == null) synchronized(lock) { if (!boundOnce) releaseNetwork() }
+        try {
+            if (withTimeoutOrNull(FAST_NETWORK_MS) { got.await() } == null) synchronized(lock) { if (!boundOnce) releaseNetwork() }
+        } catch (e: CancellationException) {
+            synchronized(lock) { releaseNetwork() }
+            throw e
+        }
     }
 
     /** A call goes to the watch's speaker, or earbuds when they're in, with the system's call processing. */

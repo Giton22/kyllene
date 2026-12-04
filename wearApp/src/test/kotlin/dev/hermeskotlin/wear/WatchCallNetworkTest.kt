@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -107,10 +108,9 @@ class WatchCallNetworkTest {
     private val fastNetwork = WatchCall::class.java.getDeclaredMethod("fastNetwork", Continuation::class.java).apply { isAccessible = true }
 
     /** Starts the call's network step and lets it run up to its first wait. */
-    private fun TestScope.start(call: WatchCall) {
+    private fun TestScope.start(call: WatchCall): Job =
         backgroundScope.launch { suspendCoroutineUninterceptedOrReturn<Any?> { fastNetwork.invoke(call, it) } }
-        runCurrent()
-    }
+            .also { runCurrent() }
 
     private fun TestScope.pastTheWait() {
         advanceTimeBy(FAST_NETWORK_MS + 1_000)
@@ -322,9 +322,50 @@ class WatchCallNetworkTest {
         recording.requests.keys.toList().forEach { it.onLost(cell) }
         runCurrent()
         assertNull(connectivity.boundNetworkForProcess, "still bound to a lost network")
+        assertEquals(emptyList<Set<Int>>(), held(), "the lost network's request stayed held")
         everyCallbackHears(ownWifi())
         assertNull(connectivity.boundNetworkForProcess, "another network rebound the call after the first was lost")
         assertEquals(listOf(cell), recording.bound)
+    }
+
+    @Test
+    fun cancellingWhileWaitingLetsGoAndALateCallbackBindsNothing() = runTest {
+        bluetoothProxy()
+        val job = start(WatchCall(context))
+        assertAsksForWifiAndMobileData("Bluetooth proxy only")
+        job.cancel()
+        runCurrent()
+        assertEquals(emptyList<Set<Int>>(), held(), "requests stayed held after cancellation")
+        everyCallbackHears(ownWifi())
+        everyCallbackHears(ownCellular())
+        assertNull(connectivity.boundNetworkForProcess, "a callback after cancellation bound the process")
+        assertEquals(emptyList<Network>(), recording.bound)
+    }
+
+    @Test
+    fun aNetworkAvailableDuringRegistrationBindsAndSkipsTheOtherTransport() = runTest {
+        val wlan = ownWifi()
+        recording.onRequest = { request, callback ->
+            if (request.hasTransport(wifi)) callback.onAvailable(wlan)
+        }
+        start(WatchCall(context))
+        assertOnlyFirst(wlan, "a network reported during requestNetwork wasn't bound")
+        assertOnlyItsTransportHeld(wlan)
+        assertEquals(1, recording.requests.size, "the other transport was still requested after binding")
+    }
+
+    @Test
+    fun aFailedSecondRequestReleasesTheFirstAndBindsNothing() = runTest {
+        bluetoothProxy()
+        val wlan = ownWifi()
+        recording.failRequest = { request ->
+            if (request.hasTransport(cellular)) SecurityException("simulated limit") else null
+        }
+        start(WatchCall(context))
+        assertEquals(emptyList<Set<Int>>(), held(), "the first request stayed held after the second threw")
+        everyCallbackHears(wlan)
+        assertNull(connectivity.boundNetworkForProcess, "a callback after rollback bound the process")
+        assertEquals(emptyList<Network>(), recording.bound)
     }
 
     @Test
