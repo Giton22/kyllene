@@ -10,11 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -39,6 +42,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
+import java.io.ByteArrayOutputStream
 import kotlin.io.encoding.Base64
 
 @RunWith(RobolectricTestRunner::class)
@@ -67,6 +71,30 @@ class ReplyGifTest {
         awaitSecondFrame("GIF preview")
         compose.onNodeWithContentDescription("GIF preview").performClick()
         awaitSecondFrame("GIF viewer")
+    }
+
+    @Test
+    fun touchKeepsInlineActionsVisibleAndRevealsIdleViewerControls() {
+        val png = ByteArrayOutputStream().use { output ->
+            val bitmap = Bitmap.createBitmap(16, 8, Bitmap.Config.ARGB_8888)
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            output.toByteArray()
+        }
+        showReply(png)
+        val inline = compose.onNodeWithContentDescription("GIF preview")
+        val inlineSave = compose.onNodeWithContentDescription("Save GIF preview")
+        compose.waitUntilExactlyOneExists(hasContentDescription("GIF preview"), 5_000)
+        compose.mainClock.advanceTimeBy(3_000)
+        inlineSave.assertIsDisplayed()
+        inline.performClick()
+        val viewer = compose.onNodeWithContentDescription("GIF viewer")
+        val close = compose.onNodeWithContentDescription("Close")
+        compose.waitUntilExactlyOneExists(hasContentDescription("GIF viewer"), 5_000)
+        close.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(3_000)
+        close.assertDoesNotExist()
+        viewer.performTouchInput { click(center) }
+        close.assertIsDisplayed()
     }
 
     @Test
@@ -115,7 +143,10 @@ class ReplyGifTest {
                     LocalMediaLoader provides { gif },
                     LocalOpenImage provides { viewer = ViewerImage("GIF viewer", source = it.source) },
                 ) {
-                    ReplyMediaList(listOf(ReplyMedia("/fixture.gif", "GIF preview", isImage = true)))
+                    ReplyMediaList(
+                        listOf(ReplyMedia("/fixture.gif", "GIF preview", isImage = true)),
+                        messageKey = "gif-reply",
+                    )
                     viewer?.let { ImageViewer(it) { viewer = null } }
                 }
             }
