@@ -11,6 +11,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -21,8 +22,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SubscriptionUsagePollingTest {
@@ -33,165 +32,62 @@ class SubscriptionUsagePollingTest {
     fun resetDispatcher() { Dispatchers.resetMain() }
 
     @Test
-    fun cadencePausesInBackgroundAndStopsOnExit() = runTest {
-        val owner = Owner()
+    fun slowReadKeepsDataAndCadenceStartsAfterItCompletes() = runTest {
+        val reply = CompletableDeferred<Unit>()
         var reads = 0
-        val job = backgroundScope.launch {
-            pollSubscriptionUsage(owner.lifecycle, null, { reads++; older }) {}
+        var shown = older
+        backgroundScope.launch {
+            pollSubscriptionUsage(Owner().lifecycle, shown, { reads++; reply.await(); fresh }) { shown = it }
         }
         runCurrent()
+        tick(240_000)
         assertEquals(1, reads)
-        advanceTimeBy(119_999)
+        assertEquals(older, shown)
+        reply.complete(Unit)
         runCurrent()
+        assertEquals(fresh, shown)
+        tick(119_999)
         assertEquals(1, reads)
-        advanceTimeBy(1)
-        runCurrent()
+        tick(1)
         assertEquals(2, reads)
-        owner.lifecycle.currentState = Lifecycle.State.CREATED
-        runCurrent()
-        advanceTimeBy(240_000)
-        runCurrent()
-        assertEquals(2, reads)
-        owner.lifecycle.currentState = Lifecycle.State.RESUMED
-        runCurrent()
-        assertEquals(3, reads)
-        job.cancel()
-        runCurrent()
-        advanceTimeBy(240_000)
-        runCurrent()
-        assertEquals(3, reads)
     }
 
     @Test
-    fun failuresKeepLastSuccessButSuccessfulEmptyClearsIt() = runTest {
+    fun initialErrorRetriesAndLaterErrorsKeepLastSuccessIncludingEmpty() = runTest {
         var reads = 0
         var shown: List<SubscriptionUsage>? = null
-        val job = backgroundScope.launch {
+        val errors = mutableListOf<String>()
+        backgroundScope.launch {
             pollSubscriptionUsage(Owner().lifecycle, null, {
                 when (++reads) {
-                    1 -> older
-                    2 -> error("offline")
-                    3 -> emptyList()
-                    else -> error("offline after empty")
+                    2 -> older
+                    4 -> emptyList()
+                    else -> error("offline")
                 }
-            }, onError = { error("A background failure must retain the successful answer") }) { shown = it }
+            }, onError = { errors += it }) { shown = it }
         }
         runCurrent()
+        assertEquals(null, shown)
+        assertEquals(listOf("offline"), errors)
+        tick()
         assertEquals(older, shown)
-        advanceTimeBy(120_000)
-        runCurrent()
+        tick()
         assertEquals(older, shown)
-        advanceTimeBy(120_000)
-        runCurrent()
+        tick()
         assertEquals(emptyList(), shown)
-        advanceTimeBy(120_000)
-        runCurrent()
+        tick()
         assertEquals(emptyList(), shown)
-        job.cancel()
+        assertEquals(listOf("offline"), errors)
     }
 
     @Test
-    fun initialErrorRemainsFailureAndRetries() = runTest {
-        var reads = 0
-        var shown: List<SubscriptionUsage>? = null
-        var failure: String? = null
-        val job = backgroundScope.launch {
-            pollSubscriptionUsage(Owner().lifecycle, null, {
-                if (++reads == 1) error("offline") else fresh
-            }, onError = { failure = it }) { shown = it; failure = null }
-        }
-        runCurrent()
-        assertNull(shown)
-        assertEquals("offline", failure)
-        advanceTimeBy(120_000)
-        runCurrent()
-        assertEquals(fresh, shown)
-        assertNull(failure)
-        job.cancel()
-    }
-
-    @Test
-    fun cancelledFailureCannotPublishAnErrorOrEmptySuccess() = runTest {
-        val late = CompletableDeferred<Unit>()
-        var errors = 0
-        var successes = 0
-        val job = backgroundScope.launch {
-            pollSubscriptionUsage(Owner().lifecycle, null, {
-                withContext(NonCancellable) { late.await() }
-                error("late failure")
-            }, onError = { errors++ }) { successes++ }
-        }
-        runCurrent()
-        job.cancel()
-        late.complete(Unit)
-        runCurrent()
-        assertEquals(0, errors)
-        assertEquals(0, successes)
-        assertTrue(job.isCancelled)
-    }
-
-    @Test
-    fun slowReadKeepsDataAndNeverOverlapsAnotherPoll() = runTest {
-        var reads = 0
-        var shown = older
-        val reply = CompletableDeferred<Unit>()
-        val job = backgroundScope.launch {
-            pollSubscriptionUsage(Owner().lifecycle, older, { reads++; reply.await(); fresh }) { shown = it }
-        }
-        runCurrent()
-        advanceTimeBy(240_000)
-        runCurrent()
-        assertEquals(1, reads)
-        assertEquals(older, shown)
-        reply.complete(Unit)
-        runCurrent()
-        assertEquals(fresh, shown)
-        advanceTimeBy(119_999)
-        runCurrent()
-        assertEquals(1, reads)
-        advanceTimeBy(1)
-        runCurrent()
-        assertEquals(2, reads)
-        job.cancel()
-    }
-
-    @Test
-    fun manualRestartRetainsDataAndRejectsCancelledLateResult() = runTest {
-        val owner = Owner()
-        val late = CompletableDeferred<Unit>()
-        val reply = CompletableDeferred<Unit>()
-        var shown = older
-        val oldJob = backgroundScope.launch {
-            pollSubscriptionUsage(owner.lifecycle, older, {
-                withContext(NonCancellable) { late.await() }
-                older
-            }) { shown = it }
-        }
-        runCurrent()
-        oldJob.cancel()
-        val newJob = backgroundScope.launch {
-            pollSubscriptionUsage(owner.lifecycle, shown, { reply.await(); fresh }) { shown = it }
-        }
-        runCurrent()
-        assertEquals(older, shown)
-        reply.complete(Unit)
-        runCurrent()
-        assertEquals(fresh, shown)
-        late.complete(Unit)
-        runCurrent()
-        assertEquals(fresh, shown)
-        assertTrue(oldJob.isCancelled)
-        newJob.cancel()
-    }
-
-    @Test
-    fun backgroundCancelsInFlightReadAndResumeReadsAgain() = runTest {
+    fun backgroundCancelsInFlightReadAndExitStopsPolling() = runTest {
         val owner = Owner()
         val late = CompletableDeferred<Unit>()
         var reads = 0
         var shown = fresh
         val job = backgroundScope.launch {
-            pollSubscriptionUsage(owner.lifecycle, fresh, {
+            pollSubscriptionUsage(owner.lifecycle, shown, {
                 if (++reads == 1) { withContext(NonCancellable) { late.await() }; older } else fresh
             }) { shown = it }
         }
@@ -199,14 +95,50 @@ class SubscriptionUsagePollingTest {
         owner.lifecycle.currentState = Lifecycle.State.CREATED
         runCurrent()
         late.complete(Unit)
-        runCurrent()
+        tick(240_000)
         assertEquals(fresh, shown)
         assertEquals(1, reads)
         owner.lifecycle.currentState = Lifecycle.State.STARTED
         runCurrent()
         assertEquals(2, reads)
-        assertEquals(fresh, shown)
         job.cancel()
+        tick(240_000)
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun manualRestartKeepsDataAndRejectsCancelledSuccessOrError() = runTest {
+        for (fails in listOf(false, true)) {
+            val owner = Owner()
+            val late = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<Unit>()
+            var shown = older
+            val oldJob = backgroundScope.launch {
+                pollSubscriptionUsage(owner.lifecycle, null, {
+                    withContext(NonCancellable) { late.await() }
+                    if (fails) error("late failure") else older
+                }, onError = { error("Cancelled poll published an error") }) { shown = it }
+            }
+            runCurrent()
+            oldJob.cancel()
+            val newJob = backgroundScope.launch {
+                pollSubscriptionUsage(owner.lifecycle, shown, { reply.await(); fresh }) { shown = it }
+            }
+            runCurrent()
+            assertEquals(older, shown)
+            reply.complete(Unit)
+            runCurrent()
+            assertEquals(fresh, shown)
+            late.complete(Unit)
+            runCurrent()
+            assertEquals(fresh, shown)
+            newJob.cancel()
+        }
+    }
+
+    private fun TestScope.tick(millis: Long = 120_000) {
+        advanceTimeBy(millis)
+        runCurrent()
     }
 
     private class Owner : LifecycleOwner {

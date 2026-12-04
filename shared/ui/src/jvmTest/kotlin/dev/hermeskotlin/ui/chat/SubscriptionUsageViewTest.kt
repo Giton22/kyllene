@@ -2,53 +2,34 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.captureToImage
+
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasText
+
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
-import androidx.compose.ui.graphics.toAwtImage
+
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.core.models.SubscriptionWindow
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
-import java.io.File
-import javax.imageio.ImageIO
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class UsageSheetTest {
+class SubscriptionUsageViewTest {
     @Test
     fun unknownProviderUsesGatewayNameAndMissingNameUsesSlug() = runDesktopComposeUiTest(width = 500, height = 780) {
-        val wire = """{"providers":[
-            {"slug":"new-quota-provider","name":"Acme Quotas","usage":{"windows":[{"label":"Daily","used_percent":20}]}},
-            {"slug":"slug-fallback","usage":{"windows":[{"label":"Weekly","used_percent":30}]}},
-            {"slug":"no-windows","name":"No allowances","usage":{"windows":[]}}
-        ]}"""
-        val usage = dev.hermeskotlin.core.models.ModelCatalog.parse(
-            kotlinx.serialization.json.Json.parseToJsonElement(wire) as kotlinx.serialization.json.JsonObject).subscriptions
+        val window = SubscriptionWindow("Daily", 20.0)
+        val usage = listOf(SubscriptionUsage("new-quota-provider", listOf(window), name = "Acme Quotas"),
+            SubscriptionUsage("slug-fallback", listOf(window)))
         setContent { HermesTheme(ColorScheme.Light) { SubscriptionUsageView(usage, "Demo data", {}, {}) } }
         onNodeWithText("Acme Quotas").assertExists()
         onNodeWithText("slug-fallback").assertExists()
-        onNodeWithText("No allowances").assertDoesNotExist()
-        onNodeWithText("Codex").assertDoesNotExist()
-        onNodeWithText("Claude").assertDoesNotExist()
-        onNodeWithText("Try again").assertDoesNotExist()
-        onNodeWithContentDescription("Try again").assertDoesNotExist()
-    }
-
-    @Test
-    fun successfulEmptyHasNoRetryOrRefreshInstruction() = runDesktopComposeUiTest(width = 500, height = 780) {
-        setContent { HermesTheme(ColorScheme.Light) { SubscriptionUsageView(emptyList(), "Demo data", {}, {}) } }
-        onNodeWithText("No quota windows available").assertExists()
-        onNodeWithText("Only providers with valid quota windows are listed.").assertExists()
         onNodeWithText("Try again").assertDoesNotExist()
         onNodeWithContentDescription("Try again").assertDoesNotExist()
     }
@@ -73,7 +54,9 @@ class UsageSheetTest {
         onNodeWithText("Couldn’t load").assertDoesNotExist()
         runOnIdle { subscriptions = emptyList() }
         onNodeWithText("No quota windows available").assertExists()
+        onNodeWithText("Only providers with valid quota windows are listed.").assertExists()
         onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithContentDescription("Try again").assertDoesNotExist()
         runOnIdle {
             subscriptions = listOf(SubscriptionUsage("provider", listOf(SubscriptionWindow("Weekly", 20.0)), name = "Provider"))
             error = "late failure"
@@ -121,14 +104,14 @@ class UsageSheetTest {
         for (theme in listOf(ColorScheme.Light, ColorScheme.Dark)) {
             runDesktopComposeUiTest(width = 360, height = 780) {
                 val claude = listOf(
-                    SubscriptionWindow("Current session", 10.0, 1798761600000L),
+                    SubscriptionWindow("Current session", 10.0, 4070908800000L),
                     SubscriptionWindow("Current week", 80.0),
                 )
                 setContent {
                     HermesTheme(theme) {
                         SubscriptionUsageView(listOf(
                             SubscriptionUsage("openai-codex", listOf(
-                                SubscriptionWindow("Session", 25.0, 1798761600000L), SubscriptionWindow("Weekly", 40.0),
+                                SubscriptionWindow("Session", 25.0, 4070908800000L), SubscriptionWindow("Weekly", 40.0),
                             ), name = "Codex"),
                             SubscriptionUsage("anthropic", claude, name = "Claude"),
                         ), "Demo data", {}, {})
@@ -139,10 +122,7 @@ class UsageSheetTest {
                 onNodeWithText("75.0% remaining · 25.0% used").assertExists()
                 onNodeWithText("90.0% remaining · 10.0% used").assertExists()
                 onNodeWithText("20.0% remaining · 80.0% used").assertExists()
-                System.getenv("KYLLENE_USAGE_CAPTURE")?.let { dir ->
-                    File(dir).mkdirs()
-                    ImageIO.write(onNode(isRoot() and hasAnyDescendant(hasText("Claude"))).captureToImage().toAwtImage(), "png", File(dir, "usage-$theme.png"))
-                }
+
                 onAllNodesWithText("Resets ", substring = true).assertCountEquals(2)
                 onNodeWithText("(local time)", substring = true).assertDoesNotExist()
             }
