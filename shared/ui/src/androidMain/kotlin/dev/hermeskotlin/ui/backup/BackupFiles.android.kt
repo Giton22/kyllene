@@ -37,7 +37,16 @@ actual fun rememberBackupFileSaver(bytes: () -> ByteArray?, onEnded: (saved: Boo
     val ended by rememberUpdatedState(onEnded)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val data = contents()
-        if (uri == null || data == null) return@rememberLauncherForActivityResult ended(false, null)
+        if (uri == null) return@rememberLauncherForActivityResult ended(false, null)
+        if (data == null) {
+            // The app was restarted under the picker and the backup is gone, but the picker already made the
+            // document: an empty one left behind would look like a backup.
+            scope.launch {
+                withContext(Dispatchers.IO) { runCatching { DocumentsContract.deleteDocument(resolver, uri) } }
+                ended(false, null)
+            }
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
             val written = withContext(Dispatchers.IO) {
                 runCatching { checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) } }.isSuccess
