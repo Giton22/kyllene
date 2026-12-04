@@ -28,6 +28,26 @@ class ModelsApiTest {
     private fun FakeGateway.refreshes() = sent("model.options").count { it.param("refresh") == "true" }
 
     @Test
+    fun malformedCatalogShellIsAFailureNotAnEmptySuccess() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val api = ModelsApi(gateway.start())
+        for (wire in listOf("null", "[]", "42", "{}", "{\"providers\":null}", "{\"providers\":{}}")) {
+            gateway.answer = { wire }
+            assertFailsWith<RpcException>(wire) { api.options() }
+        }
+    }
+
+    @Test
+    fun emptyAndNoQuotaCatalogsRemainSuccessful() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val api = ModelsApi(gateway.start())
+        for (wire in listOf("""{"providers":[]}""", """{"providers":[null,42,{"slug":"no-quota","models":[]}]}""")) {
+            gateway.answer = { wire }
+            assertTrue(api.options().subscriptions.isEmpty())
+        }
+    }
+
+    @Test
     fun aRefreshBringsThePricesOncePerConnection() = runTest {
         val gateway = FakeGateway(backgroundScope)
         gateway.answer = { call -> if (call.param("refresh") == "true") priced else bare }

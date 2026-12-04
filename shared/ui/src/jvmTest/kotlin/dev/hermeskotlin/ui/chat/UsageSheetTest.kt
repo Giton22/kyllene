@@ -1,8 +1,11 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.runtime.*
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.isRoot
@@ -18,6 +21,7 @@ import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
 class UsageSheetTest {
@@ -36,13 +40,47 @@ class UsageSheetTest {
         onNodeWithText("No allowances").assertDoesNotExist()
         onNodeWithText("Codex").assertDoesNotExist()
         onNodeWithText("Claude").assertDoesNotExist()
+        onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithContentDescription("Try again").assertDoesNotExist()
     }
 
     @Test
-    fun noUsableWindowsShowsAnActionableEmptyState() = runDesktopComposeUiTest(width = 500, height = 780) {
+    fun successfulEmptyHasNoRetryOrRefreshInstruction() = runDesktopComposeUiTest(width = 500, height = 780) {
         setContent { HermesTheme(ColorScheme.Light) { SubscriptionUsageView(emptyList(), "Demo data", {}, {}) } }
         onNodeWithText("No quota windows available").assertExists()
-        onNodeWithText("Only providers with valid quota windows are listed. Refresh to check the gateway cache again.").assertExists()
+        onNodeWithText("Only providers with valid quota windows are listed.").assertExists()
+        onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithContentDescription("Try again").assertDoesNotExist()
+    }
+
+    @Test
+    fun onlyErrorOffersRetryAndItsActionReturnsToLoading() = runDesktopComposeUiTest(width = 500, height = 780) {
+        var subscriptions by mutableStateOf<List<SubscriptionUsage>?>(null)
+        var error by mutableStateOf<String?>(null)
+        var retries = 0
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                SubscriptionUsageView(subscriptions, "Demo data", {}, { retries++; error = null }, error = error)
+            }
+        }
+        onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithContentDescription("Try again").assertDoesNotExist()
+        runOnIdle { error = "offline" }
+        onNodeWithText("Couldn’t load").assertExists()
+        onNodeWithText("Try again").performClick()
+        runOnIdle { assertEquals(1, retries) }
+        onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithText("Couldn’t load").assertDoesNotExist()
+        runOnIdle { subscriptions = emptyList() }
+        onNodeWithText("No quota windows available").assertExists()
+        onNodeWithText("Try again").assertDoesNotExist()
+        runOnIdle {
+            subscriptions = listOf(SubscriptionUsage("provider", listOf(SubscriptionWindow("Weekly", 20.0)), name = "Provider"))
+            error = "late failure"
+        }
+        onNodeWithText("Provider").assertExists()
+        onNodeWithText("Try again").assertDoesNotExist()
+        onNodeWithText("Couldn’t load").assertDoesNotExist()
     }
 
     @Test

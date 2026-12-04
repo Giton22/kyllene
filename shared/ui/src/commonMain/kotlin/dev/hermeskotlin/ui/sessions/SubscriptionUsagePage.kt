@@ -17,6 +17,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.ChartPie
+import com.composables.icons.lucide.CloudOff
 import dev.hermeskotlin.ui.components.EmptyState
 import dev.hermeskotlin.ui.components.resetTime
 import dev.hermeskotlin.ui.components.uses24HourClock
@@ -26,7 +27,8 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.designsystem.*
-import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.Button
+import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.Skeleton
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.ui.gateways.savedLabel
@@ -44,12 +46,14 @@ import kotlin.math.roundToLong
 @Composable
 internal fun SubscriptionUsagePage(gateway: SavedGateway, profile: String?, onBack: () -> Unit, models: ModelsApi = koinInject()) {
     var revision by remember { mutableIntStateOf(0) }
-    var subscriptions by remember(gateway, profile, models) { mutableStateOf<List<SubscriptionUsage>?>(null) }
+    var subscriptions by remember(gateway, profile, models) { mutableStateOf(Loadable<SubscriptionUsage>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(gateway, profile, models, lifecycle, revision) {
-        pollSubscriptionUsage(lifecycle, subscriptions, { models.options(profile = profile).subscriptions }) { subscriptions = it }
+        subscriptions = subscriptions.copy(error = null)
+        pollSubscriptionUsage(lifecycle, subscriptions.items, { models.options(profile = profile).subscriptions },
+            onError = { subscriptions = subscriptions.copy(error = it) }) { subscriptions = Loadable(items = it) }
     }
-    SubscriptionUsageView(subscriptions, gateway.savedLabel(), onBack, onRefresh = { revision++ })
+    SubscriptionUsageView(subscriptions.items, gateway.savedLabel(), onBack, onRetry = { revision++ }, error = subscriptions.error)
 }
 
 /** Cached reads only, serialized while visible; a failed refresh keeps the last answer. */
@@ -57,6 +61,7 @@ internal suspend fun pollSubscriptionUsage(
     lifecycle: Lifecycle,
     previous: List<SubscriptionUsage>?,
     load: suspend () -> List<SubscriptionUsage>,
+    onError: (String) -> Unit = {},
     onLoaded: (List<SubscriptionUsage>) -> Unit,
 ) {
     var latest = previous
@@ -67,23 +72,29 @@ internal suspend fun pollSubscriptionUsage(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                latest ?: emptyList()
+                currentCoroutineContext().ensureActive()
+                if (latest == null) onError(e.message.orEmpty())
+                null
             }
             currentCoroutineContext().ensureActive()
-            latest = loaded
-            onLoaded(loaded)
+            if (loaded != null) {
+                latest = loaded
+                onLoaded(loaded)
+            }
             delay(120_000)
         }
     }
 }
 
 @Composable
-internal fun SubscriptionUsageView(subscriptions: List<SubscriptionUsage>?, place: String?, onBack: () -> Unit, onRefresh: () -> Unit) {
+internal fun SubscriptionUsageView(subscriptions: List<SubscriptionUsage>?, place: String?, onBack: () -> Unit, onRetry: () -> Unit, error: String? = null) {
     Column(Modifier.fillMaxSize()) {
-        SubpageHeader(stringResource(Res.string.chat_usage_subscription_cached), onBack, subtitle = place) {
-            IconButton(Lucide.RefreshCw, stringResource(Res.string.sessions_try_again), onClick = onRefresh)
-        }
-        if (subscriptions == null) {
+        SubpageHeader(stringResource(Res.string.chat_usage_subscription_cached), onBack, subtitle = place)
+        if (subscriptions == null && error != null) {
+            EmptyState(Lucide.CloudOff, stringResource(Res.string.sessions_couldnt_load), error, error = true) {
+                Button(stringResource(Res.string.sessions_try_again), onClick = onRetry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
+            }
+        } else if (subscriptions == null) {
             val loading = stringResource(Res.string.app_loading)
             val headingHeight = with(LocalDensity.current) { Theme[typography][label].lineHeight.toDp() }
             val labelHeight = with(LocalDensity.current) { Theme[typography][bodySmall].lineHeight.toDp() }

@@ -214,7 +214,9 @@ class ModelsApi(private val connection: GatewayConnection) {
             },
         )
         if (client() !== client) throw RpcException(0, "The gateway connection changed.")
-        return ModelCatalog.parse(result as? JsonObject)
+        val catalog = (result as? JsonObject)?.takeIf { it["providers"] is JsonArray }
+            ?: throw RpcException(0, "The gateway returned an invalid model catalog.")
+        return ModelCatalog.parse(catalog)
     }
 }
 

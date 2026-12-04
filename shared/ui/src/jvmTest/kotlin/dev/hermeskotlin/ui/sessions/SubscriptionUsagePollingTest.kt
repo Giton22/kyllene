@@ -22,6 +22,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SubscriptionUsagePollingTest {
@@ -70,15 +71,19 @@ class SubscriptionUsagePollingTest {
                 when (++reads) {
                     1 -> older
                     2 -> error("offline")
-                    else -> emptyList()
+                    3 -> emptyList()
+                    else -> error("offline after empty")
                 }
-            }) { shown = it }
+            }, onError = { error("A background failure must retain the successful answer") }) { shown = it }
         }
         runCurrent()
         assertEquals(older, shown)
         advanceTimeBy(120_000)
         runCurrent()
         assertEquals(older, shown)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(emptyList(), shown)
         advanceTimeBy(120_000)
         runCurrent()
         assertEquals(emptyList(), shown)
@@ -86,20 +91,43 @@ class SubscriptionUsagePollingTest {
     }
 
     @Test
-    fun initialErrorSettlesToEmptyAndRetries() = runTest {
+    fun initialErrorRemainsFailureAndRetries() = runTest {
         var reads = 0
         var shown: List<SubscriptionUsage>? = null
+        var failure: String? = null
         val job = backgroundScope.launch {
             pollSubscriptionUsage(Owner().lifecycle, null, {
                 if (++reads == 1) error("offline") else fresh
-            }) { shown = it }
+            }, onError = { failure = it }) { shown = it; failure = null }
         }
         runCurrent()
-        assertEquals(emptyList(), shown)
+        assertNull(shown)
+        assertEquals("offline", failure)
         advanceTimeBy(120_000)
         runCurrent()
         assertEquals(fresh, shown)
+        assertNull(failure)
         job.cancel()
+    }
+
+    @Test
+    fun cancelledFailureCannotPublishAnErrorOrEmptySuccess() = runTest {
+        val late = CompletableDeferred<Unit>()
+        var errors = 0
+        var successes = 0
+        val job = backgroundScope.launch {
+            pollSubscriptionUsage(Owner().lifecycle, null, {
+                withContext(NonCancellable) { late.await() }
+                error("late failure")
+            }, onError = { errors++ }) { successes++ }
+        }
+        runCurrent()
+        job.cancel()
+        late.complete(Unit)
+        runCurrent()
+        assertEquals(0, errors)
+        assertEquals(0, successes)
+        assertTrue(job.isCancelled)
     }
 
     @Test
