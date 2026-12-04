@@ -10,6 +10,7 @@
     <string name="quick_entry_this_chat">Ez a csevegés</string>
     <string name="quick_entry_field">Kérdezd Hermest</string>
     <string name="quick_entry_placeholder">Kérdezz bármit Hermestől…</string>
+    <string name="quick_entry_send">Küldés</string>
     <string name="quick_entry_keys">Enter: küldés · Tab: váltás · Esc: bezárás</string>
 
     <string name="notice_reply_failed">Hermes hibába ütközött</string>
