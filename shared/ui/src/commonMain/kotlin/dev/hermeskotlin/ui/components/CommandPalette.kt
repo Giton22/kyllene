@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -63,9 +64,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Lucide
@@ -91,15 +94,15 @@ import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.bodySmall
-import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.colors
-import dev.hermeskotlin.designsystem.eyebrow
+import dev.hermeskotlin.designsystem.components.SectionLabel
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
 import dev.hermeskotlin.designsystem.radiusMedium
 import dev.hermeskotlin.designsystem.radiusSmall
 import dev.hermeskotlin.designsystem.radiusXSmall
+import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.designsystem.stroke
 import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.surface2
@@ -184,14 +187,8 @@ internal fun paletteHighlightRanges(label: String, query: String): List<IntRange
 internal fun shortcutKeycaps(hint: String): List<String> {
     val trimmed = hint.trim()
     if (trimmed.isEmpty()) return emptyList()
-    if ('+' in trimmed) {
-        val endsWithPlus = trimmed.endsWith("++")
-        val body = if (endsWithPlus) trimmed.dropLast(1) else trimmed
-        val parts = body.split('+').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
-        if (endsWithPlus) parts.add("+")
-        return parts
-    }
-    if (trimmed.any { it in MAC_MODIFIERS }) {
+    if (trimmed == "+") return listOf("+")
+    if (trimmed.first() in MAC_MODIFIERS) {
         val result = mutableListOf<String>()
         var i = 0
         while (i < trimmed.length && trimmed[i] in MAC_MODIFIERS) {
@@ -201,6 +198,13 @@ internal fun shortcutKeycaps(hint: String): List<String> {
         val tail = trimmed.substring(i).trim()
         if (tail.isNotEmpty()) result.add(tail)
         return result
+    }
+    if ('+' in trimmed) {
+        val endsWithPlus = trimmed.endsWith("++")
+        val body = if (endsWithPlus) trimmed.dropLast(1) else trimmed
+        val parts = body.split('+').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        if (endsWithPlus) parts.add("+")
+        return parts
     }
     return listOf(trimmed)
 }
@@ -325,17 +329,27 @@ fun CommandPalette(
                                 },
                         ) {
                             TextInput(placeholder = {
-                                Text(stringResource(Res.string.app_palette_placeholder), style = Theme[typography][body], color = Theme[colors][textTertiary])
+                                Text(
+                                    stringResource(Res.string.app_palette_placeholder),
+                                    style = Theme[typography][body],
+                                    color = Theme[colors][textTertiary],
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             })
                         }
-                        if (typed.isNotEmpty()) {
+                        if (query.text.isNotEmpty()) {
                             Box(
                                 Modifier
                                     .size(22.dp)
                                     .clip(CircleShape)
                                     .background(Theme[colors][surface2])
                                     .handCursor()
-                                    .clickable(role = Role.Button) {
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = rememberHoverIndication(Theme[colors][textSecondary], CircleShape),
+                                        role = Role.Button,
+                                    ) {
                                         query.clearText()
                                         runCatching { focus.requestFocus() }
                                     },
@@ -352,9 +366,8 @@ fun CommandPalette(
                         Keycap(
                             text = "Esc",
                             emphasized = false,
-                            modifier = Modifier
-                                .handCursor()
-                                .clickable(role = Role.Button, onClick = onDismiss),
+                            onClick = onDismiss,
+                            contentDescription = stringResource(Res.string.app_dismiss),
                         )
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
@@ -382,7 +395,10 @@ fun CommandPalette(
                         ScrollbarBox(
                             list,
                             // The panel doesn't scroll, so a new place on it is the pointer really moving.
-                            Modifier.fillMaxWidth().pointerInput(Unit) {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .pointerInput(Unit) {
                                 var last: Offset? = null
                                 awaitPointerEventScope {
                                     while (true) {
@@ -410,16 +426,9 @@ fun CommandPalette(
                                                     .background(Theme[colors][stroke]),
                                             )
                                         }
-                                        Text(
-                                            item.group.uppercase(),
-                                            style = Theme[typography][eyebrow],
-                                            color = Theme[colors][textTertiary],
-                                            modifier = Modifier
-                                                .padding(start = 10.dp, end = 10.dp, top = if (index == 0) 4.dp else 4.dp, bottom = 4.dp)
-                                                .semantics {
-                                                    heading()
-                                                    contentDescription = item.group
-                                                },
+                                        SectionLabel(
+                                            item.group,
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                         )
                                     }
                                     PaletteRow(
@@ -517,8 +526,10 @@ private fun PaletteRow(
         item.hint?.let { hint ->
             val keys = remember(hint) { shortcutKeycaps(hint) }
             if (keys.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    keys.forEach { key -> Keycap(key, emphasized = selected) }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        keys.forEach { key -> Keycap(key, emphasized = selected) }
+                    }
                 }
             }
         }
@@ -527,14 +538,34 @@ private fun PaletteRow(
 
 /** A compact monospace keycap pill for keyboard shortcuts and footer hints. */
 @Composable
-private fun Keycap(text: String, emphasized: Boolean, modifier: Modifier = Modifier) {
+private fun Keycap(
+    text: String,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentDescription: String? = null,
+) {
     val shape = RoundedCornerShape(Theme[radii][radiusXSmall])
+    val interactive = if (onClick != null) {
+        Modifier
+            .handCursor()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = rememberHoverIndication(Theme[colors][textTertiary], shape),
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
+    } else {
+        Modifier
+    }
     Box(
         modifier
             .heightIn(min = 21.dp)
             .clip(shape)
             .background(if (emphasized) Theme[colors][surfaceElevated] else Theme[colors][surface2], shape)
             .border(1.dp, Theme[colors][stroke], shape)
+            .then(interactive)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -558,7 +589,11 @@ private fun PaletteFooter(matchedCount: Int, totalCount: Int, filtering: Boolean
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.clearAndSetSemantics {},
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 Keycap("↑", emphasized = false)
                 Keycap("↓", emphasized = false)
