@@ -1,5 +1,6 @@
 package dev.hermeskotlin.wear
 
+import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -22,19 +23,18 @@ import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.util.ReflectionHelpers
 import org.webrtc.PeerConnectionFactory
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The options a watch call's WebRTC factory is made with, on the real [WatchCall.offer] path. Where the watch's
- * only Internet network is Bluetooth through the phone, libwebrtc's Android NetworkMonitor is off: started, it asks
- * the system for a cellular network (NetworkMonitorAutoDetect.requestMobileNetwork), which brought the watch's own
- * mobile data up under the call. Loopback stays ignored as it is without options (WebRTC's kDefaultNetworkIgnoreMask).
- * On a watch with Wi-Fi of its own, the factory is made as before, without options. WebRTC's natives aren't loaded
- * under Robolectric: its initialize does nothing here, and creating the factory records the options and stops there.
+ * The options a watch call's WebRTC factory is made with, on the real [WatchCall.offer] path. libwebrtc's Android
+ * NetworkMonitor is off for every watch call, whatever networks the watch reports, as on the phone (liveCallOptions):
+ * started, it asks the system for a cellular network of its own (NetworkMonitorAutoDetect.requestMobileNetwork) and
+ * follows network changes, apart from the one network the call binds. Loopback stays ignored as it is without options
+ * (WebRTC's kDefaultNetworkIgnoreMask), and nothing else is. WebRTC's natives aren't loaded under Robolectric: its
+ * initialize does nothing here, and creating the factory records the options and stops there.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], instrumentedPackages = ["org.webrtc"], shadows = [WatchCallFactoryOptionsTest.ShadowFactory::class, WatchCallFactoryOptionsTest.ShadowFactoryBuilder::class])
+@Config(sdk = [35], application = Application::class, instrumentedPackages = ["org.webrtc"], shadows = [WatchCallFactoryOptionsTest.ShadowFactory::class, WatchCallFactoryOptionsTest.ShadowFactoryBuilder::class])
 class WatchCallFactoryOptionsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -91,18 +91,39 @@ class WatchCallFactoryOptionsTest {
         error("setup: the call didn't reach its WebRTC factory")
     }
 
-    @Test
-    fun overTheBluetoothProxyAloneTheNetworkMonitorIsOffAndLoopbackStaysIgnored() = runTest {
-        network(1, ConnectivityManager.TYPE_BLUETOOTH, NetworkCapabilities.TRANSPORT_BLUETOOTH)
-        val options = factoryOptions()
-        assertTrue(options?.disableNetworkMonitor == true, "the NetworkMonitor is on over the phone-proxied path (options: $options)")
-        assertEquals(PeerConnectionFactory.Options.ADAPTER_TYPE_LOOPBACK, options.networkIgnoreMask)
+    /** The factory's options are WebRTC's monitor off and loopback alone ignored. */
+    private fun assertMonitorOffLoopbackIgnored(options: PeerConnectionFactory.Options?, where: String) {
+        assertTrue(options?.disableNetworkMonitor == true, "$where: the NetworkMonitor is on (options: $options)")
+        assertEquals(PeerConnectionFactory.Options.ADAPTER_TYPE_LOOPBACK, options.networkIgnoreMask, "$where: the interfaces ignored changed")
     }
 
     @Test
-    fun onWiFiOfItsOwnTheFactoryIsMadeAsBefore() = runTest {
+    fun overTheBluetoothProxyAloneTheNetworkMonitorIsOffAndLoopbackStaysIgnored() = runTest {
+        network(1, ConnectivityManager.TYPE_BLUETOOTH, NetworkCapabilities.TRANSPORT_BLUETOOTH)
+        assertMonitorOffLoopbackIgnored(factoryOptions(), "Bluetooth proxy only")
+    }
+
+    @Test
+    fun onWiFiOfItsOwnTheNetworkMonitorIsOffToo() = runTest {
         network(1, ConnectivityManager.TYPE_BLUETOOTH, NetworkCapabilities.TRANSPORT_BLUETOOTH)
         network(2, ConnectivityManager.TYPE_WIFI, NetworkCapabilities.TRANSPORT_WIFI)
-        assertNull(factoryOptions(), "options changed for a watch on its own Wi-Fi")
+        assertMonitorOffLoopbackIgnored(factoryOptions(), "Bluetooth proxy and Wi-Fi")
+    }
+
+    @Test
+    fun onMobileDataAloneTheNetworkMonitorIsOff() = runTest {
+        network(3, ConnectivityManager.TYPE_MOBILE, NetworkCapabilities.TRANSPORT_CELLULAR)
+        assertMonitorOffLoopbackIgnored(factoryOptions(), "mobile data only")
+    }
+
+    @Test
+    fun onEthernetTheNetworkMonitorIsOff() = runTest {
+        network(4, ConnectivityManager.TYPE_ETHERNET, NetworkCapabilities.TRANSPORT_ETHERNET)
+        assertMonitorOffLoopbackIgnored(factoryOptions(), "Ethernet")
+    }
+
+    @Test
+    fun withNoNetworkReportedTheNetworkMonitorIsOff() = runTest {
+        assertMonitorOffLoopbackIgnored(factoryOptions(), "no networks")
     }
 }
