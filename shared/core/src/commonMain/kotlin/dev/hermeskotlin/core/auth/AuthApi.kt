@@ -62,7 +62,7 @@ class AuthApi(
      * `POST /auth/native/token`: the browser's one-time code and the PKCE verifier → bearer tokens, kept for [url].
      * An old password session's cookies go, so the app can't look signed in on them once the tokens end.
      */
-    suspend fun redeemNativeCode(url: GatewayUrl, code: String, codeVerifier: String): ApiResult<Unit> =
+    suspend fun redeemNativeCode(url: GatewayUrl, code: String, codeVerifier: String): ApiResult<Unit> = SignInGate.change {
         apiCall {
             client.post(url.resolve("auth/native/token")) {
                 contentType(ContentType.Application.Json)
@@ -72,15 +72,17 @@ class AuthApi(
             tokens.set(url, response.body<NativeSession>())
             cookies.clear(Url(url.value).host)
         }
+    }
 
     /** `POST /auth/password-login` → session cookies. Old browser sign-in tokens would win over them, so they go. */
-    suspend fun signIn(url: GatewayUrl, provider: String, username: String, password: String): ApiResult<Unit> =
+    suspend fun signIn(url: GatewayUrl, provider: String, username: String, password: String): ApiResult<Unit> = SignInGate.change {
         apiCall(isLogin = true) {
             client.post(url.resolve("auth/password-login")) {
                 contentType(ContentType.Application.Json)
                 setBody(PasswordLoginBody(provider, username, password))
             }
         }.map { tokens.set(url, null) }
+    }
 
     /** `GET /api/auth/me` — cheap check that the stored session is still valid. */
     suspend fun me(url: GatewayUrl): ApiResult<AuthUser> =
@@ -94,7 +96,7 @@ class AuthApi(
      * Best-effort server-side revoke, then forget the local cookies and tokens regardless. The gateway has no revoke
      * for a browser sign-in's tokens; they are only forgotten here.
      */
-    suspend fun signOut(url: GatewayUrl) {
+    suspend fun signOut(url: GatewayUrl): Unit = SignInGate.change {
         try {
             client.post(url.resolve("auth/logout"))
         } catch (e: CancellationException) {

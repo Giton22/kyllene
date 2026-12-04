@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.voice
 
+import dev.hermeskotlin.core.auth.SignInGate
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.apiCall
@@ -108,15 +109,29 @@ class AudioApi(private val client: HttpClient) {
     /**
      * Trades this device's WebRTC offer for GPT-Live's answer. The gateway makes the call with the OpenAI key,
      * which never reaches the phone, and opens the call with [history], the chat so far. Blank: no answer came.
+     *
+     * [authority]: the sign-in ([SignInGate]) the history's account was read for. The request then goes only while
+     * nobody can sign in or out, and only if nobody has since, so it carries that account's credentials; after a
+     * sign-in or sign-out it isn't sent at all ([ApiResult.SessionExpired]).
      */
-    suspend fun startVoiceLive(url: GatewayUrl, offerSdp: String, history: List<LiveHistoryMessage>, profile: String?): ApiResult<String> = apiCall {
-        client.post(url.resolve("api/audio/voice-live/session")) {
-            profile?.let { parameter("profile", it) }
-            contentType(ContentType.Application.Json)
-            setBody(LiveSessionRequest(offerSdp, history))
-            waitUpTo(LIVE_SESSION_MS)
-        }
-    }.map { it.body<LiveSessionResponse>().transport?.sdp.orEmpty() }
+    suspend fun startVoiceLive(
+        url: GatewayUrl,
+        offerSdp: String,
+        history: List<LiveHistoryMessage>,
+        profile: String?,
+        authority: Long? = null,
+    ): ApiResult<String> {
+        suspend fun post() = apiCall {
+            client.post(url.resolve("api/audio/voice-live/session")) {
+                profile?.let { parameter("profile", it) }
+                contentType(ContentType.Application.Json)
+                setBody(LiveSessionRequest(offerSdp, history))
+                waitUpTo(LIVE_SESSION_MS)
+            }
+        }.map { it.body<LiveSessionResponse>().transport?.sdp.orEmpty() }
+        if (authority == null) return post()
+        return SignInGate.holding { epoch -> if (epoch != authority) ApiResult.SessionExpired else post() }
+    }
 
     /**
      * Tells the gateway a voice surface is active, so it warms the speech engine before the first

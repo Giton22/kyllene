@@ -31,6 +31,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import dev.hermeskotlin.core.voice.ChatTurn
+import dev.hermeskotlin.core.voice.LiveTranscripts
+import dev.hermeskotlin.core.voice.withEarlierCalls
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,7 +62,20 @@ internal class LiveConversation(
     private val opener: String? = null,
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
+    /** Where this call's transcript is kept on the phone (LiveTranscripts); null keeps nothing. */
+    private val recording: LiveTranscripts.Recording? = null,
+    /** The same account's and session's earlier calls, for this call's opening history. */
+    private val earlier: List<LiveTranscripts.EarlierCall> = emptyList(),
+    /**
+     * A new chat gets its stored session once the call has said something, without a prompt, so its transcript
+     * has a chat to go to even when nothing is handed to Hermes (a watch New chat). Off: only a handed-over request
+     * makes it, as before.
+     */
+    private val startsChat: Boolean = false,
 ) {
+
+    /** What's taken of the transcript couldn't be written yet; said once until it is. */
+    private var unsaved = false
     private val transcript = ArrayList<LiveFragment>()
     private var eventSeq = 0
     private var delegation: Job? = null
@@ -93,20 +112,37 @@ internal class LiveConversation(
 
     /** The chat so far, for the voice to open with. */
     fun history(): List<LiveHistoryMessage> = liveHistory(
-        session.state.value.messages.mapNotNull { message ->
-            when (message) {
-                is ChatMessage.User -> LiveFragment.Speaker.User to message.text
-                is ChatMessage.Assistant -> LiveFragment.Speaker.Assistant to speakableText(message.text)
-                else -> null
-            }
-        },
+        // With the session's earlier calls, where they happened (withEarlierCalls).
+        withEarlierCalls(
+            session.state.value.messages.mapNotNull { message ->
+                when (message) {
+                    is ChatMessage.User -> ChatTurn(message.timestamp, LiveFragment.Speaker.User, message.text)
+                    is ChatMessage.Assistant -> ChatTurn(message.timestamp, LiveFragment.Speaker.Assistant, speakableText(message.text))
+                    else -> null
+                }
+            },
+            earlier,
+        ),
     )
+
+    /** Keeps a piece of the transcript; the first time one can't be written, the panel says so. */
+    private suspend fun keep(write: suspend (LiveTranscripts.Recording) -> Boolean) {
+        val r = recording ?: return
+        if (write(r)) {
+            unsaved = false
+        } else if (!unsaved) {
+            unsaved = true
+            val why = runCatching { getString(Res.string.voice_error_transcript_unsaved) }.getOrNull() ?: TRANSCRIPT_UNSAVED
+            state.update { it.copy(error = why) }
+        }
+    }
 
     /**
      * Runs the call until it ends: hung up, "stop" said, or dropped. [connect] opens it (it throws when it
      * can't). Returns what went wrong, or null for an ending the person chose.
      */
     suspend fun run(connect: suspend () -> Unit): String? = coroutineScope {
+        var starting: Job? = null
         val ended = CompletableDeferred<String?>()
         val started = CompletableDeferred<Unit>()
         try {
@@ -137,13 +173,33 @@ internal class LiveConversation(
                 delay(POLL_MS)
             }
         }
+        // The call's chat gets its stored session (a new chat, with its first request): its transcript goes there.
+        val sessionWatch = recording?.let { r ->
+            launch {
+                val id = session.state.mapNotNull { it.storedSessionId }.first()
+                keep { r.session(id) }
+            }
+        }
         val reader = launch {
             var utterance = StringBuilder()
             var settle: Job? = null
             for (raw in call.events) {
-                when (val event = parseLiveEvent(raw)) {
+                val parsed = parseLiveEvent(raw)
+                // Transcript that can't be read is kept as it came, never used as context.
+                if (parsed == null && "transcript" in raw) keep { it.raw(raw) }
+                when (val event = parsed) {
                     is LiveEvent.Transcript -> {
                         if (event.fragment.speaker == LiveFragment.Speaker.Assistant) onConnectionResult()
+                        // Each piece the call sends, kept once, in order.
+                        keep { it.add(event.fragment) }
+                        // The person's first words in a new chat give it its session (once; never for silence,
+                        // noise or the voice speaking alone).
+                        if (startsChat && recording != null && starting == null && event.fragment.speaker == LiveFragment.Speaker.User &&
+                            event.fragment.text.any { it.isLetterOrDigit() } &&
+                            session.state.value.storedSessionId == null
+                        ) {
+                            starting = this@coroutineScope.launch { session.startStored() }
+                        }
                         transcript += event.fragment
                         if (transcript.size > MAX_FRAGMENTS) transcript.subList(0, transcript.size - KEPT_FRAGMENTS).clear()
                         caption(event.fragment)
@@ -258,6 +314,20 @@ internal class LiveConversation(
             delegation?.cancel()
             call.send(LiveCommands.close())
             call.close()
+            // The call is gone (its microphone and media closed); a chat still being made for its words is given
+            // a moment to be made, and the words to go to it; never longer.
+            starting?.let { making ->
+                withContext(NonCancellable) {
+                    withTimeoutOrNull(START_WAIT_MS) {
+                        making.join()
+                        if (session.state.value.storedSessionId != null) sessionWatch?.join()
+                    }
+                }
+                making.cancel()
+            }
+            sessionWatch?.cancel()
+            // What's still waiting is written as the call goes, whatever ended it.
+            recording?.let { r -> withContext(NonCancellable) { runCatching { r.flush() } } }
         }
     }
 
@@ -537,7 +607,11 @@ internal class LiveConversation(
     private fun nextId(prefix: String) = "${prefix}_${++eventSeq}"
 
     private companion object {
+        /** The words where the catalogue can't be read (host tests); the app says them in its language. */
+        const val TRANSCRIPT_UNSAVED = "This call's transcript couldn't be saved on the phone yet; it's kept and tried again."
         const val POLL_MS = 100L
+        /** How long a call that ends waits for a chat still being made for its words. */
+        const val START_WAIT_MS = 5_000L
         const val UTTERANCE_SETTLE_MS = 1_500L
         const val TURN_START_MS = 15_000L
         const val CONTEXT_WINDOW_MS = 5 * 60_000L

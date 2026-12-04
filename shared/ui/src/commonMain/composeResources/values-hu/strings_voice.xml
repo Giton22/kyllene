@@ -77,4 +77,8 @@
     <string name="call_thinking">Gondolkodik</string>
     <string name="call_working">Dolgozik: %1$s</string>
     <string name="call_speaking">Beszél</string>
+    <!-- live call transcripts kept on the phone. -->
+    <string name="voice_error_transcript_unsaved">A hívás átirata még nem menthető a telefonra; megtartjuk, és újra megpróbáljuk.</string>
+    <string name="voice_error_transcript_unreadable">A csevegés egy korábbi élő hívásának átiratából egy rész nem olvasható. Változatlanul a telefonon marad.</string>
+    <string name="voice_error_transcript_tail_unsaved">A hívás átiratának vége nem menthető a telefonra.</string>
 </resources>

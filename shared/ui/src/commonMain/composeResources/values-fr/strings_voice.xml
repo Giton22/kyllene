@@ -77,4 +77,8 @@
     <string name="call_thinking">Réflexion</string>
     <string name="call_working">Au travail : %1$s</string>
     <string name="call_speaking">Parle</string>
+    <!-- live call transcripts kept on the phone. -->
+    <string name="voice_error_transcript_unsaved">La transcription de cet appel n'a pas encore pu être enregistrée sur le téléphone ; elle est conservée et un nouvel essai aura lieu.</string>
+    <string name="voice_error_transcript_unreadable">Une partie d'une transcription d'appel en direct précédente de ce chat n'a pas pu être lue. Elle est conservée telle quelle sur le téléphone.</string>
+    <string name="voice_error_transcript_tail_unsaved">La fin de la transcription de cet appel n'a pas pu être enregistrée sur le téléphone.</string>
 </resources>
