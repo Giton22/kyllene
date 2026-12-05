@@ -33,7 +33,7 @@ play-services-wearable = "20.0.1"
 wear-compose = "1.7.1"
 wear-tiles = "1.6.2"
 # Agent-made UI (experiment, Android only)
-a2ui = "1.0.0-alpha02"
+a2ui = "1.0.0-alpha03"
 coil = "3.6.3"
 media3 = "1.11.1"
 wear-protolayout = "1.4.2"
