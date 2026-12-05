@@ -130,15 +130,23 @@ class VaultApiTest {
         assertEquals("http://intranet.local", VaultApi.origin("HTTP://intranet.local:80"))
         assertEquals("https://example.com", VaultApi.origin("https://user@example.com"))
         assertEquals("https://[::1]:8443", VaultApi.origin("https://[::1]:8443/x"))
+        assertEquals("https://example.com", VaultApi.origin("example.com/login?next=https://app.example.com"))
         assertNull(VaultApi.origin(""))
         assertNull(VaultApi.origin("   "))
         assertNull(VaultApi.origin("ftp://example.com"))
         assertNull(VaultApi.origin("not a site"))
         assertNull(VaultApi.origin("https://"))
+        assertNull(VaultApi.origin("[]"))
+        assertNull(VaultApi.origin("[not-ipv6]"))
+        assertNull(VaultApi.origin("[::1]8080"))
+        assertNull(VaultApi.origin("[::1]:"))
         assertNull(VaultApi.origin("example.com:99999"))
         assertNull(VaultApi.origin("https://exa_mple.com"))
         assertEquals("example.com", VaultApi.host("https://example.com"))
         assertEquals("intranet.local", VaultApi.host("http://intranet.local:8080"))
+        assertEquals("example.com", VaultApi.site("https://example.com"))
+        assertEquals("intranet.local:8080", VaultApi.site("http://intranet.local:8080"))
+        assertEquals("[::1]:8443", VaultApi.site("https://[::1]:8443"))
     }
 
     private fun JsonObject.params() = this["params"]!!.jsonObject

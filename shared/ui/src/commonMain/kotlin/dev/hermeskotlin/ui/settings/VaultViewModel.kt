@@ -23,9 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -94,10 +92,25 @@ class VaultViewModel(private val api: VaultApi, private val connection: GatewayC
     private var loads = 0
 
     init {
-        // Back on the gateway after the link dropped: the vault may have changed meanwhile, so it's read again.
+        // React to link changes: sign-out or expiry clears the form and list; coming back reloads the vault.
         viewModelScope.launch {
-            connection.state.map { (it as? ConnectionState.Connected)?.gateway }.distinctUntilChanged().drop(1).collect { now ->
-                if (now != null && now == gateway) refresh()
+            var lastConnected = (connection.state.value as? ConnectionState.Connected)?.gateway
+            connection.state.drop(1).collect { now ->
+                when (now) {
+                    ConnectionState.Idle, ConnectionState.SessionExpired -> {
+                        lastConnected = null
+                        reset()
+                    }
+                    is ConnectionState.Connected -> {
+                        if (gateway != null && now.gateway != gateway) {
+                            reset()
+                        } else if (lastConnected != now.gateway && now.gateway == gateway) {
+                            refresh()
+                        }
+                        lastConnected = now.gateway
+                    }
+                    else -> lastConnected = null
+                }
             }
         }
     }
@@ -217,18 +230,41 @@ class VaultViewModel(private val api: VaultApi, private val connection: GatewayC
             } catch (e: Exception) {
                 e
             }
-            _state.update { state ->
-                state.copy(
-                    removing = state.removing - login.id,
-                    logins = if (failure == null) state.logins?.filterNot { it.id == login.id } else state.logins,
-                    message = failure?.let { said(Res.string.vault_remove_failed, login.label, detail = it.message) },
-                )
+            if (failure == null) {
+                // Drop any list read that started before this delete finished, and re-read if one was running.
+                loads++
+                var wasLoading = false
+                _state.update { state ->
+                    wasLoading = state.loading
+                    state.copy(
+                        removing = state.removing - login.id,
+                        loading = false,
+                        logins = state.logins?.filterNot { it.id == login.id },
+                    )
+                }
+                if (wasLoading) refresh()
+            } else {
+                _state.update { state ->
+                    state.copy(
+                        removing = state.removing - login.id,
+                        message = said(Res.string.vault_remove_failed, login.label, detail = failure.message),
+                    )
+                }
             }
         }
     }
 
     override fun onCleared() {
         form.clear()
+    }
+
+    private fun reset() {
+        gateway = null
+        profile = null
+        binding.cancel()
+        binding = newBinding()
+        form.clear()
+        _state.value = VaultUiState()
     }
 
     private fun newBinding(): CoroutineScope =

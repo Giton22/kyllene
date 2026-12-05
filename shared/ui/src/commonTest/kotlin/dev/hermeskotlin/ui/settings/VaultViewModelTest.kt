@@ -112,10 +112,20 @@ class VaultViewModelTest {
     private fun login(id: String, label: String, backend: String = "local") =
         """{"id":"$id","kind":"login","label":"$label","origin":"https://$id.example.com","created_at":"","identifier":"sam","identifier_type":"username","backend":"$backend"}"""
 
-    private suspend fun TestScope.viewModel(answer: suspend (Call) -> String): Pair<VaultViewModel, GatewayConnection> {
+    private suspend fun TestScope.viewModel(
+        ticketStatus: () -> HttpStatusCode = { HttpStatusCode.OK },
+        answer: suspend (Call) -> String,
+    ): Pair<VaultViewModel, GatewayConnection> {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
-        config.addHandler { respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json")) }
+        config.addHandler {
+            val status = ticketStatus()
+            if (status == HttpStatusCode.OK) {
+                respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond("""{"error":"unauthorized"}""", status, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> VaultSocket(backgroundScope, calls, answer).also { sockets += it } }, backgroundScope)
@@ -344,5 +354,70 @@ class VaultViewModelTest {
 
         assertEquals(2, calls("vault.list").size)
         assertEquals(listOf("a", "b"), vm.state.value.logins?.map(VaultLogin::id))
+    }
+
+    @Test
+    fun signingOutOrExpiringClearsTheFormAndLogins() = runTest(dispatcher) {
+        var ticketStatus = HttpStatusCode.OK
+        val (vm, connection) = viewModel(ticketStatus = { ticketStatus }) { list(login("a", "Alpha")) }
+        vm.bind(gateway, "work")
+        vm.openForm()
+        vm.fill(password = "secret1")
+        vm.form.otp.setTextAndPlaceCursorAtEnd("JBSWY3DPEHPK3PXP")
+
+        // Sign out sets the connection to Idle.
+        connection.stop()
+        assertTrue(vm.formIsEmpty())
+        assertFalse(vm.state.value.adding)
+        assertNull(vm.state.value.logins)
+
+        // Sign in again and expire the session.
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.bind(gateway, "work")
+        vm.openForm()
+        vm.fill(password = "secret2")
+        ticketStatus = HttpStatusCode.Unauthorized
+        sockets.last().drop()
+        connection.state.first { it is ConnectionState.SessionExpired }
+
+        assertTrue(vm.formIsEmpty())
+        assertFalse(vm.state.value.adding)
+        assertNull(vm.state.value.logins)
+    }
+
+    @Test
+    fun anInFlightRefreshCannotResurrectARemovedLogin() = runTest(dispatcher) {
+        val staleList = CompletableDeferred<Unit>()
+        var listCalls = 0
+        var removed = false
+        val (vm) = viewModel { call ->
+            when (call.method) {
+                "vault.list" -> when (++listCalls) {
+                    1 -> list(login("a", "Alpha"), login("b", "Beta"))
+                    2 -> {
+                        staleList.await()
+                        list(login("a", "Alpha"), login("b", "Beta"))
+                    }
+                    else -> if (removed) list(login("b", "Beta")) else list(login("a", "Alpha"), login("b", "Beta"))
+                }
+                "vault.remove" -> {
+                    removed = true
+                    """{"removed":true}"""
+                }
+                else -> "{}"
+            }
+        }
+        vm.bind(gateway, "work")
+        val alpha = vm.state.value.logins!!.first { it.id == "a" }
+
+        // A slow refresh starts before the user removes Alpha, then answers afterwards with the old list.
+        vm.refresh()
+        assertTrue(vm.state.value.loading)
+        vm.remove(alpha)
+        staleList.complete(Unit)
+
+        assertEquals(listOf("b"), vm.state.value.logins?.map(VaultLogin::id))
+        assertFalse(vm.state.value.loading)
     }
 }

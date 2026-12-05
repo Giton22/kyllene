@@ -143,14 +143,25 @@ class VaultApi(private val connection: GatewayConnection) {
         fun origin(site: String): String? {
             val text = site.trim()
             if (text.isEmpty() || text.any { it.isWhitespace() }) return null
-            val scheme = if ("://" in text) text.substringBefore("://").lowercase() else "https"
+            val delim = text.indexOfAny(charArrayOf('/', '?', '#')).let { if (it < 0) text.length else it }
+            val schemeSep = text.indexOf("://").takeIf { it in 0 until delim }
+            val scheme = if (schemeSep != null) text.substring(0, schemeSep).lowercase() else "https"
             if (scheme != "https" && scheme != "http") return null
-            val authority = text.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+            val afterScheme = if (schemeSep != null) text.substring(schemeSep + 3) else text
+            val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
             // Credentials in the address aren't the site's; the vault keeps the account apart.
             val hostPort = authority.substringAfterLast('@')
             val (host, port) = if (hostPort.startsWith("[")) {
-                val close = hostPort.indexOf(']').takeIf { it > 0 } ?: return null
-                hostPort.substring(0, close + 1) to hostPort.substring(close + 1).removePrefix(":").ifEmpty { null }
+                val close = hostPort.indexOf(']').takeIf { it > 1 } ?: return null
+                val inside = hostPort.substring(1, close)
+                if (':' !in inside || inside.any { !(it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.') }) return null
+                val rest = hostPort.substring(close + 1)
+                val portPart = when {
+                    rest.isEmpty() -> null
+                    rest.startsWith(':') -> rest.substring(1)
+                    else -> return null
+                }
+                hostPort.substring(0, close + 1) to portPart
             } else {
                 hostPort.substringBefore(':') to (if (':' in hostPort) hostPort.substringAfter(':') else null)
             }
@@ -164,5 +175,9 @@ class VaultApi(private val connection: GatewayConnection) {
         /** The host of [origin], what a login is named when the user gives it no name. */
         fun host(origin: String): String =
             origin.substringAfter("://").substringBefore('/').let { if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':') }
+
+        /** The host and any non-default port of [origin], shown beside a login's account. */
+        fun site(origin: String): String =
+            origin.substringAfter("://").substringBefore('/')
     }
 }

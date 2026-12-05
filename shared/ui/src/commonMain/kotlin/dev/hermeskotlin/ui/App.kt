@@ -530,6 +530,7 @@ private fun Home(
     val focusManager = LocalFocusManager.current
     // Open again after a language picked in Settings redraws the screens.
     var settingsOpen by rememberSaveable { mutableStateOf(LanguagePageReturn.pending) }
+    var closeVaultForm by remember { mutableStateOf<(() -> Unit)?>(null) }
     LaunchedEffect(openSettings) {
         if (openSettings) {
             settingsOpen = true
@@ -614,6 +615,7 @@ private fun Home(
             shownTarget = route.target
             if (showCall) {
                 closeDrawer()
+                closeVaultForm?.invoke()
                 settingsOpen = false
                 onCloseBackup()
                 menuOpen = false
@@ -787,6 +789,7 @@ private fun Home(
             pendingReveal = null
         } else if (!openModals.any && editing == null && pluginUrl == null) {
             pendingReveal = null
+            closeVaultForm?.invoke()
             settingsOpen = false
             menuOpen = false
             closeDrawerToChat()
@@ -797,6 +800,7 @@ private fun Home(
         if (!pending.current()) pendingNotice = null
         else if (!openModals.any && editing == null && pluginUrl == null) {
             pendingNotice = null
+            closeVaultForm?.invoke()
             settingsOpen = false
             menuOpen = false
             closeDrawerToChat()
@@ -1203,6 +1207,7 @@ private fun Home(
             onSignOut = app::signOut,
             onOpenGateways = onOpenGateways,
             profile = chatsProfile,
+            onRegisterVaultClose = { closeVaultForm = it },
         )
     }
 

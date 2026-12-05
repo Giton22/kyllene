@@ -4,8 +4,10 @@ import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.vault.LoginIdentifier
@@ -67,6 +69,26 @@ class VaultScreenFitTest {
             assertTrue(remove.size.width >= touch - 1, "Remove is ${remove.size.width}px wide, expected ${touch}px")
             assertTrue(right <= width + 1, "Remove ends at ${right}px, past the ${width}px screen")
         }
+    }
+
+    @Test
+    fun portsStayVisibleAndRemoveDialogFlattensNewlines() {
+        val logins = listOf(
+            VaultLogin("p1", "nas.local", "http://nas.local:8080", "sam", LoginIdentifier.Username),
+            VaultLogin("p2", "Work\r\nmail", "http://nas.local:9090", null, null),
+        )
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                VaultView(VaultUiState(logins = logins), VaultForm(), scope = "Test gateway", onBack = {})
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("sam · nas.local:8080").assertExists()
+        composeRule.onNodeWithText("nas.local:9090").assertExists()
+
+        composeRule.onNodeWithContentDescription("Remove Work mail").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("“Work mail”", substring = true).assertExists()
     }
 
     /** Registers the Compose host activity Robolectric would otherwise fail to resolve. */

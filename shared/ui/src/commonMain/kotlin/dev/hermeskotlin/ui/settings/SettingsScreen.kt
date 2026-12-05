@@ -272,6 +272,7 @@ fun SettingsScreen(
     onOpenGateways: () -> Unit,
     /** The profile the chats use, where Suggested replies looks for its plugin; null: the launch profile. */
     profile: String? = null,
+    onRegisterVaultClose: ((() -> Unit)?) -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
     backup: BackupViewModel = koinViewModel(),
 ) {
@@ -299,7 +300,8 @@ fun SettingsScreen(
     var languageOpen by rememberSaveable { mutableStateOf(LanguagePageReturn.take()) }
     var connectedDevicesOpen by remember { mutableStateOf(false) }
     var creditsOpen by remember { mutableStateOf(false) }
-    var vaultOpen by remember { mutableStateOf(false) }
+    // Saveable (only the flag, never the form): rotation or night-mode keeps Saved logins open with the view model's form.
+    var vaultOpen by rememberSaveable { mutableStateOf(false) }
     // Read again when the App icon page closes, so its row names the icon just applied.
     val appIcons = key(appIconOpen) { rememberAppIcons() }
     val language = rememberLanguageChoice()
@@ -386,7 +388,7 @@ fun SettingsScreen(
     if (sidebarPagesOpen) SidebarPagesScreen(settings, viewModel::update, onBack = { sidebarPagesOpen = false })
     if (languageOpen) LanguageScreen(onBack = { languageOpen = false })
     if (creditsOpen) CreditsScreen(onBack = { creditsOpen = false })
-    if (vaultOpen) VaultScreen(gateway, profile, onBack = { vaultOpen = false })
+    if (vaultOpen) VaultScreen(gateway, profile, onBack = { vaultOpen = false }, onRegisterClose = onRegisterVaultClose)
     BackupPages(
         backup,
         gatewayName = gateway.savedLabel(),

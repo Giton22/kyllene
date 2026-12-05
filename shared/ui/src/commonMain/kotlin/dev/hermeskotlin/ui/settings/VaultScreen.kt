@@ -15,10 +15,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +57,7 @@ import dev.hermeskotlin.designsystem.components.SegmentedControl
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.components.halo
+import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.label as labelStyle
 import dev.hermeskotlin.designsystem.text
@@ -80,9 +80,19 @@ import org.koin.compose.viewmodel.koinViewModel
  * profile) on [gateway]. Back closes the Add login form first, which forgets what was typed in it.
  */
 @Composable
-fun VaultScreen(gateway: SavedGateway, profile: String?, onBack: () -> Unit, viewModel: VaultViewModel = koinViewModel()) {
+fun VaultScreen(
+    gateway: SavedGateway,
+    profile: String?,
+    onBack: () -> Unit,
+    onRegisterClose: ((() -> Unit)?) -> Unit = {},
+    viewModel: VaultViewModel = koinViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(gateway, profile) { viewModel.bind(gateway, profile) }
+    DisposableEffect(viewModel) {
+        onRegisterClose(viewModel::closeForm)
+        onDispose { onRegisterClose(null) }
+    }
     val back = { if (state.adding) viewModel.closeForm() else onBack() }
     PlatformBackHandler(enabled = true, onBack = back)
     VaultView(
@@ -150,7 +160,7 @@ internal fun VaultView(
 @Composable
 private fun LoginList(state: VaultUiState, logins: List<VaultLogin>, onAdd: () -> Unit, onAskRemove: (VaultLogin) -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 32.dp),
+        Modifier.fillMaxSize().verticalScrollWithBar().padding(start = 14.dp, end = 14.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         Text(
@@ -186,19 +196,20 @@ private fun LoginList(state: VaultUiState, logins: List<VaultLogin>, onAdd: () -
 /** One login: its name, then the account and site; a password manager's says where to change it instead of a Remove. */
 @Composable
 private fun LoginRow(login: VaultLogin, removing: Boolean, onRemove: () -> Unit) {
+    val label = login.label.lines().joinToString(" ")
     Row(
-        Modifier.fillMaxWidth().heightIn(min = PageRowHeight).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = PageRowHeight).padding(start = 14.dp, end = if (login.removable || removing) 4.dp else 14.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconTile(Lucide.KeyRound)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             // On one line: a name with a line break in it would show only up to the break.
-            Text(login.label.lines().joinToString(" "), style = Theme[typography][body], color = Theme[colors][text], maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = Theme[typography][body], color = Theme[colors][text], maxLines = 1, overflow = TextOverflow.Ellipsis)
             // The site only when the name isn't already it: a login saved from a page is named by its host.
             val facts = listOfNotNull(
-                login.identifier,
-                login.origin?.let(VaultApi::host)?.takeIf { it != login.label },
+                login.identifier?.lines()?.joinToString(" "),
+                login.origin?.let(VaultApi::site)?.takeIf { it != login.label && it != label },
                 stringResource(Res.string.vault_badge_two_factor).takeIf { login.hasOtp },
             )
             if (facts.isNotEmpty()) {
@@ -210,7 +221,7 @@ private fun LoginRow(login: VaultLogin, removing: Boolean, onRemove: () -> Unit)
         }
         when {
             removing -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
-            login.removable -> IconButton(Lucide.Trash2, contentDescription = stringResource(Res.string.vault_remove, login.label), onClick = onRemove)
+            login.removable -> IconButton(Lucide.Trash2, contentDescription = stringResource(Res.string.vault_remove, label), onClick = onRemove)
         }
     }
 }
@@ -229,7 +240,7 @@ private fun sourceName(backend: String): String = when (backend) {
 private fun LoginForm(state: VaultUiState, form: VaultForm, onIdentifierType: (LoginIdentifier) -> Unit, onSave: () -> Unit) {
     val editable = !state.saving
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 32.dp),
+        Modifier.fillMaxSize().verticalScrollWithBar().padding(start = 14.dp, end = 14.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         TextField(
@@ -329,7 +340,7 @@ private fun RemoveLoginDialog(login: VaultLogin?, onDismiss: () -> Unit, onRemov
         visible = login != null,
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.vault_remove_title),
-        message = stringResource(Res.string.vault_remove_detail, l.label),
+        message = stringResource(Res.string.vault_remove_detail, l.label.lines().joinToString(" ")),
         actions = {
             Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
             Button(stringResource(Res.string.common_remove), onClick = { onDismiss(); onRemove(l) }, variant = ButtonVariant.Danger, size = ButtonSize.Small)
