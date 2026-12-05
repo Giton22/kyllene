@@ -271,7 +271,14 @@ private object DrawnScreens {
                 drawn.put(key, screen to new)?.second?.close()
             }
     }
+
+    fun clear() = synchronized(drawn) {
+        drawn.values.forEach { it.second.close() }
+        drawn.clear()
+    }
 }
+
+internal fun clearDrawnScreens() = DrawnScreens.clear()
 
 /**
  * Why [screen]'s messages aren't a screen Kyllene can draw, in words for the agent to fix them; null when they are.

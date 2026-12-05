@@ -97,7 +97,9 @@ class AgentScreenSurfaceTest {
 
     @Test
     fun ignoresTapsWhenTakesTapsIsFalse() {
-        val screen = buttonScreen(surfaceId = "quiet-surface", label = "Locked action")
+        val screen = twoButtonScreen(surfaceId = "quiet-surface")
+        var takesTaps by mutableStateOf(false)
+        var live by mutableStateOf(false)
         val answers = CopyOnWriteArrayList<Pair<String, JsonElement>>()
 
         composeRule.setContent {
@@ -105,8 +107,8 @@ class AgentScreenSurfaceTest {
                 AgentScreenSurface(
                     key = "a2ui-quiet-tap",
                     screen = screen,
-                    live = false,
-                    takesTaps = false,
+                    live = live,
+                    takesTaps = takesTaps,
                     onAnswer = { id, payload -> answers += id to payload },
                     onFail = { _, _ -> },
                 )
@@ -114,14 +116,24 @@ class AgentScreenSurfaceTest {
         }
 
         composeRule.waitUntil(WAIT_MS) {
-            composeRule.onAllNodes(hasText("Locked action")).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasText("Blocked action")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNode(hasText("Locked action") and hasClickAction()).performClick()
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.onNode(hasText("Blocked action") and hasClickAction()).performClick()
         composeRule.waitForIdle()
 
-        assertTrue(answers.isEmpty(), "expected no outbound events when takesTaps=false, got $answers")
+        // Enable taps and trigger a second button on the same surface so the actor's FIFO queue
+        // drains any stray event from the blocked click before the allowed click arrives.
+        composeRule.runOnIdle {
+            live = true
+            takesTaps = true
+        }
+        composeRule.onNode(hasText("Allowed action") and hasClickAction()).performClick()
+        composeRule.waitUntil(WAIT_MS) { answers.isNotEmpty() }
+
+        val (surfaceId, payload) = answers.single()
+        assertEquals("quiet-surface", surfaceId)
+        val obj = payload as JsonObject
+        assertEquals("allowed_click", (obj["event"] as? JsonPrimitive)?.contentOrNull)
     }
 
     @Test
@@ -168,13 +180,8 @@ class AgentScreenSurfaceTest {
 
     @Test
     fun reportsClosedSurfaceWhenDeleted() {
-        val screen = AgentScreen(
-            messages = buttonScreen(surfaceId = "closed-surface", label = "Temporary").messages + """
-                {"version":"v0.9","deleteSurface":{"surfaceId":"closed-surface"}}
-            """.trimIndent(),
-            surfaceIds = setOf("closed-surface"),
-            wait = false,
-        )
+        var screen by mutableStateOf(buttonScreen(surfaceId = "closed-surface", label = "Temporary"))
+        var revision by mutableStateOf("v1")
         val rendered = CopyOnWriteArrayList<Set<String>>()
 
         composeRule.setContent {
@@ -182,8 +189,9 @@ class AgentScreenSurfaceTest {
                 AgentScreenSurface(
                     key = "a2ui-deleted-surface",
                     screen = screen,
-                    live = false,
-                    takesTaps = false,
+                    live = true,
+                    takesTaps = true,
+                    revision = revision,
                     onAnswer = { _, _ -> },
                     onFail = { _, _ -> },
                     onRendered = { rendered += it },
@@ -191,8 +199,25 @@ class AgentScreenSurfaceTest {
             }
         }
 
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("Temporary")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("Temporary")).assertIsDisplayed()
         composeRule.waitUntil(WAIT_MS) { rendered.any { "closed-surface" in it } }
+        rendered.clear()
+
+        val deleteMessage = """{"version":"v0.9","deleteSurface":{"surfaceId":"closed-surface"}}"""
+        composeRule.runOnIdle {
+            screen = screen.copy(messages = screen.messages + deleteMessage, wait = false)
+            revision = "v2"
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("The agent closed this screen.")).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasText("Temporary")).fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNode(hasText("The agent closed this screen.")).assertIsDisplayed()
+        composeRule.waitUntil(WAIT_MS) { rendered.any { "closed-surface" in it } }
     }
 
     @Test
@@ -301,6 +326,49 @@ class AgentScreenSurfaceTest {
         wait = true,
     )
 
+    private fun twoButtonScreen(surfaceId: String): AgentScreen = AgentScreen(
+        messages = listOf(
+            """
+            {
+              "version": "v0.9",
+              "createSurface": {
+                "surfaceId": "$surfaceId",
+                "catalogId": "$BASIC_CATALOG_ID"
+              }
+            }
+            """.trimIndent(),
+            """
+            {
+              "version": "v0.9",
+              "updateComponents": {
+                "surfaceId": "$surfaceId",
+                "components": [
+                  {"id": "root", "component": "Column", "children": ["blocked_button", "allowed_button"]},
+                  {
+                    "id": "blocked_button",
+                    "component": "Button",
+                    "child": "blocked_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "blocked_click", "context": {}}}
+                  },
+                  {"id": "blocked_label", "component": "Text", "text": "Blocked action"},
+                  {
+                    "id": "allowed_button",
+                    "component": "Button",
+                    "child": "allowed_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "allowed_click", "context": {}}}
+                  },
+                  {"id": "allowed_label", "component": "Text", "text": "Allowed action"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        ),
+        surfaceIds = setOf(surfaceId),
+        wait = true,
+    )
+
     private class RegisterHostActivity : TestRule {
         override fun apply(base: Statement, description: Description): Statement = object : Statement() {
             override fun evaluate() {
@@ -308,7 +376,11 @@ class AgentScreenSurfaceTest {
                 Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(
                     ComponentName(app.packageName, ComponentActivity::class.java.name),
                 )
-                base.evaluate()
+                try {
+                    base.evaluate()
+                } finally {
+                    clearDrawnScreens()
+                }
             }
         }
     }
