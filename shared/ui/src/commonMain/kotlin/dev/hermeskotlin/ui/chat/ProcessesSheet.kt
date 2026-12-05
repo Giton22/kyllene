@@ -14,7 +14,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -252,7 +251,7 @@ internal fun ProcessesSheetView(
         )
         when {
             waiting -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner() }
-            else -> ScrollbarBox { listState -> LazyColumn(
+            else -> ScrollbarBox(Modifier.weight(1f, fill = false)) { listState -> LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 560.dp),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
@@ -322,10 +321,13 @@ private fun SectionLabel(label: String, count: Int? = null, divider: Boolean = f
             Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
         }
         Row(
-            Modifier.padding(start = 4.dp).semantics(mergeDescendants = true) {
-                heading()
-                contentDescription = label
-            },
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp)
+                .semantics(mergeDescendants = true) {
+                    heading()
+                    contentDescription = if (count != null) "$label, $count" else label
+                },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -333,12 +335,16 @@ private fun SectionLabel(label: String, count: Int? = null, divider: Boolean = f
                 label.uppercase(),
                 style = Theme[typography][eyebrow],
                 color = Theme[colors][textTertiary],
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             if (count != null) {
                 Text(
                     count.toString(),
                     style = Theme[typography][caption].copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
                     color = Theme[colors][textSecondary],
+                    singleLine = true,
                     modifier = Modifier
                         .background(Theme[colors][surface3], CircleShape)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
@@ -348,7 +354,7 @@ private fun SectionLabel(label: String, count: Int? = null, divider: Boolean = f
     }
 }
 
-/** The sheet's title, matching [SheetHeader]'s desktop scale, with a semantic live status pill. */
+/** The sheet's title, matching SheetHeader's desktop scale, with a semantic live status pill. */
 @Composable
 private fun Header(status: String, live: Boolean) {
     val desktop = LocalDesktopLayout.current
@@ -564,7 +570,6 @@ private fun FinishedRow(process: BackgroundProcess, expanded: Boolean, onToggle:
 }
 
 /** Structured metadata row: semantic uptime/exit status, quiet monospace pid pill, and working directory. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProcessMetadata(process: BackgroundProcess, running: Boolean, failed: Boolean) {
     val statusText = when {
@@ -586,6 +591,7 @@ private fun ProcessMetadata(process: BackgroundProcess, running: Boolean, failed
                 style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                 color = Theme[colors][success],
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .background(Theme[colors][successSoft], RoundedCornerShape(Theme[radii][radiusSmall]))
                     .padding(horizontal = 6.dp, vertical = 1.dp),
@@ -605,6 +611,7 @@ private fun ProcessMetadata(process: BackgroundProcess, running: Boolean, failed
                 style = Theme[typography][code].copy(fontSize = 11.sp),
                 color = Theme[colors][textTertiary],
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .background(Theme[colors][surface3], RoundedCornerShape(Theme[radii][radiusSmall]))
                     .padding(horizontal = 6.dp, vertical = 1.dp),
@@ -614,7 +621,7 @@ private fun ProcessMetadata(process: BackgroundProcess, running: Boolean, failed
             Text(
                 cwdText,
                 style = Theme[typography][code].copy(fontSize = 11.sp),
-                color = Theme[colors][textMuted],
+                color = Theme[colors][textTertiary],
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -654,11 +661,24 @@ private fun Command(process: BackgroundProcess, maxLines: Int, color: Color) {
  */
 @Composable
 private fun Output(process: BackgroundProcess) {
-    val trimmed = process.output.trimEnd()
-    val lines = trimmed.lines().takeLast(OUTPUT_LINES).takeUnless { it.singleOrNull()?.isEmpty() == true }
+    val trimmed = remember(process.output) { process.output.trimEnd() }
+    val lines = remember(trimmed) {
+        trimmed.lines().takeLast(OUTPUT_LINES).takeUnless { it.singleOrNull()?.isEmpty() == true }
+    }
     val line = Theme[colors][stroke]
     val dim = Theme[colors][textSecondary]
     val bright = Theme[colors][text]
+    val desktop = LocalDesktopLayout.current
+    val logText = remember(lines, bright, dim) {
+        lines?.let {
+            buildAnnotatedString {
+                it.forEachIndexed { index, text ->
+                    if (index > 0) append("\n")
+                    withStyle(SpanStyle(color = if (index == it.lastIndex) bright else dim)) { append(text) }
+                }
+            }
+        }
+    }
     // On the desktop the log scrolls the usual way, with a bar, and keeps to the newest line as lines arrive
     // unless the user scrolled up to read; its text can be selected and copied.
     val scroll = rememberScrollState()
@@ -684,42 +704,38 @@ private fun Output(process: BackgroundProcess) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp, top = 4.dp),
+                    .padding(
+                        start = 12.dp,
+                        end = if (desktop) 6.dp else 2.dp,
+                        top = if (desktop) 4.dp else 0.dp,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 UnstyledIcon(
                     Lucide.Terminal,
                     contentDescription = null,
-                    tint = Theme[colors][textMuted],
+                    tint = Theme[colors][textTertiary],
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
                     process.id,
                     style = Theme[typography][code].copy(fontSize = 11.sp),
-                    color = Theme[colors][textMuted],
+                    color = Theme[colors][textTertiary],
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 CopyButton(
                     text = trimmed,
+                    modifier = if (desktop) Modifier else Modifier.size(MinTouchTarget),
                     label = stringResource(Res.string.chat_copy),
                 )
             }
         }
         val log = @Composable {
             Text(
-                if (lines == null) {
-                    AnnotatedString(stringResource(Res.string.chat_process_no_output))
-                } else {
-                    buildAnnotatedString {
-                        lines.forEachIndexed { index, text ->
-                            if (index > 0) append("\n")
-                            withStyle(SpanStyle(color = if (index == lines.lastIndex) bright else dim)) { append(text) }
-                        }
-                    }
-                },
+                logText ?: AnnotatedString(stringResource(Res.string.chat_process_no_output)),
                 style = Theme[typography][code].copy(fontSize = 11.5.sp, lineHeight = 18.sp),
                 color = dim,
                 modifier = Modifier
@@ -729,7 +745,11 @@ private fun Output(process: BackgroundProcess) {
                     .padding(
                         start = 12.dp,
                         end = 12.dp,
-                        top = if (lines != null) 2.dp else 10.dp,
+                        top = when {
+                            lines == null -> 10.dp
+                            desktop -> 2.dp
+                            else -> 0.dp
+                        },
                         bottom = 10.dp,
                     ),
             )
