@@ -99,6 +99,8 @@
     <string name="chat_load_failed_named">No se pudo cargar %1$s</string>
     <string name="chat_picture_load_failed">No se pudo cargar esta imagen.</string>
     <string name="chat_picture_show_failed">No se pudo mostrar esta imagen.</string>
+    <string name="chat_picture_show_controls">Mostrar controles de imagen</string>
+    <string name="chat_picture_hide_controls">Ocultar controles de imagen</string>
     <string name="chat_link_open">Abrir enlace</string>
     <string name="chat_link_copy">Copiar enlace</string>
 

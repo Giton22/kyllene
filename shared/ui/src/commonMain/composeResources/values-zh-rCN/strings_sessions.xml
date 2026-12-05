@@ -149,6 +149,10 @@
     <string name="sessions_new_project">新项目</string>
     <string name="sessions_project_options">%1$s 的选项</string>
     <string name="sessions_choose_project">选择项目</string>
+    <string name="sessions_move_to_project">移到项目</string>
+    <string name="sessions_move_running">该对话正在运行。结束后再移动。</string>
+    <string name="sessions_move_failed">无法移动该对话。</string>
+    <string name="sessions_move_no_targets">没有其他项目带有文件夹。</string>
     <string name="sessions_delete_project">删除项目</string>
     <string name="sessions_save_as_project">保存为项目</string>
     <string name="sessions_choose_folder">选择文件夹</string>

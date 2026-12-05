@@ -159,6 +159,10 @@
     <string name="sessions_new_project">New project</string>
     <string name="sessions_project_options">%1$s options</string>
     <string name="sessions_choose_project">Choose a project</string>
+    <string name="sessions_move_to_project">Move to project</string>
+    <string name="sessions_move_running">That chat is running. Move it once it stops.</string>
+    <string name="sessions_move_failed">The chat couldn’t be moved.</string>
+    <string name="sessions_move_no_targets">No other project has a folder.</string>
     <string name="sessions_delete_project">Delete project</string>
     <string name="sessions_save_as_project">Save as project</string>
     <string name="sessions_choose_folder">Choose a folder</string>

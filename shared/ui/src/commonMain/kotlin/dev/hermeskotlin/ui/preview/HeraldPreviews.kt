@@ -48,6 +48,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.hermeskotlin.ui.chat.AttachSheet
 import dev.hermeskotlin.ui.chat.rememberAttachmentPicker
+import dev.hermeskotlin.ui.chat.ImageViewer
+import dev.hermeskotlin.ui.chat.LocalMediaLoader
+import dev.hermeskotlin.ui.chat.ViewerImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.hermeskotlin.designsystem.components.Toast
@@ -154,6 +157,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
     Approval("An approval"),
@@ -250,7 +254,13 @@ enum class PreviewScene(val label: String) {
  * [accent] is an [AccentPalette] name; [glow] is the Glow setting.
  */
 @Composable
-fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DEFAULT_ACCENT, glow: Boolean = true) {
+fun HeraldPreview(
+    scene: PreviewScene,
+    dark: Boolean = true,
+    accent: String = DEFAULT_ACCENT,
+    glow: Boolean = true,
+    galleryMediaLoader: suspend (String) -> ByteArray? = { null },
+) {
     val palette = AccentPalette.named(accent)
     hermesTheme(palette)(if (dark) ColorScheme.Dark else ColorScheme.Light) {
         CompositionLocalProvider(
@@ -260,6 +270,11 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.ImageGallery -> SampleChat(
+                    ChatSamples.imageGallery,
+                    previewImageViewer = true,
+                    mediaLoader = galleryMediaLoader,
+                )
                 PreviewScene.AgentReactions -> SampleChat(ChatSamples.agentReactions)
                 PreviewScene.Tables -> SampleChat(ChatSamples.tables)
                 PreviewScene.Notices -> SampleChat(ChatSamples.notices)
@@ -846,8 +861,11 @@ private fun SampleChat(
     /** An empty new chat's projects and profiles to pick from on its greeting. */
     places: GreetingPlaces? = null,
     cwd: String? = null,
+    mediaLoader: suspend (String) -> ByteArray? = { null },
+    previewImageViewer: Boolean = false,
     onAttach: () -> Unit = {},
 ) {
+    val viewer = remember { mutableStateOf<ViewerImage?>(null) }
     ChatView(
         title = state.title ?: "New chat",
         state = state,
@@ -865,7 +883,7 @@ private fun SampleChat(
         sprite = null,
         placeholder = placeholder,
         notice = null,
-        actions = remember(composerText) { PreviewChatActions(composerText) },
+        actions = remember(composerText, mediaLoader) { PreviewChatActions(composerText, mediaLoader) },
         onOpenSidebar = {},
         onNewChat = {},
         onOpenMenu = {},
@@ -874,12 +892,17 @@ private fun SampleChat(
         onDictate = {},
         onVoiceChat = {},
         onOpenPets = {},
-        onViewImage = {},
+        onViewImage = { if (previewImageViewer) viewer.value = it },
         onNotice = {},
         place = "homelab",
         places = places,
         cwd = cwd,
     )
+    viewer.value?.let { image ->
+        CompositionLocalProvider(LocalMediaLoader provides mediaLoader) {
+            ImageViewer(image) { viewer.value = null }
+        }
+    }
 }
 
 /** Made-up projects and profiles for the new chat's greeting. */
