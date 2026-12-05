@@ -796,6 +796,16 @@ internal fun SettingsView(
                 if (hasVoice) Section(stringResource(Res.string.settings_section_voice)) {
                     CallTargetRow(settings.callTargets[gatewayUrl] ?: CallTarget(), botFaces, onChooseCallTarget)
                     Divider()
+                    // Talk or a live call. Only stored here: changing it starts nothing.
+                    if (!isDesktop) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_phone_live),
+                            detail = stringResource(Res.string.settings_phone_live_detail),
+                            checked = settings.phoneLive,
+                            onCheckedChange = { on -> onUpdate { it.copy(phoneLive = on) } },
+                        )
+                        Divider()
+                    }
                     SwitchRow(
                         title = stringResource(Res.string.settings_dictation),
                         detail = stringResource(Res.string.settings_dictation_detail),

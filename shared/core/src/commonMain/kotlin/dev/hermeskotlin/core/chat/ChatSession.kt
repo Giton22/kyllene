@@ -49,6 +49,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -184,6 +185,35 @@ class ChatSession(
     /** Incremented whenever an attach succeeds on any path, so [followLiveSessions] drops stale failure suppression. */
     @kotlin.concurrent.Volatile
     private var attachSuccessSeq = 0L
+    /** In-memory one-use speech owner; not part of the display state or transcript. */
+    class ManualReply {
+        enum class Settlement { Shared, Pending, Settled, Uncertain, Overflow }
+        internal val progress = MutableStateFlow(Settlement.Shared)
+        val settlement: StateFlow<Settlement> = progress.asStateFlow()
+        internal val promptOwner = MutableStateFlow<GatewayEvent.Execution?>(null)
+        val promptExecution: StateFlow<GatewayEvent.Execution?> = promptOwner.asStateFlow()
+        // Under streamMutex: a legacy error can retire the start before the RPC answers.
+        internal var pendingStartRetired = false
+    }
+
+    private class ManualSpeech(val owner: ManualReply, val client: JsonRpcClient, val runtimeId: String) {
+        val canonical = client.sessionAuthority
+        var started = false
+        var acknowledged = false
+        var admissionId: String? = null
+        var authorityEpoch: Long? = null
+        var ackGeneration: Long? = null
+        var currentExecution: GatewayEvent.Execution? = null
+        var terminal: ManualTerminal? = null
+        val early = mutableMapOf<String, ManualTerminal>()
+        var earlyChars = 0L
+        var overflow = false
+    }
+
+    internal data class ManualTerminal(val body: String?, val failed: Boolean, val error: String?)
+
+    // Only mutated under streamMutex with event delivery. Connection changes can skip the lock when unarmed.
+    @kotlin.concurrent.Volatile private var manualSpeech: ManualSpeech? = null
 
     /** A [rewind] cut the transcript; the stored rows replace the live copy once its turn ends. */
     private var rewound = false
@@ -306,6 +336,33 @@ class ChatSession(
         queue: Boolean = false,
     ): Boolean = submit(text, attachments, display, queue) == SendOutcome.Sent
 
+    /** The same submit, with a transient speech receipt for this Manual Talk request. */
+    suspend fun sendManual(text: String, owner: ManualReply): Boolean =
+        submitPrompt(text, emptyList(), null, false, null, emptyList(), manualReply = owner) == SendOutcome.Sent
+
+    fun usesCanonicalControls(): Boolean = (connectedClient() ?: attachedClient)?.sessionAuthority == true
+
+    /** A submitted canonical Talk can only handle a live control of its own claimed execution. */
+    fun ownsManualPrompt(owner: ManualReply, request: InputRequest): Boolean {
+        val execution = owner.promptExecution.value ?: return false
+        val capture = manualSpeech?.takeIf { it.owner === owner } ?: return false
+        return owner.settlement.value == ManualReply.Settlement.Pending &&
+            (request.delivery as? InputRequestDelivery.PendingControl)?.execution == execution &&
+            connectedClient() === capture.client && liveRuntimeId(capture.client) == capture.runtimeId &&
+            request in _state.value.inputRequests
+    }
+
+    /** Consume or retire the receipt; the caller also retires it on End/cancellation. */
+    suspend fun takeManualFinal(owner: ManualReply): String? = takeManualTerminal(owner)?.body
+
+    internal suspend fun takeManualTerminal(owner: ManualReply): ManualTerminal? = streamMutex.withLock {
+        val capture = manualSpeech?.takeIf { it.owner === owner } ?: return@withLock null
+        owner.promptOwner.value = null
+        manualSpeech = null
+        if (!capture.acknowledged || connectedClient() !== capture.client || liveRuntimeId(capture.client) != capture.runtimeId) null
+        else capture.terminal
+    }
+
     /**
      * [send], telling a prompt that's gone apart from one whose bubble stays [SendOutcome.Unsettled].
      *
@@ -421,6 +478,7 @@ class ChatSession(
         resent: List<Pair<String, ShownAttachment>>,
         resentImages: List<Pair<StagedImage, ShownAttachment>> = emptyList(),
         keepRejected: Boolean = false,
+        manualReply: ManualReply? = null,
     ): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty() && resent.isEmpty() && resentImages.isEmpty()) return SendOutcome.NotSent
@@ -489,6 +547,19 @@ class ChatSession(
             if (submissionId != null) {
                 _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(submissionId = submissionId) }) }
             }
+            if (manualReply != null) streamMutex.withLock {
+                invalidateCanonicalManual()
+                // Canonical admission identity is independent of shared display activity. Legacy has only the
+                // ordered next locally pending start in an idle attached session.
+                val legacyIdle = startsTurn && !_state.value.running && !foreignTurn && !rewound && ownTurnsPending == 1
+                manualSpeech = if (held == null && connectedClient() === client && liveRuntimeId(client) == runtimeId &&
+                    (client.sessionAuthority || legacyIdle)) {
+                    ManualSpeech(manualReply, client, runtimeId)
+                } else null
+                if (client.sessionAuthority) manualReply.progress.value = if (manualSpeech != null) {
+                    ManualReply.Settlement.Pending
+                } else ManualReply.Settlement.Uncertain
+            }
             submitted = true
             val result = client.request(
                 "prompt.submit",
@@ -514,46 +585,66 @@ class ChatSession(
                     }
                 },
             ) as? JsonObject
-            result.long("execution_generation")?.let { executionGeneration = it }
+            result.long("execution_generation")?.let { seen -> executionGeneration = maxOf(executionGeneration ?: seen, seen) }
             rowExists = true
             val status = result.string("status")
             // Steering or redirecting folds the text into the running turn instead of starting one.
-            if (status !in TURN_STARTING_STATUSES) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+            if (manualReply == null && status !in TURN_STARTING_STATUSES) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
             // The row written for it, so it can be regenerated or edited before the transcript is read again.
             val rowId = result.long("user_row_id")
             val sentText = visible.takeIf { attachments.isEmpty() && resent.isEmpty() && display == null && it.isNotEmpty() }
             // The session authority's id for it, which its turn's events carry.
             val admissionId = result.string("admission_id")?.takeIf { client.sessionAuthority }
             stashedTurnStartedAtMillis = null
-            _state.update { state ->
-                // The session authority answers every prompt "queued", one that starts a turn too. Marked so, a prompt
-                // whose turn began before this read the reply would wait for a start that has already come.
-                val started = admissionId != null && admissionId in state.startedAdmissions
-                val held = status == "queued" && !(client.sessionAuthority && startsTurn) && !started
-                val nextRunning = state.running || !started
-                val nextStart = if (nextRunning) state.turnStartedAtMillis ?: nowMillis() else null
-                val nextSource = when {
-                    !nextRunning -> TurnStartSource.None
-                    state.turnStartedAtMillis != null -> state.turnStartSource
-                    else -> TurnStartSource.Authoritative
+            val terminalAck = client.sessionAuthority && status == "terminal"
+            fun showReceipt(alreadyEnded: Boolean) {
+                _state.update { state ->
+                    // The session authority answers every prompt "queued", one that starts a turn too. Marked so, a prompt
+                    // whose turn began before this read the reply would wait for a start that has already come. A queued
+                    // ACK may also arrive after its own terminal (a Manual receipt): only that admission can settle it.
+                    val started = admissionId != null && admissionId in state.startedAdmissions
+                    val settled = alreadyEnded || terminalAck
+                    val held = status == "queued" && !(client.sessionAuthority && startsTurn) && !started && !settled
+                    val nextRunning = state.running || !(started || settled)
+                    val nextStart = if (nextRunning) state.turnStartedAtMillis ?: nowMillis() else null
+                    val nextSource = when {
+                        !nextRunning -> TurnStartSource.None
+                        state.turnStartedAtMillis != null -> state.turnStartSource
+                        else -> TurnStartSource.Authoritative
+                    }
+                    val sent = state.copy(
+                        // A turn whose start was read first has said whether it still runs, its end too.
+                        running = nextRunning,
+                        turnStartedAtMillis = nextStart,
+                        turnStartSource = nextSource,
+                        messages = state.messages.updateUser(key) {
+                            it.copy(pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId)
+                        },
+                    )
+                    // What streamed before the correction stays above it; the rest of the turn continues below.
+                    if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
                 }
-                val sent = state.copy(
-                    // A turn whose start was read first has said whether it still runs, its end too.
-                    running = nextRunning,
-                    turnStartedAtMillis = nextStart,
-                    turnStartSource = nextSource,
-                    messages = state.messages.updateUser(key) {
-                        it.copy(pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId)
-                    },
-                )
-                // What streamed before the correction stays above it; the rest of the turn continues below.
-                if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
+            }
+            if (manualReply == null) showReceipt(false)
+            else streamMutex.withLock {
+                if (!manualReply.pendingStartRetired && status !in TURN_STARTING_STATUSES) {
+                    ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+                }
+                showReceipt(acknowledgeManual(manualReply, result))
             }
             SendOutcome.Sent
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+            if (manualReply == null) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+            else streamMutex.withLock {
+                if (!manualReply.pendingStartRetired) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+                // Transcript reconciliation can decide submission, not an automatic speech receipt.
+                if (manualSpeech?.owner === manualReply) {
+                    invalidateCanonicalManual()
+                    manualSpeech = null
+                }
+            }
             // An error reply is the gateway turning it down; anything else after it went out is no verdict.
             if (submitted && e !is RpcException) {
                 val arrived = if (startsTurn) findInTranscript(visible, key, promptsBefore) else null
@@ -2768,7 +2859,9 @@ class ChatSession(
      * Sends [result] as the answer to [request] (see [InputAnswers]). The request leaves the state
      * once the answer is out; another client may have answered first, which the gateway ignores.
      */
-    suspend fun answer(request: InputRequest, result: JsonObject): Boolean {
+    suspend fun answer(request: InputRequest, result: JsonObject, manualReply: ManualReply? = null): Boolean {
+        val guarded = manualReply?.takeUnless { it.settlement.value == ManualReply.Settlement.Shared }
+        if (guarded != null && !ownsManualPrompt(guarded, request)) return true // retired, not sent
         val client = connectedClient() ?: run {
             _state.update { it.copy(error = "Not connected to the gateway. Answer again once it reconnects.") }
             return false
@@ -2779,12 +2872,15 @@ class ChatSession(
             if (delivery is InputRequestDelivery.PendingControl && method != null) {
                 // Refused before attaching, so nothing at all goes out.
                 InputRequest.pendingControlRefusal(request, result)?.let { throw IllegalArgumentException(it) }
-                val runtimeId = liveRuntimeId(client) ?: ensureAttached(client)
+                val runtimeId = liveRuntimeId(client) ?: if (guarded == null) ensureAttached(client) else return true
+                if (guarded != null && !ownsManualPrompt(guarded, request)) return true
                 client.request(method, InputRequest.pendingControlParams(request, runtimeId, result))
             } else {
                 client.respond(request.id, result)
             }
-            _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it.id == request.id }) }
+            _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot {
+                if (guarded == null) it.id == request.id else it == request
+            }) }
             true
         } catch (e: CancellationException) {
             throw e
@@ -2797,6 +2893,9 @@ class ChatSession(
     private suspend fun followConnection() {
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
+            if (manualSpeech?.canonical == true) streamMutex.withLock {
+                if ((connectionState as? ConnectionState.Connected)?.client !== manualSpeech?.client) invalidateCanonicalManual()
+            }
             if (connectionState !is ConnectionState.Connected) {
                 connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
@@ -2984,6 +3083,7 @@ class ChatSession(
             if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return
             if (pendingGapClient === client) return
             pendingGapClient = client
+            invalidateCanonicalManual()
         }
         scope.launch { reattachAfterGap(client, runtimeId) }
     }
@@ -3062,6 +3162,7 @@ class ChatSession(
         // epoch, whatever a frame says.
         event.replayEpoch?.takeIf { attachedClient?.sessionAuthority == true }?.let { epoch ->
             if (epoch != seqEpoch) {
+                if (seqEpoch != null) invalidateCanonicalManual()
                 seqEpoch = epoch
                 lastSeq = null
             }
@@ -3140,6 +3241,7 @@ class ChatSession(
                     _state.update { it.withoutStaleReply().withoutAgentNotices() }
                 }
             }
+            if (missed == null && from != null && !foreground) invalidateCanonicalManual()
             held = null
             waiting.forEach(::deliver)
         }
@@ -3169,7 +3271,12 @@ class ChatSession(
             executionGeneration = maxOf(executionGeneration ?: seen, seen)
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
-        if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) return
+        val queuedSettlement = event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)
+        observeManualTerminal(event, queuedSettlement)
+        if (queuedSettlement) {
+            publishManualSettlement()
+            return
+        }
         if (event.type == "session.info" || event.type == "session.updated") {
             val payload = event.payload as? JsonObject
             // A receipt names its session; only ever forward, as a replayed older one must not rewind it.
@@ -3254,14 +3361,144 @@ class ChatSession(
                 }
             }
             "clarify.request", "approval.request" -> {
-                val parsed = InputRequest.parseEvent(event.type, event.payload as? JsonObject) ?: return
-                _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
+                val parsed = InputRequest.parseEvent(event.type, event.payload as? JsonObject, event.execution) ?: return
+                _state.update { state ->
+                    val current = state.inputRequests.firstOrNull { it.id == parsed.id }
+                    // Inconsistent re-use of a prompt ID retires its voice identity, not its visible control.
+                    val delivery = current?.delivery as? InputRequestDelivery.PendingControl
+                    val requests = if (delivery?.execution != null && current != parsed) {
+                        val unbound = delivery.copy(execution = null)
+                        state.inputRequests.map { request ->
+                            if (request != current) request else when (request) {
+                                is InputRequest.Approval -> request.copy(delivery = unbound)
+                                is InputRequest.Clarify -> request.copy(delivery = unbound)
+                                else -> request
+                            }
+                        }
+                    } else state.inputRequests.plusNew(listOf(parsed))
+                    state.copy(inputRequests = requests)
+                }
             }
             "request.cancel", "approval.cancelled", "clarify.settled", "approval.settled", "approval.responded" -> {
                 val id = InputRequest.settledId(event.type, event.payload as? JsonObject) ?: return
                 _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it.id == id }) }
             }
         }
+        // Publish after the display reducer and input cleanup so the voice loop cannot outrun them.
+        publishManualSettlement()
+    }
+
+    private fun publishManualSettlement() {
+        val capture = manualSpeech
+        if (capture?.canonical == true && capture.acknowledged && capture.terminal != null) {
+            capture.owner.progress.value = ManualReply.Settlement.Settled
+        }
+    }
+
+    /** Normal session-filtered terminal seam, before the reducer folds in the display drafts. */
+    private fun observeManualTerminal(event: GatewayEvent, queuedSettlement: Boolean) {
+        val capture = manualSpeech ?: return
+        if (event.sessionId != capture.runtimeId || connectedClient() !== capture.client ||
+            liveRuntimeId(capture.client) != capture.runtimeId) return
+        if (capture.canonical && event.type == "session.replay_gap") {
+            invalidateCanonicalManual()
+            return
+        }
+        if (capture.canonical && event.type == "message.start") {
+            capture.currentExecution = event.execution
+            publishManualPromptOwner(capture)
+            return
+        }
+        val payload = event.payload as? JsonObject
+        val payloadAdmission = payload.string("admission_id")?.takeIf { it.isNotBlank() }
+        if (capture.canonical && event.type == "message.complete" &&
+            event.admissionId != null && payloadAdmission != null && event.admissionId != payloadAdmission) return
+        val admission = event.admissionId?.takeIf { it.isNotBlank() } ?: payloadAdmission
+        if (capture.canonical && event.type == "message.complete" && !queuedSettlement) {
+            if (admission == null || admission == capture.currentExecution?.admissionId) {
+                capture.currentExecution = null
+                publishManualPromptOwner(capture)
+            }
+        }
+        if (!capture.canonical && event.type == "message.start") {
+            if (capture.terminal != null) return
+            if (capture.started || ownTurnsPending != 1 || foreignTurn) manualSpeech = null
+            else capture.started = true
+            return
+        }
+        if (event.type != "message.complete" || capture.terminal != null || capture.overflow) return
+        val status = payload?.get("status")
+        val failed = payload.string("status") == "error"
+        val error = if (failed) payload.string("error") ?: payload.string("failure_reason") else null
+        if (!capture.canonical && !capture.started) {
+            // Initialization can fail before message.start. Only its explicit error settles the single
+            // attributable pending start, and never supplies a body (even before the streaming ACK).
+            if (!foreignTurn && ownTurnsPending == 1 && failed) {
+                ownTurnsPending--
+                capture.owner.pendingStartRetired = true
+                capture.terminal = ManualTerminal(null, failed, error)
+            }
+            return
+        }
+        if (!capture.canonical && foreignTurn) return
+        val success = !queuedSettlement && (status == null || status is JsonNull || payload.string("status") == "complete")
+        val body = payload.string("text")?.takeIf { success && it.isNotBlank() && !TranscriptRows.isSilence(it) }
+        val terminal = ManualTerminal(body, failed, error)
+        if (!capture.canonical) {
+            capture.terminal = terminal
+            return
+        }
+        admission ?: return
+        if (capture.acknowledged) {
+            if (admission == capture.admissionId) capture.terminal = terminal
+        } else if (admission !in capture.early) {
+            capture.earlyChars += admission.length.toLong() + (body?.length ?: 0) + (error?.length ?: 0)
+            if (capture.early.size >= MANUAL_PRE_ACK_TERMINALS || capture.earlyChars > MANUAL_PRE_ACK_CHARS) {
+                capture.early.clear()
+                capture.overflow = true
+            } else capture.early[admission] = terminal
+        }
+    }
+
+    private fun acknowledgeManual(owner: ManualReply, result: JsonObject?): Boolean {
+        val capture = manualSpeech?.takeIf { it.owner === owner } ?: return false
+        val status = result.string("status")
+        val admission = result.string("admission_id")
+        capture.acknowledged = if (capture.canonical) !admission.isNullOrBlank() && status != "unknown" else status == "streaming"
+        if (!capture.acknowledged) {
+            invalidateCanonicalManual()
+            manualSpeech = null
+            return false
+        }
+        capture.admissionId = admission
+        if (capture.canonical) {
+            capture.authorityEpoch = result.long("authority_epoch")
+            capture.ackGeneration = result.long("execution_generation")
+            capture.terminal = capture.early[admission]
+            capture.early.clear()
+            owner.progress.value = when {
+                capture.overflow -> ManualReply.Settlement.Overflow
+                capture.terminal != null -> ManualReply.Settlement.Settled
+                else -> ManualReply.Settlement.Pending
+            }
+            publishManualPromptOwner(capture)
+        }
+        return capture.terminal != null
+    }
+
+    private fun publishManualPromptOwner(capture: ManualSpeech) {
+        capture.owner.promptOwner.value = capture.currentExecution?.takeIf {
+            capture.acknowledged && capture.owner.settlement.value == ManualReply.Settlement.Pending &&
+                it.admissionId == capture.admissionId && it.authorityEpoch == capture.authorityEpoch &&
+                (capture.ackGeneration == null || it.generation == capture.ackGeneration)
+        }
+    }
+
+    private fun invalidateCanonicalManual() {
+        val capture = manualSpeech?.takeIf { it.canonical } ?: return
+        capture.owner.promptOwner.value = null
+        capture.owner.progress.value = ManualReply.Settlement.Uncertain
+        manualSpeech = null
     }
 
     private suspend fun followServerRequests() {
@@ -3788,6 +4025,10 @@ class ChatSession(
             inflightText = streamed
             // Seqs count per runtime session and per epoch, so only the same of both can be picked up.
             val resumable = !afterGap && reconnected && lastSeq != null && runtimeId == seqRuntime && epoch != null && epoch == seqEpoch
+            val manual = manualSpeech
+            if (manual?.canonical == true && (manual.client !== client || manual.runtimeId != runtimeId || reconnected && !resumable)) {
+                invalidateCanonicalManual()
+            }
             if (!resumable) {
                 lastSeq = startSeq(client, result, epoch)
                 // The turn may have changed while away: the gateway's copy names its reply again below.
@@ -4139,6 +4380,8 @@ class ChatSession(
         const val TERMINAL_COLUMNS = 80
 
         /** `prompt.submit` statuses that start (or queue) a turn of their own. */
+        const val MANUAL_PRE_ACK_TERMINALS = 8
+        const val MANUAL_PRE_ACK_CHARS = 64 * 1024
         val TURN_STARTING_STATUSES = setOf("streaming", "queued")
 
         /** `prompt.submit` statuses for text folded into the running turn (busy mode interrupt or steer). */
