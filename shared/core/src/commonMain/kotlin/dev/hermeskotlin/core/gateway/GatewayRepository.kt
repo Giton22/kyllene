@@ -144,6 +144,22 @@ class GatewayRepository(private val store: KeyValueStore) {
         }
     }
 
+    /**
+     * Adds the [gateways] that aren't saved yet, by address, as a restored backup does. One already here stays as it
+     * is, name and certificate too, and the one in use doesn't change: the new ones wait to be signed in to.
+     * [primaryUrl] becomes primary only when there was none. Returns the ones added.
+     */
+    suspend fun merge(gateways: List<SavedGateway>, primaryUrl: String?): List<SavedGateway> {
+        var added = emptyList<SavedGateway>()
+        edit { list ->
+            added = gateways.distinctBy { it.url }.filter { list.find(it.url) == null }
+            val all = list.gateways + added
+            val primary = if (list.primary != null) list.primaryUrl else primaryUrl?.takeIf { url -> all.any { it.url == url } } ?: all.firstOrNull()?.url
+            list.copy(gateways = all, primaryUrl = primary)
+        }
+        return added
+    }
+
     private suspend fun edit(transform: (GatewayList) -> GatewayList): GatewayList = mutex.withLock {
         val next = transform(load()).withoutLoneGroups()
         store.put(KEY, HermesJson.encodeToString(GatewayList.serializer(), next))
