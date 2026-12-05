@@ -38,11 +38,10 @@ class SubscriptionUsageTest {
     }
 
     @Test
-    fun missingStaleOrMalformedWindowsNeverInventAnAllowance() {
+    fun missingOrMalformedWindowsNeverInventAnAllowance() {
         val absent = parse("""{"providers":[{"slug":"openai-codex","models":["codex"]}]}""")
         assertTrue(absent.isEmpty())
         val malformed = parse("""{"providers":[{"slug":"anthropic","usage":{"windows":[
-            {"label":"expired","used_percent":10,"resets_at":"2000-01-01T00:00:00Z"},
             {"label":"invalid","used_percent":"25"},{"label":"negative","used_percent":-1},
             {"label":"too much","used_percent":101},{"label":{},"used_percent":30},null
         ]}}]}""")

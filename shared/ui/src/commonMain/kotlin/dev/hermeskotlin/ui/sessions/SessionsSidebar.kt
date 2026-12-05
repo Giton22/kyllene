@@ -840,7 +840,7 @@ fun SessionsSidebar(
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
             )
-            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, onBack = { subscriptionUsageOpen = false })
+            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = { subscriptionUsageOpen = false })
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,

@@ -1,10 +1,8 @@
 package dev.hermeskotlin.ui.sessions
 
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
-import androidx.compose.ui.unit.Density
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
@@ -26,6 +24,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -46,7 +45,7 @@ import kotlin.time.Instant
 @OptIn(ExperimentalTestApi::class)
 class SubscriptionUsageSkeletonTest {
     @Test
-    fun openPageRecoversWithoutRetryAndCachedWindowsExpireDespiteRefreshFailure() = runDesktopComposeUiTest {
+    fun expirySurvivesFailedAndStalePollsAndReopeningReloads() = runDesktopComposeUiTest {
         val gateway = SavedGateway("https://quota.example", name = "Demo")
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val http = createHttpClient(MockEngine {
@@ -54,7 +53,9 @@ class SubscriptionUsageSkeletonTest {
         }, cookies)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val ready = """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}"""
-        class Socket(private val result: String) : RpcTransport {
+        val cancelled = CompletableDeferred<Unit>()
+        val offline = """"error":{"code":-32000,"message":"Offline"}"""
+        class Socket(private val replyTo: suspend (Int) -> String) : RpcTransport {
             val frames = Channel<String>(Channel.UNLIMITED)
             val reads = AtomicInteger()
             override val incoming = frames.receiveAsFlow()
@@ -62,17 +63,21 @@ class SubscriptionUsageSkeletonTest {
             override suspend fun send(text: String) {
                 val call = Json.parseToJsonElement(text).jsonObject
                 val id = call["id"] ?: return
-                val reply = when {
-                    call["method"]?.jsonPrimitive?.content != "model.options" -> "\"result\":{}"
-                    reads.incrementAndGet() == 1 -> result
-                    else -> """"error":{"code":-32000,"message":"Offline"}"""
-                }
+                val reply = if (call["method"]?.jsonPrimitive?.content == "model.options") replyTo(reads.incrementAndGet()) else "\"result\":{}"
                 frames.send("""{"jsonrpc":"2.0","id":$id,$reply}""")
             }
         }
-        val first = Socket(""""error":{"code":-32000,"message":"Offline"}""")
+        val first = Socket { offline }
         val reset = "2099-01-01T00:00:00Z"
-        val second = Socket(""""result":{"providers":[{"slug":"demo","name":"Demo quota","usage":{"accounts":[{"label":"Work","state":"ready","windows":[{"label":"Daily","used_percent":25,"resets_at":"$reset"},{"label":"Weekly","used_percent":40}]}]}}]}""")
+        val second = Socket { read ->
+            if (read == 2) offline else {
+                if (read == 4) try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                val deadline = if (read == 1) reset else "2000-01-01T00:00:00Z"
+                val daily = """{"label":"Daily","used_percent":25,"resets_at":"$deadline"}"""
+                """"result":{"providers":[{"slug":"plain","usage":{"windows":[$daily]}},
+                    {"slug":"demo","name":"Demo quota","usage":{"accounts":[{"label":"Work","state":"ready","windows":[$daily,{"label":"Weekly","used_percent":${if (read == 1) 40 else if (read == 3) 50 else 55}}]}]}}]}""".replace("\n", "")
+            }
+        }
         val retryOpened = CompletableDeferred<Unit>()
         var attempts = 0
         val connection = GatewayConnection(AuthApi(http, cookies), { _, _ ->
@@ -92,9 +97,10 @@ class SubscriptionUsageSkeletonTest {
                 mainClock.advanceTimeByFrame()
                 onAllNodesWithText(text).fetchSemanticsNodes().size == 1
             }
+            var visible by mutableStateOf(true)
             setContent {
                 KoinApplication(application = { modules(module { single { GatewayRepository(InMemoryKeyValueStore()) } }) }) {
-                    HermesTheme(ColorScheme.Light) { SubscriptionUsagePage(gateway, "work", {}, models, connection, clock) }
+                    HermesTheme(ColorScheme.Light) { SubscriptionUsagePage(gateway, "work", visible, {}, models, connection, clock) }
                 }
             }
             waitForText("Offline")
@@ -105,42 +111,31 @@ class SubscriptionUsageSkeletonTest {
             waitForText("Demo quota")
             onNodeWithText("Couldn’t load").assertDoesNotExist()
             assertEquals(1, second.reads.get())
-            val daily = onNodeWithText("75.0% remaining · 25.0% used")
+            val daily = onAllNodesWithText("75.0% remaining · 25.0% used")
+            val unavailable = onAllNodesWithText("Unavailable")
             mainClock.advanceTimeBy(120_000)
             waitUntil(timeoutMillis = 5_000) { second.reads.get() == 2 }
-            daily.assertExists()
+            daily.assertCountEquals(2)
             mainClock.advanceTimeBy(60_000)
             mainClock.advanceTimeByFrame()
-            daily.assertDoesNotExist()
-            onNodeWithText("Unavailable").assertExists()
+            daily.assertCountEquals(0)
+            unavailable.assertCountEquals(2)
             onNodeWithText("60.0% remaining · 40.0% used").assertExists()
+            mainClock.advanceTimeBy(60_000)
+            waitForText("50.0% remaining · 50.0% used")
+            daily.assertCountEquals(0)
+            unavailable.assertCountEquals(2)
+            mainClock.advanceTimeBy(120_000)
+            waitUntil(timeoutMillis = 5_000) { second.reads.get() == 4 }
+            runOnIdle { visible = false }
+            mainClock.advanceTimeBy(240_000)
+            waitUntil(timeoutMillis = 5_000) { cancelled.isCompleted }
+            assertEquals(4, second.reads.get())
+            runOnIdle { visible = true }
+            waitForText("45.0% remaining · 55.0% used")
         } finally {
             scope.cancel()
             http.close()
-        }
-    }
-
-    @Test
-    fun loadingMirrorsQuotaTracksWithContentInsets() {
-        for (theme in listOf(ColorScheme.Light, ColorScheme.Dark)) {
-            runDesktopComposeUiTest(width = 360, height = 780) {
-                mainClock.autoAdvance = false
-                setContent {
-                    CompositionLocalProvider(LocalDensity provides Density(1f)) {
-                        HermesTheme(theme) {
-                            SubscriptionUsageView(null, "Demo data · loading", {}, {})
-                        }
-                    }
-                }
-                mainClock.advanceTimeBy(240)
-                onNodeWithText("Subscription usage").assertExists()
-                onNodeWithContentDescription("Loading").assertExists()
-                val tracks = onAllNodes(SemanticsMatcher("full-width 6dp quota track") {
-                    it.boundsInRoot.height == 6f && it.boundsInRoot.width == 320f
-                }, useUnmergedTree = true)
-                tracks.assertCountEquals(4)
-                tracks.fetchSemanticsNodes().forEach { assertEquals(20f, it.boundsInRoot.left) }
-            }
         }
     }
 }

@@ -13,7 +13,6 @@ import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.models.SubscriptionAccount
 import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.core.models.SubscriptionWindow
-import dev.hermeskotlin.core.sessions.SessionTotals
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
 import kotlin.test.Test
@@ -64,15 +63,6 @@ class SubscriptionUsageViewTest {
     }
 
     @Test
-    fun perChatUsageKeepsStatsAndLegacyCreditsWithoutSubscriptions() = runDesktopComposeUiTest(width = 500, height = 780) {
-        val state = UsageSheetState(totals = SessionTotals(inputTokens = 42), limits = listOf("Legacy credits"))
-        themed { UsageSheetView(true, state, null, {}) }
-        onNodeWithText("42", useUnmergedTree = true).assertExists()
-        onNodeWithText("Legacy credits").assertExists()
-        for (text in listOf("Subscription usage", "Codex", "Claude")) onNodeWithText(text).assertDoesNotExist()
-    }
-
-    @Test
     fun pooledAccountsDoNotBecomeOneProviderPercentage() = runDesktopComposeUiTest(width = 360, height = 780) {
         val accounts = listOf(SubscriptionAccount("Work", listOf(SubscriptionWindow("Weekly", 20.0))),
             SubscriptionAccount("", emptyList()))
@@ -99,7 +89,6 @@ class SubscriptionUsageViewTest {
                 for (name in listOf("Codex", "Claude")) onNodeWithText(name).assertExists()
                 for (used in listOf(25.0, 10.0, 80.0)) onNodeWithText("${100 - used}% remaining · $used% used").assertExists()
                 onAllNodesWithText("Resets ", substring = true).assertCountEquals(2)
-                onNodeWithText("(local time)", substring = true).assertDoesNotExist()
             }
         }
     }

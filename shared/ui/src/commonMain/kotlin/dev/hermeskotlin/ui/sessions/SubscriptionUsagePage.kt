@@ -6,8 +6,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -20,6 +18,7 @@ import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.CloudOff
 import dev.hermeskotlin.ui.components.EmptyState
+import dev.hermeskotlin.ui.components.ListSkeleton
 import dev.hermeskotlin.ui.components.resetTime
 import dev.hermeskotlin.ui.components.uses24HourClock
 import com.composeunstyled.Text
@@ -32,7 +31,6 @@ import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.designsystem.*
 import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.designsystem.components.ButtonVariant
-import dev.hermeskotlin.designsystem.components.Skeleton
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.resources.*
@@ -49,7 +47,7 @@ import kotlin.time.Clock
 /** Profile subscription allowances, independent of any chat. The stock endpoint supplies cached windows. */
 @Composable
 internal fun SubscriptionUsagePage(
-    gateway: SavedGateway, profile: String?, onBack: () -> Unit,
+    gateway: SavedGateway, profile: String?, visible: Boolean, onBack: () -> Unit,
     models: ModelsApi = koinInject(), connection: GatewayConnection = koinInject(),
     clock: Clock = Clock.System,
 ) {
@@ -58,7 +56,8 @@ internal fun SubscriptionUsagePage(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by connection.state.collectAsStateWithLifecycle()
     val connected = (state as? ConnectionState.Connected)?.takeIf { it.gateway == gateway.gatewayUrl }
-    LaunchedEffect(gateway, profile, models, lifecycle, connected, revision) {
+    LaunchedEffect(gateway, profile, models, lifecycle, connected, revision, visible) {
+        if (!visible) return@LaunchedEffect
         subscriptions = subscriptions.copy(error = null)
         pollSubscriptionUsage(lifecycle, subscriptions.items, { models.subscriptions(connected, profile) },
             onError = { subscriptions = subscriptions.copy(error = it) }) { subscriptions = Loadable(items = it) }
@@ -113,31 +112,7 @@ internal fun SubscriptionUsageView(
                 Button(stringResource(Res.string.sessions_try_again), onClick = onRetry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
             }
         } else if (subscriptions == null) {
-            val loading = stringResource(Res.string.app_loading)
-            val headingHeight = with(LocalDensity.current) { Theme[typography][label].lineHeight.toDp() }
-            val labelHeight = with(LocalDensity.current) { Theme[typography][bodySmall].lineHeight.toDp() }
-            val valueHeight = with(LocalDensity.current) { Theme[typography][code].lineHeight.toDp() }
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScrollWithBar().padding(20.dp)
-                    .semantics(mergeDescendants = true) { contentDescription = loading },
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                repeat(2) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Skeleton(Modifier.fillMaxWidth(0.3f).height(headingHeight))
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            repeat(2) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Skeleton(Modifier.fillMaxWidth(0.32f).height(labelHeight))
-                                    Skeleton(Modifier.fillMaxWidth(0.75f).height(valueHeight))
-                                    Skeleton(Modifier.fillMaxWidth().height(6.dp), CircleShape)
-                                    Skeleton(Modifier.fillMaxWidth(0.55f).height(labelHeight))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            ListSkeleton()
         } else if (subscriptions.isEmpty()) {
             EmptyState(Lucide.ChartPie, stringResource(Res.string.sessions_subscription_empty), stringResource(Res.string.sessions_subscription_empty_detail))
         } else {
