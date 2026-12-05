@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import dev.hermeskotlin.designsystem.components.stripBidiIsolates
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.chat.BackgroundProcess
@@ -470,6 +471,12 @@ class ChatViewModel(
     private val commentTrays = mutableMapOf<String, List<PendingComment>>()
     private var lastCommentId = 0L
 
+    private data class ReplyQuote(val key: String, val prefix: String)
+
+    private var replyQuote: ReplyQuote? = null
+    /** Quotes in drafts left in other chats, scoped like the attachment tray. */
+    private val replyQuoteTrays = mutableMapOf<String, ReplyQuote>()
+
     /** The chat whose draft the composer holds; null while it's being restored, so nothing is saved over it. */
     private var draftOf: ChatTarget? = null
 
@@ -612,6 +619,8 @@ class ChatViewModel(
         if (tray.isEmpty()) trays.remove(trayKey(open, chat)) else trays[trayKey(open, chat)] = tray
         val comments = _comments.value
         if (comments.isEmpty()) commentTrays.remove(trayKey(open, chat)) else commentTrays[trayKey(open, chat)] = comments
+        val quote = replyQuote?.takeIf { text.startsWith(it.prefix) }
+        if (quote == null) replyQuoteTrays.remove(trayKey(open, chat)) else replyQuoteTrays[trayKey(open, chat)] = quote
         viewModelScope.launch { saveDraft(open, chat, text) }
     }
 
@@ -626,6 +635,7 @@ class ChatViewModel(
         val clean = outside && target.storedSessionId == null
         _attachments.value = trays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
         _comments.value = commentTrays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
+        replyQuote = replyQuoteTrays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }
         viewModelScope.launch {
             val saved = when {
                 clean -> null
@@ -1103,9 +1113,36 @@ class ChatViewModel(
     }
 
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) {
-        // The selection comes off the rendered text, so it carries the bidi isolates; the composer must not.
-        val quote = stripBidiIsolates(anchor.text).replace(Regex("""\s+"""), " ").trim().let { if (it.length > ASIDE_QUOTE_MAX) it.take(ASIDE_QUOTE_MAX).trimEnd() + "…" else it }
-        composer.setTextAndPlaceCursorAtEnd("/btw About “$quote” in ${source.label}: ")
+        replyQuote = null
+        composer.setTextAndPlaceCursorAtEnd("/btw About “${quoteOneLine(anchor.text)}” in ${source.label}: ")
+    }
+
+    override fun replyTo(key: String, text: String) {
+        // These drafts take a different Send path. An already-open menu can outlive the draft state.
+        if (_editing.value != null ||
+            (_attachments.value.isEmpty() && SlashCommand.looksLikeCommand(composer.text.trim().toString()))
+        ) return
+        // While an approval or clarify waits the composer is hidden, and the quote would land in it unseen.
+        if (state.value.inputRequests.isNotEmpty()) return
+        // The composer is still being filled from the saved draft; quoting first would lose the draft.
+        if (target != null && draftOf == null) return
+        val current = replyQuote?.takeIf { composer.text.startsWith(it.prefix) }
+        if (current?.key == key) {
+            // The keyboard may have dropped since; raise it even though the draft doesn't change.
+            viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
+            return
+        }
+        val prefix = "> ${quoteOneLine(text)}\n\n"
+        // A quote the tracker no longer knows (a restored draft, or text given back ahead of it) is still replaced.
+        val head = composer.text.toString()
+        val stale = current?.prefix
+            ?: head.indexOf("\n\n").takeIf { it > 0 && head.startsWith("> ") }?.let { head.substring(0, it + 2) }
+        composer.edit {
+            replace(0, stale?.length ?: 0, prefix)
+            selection = TextRange(prefix.length)
+        }
+        replyQuote = ReplyQuote(key, prefix)
+        viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
     }
 
     /** Shows [message], already in words (a picker's or a share's own), over the composer. */
@@ -1367,12 +1404,19 @@ class ChatViewModel(
         val attachments = _attachments.value
         val comments = _comments.value
         if (text.isBlank() && attachments.isEmpty() && comments.isEmpty()) return
+        // A quoted reply alone would go out as a turn that answers the agent with itself; keep it in the draft.
+        val quote = replyQuote
+        if (attachments.isEmpty() && comments.isEmpty() && quote != null &&
+            text.trimEnd() == quote.prefix.trimEnd()
+        ) return
         _editing.value?.let { key ->
             return if (_editingQueued.value) sendQueuedEdit(chat, key, text, comments) else sendEdit(chat, key, text, comments)
         }
         val command = SlashCommand.parse(text.trim()).takeIf { attachments.isEmpty() }
         if (command?.name == "") return
         discardImagePastes()
+        val sentQuote = replyQuote?.takeIf { text.startsWith(it.prefix) }
+        replyQuote = null
         // Commands run at once either way; they never become a turn to queue. Waiting comments stay for the next prompt.
         if (command != null) {
             composer.clearText()
@@ -1400,6 +1444,14 @@ class ChatViewModel(
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) {
                 giveBack(text)
+                // The quote the text came back with is tracked again; one quoted since the send started stays.
+                if (session.value === chat) {
+                    replyQuote = when {
+                        replyQuote?.takeIf { text.startsWith(it.prefix) } != null -> replyQuote
+                        sentQuote != null && text.startsWith(sentQuote.prefix) -> sentQuote
+                        else -> null
+                    }
+                }
                 _attachments.update { attachments + it }
                 _comments.update { comments + it }
             }
@@ -1718,9 +1770,6 @@ class ChatViewModel(
         /** What Explain asks of the agent about the selection. */
         const val EXPLAIN_NOTE = "Explain this in more detail."
 
-        /** How much of the selection a `/btw` question quotes. */
-        const val ASIDE_QUOTE_MAX = 160
-
         /** How long the Call Hermes shortcut waits for the gateway (a cold start connects in a few seconds). */
         const val VOICE_CONNECT_WAIT_MS = 30_000L
 
@@ -1728,6 +1777,22 @@ class ChatViewModel(
         const val READ_POSITION_WAIT_MS = 5_000L
     }
 }
+
+/** How much of a quoted reply or selection the composer takes: about two lines of it. */
+internal const val QUOTE_MAX = 160
+
+/**
+ * [text] on one line, cut to [QUOTE_MAX]: for the composer, where the bidi isolates the renderer puts
+ * around a reply have no place.
+ */
+internal fun quoteOneLine(text: String): String =
+    stripBidiIsolates(text).replace(Regex("""\s+"""), " ").trim().let { quote ->
+        // A pair cut in half would end the quote with a lone surrogate; the same guard as the file preview's.
+        val cut = quote.take(QUOTE_MAX).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }.trimEnd()
+        // The gateway expands `@file:` and the like anywhere in a prompt: a word joiner after each `@`
+        // keeps a quoted one from pulling in files the user never asked for.
+        cut.replace("@", "@\u2060") + if (quote.length > QUOTE_MAX) "…" else ""
+    }
 
 /** The start of gateway [file] for its viewer, read through [profile]; the reason in plain words when it can't be had. */
 internal suspend fun MediaApi.fileLoad(gateway: GatewayUrl, file: GatewayFile, profile: String?): FileLoad =
