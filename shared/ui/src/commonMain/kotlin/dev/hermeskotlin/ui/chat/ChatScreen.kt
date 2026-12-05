@@ -229,6 +229,11 @@ import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.WifiOff
 import com.composables.icons.lucide.History
 import dev.hermeskotlin.ui.components.savedCopyLabel
+import dev.hermeskotlin.ui.components.failureWords
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.ui.inbox.Words as SaidWords
+import dev.hermeskotlin.ui.inbox.text as wordsText
+import dev.hermeskotlin.ui.inbox.words
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.widthIn
@@ -457,6 +462,13 @@ fun ChatScreen(
     val picker = viewModel.picker.collectAsStateWithLifecycle().value
     val connection = viewModel.connectionState.collectAsStateWithLifecycle().value
     val connected = connection is ConnectionState.Connected
+    // Why the last attempt failed, said again while the next one is under way rather than flicking to "Reconnecting…".
+    var lastFailure by remember(target.gateway.url) { mutableStateOf<GatewayFailure?>(null) }
+    when (connection) {
+        is ConnectionState.Reconnecting -> lastFailure = connection.failure
+        is ConnectionState.Connecting -> Unit
+        else -> lastFailure = null
+    }
     val attachments = viewModel.attachments.collectAsStateWithLifecycle().value
     val attachmentError = viewModel.attachmentError.collectAsStateWithLifecycle().value?.text()
     var modelsOpen by remember { mutableStateOf(false) }
@@ -646,7 +658,7 @@ fun ChatScreen(
         picker = picker,
         connected = connected,
         connectionLabel = connectionLabel(connection),
-        linkStatus = linkStatus(connection)?.let { stringResource(it) },
+        linkStatus = linkStatus(connection, target.gateway.gatewayUrl.host, lastFailure)?.wordsText(),
         onRetryConnection = viewModel::retryConnection,
         attachments = attachments,
         attachmentError = attachmentError,
@@ -2650,17 +2662,15 @@ internal fun connectionLabelKey(state: ConnectionState): StringResource = when (
 }
 
 /**
- * What the chat says while the link is being made again: waiting for the network when the gateway can't be reached
- * at all, else reconnecting. Null when it's up, or down for good (the title says so then).
+ * What the chat says while the link is being made again: why it failed, naming [host] ([failureWords]), else
+ * reconnecting. A retry under way says why the one before it failed ([lastFailure]). Null when it's up, or down for
+ * good (the title says so then).
  */
-internal fun linkStatus(state: ConnectionState): StringResource? = when (state) {
-    is ConnectionState.Reconnecting -> if (state.reason.startsWith(UNREACHABLE)) Res.string.chat_link_waiting_network else Res.string.chat_link_reconnecting
-    is ConnectionState.Connecting -> if (state.attempt > 1) Res.string.chat_link_reconnecting else null
+internal fun linkStatus(state: ConnectionState, host: String, lastFailure: GatewayFailure? = null): SaidWords? = when (state) {
+    is ConnectionState.Reconnecting -> failureWords(state.failure, host) ?: words(Res.string.chat_link_reconnecting)
+    is ConnectionState.Connecting -> if (state.attempt > 1) lastFailure?.let { failureWords(it, host) } ?: words(Res.string.chat_link_reconnecting) else null
     is ConnectionState.Connected, ConnectionState.Idle, ConnectionState.SessionExpired, is ConnectionState.Failed -> null
 }
-
-/** GatewayConnection's reason when the ticket request never reached the gateway (no network, or it's down). */
-private const val UNREACHABLE = "Can't reach gateway"
 
 /** The banner over the chat while the gateway can't be reached: where, what's being done about it, and Retry now. */
 @Composable

@@ -42,6 +42,9 @@ internal class AuthorityRequests(private val newId: () -> String = ::randomId) {
     /** The subscription the chat [sessionId] is attached to this socket with; null if none is known. */
     suspend fun subscription(sessionId: String): String? = lock.withLock { subscriptions[sessionId] }
 
+    /** Every chat id currently attached to this socket on the session authority. */
+    suspend fun subscribedSessions(): Set<String> = lock.withLock { subscriptions.keys.toSet() }
+
     /** [params] for [method] as this gateway takes them. */
     suspend fun prepare(method: String, params: JsonObject): JsonObject {
         val sessionId = params.text("session_id")

@@ -77,6 +77,12 @@
     <string name="call_reason_approval">Needs your approval</string>
     <string name="call_reason_question">Has a question for you</string>
     <string name="call_reason_agent">Calling you</string>
+    <string name="call_audio_output">Audio output</string>
+    <string name="call_audio_earpiece">Phone earpiece</string>
+    <string name="call_audio_speaker">Speaker</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Headset</string>
+    <string name="call_audio_output_error">Couldn’t switch audio output.</string>
     <string name="call_ended">Call ended</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Listening</string>

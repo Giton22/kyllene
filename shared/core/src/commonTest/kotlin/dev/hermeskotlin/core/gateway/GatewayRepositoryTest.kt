@@ -4,6 +4,8 @@ import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class GatewayRepositoryTest {
@@ -11,6 +13,7 @@ class GatewayRepositoryTest {
     private val home = SavedGateway("http://100.64.0.1:9119")
     private val work = SavedGateway("https://hermes.work.example")
     private val lab = SavedGateway("http://lab.local:9119")
+    private val lan = SavedGateway("http://192.168.1.20:9119")
 
     @Test
     fun theOneGatewayEarlierBuildsKeptBecomesTheFirstSavedOne() = runTest {
@@ -177,5 +180,99 @@ class GatewayRepositoryTest {
 
         repo.setClientCert(home.url, null)
         assertNull(repo.current()?.clientCertAlias)
+    }
+
+    @Test
+    fun twoAddressesBecomeOneMachineAndAThirdJoinsThem() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(home)
+        repo.save(lan)
+        repo.save(work)
+
+        repo.setGroup(lan.url, home.url)
+        val group = assertNotNull(repo.all().find(home.url)?.group)
+        assertEquals(group, repo.all().find(lan.url)?.group)
+        assertEquals(listOf(lan.url), repo.all().sameMachine(home.url).map { it.url })
+
+        // Either way round: picking an ungrouped gateway from a grouped one brings it in.
+        repo.setGroup(home.url, work.url)
+        assertEquals(listOf(group, group, group), repo.all().gateways.map { it.group })
+        assertEquals(listOf(home.url, lan.url), repo.all().sameMachine(work.url).map { it.url })
+        assertEquals(emptyList(), GatewayList(listOf(lab)).sameMachine(lab.url))
+    }
+
+    @Test
+    fun noneTakesAGatewayOutAndALoneOneIsNoGroup() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(home)
+        repo.save(lan)
+        repo.save(work)
+        repo.setGroup(lan.url, home.url)
+        repo.setGroup(work.url, home.url)
+
+        repo.setGroup(work.url, null)
+        assertNull(repo.all().find(work.url)?.group)
+        assertNotNull(repo.all().find(home.url)?.group)
+
+        // With its only partner out, the other has no machine to move to either.
+        repo.setGroup(lan.url, null)
+        assertEquals(listOf(null, null, null), repo.all().gateways.map { it.group })
+    }
+
+    @Test
+    fun movingToAnotherMachineLeavesTheOldGroupBehind() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        listOf(home, lan, work, lab).forEach { repo.save(it) }
+        repo.setGroup(lan.url, home.url)
+        repo.setGroup(lab.url, work.url)
+
+        repo.setGroup(lan.url, work.url)
+
+        val list = repo.all()
+        assertNull(list.find(home.url)?.group)
+        assertEquals(list.find(work.url)?.group, list.find(lan.url)?.group)
+        assertEquals(list.find(work.url)?.group, list.find(lab.url)?.group)
+        assertNotEquals(null, list.find(lab.url)?.group)
+    }
+
+    @Test
+    fun removingTheLastPartnerClearsTheGroup() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(home)
+        repo.save(lan)
+        repo.setGroup(lan.url, home.url)
+
+        repo.remove(lan.url)
+
+        assertNull(repo.all().find(home.url)?.group)
+    }
+
+    @Test
+    fun signingInAgainKeepsTheMachine() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(home)
+        repo.save(lan)
+        repo.setGroup(lan.url, home.url)
+        val group = repo.all().find(home.url)?.group
+
+        // The sign-in page's copy was taken before the gateway was grouped.
+        repo.save(home)
+
+        assertEquals(group, repo.all().find(home.url)?.group)
+        assertNotNull(group)
+    }
+
+    @Test
+    fun gatewaysStoredBeforeGroupsStillRead() = runTest {
+        val store = InMemoryKeyValueStore()
+        store.put(
+            "gateways.v1",
+            """{"gateways":[{"url":"http://100.64.0.1:9119","provider":"basic","name":"Home"}],"currentUrl":"http://100.64.0.1:9119"}""",
+        )
+
+        val list = GatewayRepository(store).all()
+
+        assertEquals(home.copy(name = "Home"), list.current)
+        assertNull(list.current?.group)
     }
 }
