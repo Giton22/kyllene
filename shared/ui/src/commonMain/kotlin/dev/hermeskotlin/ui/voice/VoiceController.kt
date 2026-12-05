@@ -21,6 +21,10 @@ import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceDictationUnavailable
 import dev.hermeskotlin.core.voice.LiveAudioOutput
 import dev.hermeskotlin.core.voice.LiveCalls
+import dev.hermeskotlin.core.custom.ReplyOutput
+import dev.hermeskotlin.core.custom.VoiceDevice
+import dev.hermeskotlin.core.custom.WatchReplyOutput
+import dev.hermeskotlin.core.custom.WatchReplyRoute
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
 import dev.hermeskotlin.core.voice.ReadAloudControls
@@ -158,6 +162,11 @@ class VoiceController(
     private val deviceLock: DeviceLock = DeviceLock.None,
     /** Holds Read aloud up while Herald is out of sight; without it, leaving the app stops the reading. */
     private val readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /**
+     * The connected watch, which reads a Talk reply when that's where it belongs. Not last, so a trailing lambda still
+     * goes to [liveCalls].
+     */
+    private val watchOutput: () -> WatchReplyOutput? = { WatchReplyRoute.output },
     private val liveCalls: LiveCalls? = null,
 ) {
     private val _chat = MutableStateFlow(VoiceChatState())
@@ -245,6 +254,50 @@ class VoiceController(
     private var talkArmed = false
     /** The Talk request under way (recording, sending, read aloud); End drops it, back to Ready. */
     private var talkTurn: Job? = null
+    /**
+     * The watch picked for this turn's reply when its voice became due ([watchRouteNow]); null: the phone's. It's only
+     * ever picked for its earphones, so it reads only through them.
+     */
+    private var watchRoute: WatchReplyOutput? = null
+
+    /**
+     * A Talk reply is read on the watch when [ReplyOutput] picks it from what's connected now (earphones on the watch
+     * and none on the phone) and the watch said it can play it. A watch that said nothing (none, or an older one) never
+     * is: the phone reads.
+     */
+    private fun watchRouteNow(): WatchReplyOutput? {
+        if (talkPresses == null) return null
+        val watch = watchOutput() ?: return null
+        val state = watch.watchOutput() ?: return null
+        val device = ReplyOutput.choose(VoiceDevice.Phone, player.earphonesConnected(), state.earphones)
+        return watch.takeIf { device == VoiceDevice.Watch && state.canPlay }
+    }
+
+    /**
+     * Reads [text] on the watch, through its earphones only; Skip, End, the chat ending, a new request there or its
+     * Stop cut it. Nothing of it reached the watch (not connected, refused, no answer): it isn't read anywhere, rather
+     * than on the phone's speaker; and once it went, it's never read again here.
+     */
+    private suspend fun speakOnWatch(watch: WatchReplyOutput, text: String, gateway: GatewayUrl, profile: String?) = coroutineScope {
+        voiced = text
+        val chunks = speechChunks(text, maxChars = WATCH_CLIP_CHARS)
+        val job = launch {
+            watch.play(gateway.value, chunks.size, earphonesOnly = true) { index ->
+                if (index >= chunks.size) null
+                else when (val result = audio.speak(gateway, chunks[index], profile)) {
+                    is ApiResult.Success -> result.value
+                    else -> {
+                        _chat.update { it.copy(error = result.errorMessage ?: getString(Res.string.voice_error_voice_reply)) }
+                        null
+                    }
+                }
+            }
+        }
+        speechJob = job
+        // Only this reading's own job is let go: a newer one keeps its Skip.
+        try { job.join() } finally { if (speechJob === job) speechJob = null }
+    }
+
     /** Send was asked for this Talk recording; told to the recorder again once it's running. */
     @Volatile private var talkSend = false
     /** Herald is out of sight now (unlike [away], which stays set until the next chat). */
@@ -659,6 +712,8 @@ class VoiceController(
     ): Turn {
         // Each turn listens over its reply afresh, a turn that starts on a question already asked included.
         echoHolds = 0
+        // No earlier turn's watch route carries over, the early path for a question asked included.
+        watchRoute = null
         // Hermes already waits on an answer (the chat opened from a call for one): that comes first, then the rest of
         // its turn, whose reply follows the last prompt.
         if (mayOpenQuestion && cutIn == null && session.state.value.inputRequests.any(VoiceAnswers::canAsk)) {
@@ -719,6 +774,12 @@ class VoiceController(
             if (waitForStart) withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
             val stream = opening.await()
             handedOver = true
+            // The watch reads it: nothing of it is voiced here as it's written.
+            watchRoute = watchRouteNow()
+            if (watchRoute != null) {
+                withContext(NonCancellable) { runCatching { stream?.close() } }
+                return Voiced.No
+            }
             // Voiced while it's written where the gateway can; otherwise read out once it's done.
             return speakAsWritten(stream, session, sentAt)
         } finally {
@@ -964,7 +1025,13 @@ class VoiceController(
 
         // An error left from asking (an unclear last try, answered elsewhere after) isn't this reading's.
         _chat.update { it.copy(phase = VoicePhase.Speaking, caption = text, captionIsVoice = true, error = null) }
-        val cut = overVoice(session, gateway, profile, activity) { speak(text, gateway, profile) }
+        // Picked for the watch, checked again now. Picked for its earphones, which are gone since: read here only if
+        // earphones are on the phone now, never on a speaker. Picked now if its voice came only now (Talk's owned final
+        // is read once it's done).
+        val picked = watchRoute ?: watchRouteNow()
+        val route = picked?.let { watchRouteNow() }
+        if (picked != null && route == null && !player.earphonesConnected()) return Turn.Done
+        val cut = overVoice(session, gateway, profile, activity) { if (route != null) speakOnWatch(route, text, gateway, profile) else speak(text, gateway, profile) }
         if (cut is Cut.Over) return cut.turn
         // The voice couldn't be made or played (a provider's 429, say).
         return if (_chat.value.error == null) Turn.Done else Turn.Failed
@@ -1579,6 +1646,8 @@ class VoiceController(
         /** The words where the catalogue can't be read (host tests); the app says them in its language. */
         const val NOTHING_HEARD = "Didn't catch anything."
         const val LIVE_UNAVAILABLE = "Live voice isn't set up for this profile on your gateway. Turn Phone Live off to record requests instead."
+        /** A reply read on the watch goes in short pieces, each made and sent while the one before plays. */
+        const val WATCH_CLIP_CHARS = 400
         const val HEADSET_LOST = "Your earphones disconnected, so the voice chat stopped instead of playing on the phone's speaker."
         const val HEADSET_MIC_UNAVAILABLE = "Your earphones' microphone can't be used here, so the phone's microphone is listening."
 

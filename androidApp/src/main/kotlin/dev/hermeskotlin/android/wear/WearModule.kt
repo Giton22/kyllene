@@ -3,6 +3,8 @@ package dev.hermeskotlin.android.wear
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.graphics.scale
+import dev.hermeskotlin.core.custom.WatchReplyRoute
+import dev.hermeskotlin.ui.voice.PhoneReplyVoice
 import dev.hermeskotlin.android.pebble.PebbleOutbox
 import dev.hermeskotlin.android.pebble.PebbleRequests
 import dev.hermeskotlin.android.pebble.PebbleRinger
@@ -32,7 +34,12 @@ val wearModule = module {
     single<WatchOutbox> { RoutingOutbox(get(wearOsOutbox), get()) }
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
-    single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
+    // A watch ask's reply may be read on the phone, and a phone Talk reply on the watch, when that's where it belongs
+    // (ReplyOutput).
+    single {
+        WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords, phoneOutput = PhoneReplyVoice(get()))
+            .also { WatchReplyRoute.output = it }
+    }
     single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail) }
     single { WearRequests(get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.

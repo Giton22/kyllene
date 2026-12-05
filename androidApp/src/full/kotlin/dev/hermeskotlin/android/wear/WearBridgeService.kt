@@ -1,5 +1,8 @@
 package dev.hermeskotlin.android.wear
 
+import dev.hermeskotlin.wearlink.WatchOutput
+import dev.hermeskotlin.wearlink.PhoneReplyStop
+import dev.hermeskotlin.wearlink.PhoneReplyAck
 import com.google.android.gms.wearable.ChannelClient
 import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.Wearable
@@ -60,6 +63,10 @@ class WearBridgeService : WearableListenerService() {
                 keepUp()
             }
             WearPaths.STOP -> WearJson.decode<WatchStop>(event.data)?.let { relay.stop(it.askId) }
+            // What the watch can play a reply through, and a phone reply it took, stopped or finished there.
+            WearPaths.OUTPUT -> WearJson.decode<WatchOutput>(event.data)?.let { relay.output(node, it) }
+            WearPaths.PHONE_REPLY_STOP -> WearJson.decode<PhoneReplyStop>(event.data)?.let { relay.phoneReplyStopped(it.replyId, it.finished) }
+            WearPaths.PHONE_REPLY_ACK -> WearJson.decode<PhoneReplyAck>(event.data)?.let { relay.phoneReplyAccepted(it.replyId) }
             WearPaths.DEFAULT_CALL -> WearJson.decode<String>(event.data)?.let { relay.defaultCall(node, it); keepUp() }
             WearPaths.CALL_START, WearPaths.BOT_CALL_START, WearPaths.DEFAULT_CALL_START -> WearJson.decode<CallStart>(event.data)?.let {
                 if (event.path == WearPaths.BOT_CALL_START && it.botProfile.isNullOrBlank()) return

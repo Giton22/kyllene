@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -59,6 +60,29 @@ class SpeechOut(private val context: Context) {
         }
     }
     private var listeningForUnplug = false
+
+    /** Told when an output comes or goes (earbuds, a headset), to tell the phone. */
+    var onOutputsChanged: (() -> Unit)? = null
+
+    init {
+        // Event-driven, not polled: Android calls it as audio devices connect and disconnect.
+        runCatching {
+            context.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(
+                object : AudioDeviceCallback() {
+                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { onOutputsChanged?.invoke() }
+                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { onOutputsChanged?.invoke() }
+                },
+                main,
+            )
+        }
+    }
+
+    /** Earphones or a headset are connected to the watch, to say so with an ask. */
+    fun earphones(): Boolean {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        val earphones = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) EARPHONES + AudioDeviceInfo.TYPE_BLE_HEADSET else EARPHONES
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in earphones }
+    }
 
     private fun speakingNow(on: Boolean) {
         _speaking.value = on
@@ -218,6 +242,14 @@ class SpeechOut(private val context: Context) {
 
         /** How long the next clip may take after the last one ended: the gateway makes one in a few seconds. */
         const val CLIP_WITHIN_MS = 20_000L
+        /** Outputs that are earphones or a headset, not a speaker. */
+        val EARPHONES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
         val AUDIBLE = setOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,

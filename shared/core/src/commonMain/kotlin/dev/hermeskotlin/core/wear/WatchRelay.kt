@@ -1,5 +1,17 @@
 package dev.hermeskotlin.core.wear
 
+import kotlinx.coroutines.job
+import dev.hermeskotlin.wearlink.WatchOutput
+import dev.hermeskotlin.wearlink.PhoneReplyStop
+import dev.hermeskotlin.wearlink.PhoneReplyStart
+import dev.hermeskotlin.core.voice.SpokenAudio
+import dev.hermeskotlin.core.custom.WatchReplyOutput
+import dev.hermeskotlin.core.custom.WatchOutputState
+import dev.hermeskotlin.core.custom.WatchDelivery
+import dev.hermeskotlin.core.custom.ReplyOutput
+import dev.hermeskotlin.core.custom.PhoneReplyOutput
+import dev.hermeskotlin.core.custom.VoiceDevice
+import kotlinx.coroutines.currentCoroutineContext
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
@@ -111,7 +123,97 @@ class WatchRelay(
     private val settings: SettingsStore,
     private val profilesApi: ProfilesApi,
     private val words: WatchCallWords = WatchCallWords.English,
-) {
+    /**
+     * The phone reading a watch ask's reply when [ReplyOutput] picks it (earphones on the phone only); null: always the watch.
+     */
+    private val phoneOutput: PhoneReplyOutput? = null,
+) : WatchReplyOutput {
+    /** What the watch [Pair.first] last said it can play through ([WearPaths.OUTPUT]). */
+    private val watchOutputs = AtomicReference<Pair<String, WatchOutputState>?>(null)
+
+    /**
+     * A phone reply being read on the watch, from its start until the watch says it's done, it's stopped, or its
+     * time is up; one at a time.
+     */
+    private class PhoneReading(val replyId: String, val job: Job) {
+        val stage = MutableStateFlow(Stage.Asked)
+        /** The watch said it stopped or finished: it needn't be told to stop. */
+        @kotlin.concurrent.Volatile var endedThere = false
+    }
+
+    private enum class Stage { Asked, Accepted, Ended }
+
+    private val phoneReply = AtomicReference<PhoneReading?>(null)
+
+    /** The watch [node] told what it can play a reply through, as it changed or its link started. */
+    fun output(node: String, output: WatchOutput) {
+        watchOutputs.store(node to WatchOutputState(output.earphones, output.canPlay))
+    }
+
+    override fun watchOutput(): WatchOutputState? = watchOutputs.load()?.second
+
+    /** The watch took the phone reply [replyId]; a stale one's changes nothing. */
+    fun phoneReplyAccepted(replyId: String) {
+        phoneReply.load()?.takeIf { it.replyId == replyId }?.stage?.compareAndSet(Stage.Asked, Stage.Accepted)
+    }
+
+    /**
+     * The watch stopped, refused or ([finished]) played to its end the phone reply [replyId]: no more of it is
+     * made or sent. A stale one's changes nothing.
+     */
+    fun phoneReplyStopped(replyId: String, finished: Boolean = false) {
+        val reading = phoneReply.load()?.takeIf { it.replyId == replyId } ?: return
+        val taken = reading.stage.value == Stage.Accepted
+        reading.endedThere = true
+        reading.stage.value = Stage.Ended
+        // Stopped there while its clips are made: no more are. A refusal (before it was taken) isn't a cancel: the
+        // caller hears nothing went.
+        if (!finished && taken) reading.job.cancel()
+    }
+
+    /** What the watch [node] said may no longer hold (it didn't answer, or said no): asked again before use. */
+    private fun forgetOutput(node: String) {
+        val known = watchOutputs.load() ?: return
+        if (known.first == node) watchOutputs.compareAndSet(known, null)
+    }
+
+    override suspend fun play(gateway: String, count: Int, earphonesOnly: Boolean, next: suspend (index: Int) -> SpokenAudio?): WatchDelivery {
+        val node = watchOutputs.load()?.first ?: return WatchDelivery.NotStarted
+        val replyId = WearPaths.PHONE_REPLY_ID_PREFIX + kotlin.random.Random.nextLong().toULong().toString(16)
+        val reading = PhoneReading(replyId, currentCoroutineContext().job)
+        // One reply read on the watch at a time: the one before stops there first.
+        phoneReply.exchange(reading)?.job?.cancel()
+        try {
+            // Not sent (the watch isn't connected, say): no clip follows, so nothing can sound there.
+            if (!outbox.sendSafely(node, WearPaths.PHONE_REPLY, WearJson.encode(PhoneReplyStart(replyId, count, gateway, earphonesOnly)))) {
+                forgetOutput(node)
+                return WatchDelivery.NotStarted
+            }
+            // Its clips go only once the watch took it, so none comes before the watch knows the reply.
+            val answer = withTimeoutOrNull(PHONE_REPLY_ACCEPT_MS) { reading.stage.first { it != Stage.Asked } }
+            if (answer != Stage.Accepted) {
+                // Refused (busy, earphones gone) or no answer: nothing was sent, and what it said is asked again.
+                forgetOutput(node)
+                return WatchDelivery.NotStarted
+            }
+            var sent = 0
+            for (index in 0 until count) {
+                val clip = next(index) ?: break
+                // A clip that may not have gone: never sent again, and nothing more after it.
+                if (!outbox.streamSafely(node, WearPaths.speechPath(replyId, index, count, clip.mimeType), clip.bytes)) break
+                sent++
+            }
+            // Sent isn't played: the reply stays this turn's until the watch says it's done, so End, Skip, a new
+            // request or Stop still stop it there. Bounded, should that never come (the watch gone, say).
+            if (sent == count) withTimeoutOrNull(PHONE_REPLY_PLAYBACK_MS_PER_CLIP * count + PHONE_REPLY_PLAYBACK_SLACK_MS) { reading.stage.first { it == Stage.Ended } }
+            return WatchDelivery.Started
+        } finally {
+            // Cut short, or its time up: the watch drops what it still has. Not if it said so itself.
+            if (!reading.endedThere) withContext(NonCancellable) { outbox.sendSafely(node, WearPaths.PHONE_REPLY_STOP, WearJson.encode(PhoneReplyStop(replyId))) }
+            phoneReply.compareAndSet(reading, null)
+        }
+    }
+
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
     private val _busy = MutableStateFlow(false)
@@ -185,6 +287,8 @@ class WatchRelay(
     fun ask(node: String, ask: WatchAsk, recording: ByteArray? = null) {
         // Busy at once, before the caller returns: that is when Android still lets the app keep itself up.
         asking = true
+        // A new request on the watch: a phone reply read there stops.
+        phoneReply.load()?.job?.cancel()
         scope.launch {
             turnLock.withLock {
                 // Joined, so the old turn's last update can't land after the new one's first.
@@ -243,6 +347,8 @@ class WatchRelay(
 
     /** The watch asked to stop: the running turn ends and the voice goes quiet. */
     fun stop(askId: String) {
+        // The watch's Stop also stops a phone reply read there.
+        phoneReply.load()?.job?.cancel()
         scope.launch {
             val stopped = turnLock.withLock {
                 if (askId != turnAskId) return@withLock false
@@ -674,9 +780,68 @@ class WatchRelay(
         val replyText = reply?.text.orEmpty()
         // Only punctuation left ("?!", say) has no words to voice and makes no pieces: nothing to read, not "coming".
         val spoken = if (ask.speak && reply?.outcome != TurnOutcome.Interrupted) speakableText(replyText).takeIf(::hasWordsToSay).orEmpty() else ""
-        tell(done.copy(phase = ReplyPhase.Done, text = clipForWatch(replyText), speech = if (spoken.isEmpty()) ReplySpeech.Off else ReplySpeech.Coming))
-        if (spoken.isNotEmpty() && !speak(node, ask.id, spoken, gateway, profile)) {
+        // Read once, on one device: the phone, when it's picked and its voice is free. Picked for its earphones, a
+        // device plays it only through earphones still there.
+        val output = if (spoken.isNotEmpty()) outputFor(ask) else ReplyDevice(VoiceDevice.Watch, earphonesOnly = false)
+        val onPhone = output.device == VoiceDevice.Phone
+        tell(
+            done.copy(
+                phase = ReplyPhase.Done,
+                text = clipForWatch(replyText),
+                speech = if (spoken.isEmpty() || onPhone) ReplySpeech.Off else ReplySpeech.Coming,
+                earphonesOnly = !onPhone && output.earphonesOnly,
+            ),
+        )
+        if (spoken.isEmpty()) return
+        if (onPhone) return readOnPhone(spoken, gateway, profile, output.earphonesOnly)
+        if (!speak(node, ask.id, spoken, gateway, profile)) {
             tell(last.copy(speech = ReplySpeech.Unavailable))
+        }
+    }
+
+    /** Where a reply is read, and whether only because that device had earphones (none on the other). */
+    private data class ReplyDevice(val device: VoiceDevice, val earphonesOnly: Boolean)
+
+    /**
+     * Where [ask]'s reply is read. An older watch, which doesn't say whether it has earphones, keeps it, as before; so
+     * does a watch whose phone has another voice on (a call, a voice chat).
+     */
+    private fun outputFor(ask: WatchAsk): ReplyDevice {
+        val phone = phoneOutput ?: return ReplyDevice(VoiceDevice.Watch, earphonesOnly = false)
+        val watchEarphones = ask.earphones ?: return ReplyDevice(VoiceDevice.Watch, earphonesOnly = false)
+        val phoneEarphones = phone.earphones()
+        val device = ReplyOutput.choose(VoiceDevice.Watch, phoneEarphones, watchEarphones)
+        val forEarphones = phoneEarphones != watchEarphones
+        return when {
+            device == VoiceDevice.Watch -> ReplyDevice(VoiceDevice.Watch, earphonesOnly = forEarphones)
+            phone.free() -> ReplyDevice(VoiceDevice.Phone, earphonesOnly = forEarphones)
+            else -> ReplyDevice(VoiceDevice.Watch, earphonesOnly = false)
+        }
+    }
+
+    /**
+     * Reads [text] on the phone, clip by clip; [earphonesOnly], only through earphones still connected once the route
+     * is open. A child of the turn: a new watch ask or the watch's Stop, cancelling the turn, stops it too, the clip
+     * playing as well. The watch was already told the reply has no voice there, so it's never heard twice; nor is it
+     * moved to the watch when the phone can't play it, since the phone was picked for earphones the watch hasn't got.
+     */
+    private suspend fun readOnPhone(text: String, gateway: GatewayUrl, profile: String?, earphonesOnly: Boolean) {
+        val phone = phoneOutput ?: return
+        val chunks = speechChunks(text, maxChars = WATCH_SPEECH_CHARS)
+        val lease = scope.launch { audio.ttsLease(gateway, true, profile) }
+        try {
+            phone.play(earphonesOnly) { index ->
+                if (index >= chunks.size) null
+                else when (val result = audio.speak(gateway, chunks[index], profile)) {
+                    is ApiResult.Success -> result.value
+                    else -> null
+                }
+            }
+        } finally {
+            scope.launch {
+                lease.join()
+                audio.ttsLease(gateway, false, profile)
+            }
         }
     }
 
@@ -766,6 +931,11 @@ class WatchRelay(
         private const val MAX_TITLE = 80
         private const val CONNECT_MS = 10_000L
         private const val TURN_START_MS = 15_000L
+        /** How long the watch has to take a phone reply; past it, nothing of it went there, and it's given up on. */
+        private const val PHONE_REPLY_ACCEPT_MS = 8_000L
+        /** How long a phone reply sent to the watch may take to play there, a clip at a time, then some. */
+        private const val PHONE_REPLY_PLAYBACK_MS_PER_CLIP = 60_000L
+        private const val PHONE_REPLY_PLAYBACK_SLACK_MS = 30_000L
         private const val UPDATE_EVERY_MS = 400L
         private const val RELEASE_AFTER_MS = 30_000L
         private const val LIVE_VOICE_CHECK_MS = 5 * 60_000L
