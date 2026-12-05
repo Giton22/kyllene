@@ -261,7 +261,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 
 ### Bots (Hermes Bot Mode; design in `docs/bot-mode-integration.md`)
 - [x] Chats | Bots switch at the top of the sidebar, remembered per gateway
-- [x] Bot roster (`profiles.list` over the socket, polled every 5 s while shown): Desktop's face (picture, or its shape and hue from the name), name, latest line of the Bot Chat, age, unread dot, working dot; hidden bots left out
+- [x] Bot roster (`profiles.list` over the socket, polled every 5 s while shown): compact rows with the bot's face (picture, or its shape and hue from the name), name, latest line of the Bot Chat, unread and working status; hidden bots left out
 - [x] Tapping a bot opens its one permanent Bot Chat in the bot's profile without changing the Chats profile; a bot that never had one gets it started (`session.create` hidden + `follow_profile_config`, `session.title "Bot Chat"`), never a second one when a lookup can't be trusted
 - [x] In a Bot Chat, `/new` and `/reset` compress instead; `/title`, Rename, Pin, Archive and Delete are kept away from it
 - [x] Messages from other bots (`Message from 🤖 …`) show as the sender's note in every chat, not as the user's prompt
@@ -282,7 +282,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Each bot a launcher conversation shortcut; `hermes://bot/<profile>` opens its chat
 - [x] @mentions: `@` in the composer offers the bots with their faces; picking inserts `@handle`
 - [x] Bot exchanges drawn as a conversation: the other bot speaking in its colour, this bot's messages to it as "To X" notes
-- [x] Needs-you inbox across bots: at the top of the roster, bots held up on an answer (approval, question, secret) first, then bots with a ⚠, then failing routines, one row each, tapping to the chat or the routines; the count on the Bots tab; a held-up bot's own row says so
+- [x] Needs-you inbox across bots: at the top of the roster, bots held up on an answer (approval, question, secret) first, then bots with a ⚠, then failing routines, one compact row each with a warning icon, tapping to the chat or the routines; the count on the Bots tab; a held-up bot's own row says so
 - [x] Share-to-bot: bots show in the share sheet; a share opens the bot's chat with the content after what was typed there (nothing sends until you do). Shortcuts follow the roster, so a removed or renamed bot leaves the share sheet, and a share to one that's gone opens a new chat instead
 - [ ] "Ask <bot>" by voice, a Settings switch for bot notifications
 - [x] Rooms: Desktop rooms read-only from the `hermes-bots-groups` mirror; hosted rooms (`groups.*`) to take part
