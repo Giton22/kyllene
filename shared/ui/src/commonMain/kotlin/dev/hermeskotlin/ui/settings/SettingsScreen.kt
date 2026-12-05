@@ -147,6 +147,7 @@ import com.composables.icons.lucide.Smartphone
 import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.Watch
 import com.composables.icons.lucide.WrapText
+import com.composables.icons.lucide.KeyRound
 import com.composables.icons.lucide.Wrench
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
@@ -271,6 +272,7 @@ fun SettingsScreen(
     onOpenGateways: () -> Unit,
     /** The profile the chats use, where Suggested replies looks for its plugin; null: the launch profile. */
     profile: String? = null,
+    onRegisterVaultClose: ((() -> Unit)?) -> Unit = {},
     viewModel: SettingsViewModel = koinViewModel(),
     backup: BackupViewModel = koinViewModel(),
 ) {
@@ -298,6 +300,8 @@ fun SettingsScreen(
     var languageOpen by rememberSaveable { mutableStateOf(LanguagePageReturn.take()) }
     var connectedDevicesOpen by remember { mutableStateOf(false) }
     var creditsOpen by remember { mutableStateOf(false) }
+    // Saveable (only the flag, never the form): rotation or night-mode keeps Saved logins open with the view model's form.
+    var vaultOpen by rememberSaveable { mutableStateOf(false) }
     // Read again when the App icon page closes, so its row names the icon just applied.
     val appIcons = key(appIconOpen) { rememberAppIcons() }
     val language = rememberLanguageChoice()
@@ -311,10 +315,10 @@ fun SettingsScreen(
     val importBackup = rememberBackupFilePicker(onPicked = backup::openFile, onError = backup::openFailed)
     // Notifications anywhere asked for from a restore's summary: the same question its switch asks.
     var pushAsked by remember { mutableStateOf(false) }
-    PlatformBackHandler(enabled = !checkOpen && !phoneToolsOpen && !appIconOpen && !startInstructionOpen && !callTargetOpen && !languageOpen && !connectedDevicesOpen && !sidebarPagesOpen && !creditsOpen && !backupOpen, onBack = onBack)
+    PlatformBackHandler(enabled = !checkOpen && !phoneToolsOpen && !appIconOpen && !startInstructionOpen && !callTargetOpen && !languageOpen && !connectedDevicesOpen && !sidebarPagesOpen && !creditsOpen && !vaultOpen && !backupOpen, onBack = onBack)
     // A page opened over Settings takes the keyboard from the search, so nothing typed there lands in a hidden query.
     val focus = LocalFocusManager.current
-    val pageOver = phoneToolsOpen || appIconOpen || startInstructionOpen || callTargetOpen || languageOpen || connectedDevicesOpen || sidebarPagesOpen || creditsOpen || backupOpen
+    val pageOver = phoneToolsOpen || appIconOpen || startInstructionOpen || callTargetOpen || languageOpen || connectedDevicesOpen || sidebarPagesOpen || creditsOpen || vaultOpen || backupOpen
     LaunchedEffect(pageOver) { if (pageOver) focus.clearFocus() }
     // The desktop lists the sections beside the page; they say here where they start.
     val anchors = remember { mutableStateMapOf<String, Int>() }
@@ -353,6 +357,7 @@ fun SettingsScreen(
         onOpenConnectedDevices = { connectedDevicesOpen = true },
         onOpenSidebarPages = { sidebarPagesOpen = true },
         onOpenCredits = { creditsOpen = true },
+        onOpenVault = { vaultOpen = true },
         suggestions = suggestions,
         onInstallSuggestions = viewModel::installSuggestions,
         onCheckSuggestions = viewModel::checkSuggestions,
@@ -383,6 +388,7 @@ fun SettingsScreen(
     if (sidebarPagesOpen) SidebarPagesScreen(settings, viewModel::update, onBack = { sidebarPagesOpen = false })
     if (languageOpen) LanguageScreen(onBack = { languageOpen = false })
     if (creditsOpen) CreditsScreen(onBack = { creditsOpen = false })
+    if (vaultOpen) VaultScreen(gateway, profile, onBack = { vaultOpen = false }, onRegisterClose = onRegisterVaultClose)
     BackupPages(
         backup,
         gatewayName = gateway.savedLabel(),
@@ -539,6 +545,7 @@ internal fun SettingsView(
     onOpenConnectedDevices: () -> Unit = {},
     onOpenSidebarPages: () -> Unit = {},
     onOpenCredits: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
     /** Where the Next Prompt plugin behind Suggested replies stands on the gateway. */
     suggestions: SuggestionsPlugin = SuggestionsPlugin.Checking,
     onInstallSuggestions: () -> Unit = {},
@@ -1123,6 +1130,14 @@ internal fun SettingsView(
                 }
 
                 Section(stringResource(Res.string.settings_section_account)) {
+                    // The gateway's vault for the profile the chats use: what the agent signs in to sites with.
+                    NavRow(
+                        title = stringResource(Res.string.settings_vault),
+                        detail = stringResource(Res.string.settings_vault_detail),
+                        icon = Lucide.KeyRound,
+                        onClick = onOpenVault,
+                    )
+                    Divider()
                     ActionRow(stringResource(Res.string.common_check_connection), Lucide.Activity, onCheckConnection)
                     Divider()
                     ActionRow(stringResource(Res.string.settings_switch_gateway), Lucide.ArrowLeftRight, onOpenGateways)

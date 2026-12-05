@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -119,6 +120,10 @@ import dev.hermeskotlin.ui.sessions.ProjectActionsSheet
 import dev.hermeskotlin.ui.sessions.NewProjectDialog
 import dev.hermeskotlin.ui.settings.AppIconScreen
 import dev.hermeskotlin.ui.settings.ConnectedDevicesView
+import dev.hermeskotlin.ui.settings.VaultForm
+import dev.hermeskotlin.ui.settings.VaultUiState
+import dev.hermeskotlin.ui.settings.VaultView
+import dev.hermeskotlin.core.vault.LoginIdentifier
 import dev.hermeskotlin.ui.settings.CreditsView
 import dev.hermeskotlin.ui.settings.ConnectionCheckSheet
 import dev.hermeskotlin.core.backup.BackupHeader
@@ -206,6 +211,8 @@ enum class PreviewScene(val label: String) {
     BackupSummary("A restore's summary: applied, skipped, and what to turn back on"),
     BackupGatewayList("The backups kept on the gateway"),
     ConnectedDevices("Connected devices: the Pebble and its prompts"),
+    Vault("Saved logins in the gateway's vault"),
+    VaultAdd("Adding a login to the vault"),
     SidebarPages("The sidebar's page buttons, a few hidden"),
     Gateways("Saved gateways"),
     Journey("What the agent has learned"),
@@ -784,6 +791,24 @@ fun HeraldPreview(
                     onUpdate = {},
                     onBack = {},
                 )
+                PreviewScene.Vault -> VaultView(
+                    state = VaultUiState(logins = PageSamples.vaultLogins, removing = setOf("v3")),
+                    form = remember { VaultForm() },
+                    scope = "homelab · work",
+                    onBack = {},
+                )
+                PreviewScene.VaultAdd -> VaultView(
+                    state = VaultUiState(logins = PageSamples.vaultLogins, adding = true, identifierType = LoginIdentifier.Username),
+                    form = remember {
+                        VaultForm().apply {
+                            site.setTextAndPlaceCursorAtEnd("forum.example.org/login")
+                            identifier.setTextAndPlaceCursorAtEnd("sam_r")
+                            password.setTextAndPlaceCursorAtEnd("correct horse")
+                        }
+                    },
+                    scope = "homelab · work",
+                    onBack = {},
+                )
                 PreviewScene.SidebarPages -> SidebarPagesView(
                     settings = AppSettings(sidebarNavHidden = listOf(SidebarPage.Insights.name, SidebarPage.Config.name)),
                     onUpdate = {},
@@ -1100,6 +1125,14 @@ private object BackupSamples {
         GatewayBackupEntry("kyllene-backup-pixel-8-2026-11-02-0805.json", "/home/agent/.kyllene-backups/kyllene-backup-pixel-8-2026-11-02-0805.json", size = 17_920, mtime = 1_793_606_700.0),
     )
 }
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun VaultPreview() = HeraldPreview(PreviewScene.Vault)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun VaultAddPreview() = HeraldPreview(PreviewScene.VaultAdd)
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
