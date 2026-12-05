@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.voice
 
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -216,8 +217,23 @@ interface LiveCall {
 
     fun setMuted(muted: Boolean)
 
+    val audioOutput: LiveAudioOutput? get() = null
+
     /** Hangs up and frees the microphone and speaker. Safe to call more than once. */
     fun close()
+}
+
+enum class LiveAudioRouteKind { Earpiece, Speaker, Bluetooth, Headset, Other }
+
+data class LiveAudioRoute(val id: Int, val kind: LiveAudioRouteKind, val name: String? = null)
+
+data class LiveAudioRoutes(val routes: List<LiveAudioRoute> = emptyList(), val selectedId: Int? = null)
+
+interface LiveAudioOutput {
+    val state: StateFlow<LiveAudioRoutes>
+
+    /** Requests a route. The active route changes when the platform reports it. */
+    suspend fun select(id: Int): Boolean
 }
 
 /** Makes [LiveCall]s; null where the platform has no WebRTC. */

@@ -67,6 +67,9 @@ compose.desktop {
         // JNA (DPAPI, the global hotkey), Skia and JCEF's Chromium load native code, which newer JDKs warn about and
         // will block.
         jvmArgs += "--enable-native-access=ALL-UNNAMED,jcef"
+        // On X11 the Flatpak names its windows after its app ID, so shells match them to its desktop entry
+        // (LinuxWindowClass.kt); AWT keeps that name in a private field.
+        if (System.getProperty("os.name").startsWith("Linux")) jvmArgs += "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED"
 
         // Desktop ProGuard is disabled: even with optimize=false and obfuscate=false, ProGuard's single-threaded
         // CodePreverifier took 2.5–3.5 minutes on every desktop/Flatpak build to save ~12–15 MB on a ~200 MB JCEF

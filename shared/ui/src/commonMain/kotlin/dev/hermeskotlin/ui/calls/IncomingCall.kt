@@ -19,7 +19,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,15 +36,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.MicOff
 import com.composables.icons.lucide.Phone
 import com.composables.icons.lucide.PhoneOff
 import dev.hermeskotlin.designsystem.surface3
+import dev.hermeskotlin.ui.voice.CallAudioOutputButton
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import kotlinx.coroutines.delay
@@ -55,6 +59,7 @@ import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.Toast
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.display
 import dev.hermeskotlin.designsystem.hermesTheme
@@ -116,8 +121,8 @@ internal fun IncomingCallView(caller: String, why: String, onAnswer: () -> Unit,
 }
 
 @Composable
-private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(72.dp).clip(CircleShape).background(color).clickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center,
@@ -125,7 +130,7 @@ private fun CallButton(name: String, icon: ImageVector, color: Color, onClick: (
             UnstyledIcon(icon, contentDescription = name, tint = Theme[colors][onAccent], modifier = Modifier.size(30.dp))
         }
         Spacer(Modifier.height(10.dp))
-        Text(name, style = Theme[typography][label], color = Theme[colors][text])
+        Text(name, style = Theme[typography][label], color = Theme[colors][text], textAlign = TextAlign.Center)
     }
 }
 
@@ -208,21 +213,58 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
                 )
             }
         }
+        val output = voice.audioOutput.takeUnless { state.ended }
+        val routes = output?.state?.collectAsState()?.value
+        val showOutput = (routes?.routes?.size ?: 0) >= 2
+        var audioError by remember(output) { mutableStateOf(0) }
+        LaunchedEffect(audioError) {
+            if (audioError != 0) {
+                delay(4_000)
+                audioError = 0
+            }
+        }
         // A live call mutes from the start; the chained chat once it listens.
         val mutable = voice.live || voice.phase != VoicePhase.Off && voice.phase != VoicePhase.Connecting
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 72.dp),
-            horizontalArrangement = if (mutable) Arrangement.SpaceBetween else Arrangement.Center,
+        val threeButtons = mutable && showOutput
+        val sidePadding = if (threeButtons) 16.dp else 48.dp
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 72.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (mutable) {
-                CallButton(
-                    stringResource(if (voice.muted) Res.string.voice_unmute else Res.string.voice_mute),
-                    if (voice.muted) Lucide.MicOff else Lucide.Mic,
-                    if (voice.muted) Theme[colors][accent] else Theme[colors][surface3],
-                    onMute,
+            if (audioError != 0) {
+                Toast(
+                    stringResource(Res.string.call_audio_output_error),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 )
             }
-            CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = sidePadding),
+                horizontalArrangement = when {
+                    threeButtons -> Arrangement.spacedBy(8.dp)
+                    mutable || showOutput -> Arrangement.SpaceBetween
+                    else -> Arrangement.Center
+                },
+            ) {
+                val slot = if (threeButtons) Modifier.weight(1f) else Modifier
+                if (mutable) {
+                    CallButton(
+                        stringResource(if (voice.muted) Res.string.voice_unmute else Res.string.voice_mute),
+                        if (voice.muted) Lucide.MicOff else Lucide.Mic,
+                        if (voice.muted) Theme[colors][accent] else Theme[colors][surface3],
+                        onMute,
+                        slot,
+                    )
+                }
+                CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd, slot)
+                CallAudioOutputButton(
+                    output,
+                    above = true,
+                    modifier = slot,
+                    onError = { failed -> audioError = if (failed) audioError + 1 else 0 },
+                ) { description, icon, open ->
+                    CallButton(description, icon, Theme[colors][surface3], open)
+                }
+            }
         }
     }
 }

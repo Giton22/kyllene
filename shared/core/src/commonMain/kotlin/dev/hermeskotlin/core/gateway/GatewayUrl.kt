@@ -34,6 +34,9 @@ value class GatewayUrl private constructor(val value: String) {
     /** Host name only, e.g. `hermes.example.ts.net`. */
     val host: String get() = Url(value).host
 
+    /** True when this address points to this device itself (loopback, reachable without an external network). */
+    val isLoopback: Boolean get() = isLoopbackHost(host)
+
     /** The port to reach, explicit or the scheme's own; only a hint for pickers, never a connection. */
     val port: Int get() = Url(value).port
 
@@ -89,6 +92,14 @@ value class GatewayUrl private constructor(val value: String) {
             null
         }
     }
+}
+
+/** Loopback hosts (this device itself), which stay reachable even when no external network is up. */
+internal fun isLoopbackHost(host: String): Boolean {
+    val name = host.lowercase().trim('[', ']').trimEnd('.')
+    if (name == "localhost" || name.endsWith(".localhost") || name == "::1") return true
+    val octets = name.split('.').map { it.toIntOrNull() ?: return false }
+    return octets.size == 4 && octets[0] == 127 && octets.all { it in 0..255 }
 }
 
 /** Loopback, LAN and Tailscale (100.64.0.0/10, MagicDNS `.ts.net`) hosts, and local-only names. */
