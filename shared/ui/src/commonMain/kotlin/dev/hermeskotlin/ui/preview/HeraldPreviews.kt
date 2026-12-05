@@ -11,7 +11,6 @@ import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.CloudOff
 import com.composables.icons.lucide.Plus
 import dev.hermeskotlin.ui.components.EmptyState
-import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.sessions.InsightsUiState
 import dev.hermeskotlin.ui.sessions.SubpageHeader
 import com.composables.icons.lucide.Lucide

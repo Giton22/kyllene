@@ -130,11 +130,18 @@ internal fun ReplyMediaList(
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
 ) {
     val gallerySources = remember(gallery) { gallery.map { it.source }.toSet() }
+    val files = LocalWidgetFiles.current
+    val hasContent = media.any { item ->
+        (widgetFile(item) != null && files != null) ||
+            !item.isImage ||
+            item.source !in gallerySources ||
+            (showGallery && item.source == gallery.firstOrNull()?.source)
+    }
+    if (!hasContent) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Keyed, so a picture's loaded bytes never show under another one when the list changes.
         media.forEach { item -> key(item.source) {
             val file = widgetFile(item)
-            val files = LocalWidgetFiles.current
             when {
                 file != null && files != null -> InlineWidget(item, file, files)
                 item.isImage && item.source in gallerySources -> {
@@ -192,8 +199,9 @@ internal fun ReplyImage(
         WebImageConsent(consentHost, onAllowWebImage)
         return
     }
-    val canOpen = selected?.painter != null
-    val canRetry = selected?.loadFailed == true
+    val canAllowWeb = consentHost != null
+    val canOpen = !canAllowWeb && selected?.painter != null
+    val canRetry = !canAllowWeb && selected?.loadFailed == true
     Box(
         Modifier
             .widthIn(max = 420.dp)
@@ -202,21 +210,25 @@ internal fun ReplyImage(
             .clip(shape)
             .border(1.dp, Theme[colors][stroke], shape)
             .background(Theme[colors][surface])
-            .handCursor(canOpen || canRetry)
-            .clickable(enabled = canOpen || canRetry) {
-                if (canOpen) {
-                    viewerGallery?.select(item)
-                    open(request)
-                } else {
-                    selected?.retry?.invoke()
-                    onRetry()
+            .handCursor(canAllowWeb || canOpen || canRetry)
+            .clickable(enabled = canAllowWeb || canOpen || canRetry) {
+                when {
+                    canAllowWeb -> onAllowWebImage()
+                    canOpen -> {
+                        viewerGallery?.select(item)
+                        open(request)
+                    }
+                    else -> {
+                        selected?.retry?.invoke()
+                        onRetry()
+                    }
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         val painter = shown?.painter
         when {
-            consentHost != null -> WebImageConsent(consentHost, onAllowWebImage)
+            consentHost != null -> WebImageConsent(consentHost, onAllowWebImage, framed = false)
             painter != null -> Image(
                 painter = painter,
                 contentDescription = shown.image.name,
@@ -241,10 +253,15 @@ internal fun ReplyImage(
 }
 
 @Composable
-private fun WebImageConsent(remoteHost: String, onAllowWebImage: () -> Unit) {
+private fun WebImageConsent(
+    remoteHost: String,
+    onAllowWebImage: () -> Unit,
+    modifier: Modifier = Modifier,
+    framed: Boolean = true,
+) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    Row(
-        Modifier
+    val container = if (framed) {
+        modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
             .clip(shape)
@@ -252,7 +269,11 @@ private fun WebImageConsent(remoteHost: String, onAllowWebImage: () -> Unit) {
             .background(Theme[colors][surface])
             .handCursor()
             .clickable(onClick = onAllowWebImage)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+    } else {
+        modifier.fillMaxWidth()
+    }
+    Row(
+        container.padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -377,9 +398,12 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     }
 
     val chrome = remember { ViewerChrome() }
+    val toolbarHover = remember { MutableInteractionSource() }
+    val toolbarHovered by toolbarHover.collectIsHoveredAsState()
     val stripHover = remember { MutableInteractionSource() }
     val stripHovered by stripHover.collectIsHoveredAsState()
-    AutoHideViewerChrome(chrome, stripHovered, enabled = gallery != null)
+    LaunchedEffect(gallery == null) { if (gallery == null) chrome.show() }
+    AutoHideViewerChrome(chrome, toolbarHovered || stripHovered, enabled = gallery != null)
 
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
         val focus = remember { FocusRequester() }
@@ -406,7 +430,12 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             ) {
                 val painter = shownPicture?.painter
                 when {
-                    remoteHost != null && selected != null -> WebImageConsent(remoteHost) { liveGallery.allow(selected) }
+                    remoteHost != null && selected != null -> WebImageConsent(
+                        remoteHost,
+                        { liveGallery.allow(selected) },
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 16.dp),
+                    )
                     painter != null -> Image(
                         painter = painter,
                         contentDescription = shownPicture.image.name,
@@ -429,9 +458,10 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                     }
                 }
             }
-            if (chrome.visible) Row(
+            if (gallery == null || chrome.visible) Row(
                 Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).clearOfWindowControls()
                     .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp)
+                    .hoverable(toolbarHover)
                     .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -444,7 +474,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 )
-                val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || selectedPicture.painter != null }
+                val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || !selectedPicture.loading }
                 IconButton(
                     Lucide.Download,
                     contentDescription = stringResource(Res.string.chat_save),

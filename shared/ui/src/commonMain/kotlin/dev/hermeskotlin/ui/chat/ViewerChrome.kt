@@ -52,13 +52,13 @@ internal class ViewerChrome {
 }
 
 @Composable
-internal fun AutoHideViewerChrome(chrome: ViewerChrome, stripHovered: Boolean, enabled: Boolean) {
+internal fun AutoHideViewerChrome(chrome: ViewerChrome, controlsHovered: Boolean, enabled: Boolean) {
     if (!enabled) return
     val timeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         2_000L, containsIcons = true, containsText = true, containsControls = true,
     ) ?: 2_000L
-    LaunchedEffect(chrome.visible, chrome.activity, chrome.focused, chrome.pointerDown, stripHovered, timeout) {
-        if (chrome.visible && !chrome.focused && !chrome.pointerDown && !stripHovered) {
+    LaunchedEffect(chrome.visible, chrome.activity, chrome.focused, chrome.pointerDown, controlsHovered, timeout) {
+        if (chrome.visible && !chrome.focused && !chrome.pointerDown && !controlsHovered) {
             delay(timeout)
             chrome.visible = false
         }
