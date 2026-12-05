@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,6 +41,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.ui.App
 import dev.hermeskotlin.ui.chat.readAttachments
+import dev.hermeskotlin.ui.voice.voiceKeyEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -131,6 +133,14 @@ class HeraldActivity : FragmentActivity() {
             }
         }
     }
+
+    /**
+     * In front, the earphones' play/pause comes here before any media session; Talk on the chat in front takes it
+     * (VoiceButton), and any other key, or this one when Talk doesn't, goes on as usual.
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = voiceKeyEvent(event) || super.onKeyDown(keyCode, event)
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = voiceKeyEvent(event) || super.onKeyUp(keyCode, event)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

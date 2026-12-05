@@ -328,6 +328,7 @@ import dev.hermeskotlin.ui.keysLabel
 import androidx.compose.foundation.layout.BoxWithConstraints
 import dev.hermeskotlin.ui.pet.rememberPetState
 import dev.hermeskotlin.ui.voice.DictationState
+import dev.hermeskotlin.ui.voice.VoiceButton
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoicePanel
@@ -531,6 +532,15 @@ fun ChatScreen(
             viewModel.toggleDictation()
         }
     }
+    // The earphones' play/pause works Talk on this chat while it's in front, starting it as the Voice button does.
+    val startFromButton by rememberUpdatedState { startVoiceChat(false) }
+    val buttonOwner = remember { Any() }
+    DisposableEffect(viewModel) {
+        VoiceButton.bind(buttonOwner, viewModel.voice, canStart = { hasSpeechPlayback && viewModel.voiceStartsTalk() }) { startFromButton() }
+        onDispose { VoiceButton.unbind(buttonOwner) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { VoiceButton.resumed(buttonOwner, true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { VoiceButton.resumed(buttonOwner, false) }
     // Turning the phone rebuilds the screen without leaving it: the voice the chat owns plays on through it.
     val changingConfigurations = rememberChangingConfigurations()
     // Dictation stops when the app leaves the screen; a voice chat goes on like a call (VoiceController.onBackground).
@@ -541,6 +551,8 @@ fun ChatScreen(
         viewModel.markLooked()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        // Back in sight: Talk may wait at Ready again.
+        viewModel.voice.onForeground()
         viewModel.onScreen(true)
         // The way back in sight is the only moment a chat that missed live events asks again: a socket that
         // never reported a drop leaves the connection Connected, so no attach catches up on its own.
@@ -1382,12 +1394,13 @@ internal fun ChatView(
                 onMinimize = { voiceFolded = true },
                 onSkip = actions::skipSpeech,
                 onMute = actions::toggleVoiceMute,
-                onEnd = actions::stopVoiceChat,
+                onEnd = actions::endVoiceChat,
                 onType = {
                     typeAfterVoice = true
                     actions.stopVoiceChat()
                 },
                 onSendNow = actions::sendVoiceNow,
+                onTalk = actions::talkVoice,
             )
         }
         // Files dragged over the chat: it says where they go before they're let go, as a desktop app does.
@@ -1570,9 +1583,10 @@ private fun ColumnScope.Dock(
                     state = voiceChat,
                     onSkip = actions::skipSpeech,
                     onMute = actions::toggleVoiceMute,
-                    onEnd = actions::stopVoiceChat,
+                    onEnd = actions::endVoiceChat,
                     onExpand = onExpandVoice,
                     onSendNow = actions::sendVoiceNow,
+                    onTalk = actions::talkVoice,
                 )
             }
         } else {
