@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,6 +71,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ControlAction
+import dev.hermeskotlin.core.chat.GoalContract
 import dev.hermeskotlin.core.chat.GoalControl
 import dev.hermeskotlin.core.chat.GoalGate
 import dev.hermeskotlin.core.chat.GoalPhase
@@ -124,6 +126,7 @@ import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.components.messageTime
 import dev.hermeskotlin.ui.components.relativeTime
 import dev.hermeskotlin.ui.components.uses24HourClock
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -380,15 +383,20 @@ internal fun everyLabel(intervalSeconds: Double): Words? {
     }
 }
 
-/** "2 of 3 attempts · exit 1"; "not run yet" before the first try. */
-internal fun gateLabel(gate: GoalGate): List<Words> {
-    if (gate.attempts <= 0) return listOf(Words.Of(Res.string.chat_gate_not_run))
+/** "2 of 3 attempts"; "not run yet" before the first try. */
+internal fun gateAttemptsLabel(gate: GoalGate): Words {
+    if (gate.attempts <= 0) return Words.Of(Res.string.chat_gate_not_run)
     val tries = gate.maxRetries + 1
-    return listOfNotNull(
-        Words.Count(Res.plurals.chat_gate_attempts, tries, listOf(gate.attempts, tries)),
-        gate.lastExitCode?.let { Words.Of(Res.string.chat_gate_exit, listOf(it)) },
-    )
+    return Words.Count(Res.plurals.chat_gate_attempts, tries, listOf(gate.attempts, tries))
 }
+
+/** Whole-number percentage (0..100) for a bounded progress track, rounded rather than truncated. */
+internal fun progressPercent(used: Int, max: Int): Int =
+    if (max <= 0) 0 else ((used.toFloat() / max).coerceIn(0f, 1f) * 100f).roundToInt()
+
+/** Whether the contract has at least one non-blank field to show in its card. */
+internal fun GoalContract.hasVisibleFields(): Boolean =
+    outcome.isNotBlank() || verification.isNotBlank() || constraints.isNotBlank() || boundaries.isNotBlank() || stopWhen.isNotBlank()
 
 /**
  * "Waiting until 3:45 PM", "Waiting to resume" once that time passed, "Waiting on another chat"; the barrier's
@@ -585,12 +593,18 @@ private fun GoalSection(goal: GoalControl, use24Hour: Boolean, busy: ControlActi
         val turns = turnsLabel(goal.turnsUsed, goal.maxTurns)?.text()
         if (turns != null || goal.maxTurns > 0) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (turns != null) {
-                        Text(turns, style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium), color = Theme[colors][textSecondary])
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (turns != null) {
+                            Text(turns, style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium), color = Theme[colors][textSecondary])
+                        }
                     }
                     if (goal.maxTurns > 0) {
-                        val pct = ((goal.turnsUsed.toFloat() / goal.maxTurns).coerceIn(0f, 1f) * 100).toInt()
+                        val pct = progressPercent(goal.turnsUsed, goal.maxTurns)
                         Text("$pct%", style = Theme[typography][code].copy(fontSize = 11.sp), color = Theme[colors][textTertiary])
                     }
                 }
@@ -612,7 +626,7 @@ private fun GoalSection(goal: GoalControl, use24Hour: Boolean, busy: ControlActi
             else -> null
         }
         relevant?.let { StatusCallout(it, accentBar = tint) }
-        if (!goal.contract.isEmpty) {
+        if (goal.contract.hasVisibleFields()) {
             val contractShape = RoundedCornerShape(Theme[radii][radiusMedium])
             Column(
                 Modifier
@@ -927,9 +941,13 @@ private fun Section(
                 header.uppercase(),
                 style = Theme[typography][eyebrow],
                 color = Theme[colors][textTertiary],
-                modifier = Modifier.weight(1f).semantics { heading() },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
-            StatusPill(statusLabel, tint = statusTint, background = statusBackground)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                StatusPill(statusLabel, tint = statusTint, background = statusBackground)
+            }
         }
         content()
     }
@@ -967,7 +985,9 @@ private fun StatusCallout(text: String, accentBar: Color) {
             .background(Theme[colors][surface])
             .border(1.dp, Theme[colors][stroke], shape)
             .drawBehind {
-                drawRect(accentBar, topLeft = Offset.Zero, size = Size(3.dp.toPx(), size.height))
+                val barWidth = 3.dp.toPx()
+                val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+                drawRect(accentBar, topLeft = Offset(left, 0f), size = Size(barWidth, size.height))
             }
             .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
     ) {
@@ -981,8 +1001,6 @@ private fun StatusCallout(text: String, accentBar: Color) {
 @Composable
 private fun GateCard(gate: GoalGate) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    val passed = gate.attempts > 0 && gate.lastExitCode == 0
-    val failed = gate.attempts > 0 && gate.lastExitCode != null && gate.lastExitCode != 0
     Column(
         Modifier
             .fillMaxWidth()
@@ -1006,24 +1024,16 @@ private fun GateCard(gate: GoalGate) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val attemptsText = gateAttemptsLabel(gate).text()
             if (gate.attempts <= 0) {
                 Box(Modifier.size(6.dp).background(Theme[colors][textMuted], CircleShape))
-                Text(stringResource(Res.string.chat_gate_not_run), style = Theme[typography][caption], color = Theme[colors][textMuted])
+                Text(attemptsText, style = Theme[typography][caption], color = Theme[colors][textMuted])
             } else {
-                val tries = gate.maxRetries + 1
-                val attemptsText = pluralStringResource(Res.plurals.chat_gate_attempts, tries, gate.attempts, tries)
                 Text(attemptsText, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f, fill = false))
                 gate.lastExitCode?.let { codeVal ->
-                    val exitTint = Theme[colors][when {
-                        passed -> success
-                        failed -> danger
-                        else -> textSecondary
-                    }]
-                    val exitSoft = Theme[colors][when {
-                        passed -> successSoft
-                        failed -> dangerSoft
-                        else -> surface3
-                    }]
+                    val passed = codeVal == 0
+                    val exitTint = Theme[colors][if (passed) success else danger]
+                    val exitSoft = Theme[colors][if (passed) successSoft else dangerSoft]
                     Row(
                         Modifier
                             .background(exitSoft, CircleShape)
@@ -1042,6 +1052,7 @@ private fun GateCard(gate: GoalGate) {
                             style = Theme[typography][code].copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
                             color = exitTint,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
