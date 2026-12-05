@@ -1,0 +1,48 @@
+version: 2
+updates:
+  # Kotlin Multiplatform, Android, Wear OS, and Desktop Gradle dependencies
+  # (gradle/libs.versions.toml and project build.gradle.kts files).
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions workflows in .github/workflows/.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Desktop agent-screen Node dependencies (desktopApp/agent-screen/package.json).
+  # Note: pebbleApp/package.json is a Pebble SDK 3 watchapp manifest with no npm dependencies.
+  - package-ecosystem: "npm"
+    directory: "/desktopApp/agent-screen"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
