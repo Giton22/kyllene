@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">Az élő hang nincs beállítva ehhez a profilhoz az átjáródon. Kapcsold ki a Telefonos élő módot, hogy kéréseket rögzíts helyette.</string>
     <string name="settings_phone_live">Telefonos élő mód</string>
     <string name="settings_phone_live_detail">Ki: a hangcsevegés egy kérést rögzít, amíg el nem küldöd. Be: élő hívást indít.</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">A fülhallgató lecsatlakozott, ezért a hangcsevegés leállt, ahelyett hogy a telefon hangszóróján folytatódott volna.</string>
+    <string name="voice_error_headset_mic_unavailable">A fülhallgató mikrofonja itt nem használható, ezért a telefon mikrofonja figyel.</string>
 </resources>

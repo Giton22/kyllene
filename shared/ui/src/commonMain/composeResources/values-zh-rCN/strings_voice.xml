@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">你的网关上未为此配置文件设置实时语音。关闭“手机实时通话”即可改为录制请求。</string>
     <string name="settings_phone_live">手机实时通话</string>
     <string name="settings_phone_live_detail">关闭：语音聊天录制一条请求，直到你发送。开启：发起实时通话。</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">耳机已断开，语音对话已停止，不会改用手机扬声器播放。</string>
+    <string name="voice_error_headset_mic_unavailable">此处无法使用耳机的麦克风，正在使用手机的麦克风收音。</string>
 </resources>

@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">A voz ao vivo não está configurada para este perfil no seu gateway. Desative Telefone ao vivo para gravar pedidos.</string>
     <string name="settings_phone_live">Telefone ao vivo</string>
     <string name="settings_phone_live_detail">Desativado: uma conversa por voz grava um pedido até você enviá-lo. Ativado: inicia uma chamada ao vivo.</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">Seus fones se desconectaram, então a conversa por voz parou em vez de continuar no alto-falante do telefone.</string>
+    <string name="voice_error_headset_mic_unavailable">O microfone dos seus fones não pode ser usado aqui, então o microfone do telefone está ouvindo.</string>
 </resources>

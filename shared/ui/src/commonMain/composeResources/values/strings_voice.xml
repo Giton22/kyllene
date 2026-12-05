@@ -97,4 +97,7 @@
     <string name="voice_error_live_unavailable">Live voice isn't set up for this profile on your gateway. Turn Phone Live off to record requests instead.</string>
     <string name="settings_phone_live">Phone Live</string>
     <string name="settings_phone_live_detail">Off: a voice chat records one request until you send it. On: it starts a live call.</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">Your earphones disconnected, so the voice chat stopped instead of playing on the phone's speaker.</string>
+    <string name="voice_error_headset_mic_unavailable">Your earphones' microphone can't be used here, so the phone's microphone is listening.</string>
 </resources>

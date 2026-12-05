@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">La voz en directo no está configurada para este perfil en tu gateway. Desactiva Teléfono en directo para grabar solicitudes.</string>
     <string name="settings_phone_live">Teléfono en directo</string>
     <string name="settings_phone_live_detail">Desactivado: un chat de voz graba una solicitud hasta que la envíes. Activado: inicia una llamada en directo.</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">Tus auriculares se desconectaron, así que el chat de voz se detuvo en lugar de seguir por el altavoz del teléfono.</string>
+    <string name="voice_error_headset_mic_unavailable">No se puede usar aquí el micrófono de tus auriculares, así que escucha el micrófono del teléfono.</string>
 </resources>

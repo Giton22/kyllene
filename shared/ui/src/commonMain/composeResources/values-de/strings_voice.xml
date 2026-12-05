@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">Live-Sprache ist für dieses Profil auf deinem Gateway nicht eingerichtet. Schalte Telefon live aus, um stattdessen Anfragen aufzunehmen.</string>
     <string name="settings_phone_live">Telefon live</string>
     <string name="settings_phone_live_detail">Aus: Ein Sprachchat nimmt eine Anfrage auf, bis du sie sendest. An: Er startet einen Live-Anruf.</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">Deine Kopfhörer wurden getrennt, deshalb wurde der Sprachchat beendet, statt über den Lautsprecher des Telefons weiterzuspielen.</string>
+    <string name="voice_error_headset_mic_unavailable">Das Mikrofon deiner Kopfhörer kann hier nicht verwendet werden, deshalb hört das Mikrofon des Telefons zu.</string>
 </resources>
