@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.RefreshCw
@@ -23,6 +24,8 @@ import dev.hermeskotlin.ui.components.resetTime
 import dev.hermeskotlin.ui.components.uses24HourClock
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.models.SubscriptionUsage
@@ -44,16 +47,26 @@ import kotlin.math.roundToLong
 
 /** Profile subscription allowances, independent of any chat. The stock endpoint supplies cached windows. */
 @Composable
-internal fun SubscriptionUsagePage(gateway: SavedGateway, profile: String?, onBack: () -> Unit, models: ModelsApi = koinInject()) {
+internal fun SubscriptionUsagePage(
+    gateway: SavedGateway, profile: String?, onBack: () -> Unit,
+    models: ModelsApi = koinInject(), connection: GatewayConnection = koinInject(),
+) {
     var revision by remember { mutableIntStateOf(0) }
     var subscriptions by remember(gateway, profile, models) { mutableStateOf(Loadable<SubscriptionUsage>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(gateway, profile, models, lifecycle, revision) {
+    val state by connection.state.collectAsStateWithLifecycle()
+    val connected = (state as? ConnectionState.Connected)?.takeIf { it.gateway == gateway.gatewayUrl }
+    LaunchedEffect(gateway, profile, models, lifecycle, connected, revision) {
         subscriptions = subscriptions.copy(error = null)
-        pollSubscriptionUsage(lifecycle, subscriptions.items, { models.options(profile = profile).subscriptions },
+        pollSubscriptionUsage(lifecycle, subscriptions.items, { models.subscriptions(connected, profile) },
             onError = { subscriptions = subscriptions.copy(error = it) }) { subscriptions = Loadable(items = it) }
     }
-    SubscriptionUsageView(subscriptions.items, gateway.savedLabel(), onBack, onRetry = { revision++ }, error = subscriptions.error)
+    SubscriptionUsageView(subscriptions.items, gateway.savedLabel(), onBack, onRetry = {
+        if (subscriptions.error != null) {
+            subscriptions = subscriptions.copy(error = null)
+            revision++
+        }
+    }, error = subscriptions.error)
 }
 
 /** Cached reads only, serialized while visible; a failed refresh keeps the last answer. */

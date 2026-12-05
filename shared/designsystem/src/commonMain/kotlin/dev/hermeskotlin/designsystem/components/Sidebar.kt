@@ -35,8 +35,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,22 +68,15 @@ import kotlin.math.roundToInt
  * them, e.g. on rotation, never leaves a drawer covering the chat.
  */
 @Stable
-class SidebarState internal constructor(drawer: Boolean = false, panel: Boolean = true) {
+class SidebarState internal constructor() {
 
     // 0 = closed, 1 = open. Drags write it synchronously, so a late drag delta can never cancel the
     // settle animation that starts when the finger lifts and strand the drawer half open.
-    private var progress by mutableFloatStateOf(if (drawer) 1f else 0f)
+    private var progress by mutableFloatStateOf(0f)
     private val motion = MutatorMutex()
 
-    private var drawerOpen by mutableStateOf(drawer)
-    private var dockedOpen by mutableStateOf(panel)
-
-    internal companion object {
-        val Saver = listSaver(
-            save = { state: SidebarState -> listOf(state.drawerOpen, state.dockedOpen) },
-            restore = { SidebarState(drawer = it[0], panel = it[1]) },
-        )
-    }
+    private var drawerOpen by mutableStateOf(false)
+    private var dockedOpen by mutableStateOf(true)
 
     /** True when the layout is wide enough to dock the sidebar beside the content instead of over it. */
     var docked by mutableStateOf(false)
@@ -124,7 +115,7 @@ class SidebarState internal constructor(drawer: Boolean = false, panel: Boolean 
 }
 
 @Composable
-fun rememberSidebarState(): SidebarState = rememberSaveable(saver = SidebarState.Saver) { SidebarState() }
+fun rememberSidebarState(): SidebarState = remember { SidebarState() }
 
 /**
  * A left sidebar next to the main [content]. Where there is room it is docked beside the content and collapses to

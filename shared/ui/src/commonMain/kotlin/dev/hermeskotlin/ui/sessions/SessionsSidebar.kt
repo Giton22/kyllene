@@ -106,6 +106,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -372,6 +373,7 @@ fun SessionsSidebar(
     onOpenReportChat: (ReportChat) -> Unit = {},
     /** Where the pages show beside the docked sidebar on a desktop; null keeps them in the sidebar. */
     mainPage: MainPageSlot? = null,
+    onRestoreSubscriptionUsage: suspend () -> Unit = {},
     /** Kept up to date with the chats this list shows, for the chat options menu's Delete. */
     shownChats: ShownChats = remember { ShownChats() },
     /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
@@ -458,9 +460,15 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
-    var subscriptionUsageOpen by rememberSaveable { mutableStateOf(false) }
+    val pageInMain = mainPage?.enabled == true
+    // Restore only quota when it was on screen; leave the drawer and other Hub pages at their usual defaults.
+    var subscriptionUsageOpen by rememberSaveable(stateSaver = Saver(
+        save = { it && if (pageInMain) mainPage?.key == "subscription-usage" else visible && !searchOpen },
+        restore = { it },
+    )) { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (subscriptionUsageOpen && !pageInMain) onRestoreSubscriptionUsage() }
     /** Phone: the Hub tab in the bottom dock is showing instead of Chats or Bots. */
-    var hubOpen by rememberSaveable { mutableStateOf(false) }
+    var hubOpen by remember { mutableStateOf(subscriptionUsageOpen && !isDesktop) }
     /** The bot whose routines are showing. */
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }
@@ -515,7 +523,6 @@ fun SessionsSidebar(
     }
 
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
-    val pageInMain = mainPage?.enabled == true
     fun closePages() {
         scheduledOpen = false
         inboxOpen = false
@@ -2235,8 +2242,6 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
 private fun NavGrid(links: List<NavLink>, inset: Dp = 6.dp) {
     if (isDesktop) {
         Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
-            Text(stringResource(Res.string.sessions_tab_hub), style = Theme[typography][caption], color = Theme[colors][textTertiary],
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp).semantics { heading() })
             links.forEach { NavTile(it, Modifier.fillMaxWidth()) }
         }
         return

@@ -4,11 +4,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.param
-import kotlinx.coroutines.async
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,20 +26,25 @@ class ModelsApiTest {
     @Test
     fun malformedCatalogShellIsAFailureNotAnEmptySuccess() = runTest {
         val gateway = FakeGateway(backgroundScope)
-        val api = ModelsApi(gateway.start())
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val connected = connection.state.value as ConnectionState.Connected
         for (wire in listOf("null", "[]", "42", "{}", "{\"providers\":null}", "{\"providers\":{}}")) {
             gateway.answer = { wire }
-            assertFailsWith<RpcException>(wire) { api.options() }
+            assertFailsWith<RpcException>(wire) { api.subscriptions(connected, null) }
+            assertTrue(api.options().providers.isEmpty())
         }
     }
 
     @Test
     fun emptyAndNoQuotaCatalogsRemainSuccessful() = runTest {
         val gateway = FakeGateway(backgroundScope)
-        val api = ModelsApi(gateway.start())
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val connected = connection.state.value as ConnectionState.Connected
         for (wire in listOf("""{"providers":[]}""", """{"providers":[null,42,{"slug":"no-quota","models":[]}]}""")) {
             gateway.answer = { wire }
-            assertTrue(api.options().subscriptions.isEmpty())
+            assertTrue(api.subscriptions(connected, null).isEmpty())
         }
     }
 
@@ -101,32 +102,29 @@ class ModelsApiTest {
         val gateway = FakeGateway(backgroundScope)
         var wire = """{"providers":[{"slug":"openai-codex","usage":{"windows":[{"label":"Session","used_percent":25}]}}]}"""
         gateway.answer = { call -> if (call.method == "model.options") wire else "{}" }
-        val api = ModelsApi(gateway.start())
-        assertEquals(25.0, api.options(profile = "work").subscriptions.single().windows.single().usedPercent)
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val connected = connection.state.value as ConnectionState.Connected
+        assertEquals(25.0, api.subscriptions(connected, "work").single().windows.single().usedPercent)
         val request = gateway.sent("model.options").single()
         assertEquals("work", request.param("profile"))
         assertNull(request.param("refresh"))
         assertEquals(setOf("profile"), (request["params"] as kotlinx.serialization.json.JsonObject).keys)
         assertEquals(0, gateway.sent("session.account_usage").size)
         wire = """{"providers":[{"slug":"openai-codex"}]}"""
-        assertTrue(api.options(profile = "work").subscriptions.isEmpty())
+        assertTrue(api.subscriptions(connected, "work").isEmpty())
         assertEquals(0, gateway.refreshes())
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aDisconnectedQuotaReadCannotPublishItsOldCatalog() = runTest {
-        val gateway = FakeGateway(backgroundScope, reconnects = false)
-        val pending = CompletableDeferred<Unit>()
-        gateway.answer = { call ->
-            if (call.method == "model.options") { pending.complete(Unit); null } else "{}"
-        }
-        val api = ModelsApi(gateway.start())
-        val read = async { runCatching { api.options(profile = "work") } }
-        pending.await()
+    fun quotaReadCannotUseAReplacementSocket() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val connection = gateway.start()
+        val connected = connection.state.value as ConnectionState.Connected
         gateway.socket.serverClose(1006)
-        runCurrent()
-        assertTrue(read.await().isFailure)
+        connection.state.first { it is ConnectionState.Connected && it !== connected }
+        assertFailsWith<RpcException> { ModelsApi(connection).subscriptions(connected, "work") }
+        assertTrue(gateway.sent("model.options").isEmpty())
     }
 
     @Test

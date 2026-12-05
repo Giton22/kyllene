@@ -1294,7 +1294,6 @@ class ChatSession(
             val authority = client.sessionAuthority
             val method = if (authority) "session.account_usage" else "session.usage"
             val result = client.request(method, buildJsonObject { put("session_id", runtimeId) }) as? JsonObject
-            if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return emptyList()
             val keys = if (authority) listOf("lines", "nous_lines") else listOf("account_lines", "credits_lines")
             keys.flatMap { key ->
                 (result?.get(key) as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }

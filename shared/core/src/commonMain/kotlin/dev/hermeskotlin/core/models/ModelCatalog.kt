@@ -170,6 +170,14 @@ class ModelsApi(private val connection: GatewayConnection) {
         return known?.let(catalog::withPrices) ?: catalog
     }
 
+    /** Reads cached quota on the socket that triggered the page load, not a replacement gateway. */
+    suspend fun subscriptions(connected: ConnectionState.Connected?, profile: String?): List<SubscriptionUsage> {
+        if (connected == null || connection.state.value !== connected) throw RpcException(0, "Not connected to the gateway.")
+        val catalog = request(connected.client, null, profile, refresh = false, requireProviders = true)
+        if (connection.state.value !== connected) throw RpcException(0, "The gateway connection changed.")
+        return catalog.subscriptions
+    }
+
     /**
      * The prices [catalog] (from [options]) lacks, fetched with a refresh; null when it lacks none, or this connection
      * was asked for this profile before. The refresh busts the gateway's catalog cache and probes every custom
@@ -204,7 +212,7 @@ class ModelsApi(private val connection: GatewayConnection) {
     private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
         ?: throw RpcException(0, "Not connected to the gateway.")
 
-    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean): ModelCatalog {
+    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean, requireProviders: Boolean = false): ModelCatalog {
         val result = client.request(
             "model.options",
             buildJsonObject {
@@ -213,9 +221,8 @@ class ModelsApi(private val connection: GatewayConnection) {
                 if (refresh) put("refresh", true)
             },
         )
-        if (client() !== client) throw RpcException(0, "The gateway connection changed.")
-        val catalog = (result as? JsonObject)?.takeIf { it["providers"] is JsonArray }
-            ?: throw RpcException(0, "The gateway returned an invalid model catalog.")
+        val catalog = result as? JsonObject
+        if (requireProviders && catalog?.get("providers") !is JsonArray) throw RpcException(0, "The gateway returned an invalid model catalog.")
         return ModelCatalog.parse(catalog)
     }
 }
