@@ -41,6 +41,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -111,7 +112,7 @@ class GatewayBackups(
         }
         val files = result.value.json<BackupFolder>()?.entries ?: return@calling BackupResult.Failure(BackupError.FilesNotForwarded)
         BackupResult.Success(
-            files.filter { !it.isDirectory && it.path.isNotEmpty() && isBackupFileName(it.name) }
+            files.filter { !it.isDirectory && isBackupPath(it.path) && isBackupFileName(it.name) }
                 .sortedWith(compareByDescending<BackupFile> { it.mtime ?: Double.NEGATIVE_INFINITY }.thenByDescending { it.name })
                 .map { GatewayBackupEntry(it.name, it.path, it.size ?: 0, it.mtime) },
         )
@@ -173,8 +174,10 @@ class GatewayBackups(
             }
         }
         when {
-            result is ApiResult.Success -> BackupResult.Success(Unit)
-            result is ApiResult.Failed && result.status == 404 -> BackupResult.Success(Unit)
+            result is ApiResult.Success ->
+                if (result.value.json<JsonObject>() != null) BackupResult.Success(Unit)
+                else BackupResult.Failure(BackupError.FilesNotForwarded)
+            result is ApiResult.Failed && result.status == 404 && result.message == PATH_NOT_FOUND -> BackupResult.Success(Unit)
             else -> result.failure()
         }
     }
@@ -203,14 +206,19 @@ class GatewayBackups(
     }
 
     /**
-     * The backup to offer after a sign-in to [gateway]: its newest one, when that's from another install and
-     * [shouldOffer] says the user hasn't answered for this gateway. One listing and one file read; null otherwise,
-     * and when the gateway can't be asked.
+     * The backup to offer after a sign-in to [gateway]: its newest readable one, when that's from another install and
+     * [shouldOffer] says the user hasn't answered for this gateway. Unreadable files at the top are skipped up to
+     * [OFFER_SCAN_LIMIT]; null otherwise, and when the gateway can't be asked.
      */
     suspend fun offer(gateway: GatewayUrl): GatewayBackupEntry? = try {
-        val newest = if (shouldOffer(gateway)) (list(gateway) as? BackupResult.Success)?.value?.firstOrNull() else null
-        val header = newest?.let { header(gateway, it) }
-        if (newest == null || header == null || header.installId == install.id()) null else newest.copy(header = header)
+        if (!shouldOffer(gateway)) return null
+        val listed = (list(gateway) as? BackupResult.Success)?.value ?: return null
+        val mine = install.id()
+        for (entry in listed.take(OFFER_SCAN_LIMIT)) {
+            val header = header(gateway, entry) ?: continue
+            return if (header.installId == mine) null else entry.copy(header = header)
+        }
+        null
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -318,8 +326,14 @@ class GatewayBackups(
         socketTimeoutMillis = AttachmentUploads.STALL_TIMEOUT_MS
     }
 
-    /** Whether [path] ends in a backup's name: nothing else on the gateway is fetched or deleted from here. */
-    private fun isBackupPath(path: String) = isBackupFileName(path.substringAfterLast('/').substringAfterLast('\\'))
+    /** Whether [path] is a backup file directly inside [FOLDER], with no `..` traversal. */
+    private fun isBackupPath(path: String): Boolean {
+        val parts = path.split('/', '\\')
+        if (parts.any { it == ".." }) return false
+        val name = parts.lastOrNull() ?: return false
+        val parent = parts.getOrNull(parts.size - 2) ?: return false
+        return parent == FOLDER && isBackupFileName(name)
+    }
 
     companion object {
         /** The folder backups are kept in, under the managed files' default folder. */
@@ -327,6 +341,9 @@ class GatewayBackups(
 
         /** How many of this install's backups stay on a gateway. */
         const val KEEP = 10
+
+        /** How many newest files [offer] tries before giving up when unreadable files sit at the top. */
+        const val OFFER_SCAN_LIMIT = 5
 
         /** The most backups one minute gets names for: the first, then `-2` to this. */
         const val SAME_MINUTE = 9

@@ -92,6 +92,7 @@
     <string name="backup_delete">Delete backup</string>
     <string name="backup_delete_title">Delete this backup?</string>
     <string name="backup_delete_detail">The backup from %1$s, %2$s is removed from the gateway. This can’t be undone.</string>
+    <string name="backup_delete_detail_undated">The backup from %1$s is removed from the gateway. This can’t be undone.</string>
     <string name="backup_actions_of">Actions for the backup from %1$s</string>
     <string name="backup_error_not_a_backup">That file isn’t a Kyllene backup.</string>
     <string name="backup_error_too_large">That file is too large to be a backup.</string>

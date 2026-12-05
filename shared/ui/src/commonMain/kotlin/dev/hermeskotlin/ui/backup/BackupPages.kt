@@ -85,6 +85,7 @@ import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.chat.formatBytes
+import dev.hermeskotlin.ui.components.uses24HourClock
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import dev.hermeskotlin.ui.sessions.RowContextMenu
@@ -535,7 +536,12 @@ private fun GatewayPage(step: BackupStep.Gateway, actions: BackupPageActions) {
                 )
             },
         ) {
-            Note(stringResource(Res.string.backup_delete_detail, toDelete.deviceLabel(), backupDay(toDelete.madeAtMillis())), Theme[colors][textSecondary])
+            val day = backupDay(toDelete.madeAtMillis())
+            Note(
+                if (day.isEmpty()) stringResource(Res.string.backup_delete_detail_undated, toDelete.deviceLabel())
+                else stringResource(Res.string.backup_delete_detail, toDelete.deviceLabel(), day),
+                Theme[colors][textSecondary],
+            )
         }
         return
     }
@@ -580,6 +586,7 @@ private fun EntryRow(entry: GatewayBackupEntry, deleting: Boolean, enabled: Bool
     var contextMenuOpen by remember { mutableStateOf(false) }
     val device = entry.deviceLabel()
     val delete = stringResource(Res.string.backup_delete)
+    val use24Hour = uses24HourClock()
     DropdownMenu(
         expanded = menuOpen,
         onExpandedChange = { menuOpen = it },
@@ -614,7 +621,7 @@ private fun EntryRow(entry: GatewayBackupEntry, deleting: Boolean, enabled: Bool
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(device, style = Theme[typography][body], color = Theme[colors][text], maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    listOf(backupDay(entry.madeAtMillis()), formatBytes(entry.size)).filter { it.isNotEmpty() }.joinToString(" · "),
+                    listOf(backupMoment(entry.madeAtMillis(), use24Hour), formatBytes(entry.size)).filter { it.isNotEmpty() }.joinToString(" · "),
                     style = Theme[typography][bodySmall],
                     color = Theme[colors][textTertiary],
                     maxLines = 1,

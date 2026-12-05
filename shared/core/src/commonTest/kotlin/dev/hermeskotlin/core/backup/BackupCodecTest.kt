@@ -76,6 +76,16 @@ class BackupCodecTest {
         val newer = backupFile("""{"settings":{}}""", formatVersion = 2)
         assertEquals(BackupError.NewerVersion(2), failure { codec.readHeader(newer) })
         assertEquals(BackupError.NewerVersion(2), failure { codec.decode(newer) })
+
+        // Even when a newer layout changes the shape of encryption, ciphertext or sections.
+        for (reshaped in listOf(
+            """{"format":"kyllene-backup","formatVersion":2,"sections":[]}""",
+            """{"format":"kyllene-backup","formatVersion":2,"encryption":"argon2id","ciphertext":123}""",
+        )) {
+            val bytes = reshaped.encodeToByteArray()
+            assertEquals(BackupError.NewerVersion(2), failure { codec.readHeader(bytes) }, reshaped)
+            assertEquals(BackupError.NewerVersion(2), failure { codec.decode(bytes) }, reshaped)
+        }
     }
 
     @Test

@@ -3,7 +3,9 @@ package dev.hermeskotlin.core.backup
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlin.io.encoding.Base64
 
@@ -75,14 +77,21 @@ class BackupCodec(private val cipher: BackupCipher) {
 
     private fun read(bytes: ByteArray): BackupEnvelope {
         if (bytes.size > BACKUP_MAX_BYTES) throw BackupException(BackupError.TooLarge)
-        val envelope = try {
-            HermesJson.decodeFromString(BackupEnvelope.serializer(), bytes.decodeToString())
+        val root = try {
+            HermesJson.parseToJsonElement(bytes.decodeToString()).jsonObject
         } catch (_: Exception) {
             throw BackupException(BackupError.NotABackup)
         }
-        if (envelope.format != BACKUP_FORMAT || envelope.formatVersion < 1) throw BackupException(BackupError.NotABackup)
-        // A newer layout may have moved anything below, so say so before looking further.
-        if (envelope.formatVersion > BACKUP_FORMAT_VERSION) throw BackupException(BackupError.NewerVersion(envelope.formatVersion))
+        val format = (root["format"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val version = (root["formatVersion"] as? JsonPrimitive)?.intOrNull ?: 0
+        if (format != BACKUP_FORMAT || version < 1) throw BackupException(BackupError.NotABackup)
+        // A newer layout may have moved or reshaped anything below, so say so before decoding the envelope.
+        if (version > BACKUP_FORMAT_VERSION) throw BackupException(BackupError.NewerVersion(version))
+        val envelope = try {
+            HermesJson.decodeFromJsonElement(BackupEnvelope.serializer(), root)
+        } catch (_: Exception) {
+            throw BackupException(BackupError.NotABackup)
+        }
         val sealed = envelope.encryption != null && envelope.ciphertext != null
         if (envelope.sections == null && !sealed) throw BackupException(BackupError.NotABackup)
         return envelope

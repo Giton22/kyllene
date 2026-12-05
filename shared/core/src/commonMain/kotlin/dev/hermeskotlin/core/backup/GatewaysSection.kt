@@ -63,7 +63,7 @@ class GatewaysSection(
 
     /** The addresses this restore is about to add, which is all there is to take back. */
     override suspend fun snapshot(backup: JsonElement): JsonElement =
-        HermesJson.encodeToJsonElement(ListSerializer(String.serializer()), runCatching { read(backup).new().map { it.url } }.getOrDefault(emptyList()))
+        HermesJson.encodeToJsonElement(ListSerializer(String.serializer()), read(backup).new().map { it.url })
 
     /**
      * Forgets the gateways the restore added and that still wait to be signed in to. One that's in use or holds a

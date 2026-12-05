@@ -348,4 +348,95 @@ class SettingsBackupTest {
         assertEquals(setOf("settings", "gateways", "wallpaper"), plain.json().getValue("sections").jsonObject.keys)
         assertEquals(install.sections.map { it.id }, install.backup.sectionIds)
     }
+
+    @Test
+    fun aFailedRestoreDoesNotAdvertiseUndoOrWipeThePriorUndo() = runTest {
+        val fresh = TestInstall(this)
+        val broken = backupFile("""{"gateways":"not a list","wallpaper":"not-base64!!!"}""")
+        val failed = fresh.backup.restore(broken).value()
+        assertTrue(failed.applied.isEmpty())
+        assertEquals(2, failed.skipped.size)
+        assertFalse(fresh.backup.canUndo.value)
+        assertFalse(fresh.backup.undo())
+
+        // With an existing undo from a real restore, a later broken restore keeps the prior undo intact.
+        val install = TestInstall(this)
+        install.wallpaper.set(byteArrayOf(9, 9))
+        install.backup.restore(filled().backup.export().value().bytes).value()
+        assertTrue(install.backup.canUndo.value)
+        assertContentEquals(byteArrayOf(9, 9), install.undoFile.bytes)
+
+        val brokenSecond = install.backup.restore(broken).value()
+        assertTrue(brokenSecond.applied.isEmpty())
+        assertTrue(install.backup.canUndo.value)
+        assertContentEquals(byteArrayOf(9, 9), install.undoFile.bytes)
+        assertTrue(install.backup.undo())
+        assertContentEquals(byteArrayOf(9, 9), install.wallpaper.wallpaper.value?.image)
+    }
+
+    @Test
+    fun aSectionThatFailsDuringRestoreIsNotIncludedInUndo() = runTest {
+        val install = TestInstall(this)
+        var reverted = false
+        var discarded = false
+        val failing = object : UndoableSection {
+            override val id = "failing"
+            override suspend fun export() = JsonPrimitive(1)
+            override suspend fun preview(backup: JsonElement, from: BackupHeader) = SectionPreview(1)
+            override suspend fun restore(backup: JsonElement, from: BackupHeader): SectionResult = error("disk full")
+            override suspend fun snapshot(backup: JsonElement) = JsonPrimitive(1)
+            override suspend fun revert(snapshot: JsonElement) { reverted = true }
+            override suspend fun discardSnapshot() { discarded = true }
+        }
+        val backup = SettingsBackup(
+            install.codec,
+            listOf(SettingsSection(install.settings, install.checks, install.gateways), failing),
+            install.device, install.installs, install.disk, backgroundScope, work = install.work,
+        )
+        val summary = backup.restore(backupFile("""{"settings":{"wrapCode":true},"failing":1}""")).value()
+        assertEquals(mapOf("settings" to 1), summary.applied)
+        assertEquals(listOf(SkippedItem("failing", null, SkipReason.SectionFailed)), summary.skipped)
+        assertTrue(discarded)
+        assertTrue(backup.canUndo.value)
+
+        assertTrue(backup.undo())
+        assertFalse(install.current().wrapCode)
+        assertFalse(reverted)
+    }
+
+    @Test
+    fun undoPreservesDeviceLocalTurnBackOnAndPostRestoreAppLock() = runTest {
+        val export = filled().backup.export().value()
+        val install = TestInstall(this)
+        install.current()
+        install.settings.update { it.copy(startInstruction = "Mine", zoom = 110, language = "en", projectsAsDropdown = false) }
+
+        install.backup.restore(export.bytes).value()
+        // User turns things on from the Summary screen and changes device-local settings or enables App lock.
+        install.settings.update {
+            it.copy(
+                pushAnywhere = true,
+                liveUpdates = true,
+                phoneTools = true,
+                phoneToolsOn = listOf("phone_battery"),
+                appLock = true,
+                zoom = 140,
+                language = "fr",
+                projectsAsDropdown = true,
+            )
+        }
+
+        assertTrue(install.backup.undo())
+        val after = install.current()
+        assertEquals("Mine", after.startInstruction)
+        assertEquals(ThemeMode.System, after.theme)
+        assertTrue(after.pushAnywhere)
+        assertTrue(after.liveUpdates)
+        assertTrue(after.phoneTools)
+        assertEquals(listOf("phone_battery"), after.phoneToolsOn)
+        assertTrue(after.appLock)
+        assertEquals(140, after.zoom)
+        assertEquals("fr", after.language)
+        assertTrue(after.projectsAsDropdown)
+    }
 }

@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 @Composable
 actual fun rememberBackupFileSaver(bytes: () -> ByteArray?, onEnded: (saved: Boolean, problem: BackupFileProblem?) -> Unit): (name: String) -> Unit {
@@ -48,10 +50,8 @@ actual fun rememberBackupFilePicker(onPicked: (ByteArray) -> Unit, onError: (Bac
                 val file = fromDialog { openFiles(title, multiple = false, BACKUP_EXTENSIONS) }
                     .getOrElse { return@launch failed.value(BackupFileProblem.DialogFailed) }
                     .firstOrNull() ?: return@launch
-                // Its size first: a file that isn't a backup could be any size.
-                val read = withContext(Dispatchers.IO) {
-                    runCatching { if (file.length() > BACKUP_MAX_BYTES) null else file.readBytes() }
-                }
+                // Its size first, then bounded as it streams: a special or growing file could be any size.
+                val read = withContext(Dispatchers.IO) { runCatching { file.readBackupAtMost() } }
                 read.onSuccess { bytes -> if (bytes != null) picked.value(bytes) else failed.value(BackupFileProblem.TooLarge) }
                     .onFailure { failed.value(BackupFileProblem.ReadFailed) }
             }
@@ -64,3 +64,21 @@ actual fun rememberBackupFilePicker(onPicked: (ByteArray) -> Unit, onError: (Bac
 actual fun rememberNotificationAccess(): NotificationAccess = remember { NotificationAccess(allowed = true, ask = {}, openSettings = {}) }
 
 private val BACKUP_EXTENSIONS = setOf("json")
+
+/** Reads [this] up to [limit] bytes; returns null when it is larger than [limit]. */
+internal fun File.readBackupAtMost(limit: Long = BACKUP_MAX_BYTES): ByteArray? {
+    if (length() > limit) return null
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    inputStream().use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) return null
+            out.write(buffer, 0, read)
+        }
+    }
+    return out.toByteArray()
+}

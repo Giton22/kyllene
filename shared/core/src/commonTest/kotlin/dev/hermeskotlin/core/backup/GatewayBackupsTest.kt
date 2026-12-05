@@ -305,13 +305,61 @@ class GatewayBackupsTest {
     }
 
     @Test
-    fun aNewestBackupThatCantBeReadIsntOffered() = runTest {
+    fun aNewestBackupThatCantBeReadIsSkippedUpToALimit() = runTest {
         val setup = Setup(this)
         setup.files.put(name(5, "test-laptop"), backupFile("{}"))
-        setup.files.put(name(10, "test-laptop"), backupFile("{}", formatVersion = 2))
+        setup.files.put(name(10, "test-laptop"), ByteArray(0))
+        setup.files.put(name(11, "test-laptop"), backupFile("{}", formatVersion = 2))
 
-        assertNull(setup.backups.offer(home))
-        assertEquals(1, setup.files.downloads.size)
+        val offered = setup.backups.offer(home)
+        assertEquals(name(5, "test-laptop"), offered?.name)
+        assertEquals(3, setup.files.downloads.size)
+
+        // If the newest readable backup behind a corrupt file is this install's own, nothing older is offered.
+        val own = Setup(this)
+        own.files.put(name(5, "test-laptop"), backupFile("{}"))
+        own.files.put(name(10), own.mine())
+        own.files.put(name(15, "test-laptop"), "not json".encodeToByteArray())
+        assertNull(own.backups.offer(home))
+        assertEquals(2, own.files.downloads.size)
+
+        // A run of corrupt files stops at the scan cap rather than downloading everything on the gateway.
+        val capped = Setup(this)
+        capped.files.put(name(1, "test-laptop"), backupFile("{}"))
+        for (minute in 10 until 16) capped.files.put(name(minute, "test-laptop"), ByteArray(0))
+        assertNull(capped.backups.offer(home))
+        assertEquals(GatewayBackups.OFFER_SCAN_LIMIT, capped.files.downloads.size)
+    }
+
+    @Test
+    fun deleteFailsOnProxyPagesAndNonGatewayNotFound() = runTest {
+        val path = "/home/tester/.kyllene-backups/${name(10)}"
+        val htmlOk = Setup(this, engine = MockEngine {
+            respond("<html>Sign in</html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html"))
+        })
+        assertEquals(BackupError.FilesNotForwarded, htmlOk.backups.delete(home, path).error())
+
+        val html404 = Setup(this, engine = MockEngine {
+            respond("<html>Not Found</html>", HttpStatusCode.NotFound, headersOf(HttpHeaders.ContentType, "text/html"))
+        })
+        assertIs<BackupError.Gateway>(html404.backups.delete(home, path).error())
+    }
+
+    @Test
+    fun downloadAndDeleteRejectTraversalAndPathsOutsideBackupsFolder() = runTest {
+        val setup = Setup(this)
+        val file = name(10)
+        for (bad in listOf(
+            "/home/tester/other/$file",
+            "/home/tester/.kyllene-backups/../.kyllene-backups/$file",
+            "/home/tester/.kyllene-backups/../../other/$file",
+            "C:\\Users\\tester\\other\\$file",
+            file,
+        )) {
+            assertEquals(BackupError.NotABackup, setup.backups.download(home, bad).error(), bad)
+            assertEquals(BackupError.NotABackup, setup.backups.delete(home, bad).error(), bad)
+        }
+        assertEquals(emptyList(), setup.files.requests)
     }
 
     @Test

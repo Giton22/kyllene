@@ -89,6 +89,7 @@
     <string name="backup_delete">Mentés törlése</string>
     <string name="backup_delete_title">Törlöd ezt a mentést?</string>
     <string name="backup_delete_detail">A(z) %1$s eszköz %2$s napi mentése törlődik a Gateway-ről. Ez nem vonható vissza.</string>
+    <string name="backup_delete_detail_undated">A(z) %1$s eszköz mentése törlődik a Gateway-ről. Ez nem vonható vissza.</string>
     <string name="backup_actions_of">Műveletek a(z) %1$s eszköz mentésével</string>
     <string name="backup_error_not_a_backup">Ez a fájl nem Kyllene-mentés.</string>
     <string name="backup_error_too_large">Ez a fájl túl nagy ahhoz, hogy mentés legyen.</string>

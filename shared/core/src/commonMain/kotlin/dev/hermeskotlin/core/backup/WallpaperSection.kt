@@ -32,6 +32,7 @@ class WallpaperSection(private val store: WallpaperStore, private val undoFile: 
 
     /** Whether there was a background; the image itself waits in [undoFile]. */
     override suspend fun snapshot(backup: JsonElement): JsonElement {
+        read(backup)
         val image = current()
         if (image == null) undoFile.delete() else undoFile.write(image)
         return JsonPrimitive(image != null)

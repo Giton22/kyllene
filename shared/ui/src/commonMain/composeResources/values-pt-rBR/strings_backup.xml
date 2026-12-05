@@ -89,6 +89,7 @@
     <string name="backup_delete">Excluir backup</string>
     <string name="backup_delete_title">Excluir este backup?</string>
     <string name="backup_delete_detail">O backup de %1$s, %2$s é removido do Gateway. Isso não pode ser desfeito.</string>
+    <string name="backup_delete_detail_undated">O backup de %1$s é removido do Gateway. Isso não pode ser desfeito.</string>
     <string name="backup_actions_of">Ações para o backup de %1$s</string>
     <string name="backup_error_not_a_backup">Esse arquivo não é um backup do Kyllene.</string>
     <string name="backup_error_too_large">Esse arquivo é grande demais para ser um backup.</string>

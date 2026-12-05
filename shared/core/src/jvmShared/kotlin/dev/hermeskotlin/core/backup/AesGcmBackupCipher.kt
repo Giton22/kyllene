@@ -53,11 +53,16 @@ class AesGcmBackupCipher(private val iterations: Int = DEFAULT_ITERATIONS) : Bac
 
     /** The same passphrase typed on another keyboard may compose its accents differently, so it's normalized first. */
     private fun key(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
-        val spec = PBEKeySpec(Normalizer.normalize(passphrase, Normalizer.Form.NFC).toCharArray(), salt, iterations, KEY_BITS)
+        val chars = Normalizer.normalize(passphrase, Normalizer.Form.NFC).toCharArray()
+        val spec = PBEKeySpec(chars, salt, iterations, KEY_BITS)
+        var encoded: ByteArray? = null
         return try {
-            SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded, "AES")
+            encoded = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            SecretKeySpec(encoded, "AES")
         } finally {
             spec.clearPassword()
+            chars.fill('\u0000')
+            encoded?.fill(0)
         }
     }
 

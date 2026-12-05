@@ -103,4 +103,22 @@ class BackupWordsTest {
         assertEquals("Dec 3, 2025", backupDay(2025, nowMillis = 2026, words = words, moment = ::moment))
         assertEquals("", backupDay(null, nowMillis = 2026, words = words, moment = ::moment))
     }
+
+    @Test
+    fun aBackupsMomentIncludesTimeOfDayToTellSameDayBackupsApart() {
+        val words = TimeWords()
+        fun moment(millis: Long) = LocalMoment(
+            epochDay = 0,
+            year = (millis / 10_000).toInt(),
+            month = 12,
+            day = 5,
+            dayOfWeek = 6,
+            hour = ((millis % 10_000) / 100).toInt(),
+            minute = (millis % 100).toInt(),
+        )
+        assertEquals("Dec 5, 14:05", backupMoment(2026_1405, use24Hour = true, nowMillis = 2026_1800, words = words, moment = ::moment))
+        assertEquals("Dec 5, 2:05 PM", backupMoment(2026_1405, use24Hour = false, nowMillis = 2026_1800, words = words, moment = ::moment))
+        assertEquals("Dec 5, 2025, 09:30", backupMoment(2025_0930, use24Hour = true, nowMillis = 2026_1800, words = words, moment = ::moment))
+        assertEquals("", backupMoment(null, use24Hour = true, nowMillis = 2026_1800, words = words, moment = ::moment))
+    }
 }

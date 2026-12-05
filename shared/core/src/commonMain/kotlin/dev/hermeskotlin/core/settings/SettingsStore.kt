@@ -234,6 +234,7 @@ data class AppSettings(
     /** The sidebar's Threads section is folded the same way: only threads that are open or have something going on show. */
     val threadsCollapsed: Boolean = false,
     /** The sidebar shows its projects as one button that opens a list, not a row of chips that scrolls sideways. */
+    @DeviceLocal
     val projectsAsDropdown: Boolean = false,
     /** The Chats / Bots switch at the top of the sidebar. Off, the sidebar always shows [sidebarView]. */
     val sidebarModeSwitch: Boolean = true,

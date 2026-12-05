@@ -61,12 +61,25 @@ class SettingsSection(
     }
 
     /** Every field as it is now, the [DeviceLocal] ones too: the snapshot stays on this device. */
-    override suspend fun snapshot(backup: JsonElement): JsonElement = encodeSettings(current())
+    override suspend fun snapshot(backup: JsonElement): JsonElement {
+        backup.jsonObject
+        return encodeSettings(current())
+    }
 
     override suspend fun revert(snapshot: JsonElement) {
-        val before = HermesJson.decodeFromJsonElement(AppSettings.serializer(), snapshot)
+        val before = encodeSettings(HermesJson.decodeFromJsonElement(AppSettings.serializer(), snapshot))
         current()
-        store.update { before }
+        store.update { now ->
+            val current = encodeSettings(now)
+            val keep = buildMap<String, JsonElement> {
+                for ((key, value) in current) {
+                    if (key in DEVICE_LOCAL || key in NEVER_TURNED_ON) put(key, value)
+                }
+                // Undo never weakens App lock: turning it off takes the user's own toggle in Settings.
+                if (now.appLock) put(APP_LOCK, JsonPrimitive(true))
+            }
+            decodeSettings(JsonObject(before + keep)) ?: now
+        }
     }
 
     private suspend fun device(from: BackupHeader) = RestoreDevice(

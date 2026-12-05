@@ -304,4 +304,20 @@ class BackupViewModelTest {
         assertEquals(BackupStep.Closed, vm.step.value)
         assertTrue(ops.listed.isEmpty())
     }
+
+    @Test
+    fun unbindingClearsOpenPageAndTypedPassphrasesBeforeRebindingSameGateway() {
+        vm.openExport(BackupTarget.Gateway)
+        type("correct horse")
+        assertIs<BackupStep.Export>(vm.step.value)
+
+        // Signing out or losing a session unbinds; signing back into the same gateway starts closed and blank.
+        vm.bind(null)
+        assertEquals(BackupStep.Closed, vm.step.value)
+        assertEquals("", vm.passphrase.text.toString())
+        assertEquals("", vm.confirm.text.toString())
+
+        vm.bind(HOME)
+        assertEquals(BackupStep.Closed, vm.step.value)
+    }
 }

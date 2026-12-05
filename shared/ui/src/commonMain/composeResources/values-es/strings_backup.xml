@@ -89,6 +89,7 @@
     <string name="backup_delete">Eliminar copia</string>
     <string name="backup_delete_title">¿Eliminar esta copia?</string>
     <string name="backup_delete_detail">La copia de %1$s, %2$s se elimina del Gateway. No se puede deshacer.</string>
+    <string name="backup_delete_detail_undated">La copia de %1$s se elimina del Gateway. No se puede deshacer.</string>
     <string name="backup_actions_of">Acciones para la copia de %1$s</string>
     <string name="backup_error_not_a_backup">Ese archivo no es una copia de seguridad de Kyllene.</string>
     <string name="backup_error_too_large">Ese archivo es demasiado grande para ser una copia de seguridad.</string>

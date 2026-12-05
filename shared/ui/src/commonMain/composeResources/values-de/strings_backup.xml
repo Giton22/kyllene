@@ -89,6 +89,7 @@
     <string name="backup_delete">Sicherung löschen</string>
     <string name="backup_delete_title">Diese Sicherung löschen?</string>
     <string name="backup_delete_detail">Die Sicherung von %1$s, %2$s wird vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</string>
+    <string name="backup_delete_detail_undated">Die Sicherung von %1$s wird vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</string>
     <string name="backup_actions_of">Aktionen für die Sicherung von %1$s</string>
     <string name="backup_error_not_a_backup">Diese Datei ist keine Kyllene-Sicherung.</string>
     <string name="backup_error_too_large">Diese Datei ist zu groß für eine Sicherung.</string>

@@ -379,22 +379,27 @@ private fun Routes() {
             onBackupRestored = app::onBackupRestored,
         )
 
-        is Route.SignIn -> SignInScreen(
-            gateway = r.gateway,
-            notice = when (r.notice) {
-                SignInNotice.SessionExpired -> stringResource(Res.string.app_sign_in_again)
-                null -> null
-            },
-            onSignedIn = { app.onSignedIn(r.gateway) },
-            // With nothing else saved, the sheet would only offer "Add a gateway".
-            onChangeGateway = {
-                when {
-                    r.adding -> app.back()
-                    choices.list.gateways.any { it.url != r.gateway.url } -> gatewaysOpen = true
-                    else -> app.addGateway()
-                }
-            },
-        )
+        is Route.SignIn -> {
+            // Signing out or losing a session clears any open backup page and typed passphrases for the old session.
+            val backup: BackupViewModel = koinViewModel()
+            LaunchedEffect(Unit) { backup.bind(null) }
+            SignInScreen(
+                gateway = r.gateway,
+                notice = when (r.notice) {
+                    SignInNotice.SessionExpired -> stringResource(Res.string.app_sign_in_again)
+                    null -> null
+                },
+                onSignedIn = { app.onSignedIn(r.gateway) },
+                // With nothing else saved, the sheet would only offer "Add a gateway".
+                onChangeGateway = {
+                    when {
+                        r.adding -> app.back()
+                        choices.list.gateways.any { it.url != r.gateway.url } -> gatewaysOpen = true
+                        else -> app.addGateway()
+                    }
+                },
+            )
+        }
 
         is Route.Chat -> {
             val chat: ChatViewModel = koinViewModel()
@@ -418,7 +423,7 @@ private fun Routes() {
             CompositionLocalProvider(LocalBackupOffer provides card) {
                 Home(
                     r, app, onOpenGateways = { gatewaysOpen = true }, onRevealChat = ::revealChat, chat = chat,
-                    openSettings = restoreAsked, onSettingsOpened = { restoreAsked = false },
+                    openSettings = restoreAsked, onSettingsOpened = { restoreAsked = false }, onCloseBackup = backup::close,
                 )
             }
         }
@@ -516,6 +521,7 @@ private fun Home(
     /** Settings is asked for from outside the screens (the backup card's Restore); [onSettingsOpened] once it's open. */
     openSettings: Boolean = false,
     onSettingsOpened: () -> Unit = {},
+    onCloseBackup: () -> Unit = {},
 ) {
     val chatState by chat.state.collectAsStateWithLifecycle()
     val untitled = stringResource(Res.string.app_untitled_session)
@@ -609,6 +615,7 @@ private fun Home(
             if (showCall) {
                 closeDrawer()
                 settingsOpen = false
+                onCloseBackup()
                 menuOpen = false
                 startOver = null
                 pluginUrl = null

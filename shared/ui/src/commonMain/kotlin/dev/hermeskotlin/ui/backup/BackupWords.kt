@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.backup.backupFileDevice
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.ui.components.LocalMoment
 import dev.hermeskotlin.ui.components.TimeWords
+import dev.hermeskotlin.ui.components.clockTime
 import dev.hermeskotlin.ui.components.fill
 import dev.hermeskotlin.ui.components.localMoment
 import kotlin.time.Clock
@@ -87,4 +88,21 @@ internal fun backupDay(
     val at = moment(epochMillis ?: return "")
     val day = fill(words.monthDay, words.monthsShort[at.month - 1], at.day)
     return if (at.year == moment(nowMillis).year) day else fill(words.withYear, day, at.year)
+}
+
+/**
+ * A backup's date and clock time on this device's calendar: "Dec 3, 10:15" (or "Dec 3, 10:15 AM"), with the year
+ * when it isn't this one; "" without a time. Distinguishes backups made the same day on the same device.
+ */
+internal fun backupMoment(
+    epochMillis: Long?,
+    use24Hour: Boolean,
+    nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    words: TimeWords = TimeWords.current,
+    moment: (Long) -> LocalMoment = ::localMoment,
+): String {
+    val at = moment(epochMillis ?: return "")
+    val day = fill(words.monthDay, words.monthsShort[at.month - 1], at.day)
+    val date = if (at.year == moment(nowMillis).year) day else fill(words.withYear, day, at.year)
+    return fill(words.withClock, date, clockTime(at, use24Hour, words))
 }

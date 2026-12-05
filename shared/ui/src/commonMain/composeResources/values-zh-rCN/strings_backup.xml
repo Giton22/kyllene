@@ -84,6 +84,7 @@
     <string name="backup_delete">删除备份</string>
     <string name="backup_delete_title">删除这份备份？</string>
     <string name="backup_delete_detail">来自 %1$s 的备份（%2$s）将从网关中删除。此操作无法撤销。</string>
+    <string name="backup_delete_detail_undated">来自 %1$s 的备份将从网关中删除。此操作无法撤销。</string>
     <string name="backup_actions_of">来自 %1$s 的备份的操作</string>
     <string name="backup_error_not_a_backup">该文件不是 Kyllene 备份。</string>
     <string name="backup_error_too_large">该文件太大，不可能是备份。</string>

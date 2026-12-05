@@ -184,15 +184,18 @@ class SettingsBackup(
                     ?.also { snapshots[section.id] = it } != null
             }
             (restoring - safe.toSet()).forEach { skipped += SkippedItem(it.id, null, SkipReason.SectionFailed) }
-            if (snapshots.isEmpty()) store.remove(UNDO_KEY) else store.put(UNDO_KEY, JsonObject(snapshots).toString())
-            _canUndo.value = snapshots.isNotEmpty()
-            // The last restore's undo is replaced: what it kept for a section this one leaves alone goes with it.
-            for (section in sections) if (section is UndoableSection && section.id !in snapshots) attempt { section.discardSnapshot() }
 
             val results = LinkedHashMap<String, SectionResult>()
             for (section in safe) {
                 val result = attempt { section.restore(contents.sections.getValue(section.id), contents.header) }
                 if (result == null) skipped += SkippedItem(section.id, null, SkipReason.SectionFailed) else results[section.id] = result
+            }
+            val succeededSnapshots = snapshots.filterKeys { it in results }
+            if (succeededSnapshots.isNotEmpty()) {
+                store.put(UNDO_KEY, JsonObject(succeededSnapshots).toString())
+                _canUndo.value = true
+                // The last restore's undo is replaced: what it kept for a section this one left alone or failed goes with it.
+                for (section in sections) if (section is UndoableSection && section.id !in succeededSnapshots) attempt { section.discardSnapshot() }
             }
             BackupResult.Success(
                 RestoreSummary(

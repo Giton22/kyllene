@@ -89,6 +89,7 @@
     <string name="backup_delete">Supprimer la sauvegarde</string>
     <string name="backup_delete_title">Supprimer cette sauvegarde ?</string>
     <string name="backup_delete_detail">La sauvegarde de %1$s, %2$s est supprimée du Gateway. C’est irréversible.</string>
+    <string name="backup_delete_detail_undated">La sauvegarde de %1$s est supprimée du Gateway. C’est irréversible.</string>
     <string name="backup_actions_of">Actions pour la sauvegarde de %1$s</string>
     <string name="backup_error_not_a_backup">Ce fichier n’est pas une sauvegarde Kyllene.</string>
     <string name="backup_error_too_large">Ce fichier est trop volumineux pour être une sauvegarde.</string>
