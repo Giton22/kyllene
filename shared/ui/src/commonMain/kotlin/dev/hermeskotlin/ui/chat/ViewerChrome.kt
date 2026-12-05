@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -94,22 +95,33 @@ internal fun Modifier.viewerChromeInput(
     return then(keyboard).pointerInput(chrome, gallery) {
         awaitPointerEventScope {
             var lastMoveActivity = -100L
+            var lastPosition: Offset? = null
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 chrome.pointerDown = event.changes.any { it.pressed }
+                val position = event.changes.firstOrNull()?.position
                 if (isDesktop && event.type == PointerEventType.Exit) {
+                    lastPosition = null
                     if (!chrome.focused && !chrome.pointerDown) chrome.visible = false
-                } else if (!chrome.hiddenByPress) {
-                    if (gallery == null || (isDesktop && !chrome.pointerDown &&
-                            (event.type == PointerEventType.Move || event.type == PointerEventType.Enter))) {
-                        chrome.visible = true
+                } else {
+                    // Compose dispatches a synthetic Move at the unchanged pointer position when layout changes
+                    // (e.g. when the chrome hides); ignore zero-distance moves so auto-hide stays hidden.
+                    val moved = event.type != PointerEventType.Move || position != lastPosition
+                    if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
+                        lastPosition = position
                     }
-                    if (chrome.visible && !chrome.pointerDown) {
-                        val move = event.type == PointerEventType.Move
-                        val time = event.changes.firstOrNull()?.uptimeMillis ?: 0L
-                        if (!move || time - lastMoveActivity >= 100L) {
-                            if (move) lastMoveActivity = time
-                            chrome.activity++
+                    if (!chrome.hiddenByPress && moved) {
+                        if (gallery == null || (isDesktop && !chrome.pointerDown &&
+                                (event.type == PointerEventType.Move || event.type == PointerEventType.Enter))) {
+                            chrome.visible = true
+                        }
+                        if (chrome.visible && !chrome.pointerDown) {
+                            val move = event.type == PointerEventType.Move
+                            val time = event.changes.firstOrNull()?.uptimeMillis ?: 0L
+                            if (!move || time - lastMoveActivity >= 100L) {
+                                if (move) lastMoveActivity = time
+                                chrome.activity++
+                            }
                         }
                     }
                 }
