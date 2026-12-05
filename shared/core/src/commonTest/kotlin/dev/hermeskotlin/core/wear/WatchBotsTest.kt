@@ -8,7 +8,9 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
@@ -90,7 +92,7 @@ class WatchBotsTest {
         val bots = BotsApi(gateway.connection)
         val settings = SettingsStore(store, backgroundScope)
         val relay = WatchRelay(gateways, auth, ProfileStore(store), gateway.connection, sessions,
-            AudioApi(gateway.client), ChatHost(gateway.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, words)
+            AudioApi(gateway.client), ChatHost(gateway.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, ProfilesApi(gateway.client), words)
         return Setup(relay, gateway, outbox, settings)
     }
 
@@ -331,6 +333,19 @@ class WatchBotsTest {
         val regular = s.gateway.sent("session.resume").last()
         assertEquals("ordinary", regular.param("session_id"))
         assertEquals(null, regular.param("profile"))
+    }
+
+    @Test
+    fun unansweredPictureLookupTimesOutWithoutEndingTheCall() = runTest {
+        val s = setup()
+        val call = assertIs<CallChat.Ready>(s.relay.chatForCall("stale", "assistant"))
+        s.gateway.answer = { null }
+        val started = testScheduler.currentTime
+
+        assertEquals(null, s.relay.callPicture(call))
+        assertEquals(3_000L, testScheduler.currentTime - started)
+        assertEquals(null, s.relay.callPicture(call.copy(gateway = GatewayUrl.parse("https://other.example"))))
+        assertEquals(3_000L, testScheduler.currentTime - started)
     }
 
     @Test

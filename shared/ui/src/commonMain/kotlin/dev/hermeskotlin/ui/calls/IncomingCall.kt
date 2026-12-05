@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.calls
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -168,14 +170,22 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                state.caller,
-                style = Theme[typography][display],
-                color = Theme[colors][text],
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                state.picture?.let { picture ->
+                    Image(picture, contentDescription = null, modifier = Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                }
+                Text(
+                    state.caller,
+                    style = Theme[typography][display],
+                    color = Theme[colors][text],
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(callStatusText(callStatus(state, seconds)), style = Theme[typography][body], color = Theme[colors][textSecondary], textAlign = TextAlign.Center)
         }
         // What was said last, as captions: Hermes's words, or yours.
