@@ -74,9 +74,20 @@ class GatewayBackupsTest {
         assertEquals(listOf(entry.name, name(15)), setup.files.names())
         assertEquals(2, setup.files.uploads.size)
 
-        // Only once: a third the same minute says what the gateway said.
+        // A third the same minute takes the next free name.
+        assertEquals("kyllene-backup-test-phone-8-2026-12-04-1115-3.json", setup.backups.upload(home, setup.mine(), name(15)).value().name)
+        assertEquals(5, setup.files.uploads.size)
+    }
+
+    @Test
+    fun oneMinuteHasNamesForNineBackupsThenSaysWhatTheGatewaySaid() = runTest {
+        val setup = Setup(this)
+        setup.files.put(name(15), setup.mine())
+        for (n in 2..GatewayBackups.SAME_MINUTE) setup.files.put(name(15).removeSuffix(".json") + "-$n.json", setup.mine())
+        val before = setup.files.uploads.size
+
         assertEquals(BackupError.Gateway("File already exists"), setup.backups.upload(home, setup.mine(), name(15)).error())
-        assertEquals(4, setup.files.uploads.size)
+        assertEquals(before + GatewayBackups.SAME_MINUTE, setup.files.uploads.size)
     }
 
     @Test

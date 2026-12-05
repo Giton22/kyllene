@@ -118,8 +118,8 @@ class GatewayBackups(
     }
 
     /**
-     * Puts [bytes] in the folder as [name] without overwriting: a backup made the same minute gets `-2` before
-     * `.json`, once. Then [prune]s.
+     * Puts [bytes] in the folder as [name] without overwriting: one made the same minute as another gets the next free
+     * `-2` … `-[SAME_MINUTE]` before `.json`. Then [prune]s.
      */
     suspend fun upload(gateway: GatewayUrl, bytes: ByteArray, name: String): BackupResult<GatewayBackupEntry> {
         val uploaded = calling {
@@ -128,9 +128,10 @@ class GatewayBackups(
             val header = withContext(work) { codec.readHeader(bytes) }
             val folder = folder(gateway)
             var result = put(gateway, folder.file(name), name, bytes)
-            if (result is ApiResult.Failed && result.status == 409) {
-                val second = name.removeSuffix(JSON) + "-2" + JSON
-                result = put(gateway, folder.file(second), second, bytes)
+            var n = 2
+            while (result is ApiResult.Failed && result.status == 409 && n <= SAME_MINUTE) {
+                val next = name.removeSuffix(JSON) + "-" + n++ + JSON
+                result = put(gateway, folder.file(next), next, bytes)
             }
             if (result !is ApiResult.Success) return@calling result.failure()
             val entry = result.value ?: return@calling BackupResult.Failure(BackupError.FilesNotForwarded)
@@ -326,6 +327,9 @@ class GatewayBackups(
 
         /** How many of this install's backups stay on a gateway. */
         const val KEEP = 10
+
+        /** The most backups one minute gets names for: the first, then `-2` to this. */
+        const val SAME_MINUTE = 9
 
         private const val JSON = ".json"
 
