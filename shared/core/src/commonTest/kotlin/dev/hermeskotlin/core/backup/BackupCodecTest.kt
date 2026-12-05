@@ -99,6 +99,7 @@ class BackupCodecTest {
     @Test
     fun whatIsNotABackupIsTurnedDown() {
         for (text in listOf("", "not json", "[]", """{"format":"something-else","formatVersion":1,"sections":{}}""",
+            """{"format":"kyllene-backup","formatVersion":"2","sections":{}}""",
             """{"format":"kyllene-backup","formatVersion":1}""", """{"format":"kyllene-backup","formatVersion":1,"encryption":{"iterations":7}}""")) {
             assertEquals(BackupError.NotABackup, failure { codec.readHeader(text.encodeToByteArray()) }, text)
         }

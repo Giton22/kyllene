@@ -421,7 +421,7 @@ class SettingsBackupTest {
                 phoneToolsOn = listOf("phone_battery"),
                 appLock = true,
                 zoom = 140,
-                language = "fr",
+                language = null,
                 projectsAsDropdown = true,
             )
         }
@@ -436,7 +436,31 @@ class SettingsBackupTest {
         assertEquals(listOf("phone_battery"), after.phoneToolsOn)
         assertTrue(after.appLock)
         assertEquals(140, after.zoom)
-        assertEquals("fr", after.language)
+        assertNull(after.language)
         assertTrue(after.projectsAsDropdown)
+    }
+
+    @Test
+    fun failingAfterSnapshotDiscardsSidecarAndDoesNotLeaveOrphanedUndo() = runTest {
+        val install = TestInstall(this)
+        var discarded = false
+        val failing = object : UndoableSection {
+            override val id = "failing"
+            override suspend fun export() = JsonPrimitive(1)
+            override suspend fun preview(backup: JsonElement, from: BackupHeader) = SectionPreview(1)
+            override suspend fun restore(backup: JsonElement, from: BackupHeader): SectionResult = error("disk full")
+            override suspend fun snapshot(backup: JsonElement) = JsonPrimitive(1)
+            override suspend fun revert(snapshot: JsonElement) = Unit
+            override suspend fun discardSnapshot() { discarded = true }
+        }
+        val backup = SettingsBackup(
+            install.codec,
+            listOf(failing),
+            install.device, install.installs, install.disk, backgroundScope, work = install.work,
+        )
+        val summary = backup.restore(backupFile("""{"failing":1}""")).value()
+        assertTrue(summary.applied.isEmpty())
+        assertTrue(discarded)
+        assertFalse(backup.canUndo.value)
     }
 }

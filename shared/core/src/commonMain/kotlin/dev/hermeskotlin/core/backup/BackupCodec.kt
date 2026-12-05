@@ -83,7 +83,7 @@ class BackupCodec(private val cipher: BackupCipher) {
             throw BackupException(BackupError.NotABackup)
         }
         val format = (root["format"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val version = (root["formatVersion"] as? JsonPrimitive)?.intOrNull ?: 0
+        val version = (root["formatVersion"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: 0
         if (format != BACKUP_FORMAT || version < 1) throw BackupException(BackupError.NotABackup)
         // A newer layout may have moved or reshaped anything below, so say so before decoding the envelope.
         if (version > BACKUP_FORMAT_VERSION) throw BackupException(BackupError.NewerVersion(version))

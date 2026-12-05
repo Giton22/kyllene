@@ -71,6 +71,7 @@ class SettingsSection(
         current()
         store.update { now ->
             val current = encodeSettings(now)
+            val base = before.filterKeys { it !in DEVICE_LOCAL && it !in NEVER_TURNED_ON }
             val keep = buildMap<String, JsonElement> {
                 for ((key, value) in current) {
                     if (key in DEVICE_LOCAL || key in NEVER_TURNED_ON) put(key, value)
@@ -78,7 +79,7 @@ class SettingsSection(
                 // Undo never weakens App lock: turning it off takes the user's own toggle in Settings.
                 if (now.appLock) put(APP_LOCK, JsonPrimitive(true))
             }
-            decodeSettings(JsonObject(before + keep)) ?: now
+            decodeSettings(JsonObject(base + keep)) ?: now
         }
     }
 

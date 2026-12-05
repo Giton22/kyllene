@@ -196,6 +196,17 @@ class SettingsBackup(
                 _canUndo.value = true
                 // The last restore's undo is replaced: what it kept for a section this one left alone or failed goes with it.
                 for (section in sections) if (section is UndoableSection && section.id !in succeededSnapshots) attempt { section.discardSnapshot() }
+            } else if (snapshots.isNotEmpty()) {
+                // Snapshots ran (and may have replaced sidecar files like the wallpaper undo) before every section failed.
+                for (section in safe) if (section is UndoableSection && section.id in snapshots) attempt { section.discardSnapshot() }
+                val prior = store.get(UNDO_KEY)?.let { runCatching { HermesJson.parseToJsonElement(it).jsonObject }.getOrNull() }
+                val remaining = prior?.filterKeys { it !in snapshots }
+                if (remaining.isNullOrEmpty()) {
+                    store.remove(UNDO_KEY)
+                    _canUndo.value = false
+                } else {
+                    store.put(UNDO_KEY, JsonObject(remaining).toString())
+                }
             }
             BackupResult.Success(
                 RestoreSummary(
