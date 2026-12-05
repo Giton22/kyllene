@@ -199,7 +199,19 @@ class AndroidLiveCall(context: Context) : LiveCall {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = audioManager.availableCommunicationDevices
             val headset = devices.firstOrNull { it.type in HEADSETS }
-            (headset ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER })?.let(audioManager::setCommunicationDevice)
+            val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            val preferred = headset ?: speaker
+            val set = preferred != null && try {
+                audioManager.setCommunicationDevice(preferred)
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            if (!set && headset != null && speaker != null) {
+                try {
+                    audioManager.setCommunicationDevice(speaker)
+                } catch (_: IllegalArgumentException) {
+                }
+            }
             communicationOutput?.start()
         } else {
             audioManager.isSpeakerphoneOn = !audioManager.isWiredHeadsetOn && !audioManager.isBluetoothScoOn
@@ -224,6 +236,7 @@ class AndroidLiveCall(context: Context) : LiveCall {
         val HEADSETS = setOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID,
         )
 
         @Volatile private var initialized = false
@@ -268,9 +281,15 @@ private class AndroidLiveAudioOutput(
 
     @Synchronized
     fun start() {
-        active = true
+        if (active) return
         audio.addOnCommunicationDeviceChangedListener(executor, routeChanges)
-        audio.registerAudioDeviceCallback(deviceChanges, Handler(Looper.getMainLooper()))
+        try {
+            audio.registerAudioDeviceCallback(deviceChanges, Handler(Looper.getMainLooper()))
+        } catch (e: Throwable) {
+            audio.removeOnCommunicationDeviceChangedListener(routeChanges)
+            throw e
+        }
+        active = true
         refresh()
     }
 
@@ -310,7 +329,11 @@ private class AndroidLiveAudioOutput(
                     AudioDeviceInfo.TYPE_USB_HEADSET -> LiveAudioRouteKind.Headset
                     else -> LiveAudioRouteKind.Other
                 }
-                LiveAudioRoute(device.id, kind, device.productName?.toString()?.takeIf { it.isNotBlank() })
+                val name = when (device.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> null
+                    else -> device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != Build.MODEL }
+                }
+                LiveAudioRoute(device.id, kind, name)
             },
             selectedId = audio.communicationDevice?.id,
         )

@@ -172,7 +172,7 @@ internal fun VoiceScreen(
                 RingButton(Lucide.ChevronDown, stringResource(Res.string.voice_show_chat), onMinimize)
                 if ((routes?.routes?.size ?: 0) >= 2) Spacer(Modifier.size(MinTouchTarget))
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1)
+                    Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(chatTitle, style = Theme[typography][caption].copy(fontSize = 12.sp, lineHeight = 16.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 CallAudioOutputButton(output) { description, icon, open ->

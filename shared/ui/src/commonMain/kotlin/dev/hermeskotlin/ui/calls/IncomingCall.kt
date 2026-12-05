@@ -14,12 +14,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,9 +34,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.MicOff
@@ -55,6 +57,7 @@ import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.Toast
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.display
 import dev.hermeskotlin.designsystem.hermesTheme
@@ -201,26 +204,56 @@ internal fun InCallView(state: PhoneCallState, seconds: Long, onMute: () -> Unit
             }
         }
         val output = voice.audioOutput.takeUnless { state.ended }
-        val buttonWidth = if (output == null) Modifier else Modifier.widthIn(max = 88.dp)
-        val sidePadding = if (output == null) 48.dp else 24.dp
+        val routes = output?.state?.collectAsState()?.value
+        val showOutput = (routes?.routes?.size ?: 0) >= 2
+        var audioError by remember(output) { mutableStateOf(0) }
+        LaunchedEffect(audioError) {
+            if (audioError != 0) {
+                delay(4_000)
+                audioError = 0
+            }
+        }
         // A live call mutes from the start; the chained chat once it listens.
         val mutable = voice.live || voice.phase != VoicePhase.Off && voice.phase != VoicePhase.Connecting
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = sidePadding, end = sidePadding, bottom = 72.dp),
-            horizontalArrangement = if (mutable) Arrangement.SpaceBetween else Arrangement.Center,
+        val threeButtons = mutable && showOutput
+        val sidePadding = if (threeButtons) 16.dp else 48.dp
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 72.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (mutable) {
-                CallButton(
-                    stringResource(if (voice.muted) Res.string.voice_unmute else Res.string.voice_mute),
-                    if (voice.muted) Lucide.MicOff else Lucide.Mic,
-                    if (voice.muted) Theme[colors][accent] else Theme[colors][surface3],
-                    onMute,
-                    buttonWidth,
+            if (audioError != 0) {
+                Toast(
+                    stringResource(Res.string.call_audio_output_error),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 )
             }
-            CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd, buttonWidth)
-            CallAudioOutputButton(output, above = true) { description, icon, open ->
-                CallButton(description, icon, Theme[colors][surface3], open, buttonWidth)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = sidePadding),
+                horizontalArrangement = when {
+                    threeButtons -> Arrangement.spacedBy(8.dp)
+                    mutable || showOutput -> Arrangement.SpaceBetween
+                    else -> Arrangement.Center
+                },
+            ) {
+                val slot = if (threeButtons) Modifier.weight(1f) else Modifier
+                if (mutable) {
+                    CallButton(
+                        stringResource(if (voice.muted) Res.string.voice_unmute else Res.string.voice_mute),
+                        if (voice.muted) Lucide.MicOff else Lucide.Mic,
+                        if (voice.muted) Theme[colors][accent] else Theme[colors][surface3],
+                        onMute,
+                        slot,
+                    )
+                }
+                CallButton(stringResource(Res.string.voice_end), Lucide.PhoneOff, Theme[colors][danger], onEnd, slot)
+                CallAudioOutputButton(
+                    output,
+                    above = true,
+                    modifier = slot,
+                    onError = { failed -> audioError = if (failed) audioError + 1 else 0 },
+                ) { description, icon, open ->
+                    CallButton(description, icon, Theme[colors][surface3], open)
+                }
             }
         }
     }

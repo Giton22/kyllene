@@ -3,6 +3,7 @@ package dev.hermeskotlin.core.voice
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Looper
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -61,10 +62,48 @@ class AndroidLiveAudioOutputTest {
         assertNull(manager.communicationDevice)
     }
 
-    private fun device(id: Int, type: Int) =
+    @Test
+    fun modelFallbackProductNamesAreOmittedWhileRealDeviceNamesStay() = runTest {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val speaker = device(21, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, productName = Build.MODEL)
+        val wired = device(22, AudioDeviceInfo.TYPE_WIRED_HEADSET, productName = Build.MODEL)
+        val wiredWithHalName = device(23, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, productName = "Wired Port")
+        val unnamedBt = device(24, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, productName = Build.MODEL)
+        val namedBt = device(25, AudioDeviceInfo.TYPE_BLE_HEADSET, productName = "Studio Buds")
+        val hearingAid = device(26, AudioDeviceInfo.TYPE_HEARING_AID, productName = "Aid")
+        val audio = shadowOf(manager)
+        val all = listOf(speaker, wired, wiredWithHalName, unnamedBt, namedBt, hearingAid)
+        audio.setOutputDevices(all)
+        audio.setAvailableCommunicationDevices(all)
+
+        val call = AndroidLiveCall(context)
+        call.routeAudio()
+        // Calling routeAudio again must be safe and idempotent.
+        call.routeAudio()
+        val output = assertNotNull(call.audioOutput)
+        val byId = output.state.value.routes.associateBy { it.id }
+        assertNull(byId.getValue(wired.id).name)
+        assertNull(byId.getValue(wiredWithHalName.id).name)
+        assertNull(byId.getValue(unnamedBt.id).name)
+        assertEquals("Studio Buds", byId.getValue(namedBt.id).name)
+        assertEquals("Aid", byId.getValue(hearingAid.id).name)
+        call.close()
+
+        // Hearing aid is preferred over speaker when starting a call.
+        audio.setOutputDevices(listOf(speaker, hearingAid))
+        audio.setAvailableCommunicationDevices(listOf(speaker, hearingAid))
+        val aidCall = AndroidLiveCall(context)
+        aidCall.routeAudio()
+        assertEquals(hearingAid, manager.communicationDevice)
+        aidCall.close()
+    }
+
+    private fun device(id: Int, type: Int, productName: String? = null) =
         AudioDeviceInfoBuilder.newBuilder().setType(type).build().also { device ->
             val port = ReflectionHelpers.getField<Any>(device, "mPort")
             val handle = ReflectionHelpers.getField<Any>(port, "mHandle")
             ReflectionHelpers.setField(handle, "mId", id)
+            if (productName != null) ReflectionHelpers.setField(port, "mName", productName)
         }
 }

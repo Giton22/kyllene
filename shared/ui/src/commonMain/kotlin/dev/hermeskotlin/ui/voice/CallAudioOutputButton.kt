@@ -1,6 +1,9 @@
 package dev.hermeskotlin.ui.voice
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -9,6 +12,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -30,6 +35,7 @@ import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.MenuChoice
 import dev.hermeskotlin.designsystem.components.Toast
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
@@ -37,16 +43,21 @@ import org.jetbrains.compose.resources.stringResource
 internal fun CallAudioOutputButton(
     output: LiveAudioOutput?,
     above: Boolean = false,
+    modifier: Modifier = Modifier,
+    /** When set, switch errors are reported to the caller instead of anchored as a popup on the button. */
+    onError: ((Boolean) -> Unit)? = null,
     anchor: @Composable (String, ImageVector, () -> Unit) -> Unit,
 ) {
     if (output == null) return
-    key(output) { CallAudioOutputMenu(output, above, anchor) }
+    key(output) { CallAudioOutputMenu(output, above, modifier, onError, anchor) }
 }
 
 @Composable
 private fun CallAudioOutputMenu(
     output: LiveAudioOutput,
     above: Boolean,
+    modifier: Modifier,
+    onError: ((Boolean) -> Unit)?,
     anchor: @Composable (String, ImageVector, () -> Unit) -> Unit,
 ) {
     val state by output.state.collectAsState()
@@ -55,8 +66,23 @@ private fun CallAudioOutputMenu(
     var requestedId by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(requestedId) {
         val id = requestedId ?: return@LaunchedEffect
-        if (!output.select(id)) rejection++
-        requestedId = null
+        try {
+            val accepted = try {
+                output.select(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (accepted) {
+                rejection = 0
+                onError?.invoke(false)
+            } else {
+                if (onError != null) onError(true) else rejection++
+            }
+        } finally {
+            requestedId = null
+        }
     }
     val label = stringResource(Res.string.call_audio_output)
     LaunchedEffect(rejection) {
@@ -68,9 +94,10 @@ private fun CallAudioOutputMenu(
     LaunchedEffect(state.routes.size) {
         if (state.routes.size < 2) expanded = false
     }
-    if (state.routes.size < 2 && rejection == 0) return
+    val showPopupError = onError == null && rejection != 0
+    if (state.routes.size < 2 && !showPopupError) return
 
-    Box {
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
         if (state.routes.size >= 2) {
             DropdownMenu(
                 expanded = expanded,
@@ -92,16 +119,32 @@ private fun CallAudioOutputMenu(
                 },
             )
         }
-        if (rejection != 0) {
-            val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-            Popup(popupPositionProvider = remember(above, gap) { CallAudioErrorPosition(above, gap) }) {
-                Toast(stringResource(Res.string.call_audio_output_error))
+        if (showPopupError) {
+            val density = LocalDensity.current
+            val gap = with(density) { 8.dp.roundToPx() }
+            val insets = WindowInsets.safeDrawing
+            val topInset = insets.getTop(density)
+            val bottomInset = insets.getBottom(density)
+            Popup(
+                popupPositionProvider = remember(above, gap, topInset, bottomInset) {
+                    CallAudioErrorPosition(above, gap, topInset, bottomInset)
+                },
+            ) {
+                Toast(
+                    stringResource(Res.string.call_audio_output_error),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
         }
     }
 }
 
-internal class CallAudioErrorPosition(private val above: Boolean, private val gap: Int) : PopupPositionProvider {
+internal class CallAudioErrorPosition(
+    private val above: Boolean,
+    private val gap: Int,
+    private val topInset: Int = 0,
+    private val bottomInset: Int = 0,
+) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -112,11 +155,12 @@ internal class CallAudioErrorPosition(private val above: Boolean, private val ga
         val belowAnchor = anchorBounds.bottom + gap
         val preferred = if (above) aboveAnchor else belowAnchor
         val alternate = if (above) belowAnchor else aboveAnchor
-        val maxTop = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        val minTop = topInset.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0))
+        val maxTop = (windowSize.height - bottomInset - popupContentSize.height).coerceAtLeast(minTop)
         val top = when {
-            preferred in 0..maxTop -> preferred
-            alternate in 0..maxTop -> alternate
-            else -> preferred.coerceIn(0, maxTop)
+            preferred in minTop..maxTop -> preferred
+            alternate in minTop..maxTop -> alternate
+            else -> preferred.coerceIn(minTop, maxTop)
         }
         val centered = anchorBounds.center.x - popupContentSize.width / 2
         val left = centered.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
