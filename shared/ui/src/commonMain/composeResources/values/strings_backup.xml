@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Settings › Backup: exporting the settings to a file or the gateway, restoring them, and the offer after a sign-in.
+    A device’s label and a gateway’s address come from the backup and stay as they are.
+-->
+<resources>
+    <string name="settings_section_backup">Backup</string>
+    <string name="backup_export_file">Export backup…</string>
+    <string name="backup_export_file_detail">Save your settings to a file, for another device or a reinstall.</string>
+    <string name="backup_import_file">Import backup…</string>
+    <string name="backup_import_file_detail">Restore settings from a backup file.</string>
+    <string name="backup_to_gateway">Back up to gateway</string>
+    <string name="backup_to_gateway_detail">Keep a backup of your settings on %1$s.</string>
+    <string name="backup_from_gateway">Restore from gateway…</string>
+    <string name="backup_from_gateway_detail">Pick one of the backups kept on %1$s.</string>
+    <string name="backup_from_gateway_title">Restore from gateway</string>
+    <string name="backup_undo_last">Undo last restore</string>
+    <string name="backup_undo_title">Undo the last restore?</string>
+    <string name="backup_undo_detail">Your settings, gateways and chat background go back to how they were before it.</string>
+    <string name="backup_save_dialog_title">Save backup</string>
+    <string name="backup_open_dialog_title">Open backup</string>
+    <string name="backup_export_title">Export backup</string>
+    <string name="backup_export_what">Sign-ins are never part of a backup: after a restore, each gateway asks you to sign in again.</string>
+    <string name="backup_to_gateway_what">The backup is kept on %1$s. Sign-ins are never part of it: after a restore, each gateway asks you to sign in again.</string>
+    <string name="backup_section_settings_detail">Appearance, chat, voice and notifications.</string>
+    <string name="backup_section_gateways_detail">Their addresses and names, without sign-ins.</string>
+    <string name="backup_nothing_chosen">Choose at least one thing to back up.</string>
+    <string name="backup_encrypt">Encrypt with a passphrase</string>
+    <string name="backup_encrypt_on_detail">Without the passphrase, this backup can’t be opened. Kyllene can’t recover it.</string>
+    <string name="backup_encrypt_off_detail">The file isn’t encrypted. It holds no sign-ins, but it does hold your gateway addresses and start instruction.</string>
+    <string name="backup_encrypt_off_gateway">The agent on this gateway can read it.</string>
+    <string name="backup_passphrase">Passphrase</string>
+    <string name="backup_passphrase_min">At least %1$d characters.</string>
+    <string name="backup_passphrase_repeat">Repeat passphrase</string>
+    <string name="backup_passphrase_mismatch">The passphrases don’t match.</string>
+    <string name="backup_save">Save…</string>
+    <string name="backup_back_up">Back up</string>
+    <string name="backup_saved">Backup saved.</string>
+    <string name="backup_saved_gateway">Backup saved on %1$s.</string>
+    <string name="backup_restore_title">Restore backup</string>
+    <string name="backup_reading">Reading the backup…</string>
+    <string name="backup_from">From</string>
+    <string name="backup_made">Made</string>
+    <string name="backup_encrypted_ask">This backup is encrypted. Enter its passphrase to see what it holds.</string>
+    <string name="backup_wrong_passphrase">Wrong passphrase, or the file is damaged.</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_restore_what">Nothing changes until you choose Restore. Gateways are added signed out.</string>
+    <string name="backup_section_unreadable">Can’t be read, so it stays as it is here.</string>
+    <string name="backup_settings_same">Your settings already match.</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="one">%1$d setting differs</item>
+        <item quantity="other">%1$d settings differ</item>
+    </plurals>
+    <string name="backup_gateways_none_new">No new gateways.</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="one">%1$d gateway to add</item>
+        <item quantity="other">%1$d gateways to add</item>
+    </plurals>
+    <string name="backup_wallpaper_same">The same chat background as here.</string>
+    <string name="backup_wallpaper_differs">Replaces the chat background.</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="one">Made with a newer version: %1$d setting skipped.</item>
+        <item quantity="other">Made with a newer version: %1$d settings skipped.</item>
+    </plurals>
+    <string name="backup_newer_sections">Made with a newer version: %1$s skipped.</string>
+    <string name="backup_summary_title">Backup restored</string>
+    <string name="backup_undone">The restore was undone. Everything is as it was before.</string>
+    <string name="backup_nothing_restored">Nothing was restored.</string>
+    <string name="backup_settings_unchanged">Your settings already matched.</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="one">%1$d setting restored.</item>
+        <item quantity="other">%1$d settings restored.</item>
+    </plurals>
+    <string name="backup_gateways_none_added">No gateways added.</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="one">%1$d gateway added, signed out.</item>
+        <item quantity="other">%1$d gateways added, signed out.</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">The chat background was already the same.</string>
+    <string name="backup_wallpaper_restored">Chat background restored.</string>
+    <string name="backup_skipped">Left as it was</string>
+    <string name="backup_skip_no_screen_lock">App lock wasn’t turned on: this device has no screen lock.</string>
+    <string name="backup_skip_section">%1$s couldn’t be restored.</string>
+    <string name="backup_skip_unreadable">“%1$s” couldn’t be read.</string>
+    <string name="backup_notifications_off">Notifications are off for Kyllene.</string>
+    <string name="backup_notification_settings">Notification settings</string>
+    <string name="backup_turn_back_on">Turn these back on</string>
+    <string name="backup_turn_back_on_detail">They were on in the backup and need setting up again on this device.</string>
+    <string name="backup_turn_back_on_later">They were on in the backup. Once you’ve signed in, turn them on in Settings.</string>
+    <string name="backup_gateway_loading">Looking for backups…</string>
+    <string name="backup_gateway_empty">No backups on this gateway yet.</string>
+    <string name="backup_delete">Delete backup</string>
+    <string name="backup_delete_title">Delete this backup?</string>
+    <string name="backup_delete_detail">The backup from %1$s, %2$s is removed from the gateway. This can’t be undone.</string>
+    <string name="backup_delete_detail_undated">The backup from %1$s is removed from the gateway. This can’t be undone.</string>
+    <string name="backup_actions_of">Actions for the backup from %1$s</string>
+    <string name="backup_error_not_a_backup">That file isn’t a Kyllene backup.</string>
+    <string name="backup_error_too_large">That file is too large to be a backup.</string>
+    <string name="backup_error_newer">Made with a newer version of Kyllene. Update to restore it.</string>
+    <string name="backup_error_proxy">The gateway’s files can’t be reached. Check that the proxy forwards /api/files.</string>
+    <string name="backup_error_too_large_gateway">The gateway turned the backup down: it’s too large.</string>
+    <string name="backup_error_gateway">The gateway couldn’t be reached.</string>
+    <string name="backup_error_gateway_said">Couldn’t reach the gateway’s backups: %1$s</string>
+    <string name="backup_error_read">Couldn’t read that file.</string>
+    <string name="backup_error_write">Couldn’t save the backup there.</string>
+    <string name="backup_error_unexpected">Something went wrong with the backup.</string>
+    <string name="backup_offer">A backup from %1$s, %2$s is on this gateway.</string>
+    <string name="backup_offer_undated">A backup from %1$s is on this gateway.</string>
+    <string name="connect_import_backup">Import a backup</string>
+</resources>

@@ -3,6 +3,7 @@ package dev.hermeskotlin.wearlink
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
 
 /**
  * The Data Layer paths Herald's phone and watch apps talk on. The watch asks and the phone answers: the phone
@@ -53,6 +54,9 @@ object WearPaths {
 
     /** Phone → watch: a [CallUpdate], again each time the call moves on. */
     const val CALL_UPDATE = "/herald/call/update"
+
+    /** Phone → watch: an optional bounded [CallPicture] for the active call. */
+    const val CALL_PICTURE = "/herald/call/picture"
 
     /** Watch → phone: a [CallEnd], hung up on the watch. */
     const val CALL_END = "/herald/call/end"
@@ -352,6 +356,27 @@ data class CallUpdate(
     val contextPercent: Int? = null,
     val scope: WatchScope? = null,
 )
+
+/** Display-only artwork, carried outside the SDP and caption messages. */
+@Serializable
+data class CallPicture(val callId: String, val scope: WatchScope, val image: String) {
+    /** May arrive before the call update. [bytesFor] still requires the confirmed scope before display. */
+    fun canReceiveFor(id: String, owner: WatchScope?, phoneGateway: String?): Boolean =
+        callId == id && (owner == null || scope == owner) && (phoneGateway == null || scope.gateway == phoneGateway)
+
+    fun bytesFor(id: String, owner: WatchScope): ByteArray? {
+        if (callId != id || scope != owner || image.length !in 4..(MAX_IMAGE_BYTES * 4 / 3)) return null
+        return runCatching { Base64.decode(image) }.getOrNull()?.takeIf { it.size in 1..MAX_IMAGE_BYTES }
+    }
+
+    companion object {
+        const val MAX_IMAGE_BYTES = 48 * 1024
+        const val MAX_EDGE = 160
+
+        fun fromBytes(id: String, scope: WatchScope, image: ByteArray): CallPicture? =
+            image.takeIf { it.size in 1..MAX_IMAGE_BYTES }?.let { CallPicture(id, scope, Base64.encode(it)) }
+    }
+}
 
 /**
  * Hermes calling for an answer: approval or question [requestId] waits in chat [chatId] ([title]). Answering on the

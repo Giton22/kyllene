@@ -4,6 +4,8 @@ import dev.hermeskotlin.core.di.coreModule
 import dev.hermeskotlin.core.di.platformModule
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.AppViewModel
+import dev.hermeskotlin.ui.backup.BackupViewModel
+import dev.hermeskotlin.ui.backup.EngineBackupOps
 import dev.hermeskotlin.ui.bots.BotsViewModel
 import dev.hermeskotlin.ui.chat.ChatViewModel
 import dev.hermeskotlin.ui.chat.ReplySpeakerSource
@@ -79,6 +81,7 @@ val uiModule = module {
     }
     viewModelOf(::SettingsViewModel)
     viewModelOf(::VaultViewModel)
+    viewModel { BackupViewModel(EngineBackupOps(get(), get(), get())) }
     single { ReplySpeakerSource() }
     // Watched places are the platform's; one without them shows none.
     viewModel { PhoneToolsViewModel(get(), get(), getOrNull<WatchedPlaces>() ?: NoWatchedPlaces) }

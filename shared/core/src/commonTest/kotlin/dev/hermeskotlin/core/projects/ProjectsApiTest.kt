@@ -31,6 +31,168 @@ class ProjectsApiTest {
     )
 
     @Test
+    fun aChatsProjectIsItsMembershipElseItsFolderAndAMoveSkipsIt() {
+        val projects = ProjectsApi.parseProjects(tree)
+        // Held by the tree's own window...
+        assertEquals("/srv/real", projects.projectOf("x", cwd = null)?.id)
+        // ...or, for a chat the window doesn't reach, by the folder it works in.
+        assertEquals("p1", projects.projectOf("unknown", cwd = "/srv/herald")?.id)
+        assertNull(projects.projectOf("unknown", cwd = "/nowhere"))
+
+        // Where it can go: every project with a folder, but not the one it is in, and never Home.
+        val targets = projects.moveTargetsFor("x", cwd = "/srv/real")
+        assertEquals(listOf("/srv/scratch", "p1"), targets.map { it.id })
+        assertTrue(targets.none { it.isNoProject })
+
+        // Trailing slashes still match the chat's current project.
+        assertEquals("p1", projects.projectOf("unknown", cwd = "/srv/herald/")?.id)
+        assertTrue(projects.moveTargetsFor("unknown", cwd = "/srv/herald/").none { it.id == "p1" })
+
+        // A compressed chat whose tip id is newer than the tree snapshot still matches via lineageIds.
+        val compressed = dev.hermeskotlin.core.sessions.SessionSummary(
+            id = "x-tip",
+            cwd = "/srv/real/subdir",
+            lineageIds = listOf("x", "x-tip"),
+        )
+        assertEquals("/srv/real", projects.projectOf(compressed)?.id)
+        assertEquals(listOf("/srv/scratch", "p1"), projects.moveTargetsFor(compressed).map { it.id })
+    }
+
+    @Test
+    fun movingAChatSendsItsNewFolderToTheGateway() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.answer = { call ->
+            when (call.method) {
+                "session.workspace.move" -> """{"cwd":"/srv/site","branch":"main","git_repo_root":"/srv/site"}"""
+                else -> """{}"""
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        api.moveSession("work", "s1", "/srv/site")
+
+        val move = fake.sent("session.workspace.move").single().params
+        assertEquals("s1", move["session_key"]?.jsonPrimitive?.content)
+        assertEquals("/srv/site", move["cwd"]?.jsonPrimitive?.content)
+        assertEquals("work", move["profile"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun movingAChatOnSessionAuthorityUsesFencedMutateAndDetaches() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+        fake.answer = { call ->
+            when (call.method) {
+                "session.resume" -> """{"session_id":"owner1","stored_session_id":"owner1","subscription_id":"sub-1","revision":4,"execution_generation":2}"""
+                "session.mutate" -> """{"session_id":"owner1","operation":"workspace","revision":5,"cwd":"/srv/site"}"""
+                "session.detach" -> """{"session_id":"owner1","subscription_id":"sub-1","detached":true}"""
+                else -> call.error(-32601, "unknown method: ${call.method}", reason = "unknown_method")
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        api.moveSession("work", "seg2", "/srv/site")
+
+        assertTrue(fake.sent("session.workspace.move").isEmpty())
+        val resume = fake.sent("session.resume").single().params
+        assertEquals("seg2", resume["session_id"]?.jsonPrimitive?.content)
+        assertEquals("true", resume["omit_messages"]?.jsonPrimitive?.content)
+        assertEquals("true", resume["defer_history"]?.jsonPrimitive?.content)
+        assertEquals("work", resume["profile"]?.jsonPrimitive?.content)
+
+        val mutate = fake.sent("session.mutate").single().params
+        assertEquals("owner1", mutate["session_id"]?.jsonPrimitive?.content)
+        assertEquals("workspace", mutate["operation"]?.jsonPrimitive?.content)
+        assertEquals("4", mutate["expected_revision"]?.jsonPrimitive?.content)
+        assertEquals("2", mutate["expected_generation"]?.jsonPrimitive?.content)
+        assertEquals("/srv/site", mutate["payload"]?.jsonObject?.get("cwd")?.jsonPrimitive?.content)
+        assertEquals("work", mutate["profile"]?.jsonPrimitive?.content)
+        assertTrue(!mutate["request_id"]?.jsonPrimitive?.content.isNullOrBlank())
+
+        val detach = fake.sent("session.detach").single().params
+        assertEquals("owner1", detach["session_id"]?.jsonPrimitive?.content)
+        assertEquals("sub-1", detach["subscription_id"]?.jsonPrimitive?.content)
+        assertEquals("work", detach["profile"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun movingAChatOnSessionAuthorityRetriesOnceOnStaleFence() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+        var attempts = 0
+        fake.answer = { call ->
+            when (call.method) {
+                "session.resume" -> """{"session_id":"s1","stored_session_id":"s1","subscription_id":"sub-1","revision":4,"execution_generation":2}"""
+                "session.mutate" -> if (++attempts == 1) {
+                    """{"jsonrpc":"2.0","id":${call.id},"error":{"code":4001,"message":"revision_conflict","data":{"reason":"revision_conflict","revision":5,"execution_generation":3}}}"""
+                } else {
+                    """{"session_id":"s1","operation":"workspace","revision":6,"cwd":"/srv/site"}"""
+                }
+                "session.detach" -> """{"session_id":"s1","subscription_id":"sub-1","detached":true}"""
+                else -> """{}"""
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        api.moveSession(null, "s1", "/srv/site")
+
+        val calls = fake.sent("session.mutate").map { it.params }
+        assertEquals(2, calls.size)
+        assertEquals("4", calls[0]["expected_revision"]?.jsonPrimitive?.content)
+        assertEquals("5", calls[1]["expected_revision"]?.jsonPrimitive?.content)
+        assertEquals("3", calls[1]["expected_generation"]?.jsonPrimitive?.content)
+        assertTrue(calls[0]["request_id"] != calls[1]["request_id"])
+        assertEquals(1, fake.sent("session.detach").size)
+    }
+
+    @Test
+    fun movingAnAlreadyAttachedChatOnSessionAuthorityDoesNotDetachIt() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+        fake.answer = { call ->
+            when (call.method) {
+                "session.resume" -> """{"session_id":"s1","stored_session_id":"s1","subscription_id":"sub-live","revision":4,"execution_generation":2}"""
+                "session.mutate" -> """{"session_id":"s1","operation":"workspace","revision":5,"cwd":"/srv/site"}"""
+                else -> """{}"""
+            }
+        }
+        val connection = fake.start()
+        val client = (connection.state.value as dev.hermeskotlin.core.connection.ConnectionState.Connected).client
+        client.request(
+            "session.resume",
+            kotlinx.serialization.json.buildJsonObject {
+                put("session_id", kotlinx.serialization.json.JsonPrimitive("s1"))
+            },
+        )
+        val api = ProjectsApi(connection)
+
+        api.moveSession(null, "s1", "/srv/site")
+
+        assertEquals(1, fake.sent("session.mutate").size)
+        assertTrue(fake.sent("session.detach").isEmpty())
+    }
+
+    @Test
+    fun movingARunningChatOnSessionAuthoritySurfacesSessionBusyAndDetaches() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+        fake.answer = { call ->
+            when (call.method) {
+                "session.resume" -> """{"session_id":"s1","stored_session_id":"s1","subscription_id":"sub-1","revision":4,"execution_generation":2}"""
+                "session.mutate" -> call.error(4001, "session_busy", reason = "session_busy")
+                "session.detach" -> """{"session_id":"s1","subscription_id":"sub-1","detached":true}"""
+                else -> """{}"""
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        val e = assertFailsWith<RpcException> { api.moveSession(null, "s1", "/srv/site") }
+
+        assertEquals("session_busy", e.reason)
+        assertEquals(1, fake.sent("session.detach").size)
+    }
+
+    @Test
     fun projectsWithChatsComeBusiestFirstAndHomeLast() {
         val projects = ProjectsApi.parseProjects(tree)
         // A discovered repo counts all history; only the chats it holds (sessionIds) make a chip and its count.

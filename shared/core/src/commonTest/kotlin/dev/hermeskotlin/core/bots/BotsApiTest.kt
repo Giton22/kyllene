@@ -1,7 +1,10 @@
 package dev.hermeskotlin.core.bots
 
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.rpc.json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -32,6 +35,43 @@ class BotsApiTest {
             answer(call.params)
         }
         return BotsApi(gateway.start())
+    }
+
+    @Test
+    fun aCallReadsTheSelectedOrLaunchProfilesPictureFromTheResolvedGateway() = runTest {
+        val requested = mutableListOf<String?>()
+        var launchLookups = 0
+        var activeProfile = """{"current":"scribe"}"""
+        val gateway = FakeGateway(backgroundScope, reconnects = false)
+        gateway.http = { request ->
+            assertEquals("/api/profiles/active", request.url.encodedPath)
+            launchLookups++
+            json(activeProfile)
+        }
+        gateway.answer = { call ->
+            when (call.method) {
+                "profiles.list" -> """{"profiles":[{"name":"default","has_avatar":true},{"name":"scribe","has_avatar":true,"canonical_session":{"id":"old","resolved_id":"scribe-chat"}},{"name":"other"}]}"""
+                "profiles.get_asset" -> {
+                    requested += call.param("name")
+                    """{"found":true,"data":"AQID"}"""
+                }
+                "client.capabilities" -> "{}"
+                else -> error(call.method)
+            }
+        }
+        val api = BotsApi(gateway.start())
+        val profiles = ProfilesApi(gateway.client)
+        val url = FakeGateway.URL
+
+        assertEquals(listOf<Byte>(1, 2, 3), api.callPicture(url, "default", profiles)?.toList())
+        assertNull(api.callPicture(url, "other", profiles))
+        assertNull(api.callPicture(GatewayUrl.parse("https://different.example"), null, profiles))
+        assertEquals(0, launchLookups)
+        assertEquals(listOf<Byte>(1, 2, 3), api.callPicture(url, null, profiles)?.toList())
+        activeProfile = "{}"
+        assertNull(api.callPicture(url, null, profiles))
+        assertEquals(2, launchLookups)
+        assertEquals(listOf<String?>("default", "scribe"), requested.toList())
     }
 
     @Test

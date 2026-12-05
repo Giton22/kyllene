@@ -2,6 +2,8 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.ui.unit.IntSize
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.ui.inbox.words
 import dev.hermeskotlin.ui.resources.*
 import dev.hermeskotlin.ui.voice.DictationState
 import kotlin.test.Test
@@ -45,10 +47,14 @@ class ChatScreenTest {
 
     @Test
     fun theLinkLineSaysWhyTheChatIsOffline() {
-        assertEquals(Res.string.chat_link_waiting_network, linkStatus(ConnectionState.Reconnecting(3, 0, "Can't reach gateway: Unable to resolve host")))
-        assertEquals(Res.string.chat_link_reconnecting, linkStatus(ConnectionState.Reconnecting(1, 0, "Connection lost")))
-        // A retry under way still says reconnecting.
-        assertEquals(Res.string.chat_link_reconnecting, linkStatus(ConnectionState.Connecting(2)))
+        val notFound = GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.HostNotFound)
+        val lost = ConnectionState.Reconnecting(3, 0, "Can't reach gateway: Unable to resolve host", notFound)
+        assertEquals(words(Res.string.app_failure_host_not_found, HOST), linkStatus(lost, HOST))
+        // An error with nothing more to say is just reconnecting.
+        assertEquals(words(Res.string.chat_link_reconnecting), linkStatus(ConnectionState.Reconnecting(1, 0, "Connection lost"), HOST))
+        // A retry under way still says why the one before it failed, else reconnecting.
+        assertEquals(words(Res.string.app_failure_host_not_found, HOST), linkStatus(ConnectionState.Connecting(2), HOST, notFound))
+        assertEquals(words(Res.string.chat_link_reconnecting), linkStatus(ConnectionState.Connecting(2), HOST))
     }
 
     @Test
@@ -68,9 +74,13 @@ class ChatScreenTest {
 
     @Test
     fun theFirstConnectAndAnUpOrFailedLinkSayNothing() {
-        assertNull(linkStatus(ConnectionState.Connecting(1)))
-        assertNull(linkStatus(ConnectionState.Idle))
-        assertNull(linkStatus(ConnectionState.SessionExpired))
-        assertNull(linkStatus(ConnectionState.Failed("4403")))
+        assertNull(linkStatus(ConnectionState.Connecting(1), HOST))
+        assertNull(linkStatus(ConnectionState.Idle, HOST))
+        assertNull(linkStatus(ConnectionState.SessionExpired, HOST))
+        assertNull(linkStatus(ConnectionState.Failed("4403", GatewayFailure.Forbidden), HOST))
+    }
+
+    private companion object {
+        const val HOST = "home.example.ts.net"
     }
 }

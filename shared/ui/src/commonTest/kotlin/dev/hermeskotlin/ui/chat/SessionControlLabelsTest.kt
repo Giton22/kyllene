@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.GoalContract
 import dev.hermeskotlin.core.chat.GoalGate
 import dev.hermeskotlin.core.chat.GoalPhase
 import dev.hermeskotlin.core.chat.HeartbeatControl
@@ -8,8 +9,10 @@ import dev.hermeskotlin.core.chat.WaitBarrier
 import dev.hermeskotlin.ui.resources.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The labels choose catalogue keys and their arguments; the words themselves are the catalogue's. */
 class SessionControlLabelsTest {
@@ -93,15 +96,35 @@ class SessionControlLabelsTest {
 
     @Test
     fun gatesCountAttemptsAgainstTheRetries() {
-        assertEquals(listOf(Words.Of(Res.string.chat_gate_not_run)), gateLabel(GoalGate("./gradlew test", 600, 2, attempts = 0, lastExitCode = null)))
+        assertEquals(Words.Of(Res.string.chat_gate_not_run), gateAttemptsLabel(GoalGate("./gradlew test", 600, 2, attempts = 0, lastExitCode = null)))
         assertEquals(
-            listOf(Words.Count(Res.plurals.chat_gate_attempts, 3, listOf(2, 3)), Words.Of(Res.string.chat_gate_exit, listOf(1))),
-            gateLabel(GoalGate("./gradlew test", 600, 2, attempts = 2, lastExitCode = 1)),
+            Words.Count(Res.plurals.chat_gate_attempts, 3, listOf(2, 3)),
+            gateAttemptsLabel(GoalGate("./gradlew test", 600, 2, attempts = 2, lastExitCode = 1)),
         )
         assertEquals(
-            listOf(Words.Count(Res.plurals.chat_gate_attempts, 3, listOf(1, 3))),
-            gateLabel(GoalGate("./gradlew test", 600, 2, attempts = 1, lastExitCode = null)),
+            Words.Count(Res.plurals.chat_gate_attempts, 3, listOf(1, 3)),
+            gateAttemptsLabel(GoalGate("./gradlew test", 600, 2, attempts = 1, lastExitCode = null)),
         )
+    }
+
+    @Test
+    fun progressPercentRoundsAndClampsBounds() {
+        assertEquals(0, progressPercent(0, 20))
+        assertEquals(20, progressPercent(4, 20))
+        assertEquals(53, progressPercent(53, 100))
+        assertEquals(59, progressPercent(59, 100))
+        assertEquals(67, progressPercent(2, 3))
+        assertEquals(100, progressPercent(25, 20))
+        assertEquals(0, progressPercent(-1, 20))
+        assertEquals(0, progressPercent(4, 0))
+    }
+
+    @Test
+    fun contractVisibilityIgnoresWhitespaceOnlyFields() {
+        assertFalse(GoalContract("", "", "", "", "").hasVisibleFields())
+        assertFalse(GoalContract("   ", "\n", "\t", " ", "").hasVisibleFields())
+        assertTrue(GoalContract("Core tests pass", "", "", "", "").hasVisibleFields())
+        assertTrue(GoalContract("", "", "", "", "CI green").hasVisibleFields())
     }
 
     @Test

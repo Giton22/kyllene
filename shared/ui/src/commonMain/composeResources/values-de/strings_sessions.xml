@@ -46,6 +46,7 @@
     <string name="sessions_filter_needs_you">Wartet auf dich</string>
     <string name="sessions_section_threads">Threads</string>
     <string name="sessions_section_pinned">Angeheftet</string>
+    <string name="sessions_section_recent">Zuletzt</string>
     <string name="sessions_show_threads">Threads zeigen</string>
     <string name="sessions_hide_threads">Threads ausblenden</string>
     <string name="sessions_show_pinned">Angeheftete Chats zeigen</string>
@@ -155,6 +156,10 @@
     <string name="sessions_new_project">Neues Projekt</string>
     <string name="sessions_project_options">Optionen für %1$s</string>
     <string name="sessions_choose_project">Projekt wählen</string>
+    <string name="sessions_move_to_project">In ein Projekt verschieben</string>
+    <string name="sessions_move_running">Dieser Chat läuft gerade. Verschiebe ihn, wenn er fertig ist.</string>
+    <string name="sessions_move_failed">Der Chat konnte nicht verschoben werden.</string>
+    <string name="sessions_move_no_targets">Kein anderes Projekt hat einen Ordner.</string>
     <string name="sessions_delete_project">Projekt löschen</string>
     <string name="sessions_save_as_project">Als Projekt speichern</string>
     <string name="sessions_choose_folder">Ordner wählen</string>

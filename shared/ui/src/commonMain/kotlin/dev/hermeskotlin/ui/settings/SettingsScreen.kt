@@ -119,7 +119,11 @@ import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Gauge
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.CloudDownload
+import com.composables.icons.lucide.CloudUpload
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.Undo2
+import com.composables.icons.lucide.Upload
 import com.composables.icons.lucide.LayoutGrid
 import com.composables.icons.lucide.Languages
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -151,6 +155,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.gateway.HermesVersion
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.backup.TurnBackOn
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.phone.enabledPhoneTools
 import dev.hermeskotlin.core.plugins.NextPromptApi
@@ -177,6 +182,7 @@ import dev.hermeskotlin.designsystem.components.VerticalScrollbar
 import androidx.compose.foundation.layout.fillMaxHeight
 import dev.hermeskotlin.designsystem.components.ButtonSize
 import dev.hermeskotlin.designsystem.components.ButtonVariant
+import dev.hermeskotlin.designsystem.components.Dialog
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.SegmentedControl
 import dev.hermeskotlin.designsystem.components.Spinner
@@ -202,6 +208,12 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.designsystem.title
 import dev.hermeskotlin.designsystem.typography
+import dev.hermeskotlin.ui.backup.BackupPages
+import dev.hermeskotlin.ui.backup.BackupStep
+import dev.hermeskotlin.ui.backup.BackupTarget
+import dev.hermeskotlin.ui.backup.BackupViewModel
+import dev.hermeskotlin.ui.backup.rememberBackupFilePicker
+import dev.hermeskotlin.ui.backup.turnedBackOn
 import dev.hermeskotlin.ui.bots.BotFaces
 import dev.hermeskotlin.ui.bots.BotAvatar
 import dev.hermeskotlin.ui.LocalAppVersion
@@ -261,6 +273,7 @@ fun SettingsScreen(
     /** The profile the chats use, where Suggested replies looks for its plugin; null: the launch profile. */
     profile: String? = null,
     viewModel: SettingsViewModel = koinViewModel(),
+    backup: BackupViewModel = koinViewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val info by viewModel.gateway.collectAsStateWithLifecycle()
@@ -292,10 +305,18 @@ fun SettingsScreen(
     val language = rememberLanguageChoice()
     val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
     LaunchedEffect(gateway, profile) { viewModel.bind(gateway, profile) }
-    PlatformBackHandler(enabled = !checkOpen && !phoneToolsOpen && !appIconOpen && !startInstructionOpen && !callTargetOpen && !languageOpen && !connectedDevicesOpen && !sidebarPagesOpen && !creditsOpen && !vaultOpen, onBack = onBack)
+    // A backup page left open for another gateway closes: its list and its upload were that gateway's.
+    LaunchedEffect(gateway.url) { backup.bind(gateway.gatewayUrl) }
+    val backupStep by backup.step.collectAsStateWithLifecycle()
+    val backupOpen = backupStep != BackupStep.Closed
+    val canUndoRestore by backup.canUndo.collectAsStateWithLifecycle()
+    val importBackup = rememberBackupFilePicker(onPicked = backup::openFile, onError = backup::openFailed)
+    // Notifications anywhere asked for from a restore's summary: the same question its switch asks.
+    var pushAsked by remember { mutableStateOf(false) }
+    PlatformBackHandler(enabled = !checkOpen && !phoneToolsOpen && !appIconOpen && !startInstructionOpen && !callTargetOpen && !languageOpen && !connectedDevicesOpen && !sidebarPagesOpen && !creditsOpen && !vaultOpen && !backupOpen, onBack = onBack)
     // A page opened over Settings takes the keyboard from the search, so nothing typed there lands in a hidden query.
     val focus = LocalFocusManager.current
-    val pageOver = phoneToolsOpen || appIconOpen || startInstructionOpen || callTargetOpen || languageOpen || connectedDevicesOpen || sidebarPagesOpen || creditsOpen || vaultOpen
+    val pageOver = phoneToolsOpen || appIconOpen || startInstructionOpen || callTargetOpen || languageOpen || connectedDevicesOpen || sidebarPagesOpen || creditsOpen || vaultOpen || backupOpen
     LaunchedEffect(pageOver) { if (pageOver) focus.clearFocus() }
     // The desktop lists the sections beside the page; they say here where they start.
     val anchors = remember { mutableStateMapOf<String, Int>() }
@@ -338,12 +359,19 @@ fun SettingsScreen(
         suggestions = suggestions,
         onInstallSuggestions = viewModel::installSuggestions,
         onCheckSuggestions = viewModel::checkSuggestions,
+        backup = BackupRows(
+            canUndo = canUndoRestore,
+            onExport = { backup.openExport(BackupTarget.File) },
+            onImport = importBackup,
+            onBackUpToGateway = { backup.openExport(BackupTarget.Gateway) },
+            onRestoreFromGateway = backup::openGatewayList,
+            onUndo = backup::undoLast,
+        ),
     ) }
     if (callTargetOpen) CallTargetPicker(gateway, viewModel, botFaces, onDismiss = { callTargetOpen = false }) { target ->
         viewModel.update { it.copy(callTargets = it.callTargets + (gateway.url to target)) }
         callTargetOpen = false
     }
-    if (phoneToolsOpen) PhoneToolsScreen(onBack = { phoneToolsOpen = false })
     if (startInstructionOpen) {
         StartInstructionScreen(
             text = settings.startInstruction,
@@ -359,6 +387,31 @@ fun SettingsScreen(
     if (languageOpen) LanguageScreen(onBack = { languageOpen = false })
     if (creditsOpen) CreditsScreen(onBack = { creditsOpen = false })
     if (vaultOpen) VaultScreen(gateway, profile, onBack = { vaultOpen = false })
+    BackupPages(
+        backup,
+        gatewayName = gateway.savedLabel(),
+        pushAvailable = viewModel.pushAvailable,
+        // The summary stays open under each of these, so what's left on its list is still there afterwards.
+        onTurnBackOn = { item ->
+            when (item) {
+                TurnBackOn.PhoneTools -> phoneToolsOpen = true
+                TurnBackOn.PushAnywhere -> pushAsked = true
+                TurnBackOn.LiveUpdates -> viewModel.update { it.copy(liveUpdates = true) }
+            }
+        },
+        turnedOn = turnedBackOn(settings),
+    )
+    // After the backup pages, so that opened from a restore's summary it's drawn over it, and Back returns there.
+    if (phoneToolsOpen) PhoneToolsScreen(onBack = { phoneToolsOpen = false })
+    PluginInstallDialog(
+        visible = pushAsked,
+        feature = stringResource(Res.string.settings_notifications_anywhere),
+        what = stringResource(if (isDesktop) Res.string.plugin_notifications_what_desktop else Res.string.plugin_notifications_what),
+        onDismiss = { pushAsked = false },
+    ) {
+        pushAsked = false
+        viewModel.setPushAnywhere(true)
+    }
     ConnectionCheckSheet(
         visible = checkOpen,
         results = check.results,
@@ -495,6 +548,7 @@ internal fun SettingsView(
     suggestions: SuggestionsPlugin = SuggestionsPlugin.Checking,
     onInstallSuggestions: () -> Unit = {},
     onCheckSuggestions: () -> Unit = {},
+    backup: BackupRows = BackupRows(),
 ) {
     Box(
         Modifier
@@ -1020,6 +1074,59 @@ internal fun SettingsView(
                     )
                 }
 
+                Section(stringResource(Res.string.settings_section_backup)) {
+                    NavRow(
+                        title = stringResource(Res.string.backup_export_file),
+                        detail = stringResource(Res.string.backup_export_file_detail),
+                        icon = Lucide.Upload,
+                        onClick = backup.onExport,
+                    )
+                    Divider()
+                    NavRow(
+                        title = stringResource(Res.string.backup_import_file),
+                        detail = stringResource(Res.string.backup_import_file_detail),
+                        icon = Lucide.Download,
+                        onClick = backup.onImport,
+                    )
+                    Divider()
+                    NavRow(
+                        title = stringResource(Res.string.backup_to_gateway),
+                        detail = stringResource(Res.string.backup_to_gateway_detail, gatewayName),
+                        icon = Lucide.CloudUpload,
+                        onClick = backup.onBackUpToGateway,
+                    )
+                    Divider()
+                    NavRow(
+                        title = stringResource(Res.string.backup_from_gateway),
+                        detail = stringResource(Res.string.backup_from_gateway_detail, gatewayName),
+                        icon = Lucide.CloudDownload,
+                        onClick = backup.onRestoreFromGateway,
+                    )
+                    // Only while there's a restore to take back: until the next one.
+                    if (backup.canUndo) {
+                        var undoAsked by remember { mutableStateOf(false) }
+                        Divider()
+                        ActionRow(stringResource(Res.string.backup_undo_last), Lucide.Undo2) { undoAsked = true }
+                        Dialog(
+                            visible = undoAsked,
+                            onDismissRequest = { undoAsked = false },
+                            title = stringResource(Res.string.backup_undo_title),
+                            message = stringResource(Res.string.backup_undo_detail),
+                            actions = {
+                                Button(stringResource(Res.string.common_cancel), onClick = { undoAsked = false }, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+                                Button(
+                                    stringResource(Res.string.sessions_undo),
+                                    onClick = {
+                                        undoAsked = false
+                                        backup.onUndo()
+                                    },
+                                    size = ButtonSize.Small,
+                                )
+                            },
+                        )
+                    }
+                }
+
                 Section(stringResource(Res.string.settings_section_account)) {
                     // The gateway's vault for the profile the chats use: what the agent signs in to sites with.
                     NavRow(
@@ -1101,6 +1208,16 @@ internal fun SettingsView(
         )
     }
 }
+
+/** What Settings › Backup's rows do, and whether there's a restore to take back. */
+internal class BackupRows(
+    val canUndo: Boolean = false,
+    val onExport: () -> Unit = {},
+    val onImport: () -> Unit = {},
+    val onBackUpToGateway: () -> Unit = {},
+    val onRestoreFromGateway: () -> Unit = {},
+    val onUndo: () -> Unit = {},
+)
 
 /** The Kyllene community server; the invite never expires. */
 private const val DISCORD_INVITE = "https://discord.gg/wCtyvQ3KcM"

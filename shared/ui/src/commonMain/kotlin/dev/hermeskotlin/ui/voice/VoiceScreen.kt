@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,22 +46,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -109,6 +114,7 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.chat.LocalReplySpeaker
+import dev.hermeskotlin.ui.chat.LocalReplySpeakerPicture
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.PI
@@ -166,10 +172,16 @@ internal fun VoiceScreen(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val output = state.audioOutput.takeIf { active }
+                val routes = output?.state?.collectAsState()?.value
                 RingButton(Lucide.ChevronDown, stringResource(Res.string.voice_show_chat), onMinimize)
+                if ((routes?.routes?.size ?: 0) >= 2) Spacer(Modifier.size(MinTouchTarget))
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1)
+                    Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(chatTitle, style = Theme[typography][caption].copy(fontSize = 12.sp, lineHeight = 16.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                CallAudioOutputButton(output) { description, icon, open ->
+                    RingButton(icon, description, open)
                 }
                 RingButton(if (captions) Lucide.Captions else Lucide.CaptionsOff, stringResource(if (captions) Res.string.voice_hide_captions else Res.string.voice_show_captions), onToggleCaptions)
             }
@@ -184,7 +196,7 @@ internal fun VoiceScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (orb < 120.dp) 12.dp else 22.dp),
             ) {
-                if (orb >= 88.dp) BigOrb(state, Modifier.size(orb))
+                if (orb >= 88.dp) BigOrb(state, Modifier.size(orb), LocalReplySpeakerPicture.current)
                 // No live region: the label flips with every breath you take, and the mic could hear TalkBack say so.
                 Column(
                     Modifier.semantics(mergeDescendants = true) {},
@@ -340,7 +352,7 @@ private fun WorkingChip(tool: String) {
  * while Hermes works or the call connects. Muted, it all goes grey and still.
  */
 @Composable
-private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
+private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier, picture: ImageBitmap? = null) {
     val muted = state.muted
     val tint by animateColorAsState(if (muted) Theme[colors][textMuted] else Theme[colors][accent])
     val soft by animateColorAsState(if (muted) Theme[colors][surface3] else Theme[colors][accentSoft])
@@ -359,7 +371,7 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
     )
     val speaking = state.phase == VoicePhase.Speaking
     val working = state.phase == VoicePhase.Thinking || state.phase == VoicePhase.Transcribing || state.phase == VoicePhase.Connecting
-    Canvas(modifier.clearAndSetSemantics {}) {
+    Box(modifier.clearAndSetSemantics {}.drawBehind {
         val outer = size.minDimension / 2f
         val wave = sin(time * 2f * PI.toFloat())
         drawCircle(soft, radius = outer * (0.9f + 0.05f * wave + 0.1f * level))
@@ -383,7 +395,7 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
         )
         val bar = 4.dp.toPx()
         val gap = 4.dp.toPx()
-        BAR_HEIGHTS.forEachIndexed { i, full ->
+        if (picture == null) BAR_HEIGHTS.forEachIndexed { i, full ->
             val scale = when {
                 muted -> 0.2f
                 speaking -> 0.45f + 0.55f * ((sin((time * 2f + i * 0.21f) * 2f * PI.toFloat()) + 1f) / 2f)
@@ -412,6 +424,10 @@ private fun BigOrb(state: VoiceChatState, modifier: Modifier = Modifier) {
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
+        }
+    }, contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, contentDescription = null, modifier = Modifier.fillMaxSize(0.62f).clip(CircleShape), contentScale = ContentScale.Crop)
         }
     }
 }
