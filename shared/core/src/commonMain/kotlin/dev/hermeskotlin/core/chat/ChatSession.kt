@@ -201,6 +201,7 @@ class ChatSession(
         var started = false
         var acknowledged = false
         var admissionId: String? = null
+        var cancellableAdmission = false
         var authorityEpoch: Long? = null
         var ackGeneration: Long? = null
         var currentExecution: GatewayEvent.Execution? = null
@@ -361,6 +362,48 @@ class ChatSession(
         manualSpeech = null
         if (!capture.acknowledged || connectedClient() !== capture.client || liveRuntimeId(capture.client) != capture.runtimeId) null
         else capture.terminal
+    }
+
+    /** Retire the Watch's delivery receipt before cancelling its job, which also retires it in finally. */
+    internal suspend fun prepareManualStop(owner: ManualReply): (suspend () -> Unit)? = streamMutex.withLock {
+        val capture = manualSpeech?.takeIf { it.owner === owner } ?: return@withLock null
+        owner.promptOwner.value = null
+        manualSpeech = null
+        val client = capture.client
+        val runtimeId = capture.runtimeId
+        fun stillAttached() = connectedClient() === client && liveRuntimeId(client) == runtimeId
+        if (!capture.acknowledged || capture.terminal != null || !stillAttached()) return@withLock null
+
+        val admission = if (capture.canonical) {
+            // A queued or claimed admission is its own stop target, regardless of who is running now.
+            capture.admissionId?.takeIf { capture.cancellableAdmission } ?: return@withLock null
+        } else null
+        val legacyKey = if (!capture.canonical) {
+            if (!capture.started) return@withLock null
+            legacyManualStopKey() ?: return@withLock null
+        } else null
+        suspend {
+            // Never reattach/retry under a new owner. For legacy, the same observed open reply must
+            // still be current; a submit ACK or the session's running bit alone is not ownership.
+            val current = streamMutex.withLock { stillAttached() && (legacyKey == null || legacyManualStopKey() == legacyKey) }
+            if (current) try {
+                client.request(if (admission != null) "prompt.cancel" else "session.interrupt", buildJsonObject {
+                    put("session_id", runtimeId)
+                    admission?.let { put("admission_id", it) }
+                })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // End already retired local delivery. A refusal/uncertain send cannot authorize a broader stop.
+            }
+        }
+    }
+
+    private fun legacyManualStopKey(): String? {
+        val chat = _state.value
+        if (held != null || foreignTurn || rewound || ownTurnsPending != 0 || !chat.running ||
+            chat.messages.any { it is ChatMessage.User && (it.pending || it.queued) }) return null
+        return (chat.messages.lastOrNull { it is ChatMessage.Assistant && it.streaming } as? ChatMessage.Assistant)?.key
     }
 
     /**
@@ -3472,6 +3515,7 @@ class ChatSession(
         }
         capture.admissionId = admission
         if (capture.canonical) {
+            capture.cancellableAdmission = status == "queued" || status == "started"
             capture.authorityEpoch = result.long("authority_epoch")
             capture.ackGeneration = result.long("execution_generation")
             capture.terminal = capture.early[admission]
