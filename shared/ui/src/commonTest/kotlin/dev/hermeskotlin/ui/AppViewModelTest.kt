@@ -87,10 +87,13 @@ class AppViewModelTest {
 
     private val links = ChatLinks()
     private lateinit var chatHost: ChatHost
+    private lateinit var lastConnection: GatewayConnection
     private var botTransport: BotTransport? = null
     private var profileGate: CompletableDeferred<Unit>? = null
     private var lastChatGate: CompletableDeferred<Unit>? = null
     private var pushSeenGate: CompletableDeferred<Unit>? = null
+    private var gatewaysGate: CompletableDeferred<Unit>? = null
+    private var forgetGatewayGate: CompletableDeferred<Unit>? = null
     private val disk = InMemoryKeyValueStore()
     private val store = object : KeyValueStore by disk {
         override suspend fun get(key: String): String? {
@@ -100,6 +103,7 @@ class AppViewModelTest {
         }
         override suspend fun put(key: String, value: String) {
             if (key.startsWith("profile.v1.")) profileGate?.await()
+            if (key == "gateways.v1") gatewaysGate?.await()
             disk.put(key, value)
         }
     }
@@ -107,7 +111,17 @@ class AppViewModelTest {
     private val gateways = GatewayRepository(store)
     private val lastChats = LastChatStore(store)
     private val access = AccessTokens(store)
-    private val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 0L }
+    private val dao = InMemoryOfflineDao()
+    private val cache = OfflineCache(
+        object : dev.hermeskotlin.core.cache.OfflineDao by dao {
+            override suspend fun forgetGateway(gateway: String) {
+                forgetGatewayGate?.await()
+                dao.forgetGateway(gateway)
+            }
+        },
+        PlainSealer,
+        EmptyCoroutineContext,
+    ) { 0L }
 
     // The connection waits on its ticket for good (a retry loop would keep the test clock busy, so a missed
     // route would hang instead of time out), except on an address in [unreachable], where nothing answers; every
@@ -148,6 +162,7 @@ class AppViewModelTest {
         // On the test's clock, as the connection's backoff is.
         val failover = GatewayFailover { testScheduler.currentTime }
         val connection = GatewayConnection(auth, openSocket = { _, _ -> botTransport ?: error("no socket in tests") }, scope = backgroundScope)
+        lastConnection = connection
         val host = ChatHost(connection, SessionsApi(client), backgroundScope)
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
@@ -1481,5 +1496,114 @@ class AppViewModelTest {
         assertEquals(work.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
         assertEquals(work.url, gateways.current()?.url)
         assertNull(vm.failedOver.value)
+    }
+
+    @Test
+    fun cancellingAMoveMidOpenKeepsTheCurrentConnectionAlive() = runTest {
+        oneMachine()
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // Hold failover inside open() right at gateways.select(wifi.url).
+        val gate = CompletableDeferred<Unit>()
+        gatewaysGate = gate
+        testScheduler.advanceTimeBy(3 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+
+        // Switching profile cancels the in-flight move while still on tailnet.
+        vm.switchProfile("work")
+        gatewaysGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        val route = assertIs<Route.Chat>(vm.route.value)
+        assertEquals(tailnet.url, route.gateway.url)
+        assertEquals("work", route.target.profile)
+        // The connection must not be stranded in Idle.
+        assertFalse(lastConnection.state.value is dev.hermeskotlin.core.connection.ConnectionState.Idle)
+    }
+
+    @Test
+    fun removingThePartnerWhileAMoveWaitsDoesNotOpenItsSignIn() = runTest {
+        oneMachine()
+        ProfileStore(store).set(tailnet.gatewayUrl, "work")
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        val gate = CompletableDeferred<Unit>()
+        profileGate = gate
+        testScheduler.advanceTimeBy(3 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+
+        // The user deletes the partner gateway while failover is waiting on its profile write.
+        vm.removeGateway(wifi)
+        profileGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(tailnet.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+        assertNull(vm.failedOver.value)
+    }
+
+    @Test
+    fun signingOutWhileUnreachableDoesNotStartAFailover() = runTest {
+        oneMachine()
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // Start signing out, paused before connection.stop() so reconnect ticks still arrive.
+        val gate = CompletableDeferred<Unit>()
+        forgetGatewayGate = gate
+        vm.signOut()
+        testScheduler.advanceTimeBy(3 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+        forgetGatewayGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(tailnet.url, assertIs<Route.SignIn>(vm.route.value).gateway.url)
+        assertNull(vm.failedOver.value)
+    }
+
+    @Test
+    fun aStoredChatDoesNotAdoptAnEarlierLiveSessionsIdOnMove() = runTest {
+        oneMachine()
+        sessionHistory = """{"session_id":"s1","messages":[{"id":1,"role":"user","content":"Hello","timestamp":1100}]}"""
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        vm.awaitChat(tailnet)
+        // Live session still holds s1 when the route switches to stored chat s2.
+        val session = chatHost.open(tailnet.gatewayUrl, "s1", null)
+        session.state.first { it.hasConversation }
+        vm.openSession("s2", "Second")
+
+        val moved = vm.awaitChat(wifi).target
+
+        assertEquals("s2", moved.storedSessionId)
+        assertEquals("Second", moved.title)
+    }
+
+    @Test
+    fun switchingChatsWhileAMoveWaitsCarriesTheNewChatAcross() = runTest {
+        oneMachine()
+        ProfileStore(store).set(tailnet.gatewayUrl, "work")
+        lastChats.set(tailnet.gatewayUrl, LastChat("s1", "First"), "work")
+        unreachable += "home.example.ts.net"
+        val vm = viewModel()
+        assertEquals("s1", vm.awaitChat(tailnet).target.storedSessionId)
+        val gate = CompletableDeferred<Unit>()
+        profileGate = gate
+        testScheduler.advanceTimeBy(3 * GatewayFailover.WINDOW_MS)
+        testScheduler.runCurrent()
+        assertEquals(tailnet.url, assertIs<Route.Chat>(vm.route.value).gateway.url)
+
+        // User opens s2 while failover is suspended on its profile write.
+        vm.openSession("s2", "Second")
+        profileGate = null
+        gate.complete(Unit)
+
+        val moved = vm.awaitChat(wifi).target
+        assertEquals("s2", moved.storedSessionId)
+        assertEquals("Second", moved.title)
     }
 }

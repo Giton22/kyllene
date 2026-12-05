@@ -134,14 +134,14 @@ class GatewayConnection(
                     _state.value = ConnectionState.SessionExpired
                     return
                 }
-                is ApiResult.Unavailable -> null.also { backoff(attempt, "Can't reach gateway: ${result.message}", result.failure) }
-                ApiResult.RateLimited -> null.also { backoff(attempt, "Rate limited by gateway", GatewayFailure.Other) }
+                is ApiResult.Unavailable -> null.also { backoff(gateway, attempt, "Can't reach gateway: ${result.message}", result.failure) }
+                ApiResult.RateLimited -> null.also { backoff(gateway, attempt, "Rate limited by gateway", GatewayFailure.Other) }
                 // Status 0: a reply that wasn't a ticket (a captive portal, or another server on the port).
                 is ApiResult.Failed -> null.also {
                     val failure = result.failure ?: if (result.status == 0) GatewayFailure.UnexpectedReply else httpFailure(result.status)
-                    backoff(attempt, result.message, failure)
+                    backoff(gateway, attempt, result.message, failure)
                 }
-                ApiResult.InvalidCredentials -> null.also { backoff(attempt, "Not signed in", GatewayFailure.SessionExpired) }
+                ApiResult.InvalidCredentials -> null.also { backoff(gateway, attempt, "Not signed in", GatewayFailure.SessionExpired) }
             } ?: continue
 
             var connectedAt: Long? = null
@@ -204,10 +204,10 @@ class GatewayConnection(
                         return
                     }
                 }
-                failure is HeartbeatTimeoutException -> backoff(maxOf(attempt, 1), "Gateway stopped responding", cause)
-                failure is TimeoutCancellationException -> backoff(maxOf(attempt, 1), "Gateway never said it was ready", cause)
-                failure is TransportClosedException -> backoff(maxOf(attempt, 1), failure.reason ?: "Connection lost", cause)
-                else -> backoff(maxOf(attempt, 1), failure.message ?: "Connection failed", cause)
+                failure is HeartbeatTimeoutException -> backoff(gateway, maxOf(attempt, 1), "Gateway stopped responding", cause)
+                failure is TimeoutCancellationException -> backoff(gateway, maxOf(attempt, 1), "Gateway never said it was ready", cause)
+                failure is TransportClosedException -> backoff(gateway, maxOf(attempt, 1), failure.reason ?: "Connection lost", cause)
+                else -> backoff(gateway, maxOf(attempt, 1), failure.message ?: "Connection failed", cause)
             }
         }
     }
@@ -233,10 +233,13 @@ class GatewayConnection(
         pump.await()
     }
 
-    private suspend fun backoff(attempt: Int, reason: String, failure: GatewayFailure) {
+    private suspend fun backoff(gateway: GatewayUrl, attempt: Int, reason: String, failure: GatewayFailure) {
         val delayMs = BACKOFF_MS[(attempt - 1).coerceIn(0, BACKOFF_MS.lastIndex)]
-        // Nothing answered, and the device has no network: no address would have, whatever the socket said.
-        val cause = if (failure is GatewayFailure.Unreachable && !network.online()) GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.Offline) else failure
+        // Nothing answered, and the device has no network: no remote address would have, whatever the socket said.
+        // Loopback addresses stay reachable without an external network, so their own error stands.
+        val cause = if (failure is GatewayFailure.Unreachable && !gateway.isLoopback && !network.online()) {
+            GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.Offline)
+        } else failure
         _state.value = ConnectionState.Reconnecting(attempt, clock() + delayMs, reason, cause)
         withTimeoutOrNull(delayMs) { wake.receive() }
     }

@@ -362,7 +362,7 @@ private fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, o
  * is already grouped with, ticked. The app moves between them when the one in use stops answering.
  */
 @Composable
-private fun SameMachineDialog(
+internal fun SameMachineDialog(
     gateway: SavedGateway?,
     others: List<SavedGateway>,
     partners: Set<String>,
@@ -388,8 +388,8 @@ private fun SameMachineDialog(
             Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
         },
     ) {
-        // Scrolls in a short landscape window.
-        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScrollWithBar()) {
+        // Scrolls in a short landscape window without pushing the Cancel button out of sight.
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 240.dp).verticalScrollWithBar()) {
             MachineOption(stringResource(Res.string.gateways_same_machine_none), selected = shownPartners.isEmpty()) { onPick(g, null) }
             shownOthers.forEach { other ->
                 MachineOption(other.label, selected = other.url in shownPartners) { onPick(g, other) }

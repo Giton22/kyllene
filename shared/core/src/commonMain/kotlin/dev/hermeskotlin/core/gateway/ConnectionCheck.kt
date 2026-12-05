@@ -237,7 +237,7 @@ private val CLIENT_CERT_FIX = note(CheckNote.Kind.FixClientCert)
 /** What to do when nothing answers, by the kind of address: this phone, Tailscale, HTTPS, or the local network. */
 fun reachFix(url: GatewayUrl): CheckNote {
     val host = url.host.lowercase().trim('[', ']')
-    val loopback = host == "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host == "::1"
+    val loopback = url.isLoopback
     val tailscale = host.endsWith(".ts.net") || host.split('.').let { o -> o.size == 4 && o[0] == "100" && (o[1].toIntOrNull() ?: 0) in 64..127 }
     return note(
         when {

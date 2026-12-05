@@ -226,6 +226,18 @@ class GatewayConnectionTest {
     }
 
     @Test
+    fun aLoopbackAddressThatStoppedAnsweringStaysUnreachableEvenWhenTheDeviceHasNoExternalNetwork() = runTest {
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val engine = MockEngine { throw ConnectTimeoutException("Connect timeout has expired") }
+        val connection = GatewayConnection(AuthApi(createHttpClient(engine, cookies), cookies), { _, _ -> error("must not open") }, backgroundScope, network = { false })
+        connection.start(GatewayUrl.parse("http://127.0.0.1:9119"))
+
+        val reconnecting = assertIs<ConnectionState.Reconnecting>(connection.state.first { it is ConnectionState.Reconnecting })
+        assertEquals(GatewayFailure.Unreachable(GatewayFailure.Unreachable.Kind.ConnectTimeout), reconnecting.failure)
+        connection.stop()
+    }
+
+    @Test
     fun aTicketMintTheGatewayAnsweredWith5xxSaysWhichStatus() = runTest {
         val connection = GatewayConnection(auth(HttpStatusCode.BadGateway), { _, _ -> error("must not open") }, backgroundScope)
         connection.start(url)
