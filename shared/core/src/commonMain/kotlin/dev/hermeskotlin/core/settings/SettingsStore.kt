@@ -107,6 +107,16 @@ data class AppSettings(
     /** The mic for dictation in the composer and on an empty chat. Off, it goes, and the model name gets the room. */
     val dictation: Boolean = true,
     val dictationEngine: DictationEngine = DictationEngine.Device,
+    /**
+     * The phone's voice chat (its Voice button, the earphones, the wake phrase) is a live call. Off, it's Talk: one
+     * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
+     */
+    val phoneLive: Boolean = false,
+    /**
+     * While the latest input (anywhere) was a Talk request on the phone, later finals that come on their own in its chat
+     * (a wake's final, a scheduled job's note) are read aloud once each on the phone. Off until turned on.
+     */
+    val readBackgroundCompletions: Boolean = false,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

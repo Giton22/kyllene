@@ -1,5 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
+import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.InputAnswers
+import dev.hermeskotlin.core.chat.ApprovalChoice
 import androidx.lifecycle.ViewModelStore
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
@@ -175,6 +179,58 @@ class ChatViewModelTest {
         assertEquals(SendOutcome.Sent, result.await())
     }
 
+    /**
+     * Only text taken for sending moves the latest input ([LatestVoiceReplies]): a draft typed and cleared, or another
+     * chat opened, leaves the voice request the latest input; a sent message doesn't.
+     */
+    @Test
+    fun aDraftOrAnotherChatOpenedLeavesTheVoiceRequestTheLatestInputUntilTextIsSent() = runTest(dispatcher) {
+        val reader = LatestVoiceReplies(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoPlayer, scope, enabled = { true })
+        val (vm, _) = viewModel(latestVoiceReplies = reader)
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        settle()
+
+        val asked = reader.voiceInput()
+        vm.composer.setTextAndPlaceCursorAtEnd("remind me to")
+        settle()
+        vm.composer.setTextAndPlaceCursorAtEnd("")
+        settle()
+        vm.open(ChatTarget(gateway, "c2", "Other chat"))
+        settle()
+        assertTrue(reader.isLatest(asked), "a draft or opening a chat counted as input")
+
+        vm.composer.setTextAndPlaceCursorAtEnd("never mind")
+        vm.send(null)
+        assertTrue(!reader.isLatest(asked), "a sent message didn't count as input")
+    }
+
+    /** A picked prompt and a typed answer are text taken for sending; an approval tap isn't a message. */
+    @Test
+    fun aPickedPromptAndATypedAnswerAreTextAndAnApprovalTapIsNot() = runTest(dispatcher) {
+        val reader = LatestVoiceReplies(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoPlayer, scope, enabled = { true })
+        val (vm, _) = viewModel(latestVoiceReplies = reader)
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        repeat(3) { kotlinx.coroutines.yield() }
+
+        val beforeTap = reader.voiceInput()
+        val approval = InputRequest.Approval(id = "r1", command = "ls", description = "List", toolName = null, choices = listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
+        vm.answer(approval, InputAnswers.approval(ApprovalChoice.Once))
+        assertTrue(reader.isLatest(beforeTap), "an approval tap counted as input")
+
+        val beforeAnswer = reader.voiceInput()
+        vm.answer(InputRequest.Clarify("q1", emptyList()), InputAnswers.clarify(InputRequest.Clarify("q1", emptyList()), emptyList()))
+        assertTrue(!reader.isLatest(beforeAnswer), "a typed answer didn't count as text")
+
+        val beforePrompt = reader.voiceInput()
+        vm.sendPrompt("Summarize it")
+        assertTrue(!reader.isLatest(beforePrompt), "a picked prompt didn't count as text")
+    }
+
     private val dispatcher = UnconfinedTestDispatcher()
     private val gateway = SavedGateway("https://hermes.example.ts.net")
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -258,6 +314,7 @@ class ChatViewModelTest {
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
+        latestVoiceReplies: LatestVoiceReplies? = null,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -289,6 +346,7 @@ class ChatViewModelTest {
             NoDeviceDictation,
             { _, _ -> null },
             seen = seenStore,
+            latestVoiceReplies = latestVoiceReplies,
         )
         viewModels.put("chat", vm)
         return vm to chatHost

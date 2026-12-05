@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.assistant
 
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -119,6 +120,8 @@ class AssistantPanelModel(
     /** The gateway's bots, to name the one answering above its replies; without them the panel says "Hermes". */
     private val bots: BotsApi? = null,
     private val profileRoster: ProfilesApi? = null,
+    /** What's typed here and sent is the latest input ([LatestVoiceReplies]); the panel's own voice is dictation only. */
+    private val latestVoiceReplies: LatestVoiceReplies? = null,
     private val cropper: ScreenCropper = ScreenCropper { null },
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
@@ -333,6 +336,7 @@ class AssistantPanelModel(
             }
             // What was shown alone still asks something.
             val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
+            latestVoiceReplies?.textInput()
             val sent = session.send(prompt, attachments)
             // Not sent: the words go back where they were typed, and what was shown stays for the retry.
             if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
