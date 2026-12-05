@@ -44,7 +44,7 @@ internal object TalkFixtures {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
 
     /** The gateway's socket: creates the chat, takes prompts, and records every method asked of it. */
-    class Socket : RpcTransport {
+    class Socket(private val stored: String = "stored-9") : RpcTransport {
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
             trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
         }
@@ -57,7 +57,7 @@ internal object TalkFixtures {
             method?.let(methods::add)
             val id = message["id"] ?: return
             val result = when (method) {
-                "session.create" -> """{"session_id":"rt9","stored_session_id":"stored-9","message_count":0,"messages":[],"info":{}}"""
+                "session.create" -> """{"session_id":"rt9","stored_session_id":"$stored","message_count":0,"messages":[],"info":{}}"""
                 "prompt.submit" -> """{"status":"streaming"}""".also { submits.update { it + text } }
                 else -> "{}"
             }
@@ -66,8 +66,8 @@ internal object TalkFixtures {
 
         override suspend fun close(code: Short, reason: String) = Unit
 
-        fun event(type: String, payload: String = "{}") {
-            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"rt9","payload":$payload}}""")
+        fun event(type: String, payload: String = "{}", session: String = "rt9") {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"$session","payload":$payload}}""")
         }
 
         fun complete(text: String?, status: String? = "complete") {
@@ -159,6 +159,8 @@ internal object TalkFixtures {
     ) {
         private var transcribes = 0
         val paths = mutableListOf<String>()
+        /** The chat's stored rows (`GET /api/sessions/stored-9/messages`), when a test names them. */
+        @kotlin.concurrent.Volatile var history: String? = null
         val speakBodies = MutableStateFlow<List<String>>(emptyList())
         val client = createHttpClient(
             MockEngine { request ->
@@ -179,6 +181,7 @@ internal object TalkFixtures {
                         speakBodies.update { it + body.getValue("text").jsonPrimitive.content }
                         respond("""{"data_url":"data:audio/mpeg;base64,AAAA","mime_type":"audio/mpeg"}""", HttpStatusCode.OK, json)
                     }
+                    "/api/sessions/stored-9/messages" -> respond(history ?: """{"ok":true}""", HttpStatusCode.OK, json)
                     else -> respond("""{"ok":true}""", HttpStatusCode.OK, json)
                 }
             },

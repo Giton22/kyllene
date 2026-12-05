@@ -158,6 +158,9 @@ class VoiceController(
     private val deviceLock: DeviceLock = DeviceLock.None,
     /** Holds Read aloud up while Herald is out of sight; without it, leaving the app stops the reading. */
     private val readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /** Reads later finals of the chat a voice request went to while it's the latest input ([LatestVoiceReplies]). */
+    private val latestVoiceReplies: LatestVoiceReplies? = null,
+    // Last, so callers can still pass it as a trailing lambda.
     private val liveCalls: LiveCalls? = null,
 ) {
     private val _chat = MutableStateFlow(VoiceChatState())
@@ -182,6 +185,38 @@ class VoiceController(
             stopReading()
         }
         scope.coroutineContext[Job]?.invokeOnCompletion { quiet() }
+        // Whether this controller's voice has the microphone or the speaker, for what reads later finals (VoiceMedia).
+        scope.launch {
+            combine(_chat, _reading, _dictation) { chat, reading, dictation ->
+                chat.phase !in IDLE_PHASES || reading.key != null || dictation.active
+            }.collect { VoiceMedia.report(this@VoiceController, it) }
+        }
+        scope.coroutineContext[Job]?.invokeOnCompletion { VoiceMedia.report(this@VoiceController, false) }
+    }
+
+    /** The voice request this controller sent last, for [LatestVoiceReplies]. */
+    private var voiceTicket: LatestVoiceReplies.Ticket? = null
+
+    /** [voiceTicket]'s chat again, once a new chat has its stored session. */
+    private suspend fun followLatest(session: ChatSession, gateway: GatewayUrl, profile: String?) {
+        val ticket = voiceTicket ?: return
+        latestVoiceReplies?.follow(session, gateway, profile, ticket)
+    }
+
+    /**
+     * A voice request is being sent in [session]: it's the latest input. A Talk request's chat has its later finals
+     * read; another voice chat's request (a chained chat or call) only counts as the newer input, arming nothing.
+     */
+    private suspend fun voiceRequest(session: ChatSession, gateway: GatewayUrl, profile: String?) {
+        val reader = latestVoiceReplies ?: return
+        if (!_chat.value.manual) {
+            voiceTicket = null
+            reader.otherInput()
+            return
+        }
+        val ticket = reader.voiceInput()
+        voiceTicket = ticket
+        reader.follow(session, gateway, profile, ticket)
     }
     private var speechJob: Job? = null
     /** The gateway whose speech socket couldn't open in this chat; its replies are read out once they're done. */
@@ -544,6 +579,8 @@ class VoiceController(
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
         val call = calls.create() ?: return false
+        // What's said in the call is the newer input: no earlier Talk request's later final is read after it.
+        latestVoiceReplies?.otherInput()
         _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, audioOutput = call.audioOutput)
         val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
         live = conversation
@@ -637,6 +674,7 @@ class VoiceController(
         }
 
         _chat.update { it.copy(phase = VoicePhase.Thinking, caption = transcript.trim(), captionIsVoice = false) }
+        voiceRequest(session, gateway, profile)
         val sentAt = session.state.value.messages.size
         voicedSoFar = ""
         voicedUntilAsked = false
@@ -916,7 +954,9 @@ class VoiceController(
         val messages = session.state.value.messages
         val text = when {
             // Manual speaks only the owned completion body, not the transcript's merged draft/terminal row.
-            manualReply != null -> session.takeManualFinal(manualReply)?.let(::speakableText).orEmpty()
+            // A new chat has its stored session only now; still only while this request is the latest input.
+            manualReply != null -> session.takeManualFinal(manualReply).also { followLatest(session, gateway, profile) }
+                ?.let(::speakableText).orEmpty()
             // All of it was voiced as it was written.
             streamed && !stopped && !voicedUntilAsked -> ""
             // Voiced up to where it stopped to ask: the rest of it, which the one-shot voice reads as plain text.
@@ -1105,6 +1145,8 @@ class VoiceController(
         // The phone locked while it was asked: whoever is near it doesn't get to approve. It's asked again unlocked.
         if (request is InputRequest.Approval && deviceLock.locked()) return true
         if (!allowed()) return true
+        // A spoken answer is a voice request too.
+        voiceRequest(session, gateway, profile)
         if (!session.answer(request, answer, manualReply)) {
             _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send_answer)) }
             return false

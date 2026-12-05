@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">Live-Sprache ist für dieses Profil auf deinem Gateway nicht eingerichtet. Schalte Telefon live aus, um stattdessen Anfragen aufzunehmen.</string>
     <string name="settings_phone_live">Telefon live</string>
     <string name="settings_phone_live_detail">Aus: Ein Sprachchat nimmt eine Anfrage auf, bis du sie sendest. An: Er startet einen Live-Anruf.</string>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Hintergrundergebnisse vorlesen</string>
+    <string name="settings_read_background_results_detail">Wenn deine letzte Anfrage mit „Sprechen“ auf diesem Handy gesendet wurde, werden später von selbst in ihrem Chat eintreffende Ergebnisse, etwa eine Erinnerung, einmal auf dem Handy oder den Kopfhörern vorgelesen, die auch eine Antwort vorlesen würden. Text, den du in irgendeinem Chat sendest, hält sie stumm, bis du wieder „Sprechen“ verwendest.</string>
 </resources>

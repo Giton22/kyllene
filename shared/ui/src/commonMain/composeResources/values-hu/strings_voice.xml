@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">Az élő hang nincs beállítva ehhez a profilhoz az átjáródon. Kapcsold ki a Telefonos élő módot, hogy kéréseket rögzíts helyette.</string>
     <string name="settings_phone_live">Telefonos élő mód</string>
     <string name="settings_phone_live_detail">Ki: a hangcsevegés egy kérést rögzít, amíg el nem küldöd. Be: élő hívást indít.</string>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Háttéreredmények felolvasása</string>
+    <string name="settings_read_background_results_detail">Ha a legutóbbi kérésedet ezen a telefonon a „Beszéd” gombbal küldted, a csevegésébe később maguktól érkező eredményeket, például egy emlékeztetőt, egyszer felolvassa az a telefon vagy fülhallgató, amely egy választ is felolvasna. Bármelyik csevegésben küldött szöveg elnémítja őket, amíg újra a „Beszéd” gombot nem használod.</string>
 </resources>

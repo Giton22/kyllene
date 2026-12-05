@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">La voz en directo no está configurada para este perfil en tu gateway. Desactiva Teléfono en directo para grabar solicitudes.</string>
     <string name="settings_phone_live">Teléfono en directo</string>
     <string name="settings_phone_live_detail">Desactivado: un chat de voz graba una solicitud hasta que la envíes. Activado: inicia una llamada en directo.</string>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Leer en voz alta los resultados en segundo plano</string>
+    <string name="settings_read_background_results_detail">Si tu última petición se envió con «Hablar» en este teléfono, los resultados que llegan después por sí solos a su chat, como un recordatorio, se leen una vez en el teléfono o los auriculares que leerían una respuesta. El texto que envíes en cualquier chat los mantiene en silencio hasta que vuelvas a usar «Hablar».</string>
 </resources>

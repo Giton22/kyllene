@@ -1,5 +1,6 @@
 package dev.hermeskotlin.android.notify
 
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -40,6 +41,8 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
     private val answers: RequestAnswers by inject()
     private val inbox: InboxStore by inject()
     private val settings: SettingsStore by inject()
+    /** An inline reply typed here is the latest input: no earlier voice request's reply starts being read after it. */
+    private val latestVoiceReplies: LatestVoiceReplies by inject()
 
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
@@ -66,6 +69,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
             }
             ACTION_CLARIFY -> {
                 if (text.isNullOrEmpty()) return
+                latestVoiceReplies.textInput()
                 answer(intent.getStringExtra(EXTRA_REQUEST_ID) ?: return) { request ->
                     (request as? InputRequest.Clarify)?.let { InputAnswers.clarify(it, listOf(listOf(text))) }
                 }
@@ -86,6 +90,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
                 if (text.isNullOrEmpty()) return
                 notifications.cancelBot(bot)
                 awaitConnection()
+                latestVoiceReplies.textInput()
                 // The bot's answer comes back as its next notification.
                 val sent = scope.async { runCatching { bots.sendToBot(bot, storedId, text) }.isSuccess }
                 if (withTimeoutOrNull(RECEIVER_BUDGET_MS) { sent.await() } == false) {
@@ -106,6 +111,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
                         return
                     }
                     awaitConnection()
+                    latestVoiceReplies.textInput()
                     val sent = scope.async { watcher.reply(storedId, text) }
                     if (withTimeoutOrNull(RECEIVER_BUDGET_MS) { sent.await() } == false) {
                         notifications.postFailure(storedId, ChatNotifications.REPLY_ID, R.string.notification_reply_send_failed)
@@ -117,6 +123,7 @@ class NotificationActionReceiver : BroadcastReceiver(), KoinComponent {
                 if (watchChat) relay.phoneTurnStarts(storedId)
                 awaitConnection()
                 // The send itself outlives this receiver's few seconds; only the verdict is waited for.
+                latestVoiceReplies.textInput()
                 val sent = scope.async { chat.send(text) }
                 if (watchChat) scope.launch { tellWatchChat(chat, storedId, sent.await()) }
                 if (withTimeoutOrNull(RECEIVER_BUDGET_MS) { sent.await() } == false) {

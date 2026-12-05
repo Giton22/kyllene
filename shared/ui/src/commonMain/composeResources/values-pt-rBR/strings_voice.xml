@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">A voz ao vivo não está configurada para este perfil no seu gateway. Desative Telefone ao vivo para gravar pedidos.</string>
     <string name="settings_phone_live">Telefone ao vivo</string>
     <string name="settings_phone_live_detail">Desativado: uma conversa por voz grava um pedido até você enviá-lo. Ativado: inicia uma chamada ao vivo.</string>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Ler resultados em segundo plano em voz alta</string>
+    <string name="settings_read_background_results_detail">Quando seu último pedido foi enviado com “Falar” neste celular, os resultados que chegam depois por conta própria na conversa dele, como um lembrete, são lidos uma vez no celular ou nos fones que leriam uma resposta. Um texto enviado em qualquer conversa os mantém em silêncio até você usar “Falar” de novo.</string>
 </resources>

@@ -805,6 +805,13 @@ internal fun SettingsView(
                             onCheckedChange = { on -> onUpdate { it.copy(phoneLive = on) } },
                         )
                         Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_read_background_results),
+                            detail = stringResource(Res.string.settings_read_background_results_detail),
+                            checked = settings.readBackgroundCompletions,
+                            onCheckedChange = { on -> onUpdate { it.copy(readBackgroundCompletions = on) } },
+                        )
+                        Divider()
                     }
                     SwitchRow(
                         title = stringResource(Res.string.settings_dictation),

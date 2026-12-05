@@ -112,6 +112,11 @@ data class AppSettings(
      * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
      */
     val phoneLive: Boolean = false,
+    /**
+     * While the latest input (anywhere) was a Talk request on the phone, later finals that come on their own in its chat
+     * (a wake's final, a scheduled job's note) are read aloud once each on the phone. Off until turned on.
+     */
+    val readBackgroundCompletions: Boolean = false,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

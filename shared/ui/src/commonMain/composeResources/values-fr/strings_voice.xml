@@ -91,4 +91,7 @@
     <string name="voice_error_live_unavailable">La voix en direct n'est pas configurée pour ce profil sur votre passerelle. Désactivez Téléphone en direct pour enregistrer des demandes.</string>
     <string name="settings_phone_live">Téléphone en direct</string>
     <string name="settings_phone_live_detail">Désactivé : un chat vocal enregistre une demande jusqu'à ce que vous l'envoyiez. Activé : il lance un appel en direct.</string>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Lire à voix haute les résultats en arrière-plan</string>
+    <string name="settings_read_background_results_detail">Quand votre dernière demande a été envoyée avec « Parler » sur ce téléphone, les résultats qui arrivent ensuite d'eux-mêmes dans sa discussion, comme un rappel, sont lus une fois sur le téléphone ou les écouteurs qui liraient une réponse. Un texte envoyé dans n'importe quelle discussion les garde silencieux jusqu'à ce que vous utilisiez à nouveau « Parler ».</string>
 </resources>
