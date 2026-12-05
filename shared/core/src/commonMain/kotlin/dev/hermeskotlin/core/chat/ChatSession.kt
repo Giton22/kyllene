@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -2722,6 +2723,13 @@ class ChatSession(
         scope.launch { if (rowExists) loadHistory() }
         val client = connectedClient() ?: return connection.retry()
         if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client, reuse = true) }
+    }
+
+    /** Retries a failed attach on the current socket and reports whether it attached. */
+    internal suspend fun retryAttach(): Boolean {
+        val client = connectedClient() ?: return false
+        if (isAttachedTo(client)) return true
+        return scope.async { runCatchingAttach(client, reuse = true) == AttachOutcome.Attached }.await()
     }
 
     fun dismissError() = _state.update { it.copy(error = null, refused = null) }

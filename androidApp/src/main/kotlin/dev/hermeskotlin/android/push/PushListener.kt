@@ -102,8 +102,8 @@ class PushListener(
             PushMessage.PHONE_REQUEST -> phoneTools.wake()
             // The agent calls: it rings now, from the push, even with no way to the gateway. One that comes late (a
             // backlog read after a restart) is past its time and doesn't ring.
-            PushMessage.PHONE_CALL -> phoneTools.ring(message, gateway ?: return)
-            PushMessage.CRON_RUN -> showCronRun(message, gatewayUrl ?: return)
+            PushMessage.PHONE_CALL -> phoneTools.ring(message, gateway)
+            PushMessage.CRON_RUN -> showCronRun(message, gatewayUrl)
         }
     }
 

@@ -288,6 +288,7 @@ class MainActivity : ComponentActivity() {
             var started = false
             try {
                 if (!ready()) return@launch
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
                 if (generation == null || generation != app.link.profileReset.value) {
                     listening.value = Listening(error = PROFILE_CHANGED)
                 } else {

@@ -4,9 +4,10 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.NativeSession
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
-import dev.hermeskotlin.core.chat.ChatHost
-import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
+import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.Attachment
+import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
@@ -378,6 +379,24 @@ class WatchBotsTest {
 
         assertIs<CallChat.Failed>(s.relay.chatForCall("root", scope = owner, incoming = true))
         assertSame(open, s.relay.session.value)
+    }
+
+    @Test
+    fun aReusedSessionInFailedAttachmentRetriesOnIncomingCall() = runTest {
+        val s = setup()
+        val original = s.gateway.answer
+        var failResume = true
+        s.gateway.answer = { call ->
+            if (call.method == "session.resume" && failResume) call.error(500, "temporary") else original(call)
+        }
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val open = assertIs<CallChat.Ready>(s.relay.chatForCall("tip", scope = owner)).session
+        until { open.state.value.attachment is Attachment.Failed }
+
+        failResume = false
+        val call = assertIs<CallChat.Ready>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertSame(open, call.session)
+        assertIs<Attachment.Attached>(call.session.state.value.attachment)
     }
 
     @Test

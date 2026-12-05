@@ -18,6 +18,8 @@ import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.bots.AVATAR_EDGE
 import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.call_ended
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 
 data class PhoneCallState(
     /** Who's on the line: the chat that called. */
@@ -119,7 +122,7 @@ class PhoneCallModel(
                 return@launch
             }
             // On the line: the agent hears it was answered, and the voice opens with why it called.
-            if (call.agent?.end(CallOutcome.Answered) == false) return@launch end(null)
+            if (call.agent?.end(CallOutcome.Answered) == false) return@launch end(getString(Res.string.call_ended))
             chat.session.state.value.storedSessionId?.let(relay::callChat)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)

@@ -409,6 +409,9 @@ class WatchRelay(
         }
         val existingCaller = callerProfile != null && chatId != null
         val ready = withTimeoutOrNull(CONNECT_MS) {
+            if (existingCaller && !created && session.state.value.attachment is Attachment.Failed) {
+                if (!session.retryAttach()) return@withTimeoutOrNull null
+            }
             session.state.first {
                 if (existingCaller) {
                     it.attachment is Attachment.Failed || it.historyLoaded && it.attachment is Attachment.Attached
