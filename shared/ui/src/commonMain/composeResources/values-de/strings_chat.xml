@@ -461,7 +461,6 @@
     <string name="chat_link_none">Keine Verbindung</string>
     <string name="chat_link_connecting_again">Keine Verbindung · verbindet erneut…</string>
     <string name="chat_link_signed_out">Abgemeldet · melde dich erneut an</string>
-    <string name="chat_link_waiting_network">Warte auf Netzwerk…</string>
     <string name="chat_link_reconnecting">Verbindet erneut…</string>
     <string name="chat_offline_title">%1$s nicht erreichbar</string>
     <string name="chat_offline_draft_kept">%1$s Dein Entwurf bleibt erhalten.</string>
