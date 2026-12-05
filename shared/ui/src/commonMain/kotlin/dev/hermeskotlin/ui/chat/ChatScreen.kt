@@ -328,6 +328,7 @@ import dev.hermeskotlin.ui.keysLabel
 import androidx.compose.foundation.layout.BoxWithConstraints
 import dev.hermeskotlin.ui.pet.rememberPetState
 import dev.hermeskotlin.ui.voice.DictationState
+import dev.hermeskotlin.ui.voice.VoiceButton
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoicePanel
@@ -531,6 +532,15 @@ fun ChatScreen(
             viewModel.toggleDictation()
         }
     }
+    // The earphones' play/pause works Talk on this chat while it's in front, starting it as the Voice button does.
+    val startFromButton by rememberUpdatedState { startVoiceChat(false) }
+    val buttonOwner = remember { Any() }
+    DisposableEffect(viewModel) {
+        VoiceButton.bind(buttonOwner, viewModel.voice, canStart = { hasSpeechPlayback && viewModel.voiceStartsTalk() }) { startFromButton() }
+        onDispose { VoiceButton.unbind(buttonOwner) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { VoiceButton.resumed(buttonOwner, true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { VoiceButton.resumed(buttonOwner, false) }
     // Turning the phone rebuilds the screen without leaving it: the voice the chat owns plays on through it.
     val changingConfigurations = rememberChangingConfigurations()
     // Dictation stops when the app leaves the screen; a voice chat goes on like a call (VoiceController.onBackground).

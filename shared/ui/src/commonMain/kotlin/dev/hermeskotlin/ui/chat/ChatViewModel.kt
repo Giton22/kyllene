@@ -839,6 +839,10 @@ class ChatViewModel(
         )
     }
 
+    /** Whether [startVoiceChat] would start Talk here: a chat on the phone with Phone Live off. */
+    fun voiceStartsTalk(): Boolean =
+        !isDesktop && session.value != null && target != null && !(settings.settings.value ?: AppSettings()).phoneLive
+
     /** Starts dictating into the composer, or finishes the dictation in progress. */
     fun toggleDictation() {
         val target = target ?: return
