@@ -2,11 +2,12 @@ package dev.hermeskotlin.core.gateway
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.network.ApiResult
-import dev.hermeskotlin.core.rpc.GatewayCloseCodes
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.core.network.gatewayFailure
+import dev.hermeskotlin.core.network.redactedError
 import dev.hermeskotlin.core.rpc.HandshakeRejectedException
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcTransport
-import dev.hermeskotlin.core.rpc.TransportClosedException
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
@@ -137,8 +138,8 @@ class ConnectionCheck(
         ApiResult.SessionExpired, ApiResult.InvalidCredentials ->
             StageResult.Failed(note(CheckNote.Kind.SignInExpired), note(CheckNote.Kind.FixSignInPasswordOrBrowser))
         ApiResult.RateLimited -> StageResult.Failed(note(CheckNote.Kind.SignInRateLimited), note(CheckNote.Kind.FixWaitAMinute))
-        is ApiResult.Unavailable -> StageResult.Failed(note(CheckNote.Kind.SignInUnavailable, result.message), reachFix(url))
-        is ApiResult.Failed -> StageResult.Failed(note(CheckNote.Kind.SignInRefused, result.message), note(CheckNote.Kind.FixSignInOrUpdate))
+        is ApiResult.Unavailable -> StageResult.Failed(note(CheckNote.Kind.SignInUnavailable, redactedError(result.message)), reachFix(url))
+        is ApiResult.Failed -> StageResult.Failed(note(CheckNote.Kind.SignInRefused, redactedError(result.message)), note(CheckNote.Kind.FixSignInOrUpdate))
     }
 
     suspend fun live(url: GatewayUrl): StageResult {
@@ -146,9 +147,9 @@ class ConnectionCheck(
             is ApiResult.Success -> result.value.ticket
             ApiResult.SessionExpired, ApiResult.InvalidCredentials ->
                 return StageResult.Failed(note(CheckNote.Kind.TicketExpired), note(CheckNote.Kind.FixSignInAgain))
-            is ApiResult.Unavailable -> return StageResult.Failed(note(CheckNote.Kind.TicketUnavailable, result.message), reachFix(url))
+            is ApiResult.Unavailable -> return StageResult.Failed(note(CheckNote.Kind.TicketUnavailable, redactedError(result.message)), reachFix(url))
             ApiResult.RateLimited -> return StageResult.Failed(note(CheckNote.Kind.RequestsRateLimited), note(CheckNote.Kind.FixWaitAMinute))
-            is ApiResult.Failed -> return StageResult.Failed(note(CheckNote.Kind.TicketRefused, result.message), note(CheckNote.Kind.FixUpdateHermesTryAgain))
+            is ApiResult.Failed -> return StageResult.Failed(note(CheckNote.Kind.TicketRefused, redactedError(result.message)), note(CheckNote.Kind.FixUpdateHermesTryAgain))
         }
         var transport: RpcTransport? = null
         return try {
@@ -174,21 +175,22 @@ class ConnectionCheck(
         }
     }
 
-    private fun liveFailure(e: Exception): StageResult.Failed = when {
-        e is HandshakeRejectedException && e.status == 404 ->
+    // Told apart as the live connection tells them apart (gatewayFailure), with the check's own advice for each.
+    private fun liveFailure(e: Exception): StageResult.Failed = when (val failure = gatewayFailure(e)) {
+        GatewayFailure.NoWebSocketRoute ->
             StageResult.Failed(note(CheckNote.Kind.NoChatEndpoint), note(CheckNote.Kind.FixProxyForwardsWs))
-        e is HandshakeRejectedException && e.status == 403 || e is TransportClosedException && e.code == GatewayCloseCodes.REQUEST_GUARD ->
+        GatewayFailure.Forbidden ->
             StageResult.Failed(note(CheckNote.Kind.ChatGuarded), note(CheckNote.Kind.FixExactAddress))
-        e is HandshakeRejectedException && e.status in 300..399 ->
-            StageResult.Failed(note(CheckNote.Kind.ChatLoginRedirect, e.status.toString()), note(CheckNote.Kind.FixAccessTokenOrProxy))
-        e is HandshakeRejectedException ->
-            StageResult.Failed(note(CheckNote.Kind.ChatRefused, e.status.toString()), note(CheckNote.Kind.FixAllowUpgrades))
-        e is TransportClosedException && e.code == GatewayCloseCodes.TICKET_REJECTED ->
+        GatewayFailure.TicketRejected ->
             StageResult.Failed(note(CheckNote.Kind.TicketRejected), note(CheckNote.Kind.FixSignInAgain))
-        isClientCertDemand(e) ->
-            StageResult.Failed(note(CheckNote.Kind.ChatCertRequired, e.message ?: e::class.simpleName.orEmpty()), CLIENT_CERT_FIX)
-        else -> StageResult.Failed(
-            note(CheckNote.Kind.ChatFailed, e.message ?: e::class.simpleName.orEmpty()),
+        GatewayFailure.Tls(GatewayFailure.Tls.Kind.ClientCertRequired) ->
+            StageResult.Failed(note(CheckNote.Kind.ChatCertRequired, redactedError(e.message ?: e::class.simpleName.orEmpty())), CLIENT_CERT_FIX)
+        else -> if (e is HandshakeRejectedException && failure == GatewayFailure.LoginRedirect) {
+            StageResult.Failed(note(CheckNote.Kind.ChatLoginRedirect, e.status.toString()), note(CheckNote.Kind.FixAccessTokenOrProxy))
+        } else if (e is HandshakeRejectedException) {
+            StageResult.Failed(note(CheckNote.Kind.ChatRefused, e.status.toString()), note(CheckNote.Kind.FixAllowUpgrades))
+        } else StageResult.Failed(
+            note(CheckNote.Kind.ChatFailed, redactedError(e.message ?: e::class.simpleName.orEmpty())),
             note(CheckNote.Kind.FixAllowUpgradesOrRetry),
         )
     }
@@ -235,7 +237,7 @@ private val CLIENT_CERT_FIX = note(CheckNote.Kind.FixClientCert)
 /** What to do when nothing answers, by the kind of address: this phone, Tailscale, HTTPS, or the local network. */
 fun reachFix(url: GatewayUrl): CheckNote {
     val host = url.host.lowercase().trim('[', ']')
-    val loopback = host == "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host == "::1"
+    val loopback = url.isLoopback
     val tailscale = host.endsWith(".ts.net") || host.split('.').let { o -> o.size == 4 && o[0] == "100" && (o[1].toIntOrNull() ?: 0) in 64..127 }
     return note(
         when {

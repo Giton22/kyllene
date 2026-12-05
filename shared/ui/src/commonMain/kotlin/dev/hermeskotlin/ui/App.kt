@@ -90,6 +90,7 @@ import dev.hermeskotlin.ui.backup.BackupOfferCard
 import dev.hermeskotlin.ui.backup.BackupViewModel
 import dev.hermeskotlin.ui.backup.LocalBackupOffer
 import dev.hermeskotlin.ui.connect.ConnectScreen
+import dev.hermeskotlin.ui.gateways.FailoverToast
 import dev.hermeskotlin.ui.gateways.GatewaysSheet
 import dev.hermeskotlin.ui.sessions.ArchiveUndoToast
 import dev.hermeskotlin.ui.sessions.drawerOver
@@ -464,6 +465,7 @@ private fun Routes() {
         onRename = app::renameGateway,
         onRemove = app::removeGateway,
         onSetClientCert = app::setClientCert,
+        onSetSameMachine = app::setSameMachine,
     )
 }
 
@@ -995,6 +997,9 @@ private fun Home(
     }
 
     ArchiveUndoToast(sidebar)
+    val failedOver by app.failedOver.collectAsStateWithLifecycle()
+    // Over the chat, as the archive's Undo is: not out across the drawer's scrim.
+    if (!drawerOver) FailoverToast(failedOver, onDismiss = app::dismissFailover)
 
     val shortcutBus = LocalShortcuts.current
     val settingsStore = koinInject<SettingsStore>()

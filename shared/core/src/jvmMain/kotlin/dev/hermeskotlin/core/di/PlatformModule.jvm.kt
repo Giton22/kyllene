@@ -35,6 +35,8 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.desktopFfmpegFile
 import dev.hermeskotlin.core.voice.desktopSpeechDecoder
 import dev.hermeskotlin.core.voice.nativeDesktopAudio
+import dev.hermeskotlin.core.network.DeviceNetwork
+import dev.hermeskotlin.core.network.JvmDeviceNetwork
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
@@ -42,6 +44,7 @@ import java.io.File
 
 actual val platformModule: Module = module {
     single<KeyValueStore> { desktopKeyValueStore(File(appDataDir, "settings.json")) }
+    single<DeviceNetwork> { JvmDeviceNetwork }
     // No app link to send the browser back to: its tab says it's done.
     single<LoopbackReceiver> { LoopbackHttpReceiver(returnUri = null) }
     single { WallpaperStore(FileBlobFile(File(appDataDir, "wallpaper.jpg")), get()) }

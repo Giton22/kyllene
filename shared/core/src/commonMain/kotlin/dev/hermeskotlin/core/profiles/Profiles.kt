@@ -52,10 +52,14 @@ private data class ActiveProfileResponse(val current: String? = null)
 
 class ProfilesApi(private val client: HttpClient) {
 
+    /** The profile the gateway uses when a request names none. Null when the gateway doesn't say. */
+    suspend fun launchProfile(url: GatewayUrl): String? =
+        (apiCall { client.get(url.resolve("api/profiles/active")) }
+            .map { it.body<ActiveProfileResponse>().current } as? ApiResult.Success)?.value?.takeIf { it.isNotBlank() }
+
     /** `GET /api/profiles` plus `GET /api/profiles/active`, default profile first like Desktop's picker. */
     suspend fun roster(url: GatewayUrl): ApiResult<ProfileRoster> {
-        val launch = (apiCall { client.get(url.resolve("api/profiles/active")) }
-            .map { it.body<ActiveProfileResponse>().current } as? ApiResult.Success)?.value?.takeIf { it.isNotBlank() }
+        val launch = launchProfile(url)
         return apiCall { client.get(url.resolve("api/profiles")) }.map { response ->
             val profiles = response.body<ProfilesResponse>().profiles.sortedByDescending { it.isDefault }
             ProfileRoster(profiles = profiles, launch = launch ?: DEFAULT, launchKnown = launch != null)
