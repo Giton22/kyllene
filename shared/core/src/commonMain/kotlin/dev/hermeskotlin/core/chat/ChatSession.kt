@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -2724,6 +2725,13 @@ class ChatSession(
         if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client, reuse = true) }
     }
 
+    /** Retries a failed attach on the current socket and reports whether it attached. */
+    internal suspend fun retryAttach(): Boolean {
+        val client = connectedClient() ?: return false
+        if (isAttachedTo(client)) return true
+        return scope.async { runCatchingAttach(client, reuse = true) == AttachOutcome.Attached }.await()
+    }
+
     fun dismissError() = _state.update { it.copy(error = null, refused = null) }
 
     /** Hides a gateway notice on this phone (its ×). The gateway isn't told. */
@@ -2797,7 +2805,7 @@ class ChatSession(
     private suspend fun followConnection() {
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
-            if (connectionState !is ConnectionState.Connected) {
+            if (connectionState !is ConnectionState.Connected || connectionState.gateway != gateway) {
                 connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
                 return@collectLatest
@@ -4106,7 +4114,8 @@ class ChatSession(
         runtimeId
     }
 
-    private fun connectedClient(): JsonRpcClient? = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun connectedClient(): JsonRpcClient? =
+        (connection.state.value as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
 
     private companion object {
         const val LIVE_ATTACH_RETRIES = 2
