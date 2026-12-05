@@ -54,6 +54,7 @@ internal object EventReplay {
                 executionGeneration = (event["execution_generation"] as? JsonPrimitive)?.longOrNull,
                 admissionId = event.string("admission_id"),
                 replayEpoch = event.string("replay_epoch"),
+                execution = GatewayEvent.Execution.fromEnvelope(event),
             )
         }
         return missed
