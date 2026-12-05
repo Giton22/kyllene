@@ -231,6 +231,7 @@ import dev.hermeskotlin.core.projects.moveTargetsFor
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.core.sessions.isExternalSource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.hermeskotlin.designsystem.accent
@@ -619,13 +620,6 @@ fun SessionsSidebar(
         if (searchOpen) closeSearch()
     }
     val rowActions: (SessionSummary) -> Unit = { actionTarget = it }
-    // Moving a chat needs a project with a folder to move it to; Home has none, so it offers nothing.
-    val moveToProject: ((SessionSummary) -> Unit)? =
-        if (state.projects.any { project -> project.path != null }) {
-            { session -> moveTarget = session }
-        } else {
-            null
-        }
     // A click with keys held, on the desktop: pin, archive, or the chat in a window of its own.
     val windowInfo = LocalWindowInfo.current
     val shortcutBus = LocalShortcuts.current
@@ -736,7 +730,7 @@ fun SessionsSidebar(
             RowMenuItem(renameWord, Lucide.Pencil, key = Key.F2) { renameTarget = s },
             // Only where another project has a folder to move it into.
             RowMenuItem(moveProjectWord, Lucide.FolderInput) { moveTarget = s }
-                .takeIf { !s.archived && state.projects.moveTargetsFor(s.id, s.cwd).isNotEmpty() },
+                .takeIf { canMoveSessionToProject(s, state.projects) },
             RowMenuItem(makeThreadWord, Lucide.Hash) { viewModel.makeThread(s) }
                 .takeIf { !s.archived && threads.none { t -> t.holds(s) } },
             RowMenuItem(if (s.archived) unarchiveWord else archiveWord, if (s.archived) Lucide.ArchiveRestore else Lucide.Archive) {
@@ -1319,7 +1313,7 @@ fun SessionsSidebar(
         onMakeThread = viewModel::makeThread.takeIf {
             actionTarget?.let { s -> !s.archived && threads.none { t -> t.holds(s) } } == true
         },
-        onMoveToProject = moveToProject,
+        onMoveToProject = moveToProjectActionFor(actionTarget, state.projects) { moveTarget = it },
     )
     MoveToProjectSheet(
         session = moveTarget,
@@ -3900,6 +3894,20 @@ internal fun ListNotice(text: String, action: String? = null, onAction: () -> Un
     }
 }
 
+/**
+ * Whether [session] may offer "Move to project": an unarchived local chat (messaging chats never group under projects)
+ * with at least one other folder-backed project to move into.
+ */
+internal fun canMoveSessionToProject(session: SessionSummary, projects: List<Project>): Boolean =
+    !session.archived && !isExternalSource(session.source) && projects.moveTargetsFor(session).isNotEmpty()
+
+/** The phone sheet's "Move to project" action for [session], or null when [canMoveSessionToProject] is false. */
+internal fun moveToProjectActionFor(
+    session: SessionSummary?,
+    projects: List<Project>,
+    onMove: (SessionSummary) -> Unit,
+): ((SessionSummary) -> Unit)? = onMove.takeIf { session != null && canMoveSessionToProject(session, projects) }
+
 /** A session's verbs, from a sidebar row or the open chat's menu; the chat adds export and copy id. */
 @Composable
 internal fun SessionActionsSheet(
@@ -3947,8 +3955,8 @@ internal fun SessionActionsSheet(
         onSelect?.let { SheetAction(stringResource(Res.string.sessions_select), Lucide.ListChecks, act(it)) }
         onStartFresh?.let { SheetAction(stringResource(Res.string.sessions_start_fresh), Lucide.RotateCcw, act(it)) }
         onRename?.let { SheetAction(stringResource(Res.string.sessions_rename), Lucide.Pencil, act(it)) }
-        onMakeThread?.let { SheetAction(stringResource(Res.string.sessions_make_thread), Lucide.Hash, act(it)) }
         onMoveToProject?.let { SheetAction(stringResource(Res.string.sessions_move_to_project), Lucide.FolderInput, act(it)) }
+        onMakeThread?.let { SheetAction(stringResource(Res.string.sessions_make_thread), Lucide.Hash, act(it)) }
         onTogglePinned?.let {
             SheetAction(
                 stringResource(if (s.pinned) Res.string.sessions_unpin else Res.string.sessions_pin),
