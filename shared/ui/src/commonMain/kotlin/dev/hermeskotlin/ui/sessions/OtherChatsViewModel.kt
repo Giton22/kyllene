@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.sessions.SEEN_SLACK_SECONDS
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -18,6 +19,7 @@ import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 
 /**
@@ -98,7 +101,7 @@ class OtherChatsViewModel(
 
     private val _otherChatEvents = MutableSharedFlow<OtherChatEvent>(extraBufferCapacity = 4)
 
-    /** Each thing that newly happens in another chat, once, e.g. to buzz when one starts waiting. */
+    /** Each waiting request that newly happens in another chat, once, e.g. to buzz when one starts waiting. */
     val otherChatEvents: SharedFlow<OtherChatEvent> = _otherChatEvents.asSharedFlow()
 
     /** The chat is on screen with the app in the foreground, as [setChatShown] last said. */
@@ -114,6 +117,7 @@ class OtherChatsViewModel(
     private var listReadAt: Long? = null
 
     private var replyJob: Job? = null
+    private val replyWake = Channel<Unit>(Channel.CONFLATED)
     private val pendingReplies = mutableMapOf<String, PendingReply>()
     private val verifiedReplies = mutableMapOf<Pair<String?, String>, ReplyMarker>()
 
@@ -121,6 +125,7 @@ class OtherChatsViewModel(
         replyJob?.cancel()
         pendingReplies.clear()
         verifiedReplies.clear()
+        while (replyWake.tryReceive().isSuccess) Unit
     }
 
     /** The recent chats read while the sidebar shows another list, if one is under way. */
@@ -364,7 +369,13 @@ class OtherChatsViewModel(
                 var candidateCount = 0
                 val event = watch.update(others, clock.now().toEpochMilliseconds(), settled) { chat, after ->
                     if (bannerOn) {
-                        if (chat.id !in pendingReplies) pendingReplies[chat.id] = PendingReply(after)
+                        val pending = pendingReplies[chat.id]
+                        if (pending == null) {
+                            pendingReplies[chat.id] = PendingReply(after)
+                        } else {
+                            pending.failures = 0
+                            pending.nextCheckAtMillis = 0L
+                        }
                         candidateCount++
                     }
                 }
@@ -376,30 +387,47 @@ class OtherChatsViewModel(
                     _otherChatEvents.tryEmit(shown)
                     if (bannerOn) _banner.value = shown
                 }
-                if (candidateCount > 0) checkReplies()
+                if (candidateCount > 0 || pendingReplies.keys.any { others.chats[it]?.replied == true }) checkReplies()
             }
         }
     }
 
     private fun checkReplies() {
+        replyWake.trySend(Unit)
         if (replyJob?.isActive == true) return
         val binding = sessions.binding.value ?: return
         val connected = connection.state.value as? ConnectionState.Connected ?: return
         replyJob = viewModelScope.launch {
             fun watching() = sessions.binding.value == binding && connection.state.value === connected &&
                 chatShown.value && bannerOn
-            while (pendingReplies.isNotEmpty() && watching()) {
-                val candidates = pendingReplies.toMap()
-                val checked = candidates.mapNotNull { (id, candidate) ->
+            while (watching()) {
+                while (replyWake.tryReceive().isSuccess) Unit
+                val now = clock.now().toEpochMilliseconds()
+                val ready = pendingReplies.entries.mapNotNull { (id, candidate) ->
                     val chat = _others.value.chats[id]?.takeIf { it.replied } ?: return@mapNotNull null
+                    if (candidate.nextCheckAtMillis > now) return@mapNotNull null
+                    chat to candidate
+                }
+                if (ready.isEmpty()) {
+                    val nextAt = pendingReplies.entries
+                        .filter { (id, _) -> _others.value.chats[id]?.replied == true }
+                        .minOfOrNull { (_, candidate) -> candidate.nextCheckAtMillis }
+                        ?: break
+                    val waitMs = (nextAt - now).coerceAtLeast(0L)
+                    if (waitMs > 0L) withTimeoutOrNull(waitMs) { replyWake.receive() }
+                    continue
+                }
+                val checked = ready.mapNotNull { (chat, candidate) ->
                     checkReply(binding, chat, candidate)
                 }
                 if (!watching()) return@launch
-                val confirmed = checked.mapNotNull { (chat, profile, reply) ->
+                val confirmed = checked.mapNotNull { (chat, profile, candidate, reply) ->
                     val current = _others.value.chats[chat.id] ?: return@mapNotNull null
-                    if (pendingReplies[chat.id] !== candidates[chat.id] || chat.id in openIds.value || !current.replied ||
-                        current.activityAt != chat.activityAt || current.readUpTo != chat.readUpTo || current.bot != chat.bot
-                    ) return@mapNotNull null
+                    if (pendingReplies[chat.id] !== candidate || chat.id in openIds.value || !current.replied) return@mapNotNull null
+                    if (current.activityAt != chat.activityAt || current.readUpTo != chat.readUpTo || current.bot != chat.bot) {
+                        candidate.nextCheckAtMillis = 0L
+                        return@mapNotNull null
+                    }
                     pendingReplies.remove(chat.id)
                     reply?.let { (marker, words) ->
                         verifiedReplies[profile to chat.id] = marker
@@ -410,9 +438,6 @@ class OtherChatsViewModel(
                     val lead = confirmed.maxByOrNull { (_, at) -> at ?: 0.0 }?.first
                     if (lead != null) _banner.value = lead.copy(more = confirmed.size - 1, atMillis = clock.now().toEpochMilliseconds())
                 }
-                // Leave failed reads and changed rows pending. Recheck while the watch is still active,
-                // even if the next roster observation carries exactly the same unread state.
-                if (pendingReplies.isNotEmpty()) delay(REPLY_RECHECK_MS)
             }
         }
     }
@@ -422,7 +447,11 @@ class OtherChatsViewModel(
         val profile = chat.bot ?: binding.profile
         fun failed(result: ApiResult<*>): CheckedReply? {
             val retryable = result is ApiResult.Unavailable || result is ApiResult.RateLimited
-            return if (retryable && ++candidate.failures < REPLY_MAX_FAILED_CHECKS) null else CheckedReply(chat, profile, null)
+            if (retryable && ++candidate.failures < REPLY_MAX_FAILED_CHECKS) {
+                candidate.nextCheckAtMillis = clock.now().toEpochMilliseconds() + REPLY_RECHECK_MS
+                return null
+            }
+            return CheckedReply(chat, profile, candidate, null)
         }
         var result = api.messages(url, chat.id, limit = REPLY_ROWS, profile = profile, inlineImages = false)
         if (result is ApiResult.Unavailable && candidate.failures == 0) {
@@ -442,7 +471,7 @@ class OtherChatsViewModel(
             if (watermark != null && (row.timestamp ?: Double.NEGATIVE_INFINITY) <= watermark) return@firstNotNullOfOrNull null
             row.bannerText(chat.bot != null)?.takeIf { row.isNewReply(cutoff, last, chat.activityAt) }?.let { ReplyMarker(row) to it }
         }
-        return CheckedReply(chat, profile, reply)
+        return CheckedReply(chat, profile, candidate, reply)
     }
 
     private fun SessionMessage.isNewReply(after: Double?, last: ReplyMarker?, activityAt: Double?): Boolean {
@@ -452,7 +481,7 @@ class OtherChatsViewModel(
         val cutoff = maxOf(after ?: Double.NEGATIVE_INFINITY, last?.timestamp ?: Double.NEGATIVE_INFINITY)
         if (at != null && cutoff.isFinite() && at > cutoff) return true
         // On a first observation with no earlier boundary, the stored reply must account for the activity itself.
-        if (at != null && !cutoff.isFinite() && activityAt != null && at >= activityAt) return true
+        if (at != null && !cutoff.isFinite() && activityAt != null && at + SEEN_SLACK_SECONDS >= activityAt) return true
         val previousId = last?.id ?: return false
         return (at == null || at == cutoff && last.timestamp == at) &&
             sessionId == last.session && id?.let { it > previousId } == true
@@ -460,7 +489,7 @@ class OtherChatsViewModel(
 
     private fun SessionMessage.bannerText(bot: Boolean): String? = when {
         isHidden || stopped -> null
-        role == "assistant" && displayKind != "failed_turn" && imageCount > 0 -> readableReplyText() ?: ""
+        role == "assistant" && displayKind != "failed_turn" && storedToolCalls.isEmpty() && imageCount > 0 -> readableReplyText() ?: ""
         bot && role == "user" -> AgentMessage.parse(text, requireEnvelope = displayKind == "internal_notification")?.body
         else -> readableReplyText()
     }
@@ -471,9 +500,15 @@ class OtherChatsViewModel(
 
     private class PendingReply(val after: Double?) {
         var failures = 0
+        var nextCheckAtMillis = 0L
     }
 
-    private data class CheckedReply(val chat: OtherChat, val profile: String?, val reply: Pair<ReplyMarker, String>?)
+    private data class CheckedReply(
+        val chat: OtherChat,
+        val profile: String?,
+        val candidate: PendingReply,
+        val reply: Pair<ReplyMarker, String>?,
+    )
 
     private class Listed(
         val rows: List<OtherChatRow>,

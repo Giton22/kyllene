@@ -143,11 +143,13 @@ private fun newlyWaiting(before: OtherChat, now: OtherChat): Boolean = when {
 class OtherChatsWatch {
     private var previous: OtherChats? = null
 
+    private class ActivityBoundary(val at: Double?)
+
     /** Activity before the running turn, which can bump the list before a reply is ready. */
-    private val turnStarts = mutableMapOf<String, Double?>()
+    private val turnStarts = mutableMapOf<String, ActivityBoundary>()
 
     /** A Bot Chat's roster activity can arrive before its unread state is checked against history. */
-    private val readActivity = mutableMapOf<String, Double?>()
+    private val readActivity = mutableMapOf<String, ActivityBoundary>()
 
     private fun resetActivity() {
         turnStarts.clear()
@@ -234,7 +236,13 @@ class OtherChatsWatch {
         turnStarts.keys.retainAll(current.chats.keys)
         readActivity.keys.retainAll(current.chats.keys)
         for (chat in current.chats.values) {
-            if (chat.bot != null && !chat.unread && chat.id !in readActivity) readActivity[chat.id] = chat.activityAt
+            if (chat.bot != null && !chat.unread && chat.id !in readActivity) {
+                readActivity[chat.id] = ActivityBoundary(chat.activityAt)
+            }
+            if (chat.running && chat.id !in turnStarts) {
+                val was = before?.chats?.get(chat.id)
+                turnStarts[chat.id] = ActivityBoundary(if (was != null) was.activityAt else chat.activityAt)
+            }
         }
         // Read, opened, archived or answered: no longer news.
         news.retainAll { current.chats[it]?.replied == true }
@@ -249,8 +257,7 @@ class OtherChatsWatch {
         val replies = mutableListOf<OtherChat>()
         for (chat in current.chats.values) {
             val was = before.chats[chat.id] ?: continue
-            if (chat.running && !was.running) turnStarts[chat.id] = was.activityAt
-            val beforeTurn = if (chat.running) null else turnStarts.remove(chat.id)
+            val beforeTurn = if (chat.running || chat.waiting != null) null else turnStarts.remove(chat.id)
             val lastRead = if (chat.replied) readActivity.remove(chat.id) else null
             if (newlyWaiting(was, chat)) {
                 if (was.waiting != null) waitingSince[chat.id] = nowMillis
@@ -258,7 +265,8 @@ class OtherChatsWatch {
             } else if (chat.replied && (!was.replied || (chat.activityAt ?: 0.0) > (was.activityAt ?: 0.0))) {
                 // A new reply in a chat that was already unread: its activity moved on, though the short turn
                 // before it may have come and gone between two looks. Merely listed again unchanged isn't news.
-                replyCandidate(chat, listOfNotNull(lastRead ?: beforeTurn ?: was.activityAt, chat.readUpTo).maxOrNull())
+                val prior = lastRead ?: beforeTurn ?: ActivityBoundary(was.activityAt)
+                replyCandidate(chat, listOfNotNull(prior.at, chat.readUpTo).maxOrNull())
                 replies += chat
                 news += chat.id
             }
