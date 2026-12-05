@@ -329,6 +329,21 @@ class WatchLink(
     /** Watches the phone reply being read here, to tell the phone when it has played to its end. */
     private var phoneReplyWatch: Job? = null
 
+    /** The watch's own inputs listening now (recognizer, microphone question, recording), each by its key. Main thread. */
+    private val inputs = mutableSetOf<Long>()
+    private var lastInput = 0L
+
+    /**
+     * The watch's own input starts listening: until [releaseInput] with the key returned, no phone reply is taken
+     * here, so none plays over the microphone. Main thread.
+     */
+    fun holdInput(): Long = (++lastInput).also { inputs += it }
+
+    /** That input is done listening; another's key still held keeps the watch busy. Main thread. */
+    fun releaseInput(key: Long) {
+        inputs -= key
+    }
+
     init {
         // Earbuds gone mid-reply silence it, here and on the phone making its clips; never on the watch's speaker.
         speech.onOutputLost = ::quiet
@@ -360,7 +375,7 @@ class WatchLink(
      */
     private fun onPhoneReply(start: PhoneReplyStart) {
         val replacing = phoneReply != null
-        val busy = _call.value?.active == true || _turn.value?.running == true || (speech.speaking.value && !replacing)
+        val busy = _call.value?.active == true || _turn.value?.running == true || inputs.isNotEmpty() || (speech.speaking.value && !replacing)
         if (!acceptsPhoneReply(start, store.phoneScope?.gateway, store.speak.value, busy, speech.earphones())) {
             // Refused: the phone makes no more of it, and hears again what the watch can play through.
             scope.launch { send(WearPaths.PHONE_REPLY_STOP, WearJson.encode(PhoneReplyStop(start.replyId))) }

@@ -53,15 +53,36 @@ class MainActivity : ComponentActivity() {
     private var recognitionGeneration: Long? = null
     private var callGeneration: Long? = null
 
+    /** This screen's inputs listening now ([WatchLink.holdInput]): the recognizer's, the microphone question's, a recording's. */
+    private val inputHolds = mutableSetOf<Long>()
+    private var recognitionHold: Long? = null
+    private var microphoneHold: Long? = null
+
+    private fun holdInput(): Long = app.link.holdInput().also { inputHolds += it }
+
+    private fun releaseInput(key: Long?) {
+        if (key == null || !inputHolds.remove(key)) return
+        app.link.releaseInput(key)
+    }
+
     private val recognize = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val said = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         val generation = recognitionGeneration
         recognitionGeneration = null
-        if (!said.isNullOrEmpty()) completeInput(generation) { app.link.ask(said) }
+        val hold = recognitionHold
+        recognitionHold = null
+        // Held until what was heard is asked, so no phone reply is taken in between.
+        if (!said.isNullOrEmpty()) completeInput(generation, hold) { app.link.ask(said) } else releaseInput(hold)
     }
 
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) completeInput(inputGeneration, ::record) else listening.value = Listening(error = NEEDS_MICROPHONE)
+        val hold = microphoneHold
+        microphoneHold = null
+        if (granted) completeInput(inputGeneration, hold, ::record)
+        else {
+            releaseInput(hold)
+            listening.value = Listening(error = NEEDS_MICROPHONE)
+        }
     }
 
     private val callMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -168,6 +189,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        // Gone with its inputs: a recognizer or a question still open answers no one here.
+        inputHolds.toList().forEach(::releaseInput)
+        recognitionHold = null
+        microphoneHold = null
+        super.onDestroy()
+    }
+
     override fun onStop() {
         super.onStop()
         // Out of sight, a recording or a call would go on hearing the room.
@@ -239,17 +268,23 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    private fun completeInput(generation: Long?, action: () -> Unit) {
+    /** Runs [action] once the phone answers; [hold], an input's key, is let go when it ran or won't. */
+    private fun completeInput(generation: Long?, hold: Long? = null, action: () -> Unit) {
         lifecycleScope.launch {
-            if (!ready()) return@launch
-            if (generation == null || generation != app.link.profileReset.value) {
-                listening.value = Listening(error = PROFILE_CHANGED)
-            } else action()
+            try {
+                if (!ready()) return@launch
+                if (generation == null || generation != app.link.profileReset.value) {
+                    listening.value = Listening(error = PROFILE_CHANGED)
+                } else action()
+            } finally {
+                releaseInput(hold)
+            }
         }
     }
 
     private fun listen() {
-        // Nothing of the last reply may play while the recognizer listens.
+        // Nothing of the last reply may play while the recognizer listens, nor a phone reply start meanwhile.
+        val hold = holdInput()
         app.link.quiet()
         // The watch's speech recognizer, straight to listening: talking is what the mic is for.
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -258,16 +293,22 @@ class MainActivity : ComponentActivity() {
         if (intent.resolveActivity(packageManager) != null) {
             try {
                 recognitionGeneration = app.link.profileReset.value
+                recognitionHold = hold
                 recognize.launch(intent)
                 return
             } catch (_: ActivityNotFoundException) {
                 // Listed but gone: record instead.
                 recognitionGeneration = null
+                recognitionHold = null
             }
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            // The recording holds its own.
             record()
+            releaseInput(hold)
         } else {
+            releaseInput(microphoneHold)
+            microphoneHold = hold
             microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -277,9 +318,15 @@ class MainActivity : ComponentActivity() {
         if (recordingJob?.isActive == true) return
         val generation = app.link.profileReset.value
         listening.value = Listening(recording = true)
+        // Until it's asked, failed or stopped (the screen left, a profile change): no phone reply over it.
+        val hold = holdInput()
         recordingJob = lifecycleScope.launch {
-            recordAsk(listening, generation, { app.link.profileReset.value }, recorder::record) { audio ->
-                app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+            try {
+                recordAsk(listening, generation, { app.link.profileReset.value }, recorder::record) { audio ->
+                    app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+                }
+            } finally {
+                releaseInput(hold)
             }
         }
     }
