@@ -4077,7 +4077,7 @@ private fun AccountSheet(
         SheetHeader(userLabel ?: stringResource(Res.string.sessions_signed_in), gateway.url)
         // In line with the rows: a desktop's menu is narrower than a phone's sheet.
         Box(Modifier.padding(horizontal = if (isDesktop) 12.dp else 20.dp, vertical = if (isDesktop) 6.dp else 8.dp)) {
-            ConnectionLine(connection, detailed = true)
+            ConnectionLine(connection, gateway.gatewayUrl, detailed = true)
         }
         if (profileLabel != null) {
             SheetAction(stringResource(Res.string.sessions_profile_named, profileLabel), Lucide.Bot, onClick = { onDismiss(); onOpenProfiles() })
