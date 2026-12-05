@@ -112,6 +112,24 @@ internal object ChatSamples {
     /** A finished turn: reasoning, tools, a diff and a Markdown answer. */
     val reply: ChatState = connected.copy(messages = listOf(ask, answer))
 
+    val imageGallery: ChatState = connected.copy(
+        title = "Weekend routes",
+        messages = listOf(
+            ChatMessage.User("u1", "Can you show me three places for a weekend hike?"),
+            ChatMessage.Assistant(
+                "a1",
+                """
+                Here are three options for Saturday.
+
+                MEDIA:/preview/alpine-lake.jpg
+                ![Red rocks](/preview/red-rocks.jpg)
+                MEDIA:/preview/tidal-coast.jpg
+                MEDIA:/preview/route-notes.pdf
+                """.trimIndent(),
+            ),
+        ),
+    )
+
     val agentReactions: ChatState = connected.copy(
         title = "Release checklist",
         messages = listOf(
@@ -469,7 +487,10 @@ internal object ChatSamples {
 }
 
 /** Does nothing: previews only draw. */
-internal class PreviewChatActions(text: String = "") : ChatActions {
+internal class PreviewChatActions(
+    text: String = "",
+    private val mediaLoader: suspend (String) -> ByteArray? = { null },
+) : ChatActions {
     override val composer = TextFieldState(text)
     override fun send(mode: RunningSend?) = Unit
     override fun interrupt() = Unit
@@ -480,7 +501,7 @@ internal class PreviewChatActions(text: String = "") : ChatActions {
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) = Unit
     override fun answer(request: InputRequest, result: JsonObject) = Unit
     override fun pickSuggestion(suggestion: SlashSuggestion) = Unit
-    override suspend fun loadMedia(source: String): ByteArray? = null
+    override suspend fun loadMedia(source: String): ByteArray? = mediaLoader(source)
     override fun stopSubagent(subagentId: String) = Unit
     override fun editLastPrompt(key: String) = Unit
     override fun branchFrom(key: String) = Unit

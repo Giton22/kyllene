@@ -6,11 +6,13 @@ import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionSummary
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -19,7 +21,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /**
  * A project as Desktop's sidebar groups chats: one the user made ([isAuto] false), a git root or folder the
@@ -42,6 +48,37 @@ data class Project(
 
 /** One folder's subfolders on the gateway; [more] when the gateway's page was full, so some may be missing. */
 data class FolderListing(val folders: List<String>, val more: Boolean = false)
+
+/**
+ * The project [sessionId] is in: the tree's own membership (including earlier [lineageIds] of a compressed chat), or
+ * else the folder the chat works in. Null when neither says (a chat older than the tree's window, in a folder no
+ * project groups).
+ */
+fun List<Project>.projectOf(sessionId: String, cwd: String?, lineageIds: List<String>? = null): Project? =
+    firstOrNull { sessionId in it.sessionIds }
+        ?: lineageIds?.firstNotNullOfOrNull { id -> firstOrNull { id in it.sessionIds } }
+        ?: firstOrNull { cwd != null && it.path != null && sameProjectPath(it.path, cwd) }
+
+/** The project [session] is in, checking its id, compression lineage, and working folder. */
+fun List<Project>.projectOf(session: SessionSummary): Project? = projectOf(session.id, session.cwd, session.lineageIds)
+
+/**
+ * Where a chat can be moved to: the projects with a folder, other than the one it is in already. Home has no folder to
+ * move into, and a project the chat is in is no move.
+ */
+fun List<Project>.moveTargetsFor(sessionId: String, cwd: String?, lineageIds: List<String>? = null): List<Project> {
+    val current = projectOf(sessionId, cwd, lineageIds)
+    return filter { !it.isNoProject && it.path != null && it.id != current?.id }
+}
+
+/** Where [session] can be moved to: every folder-backed project other than its current one and Home. */
+fun List<Project>.moveTargetsFor(session: SessionSummary): List<Project> =
+    moveTargetsFor(session.id, session.cwd, session.lineageIds)
+
+private fun sameProjectPath(a: String, b: String): Boolean {
+    fun norm(path: String) = path.trimEnd('/', '\\').ifEmpty { path.take(1) }
+    return norm(a) == norm(b)
+}
 
 /** A file or folder ([dir]) on the gateway's machine, by its [name] in the folder listed. */
 data class PathEntry(val name: String, val dir: Boolean)
@@ -121,6 +158,104 @@ class ProjectsApi(private val connection: GatewayConnection) {
                 put("id", id)
             },
         )
+    }
+
+    /**
+     * Re-homes the stored chat [sessionKey] to [cwd], replacing its git branch and root with that folder's, which is
+     * how a chat changes project (the projects group chats by where they work).
+     *
+     * On a session-authority gateway (`hermes gateway run`, v0.22.1+), `session.workspace.move` is blocked from legacy
+     * fallback (`tui_gateway/ws_legacy_fallback.py`), so this resumes the chat without history to resolve its owner
+     * and fences, sends a fenced `session.mutate` (`operation: "workspace"`, retrying once on stale fences), and
+     * detaches if this call was the one that attached it. A chat whose turn is running is refused with
+     * [RpcException.reason] `session_busy`, and moves once it stops. Legacy `hermes dashboard` keeps
+     * `session.workspace.move`.
+     */
+    suspend fun moveSession(profile: String?, sessionKey: String, cwd: String) {
+        val rpc = client()
+        if (!rpc.sessionAuthority) {
+            rpc.request(
+                "session.workspace.move",
+                buildJsonObject {
+                    profile?.let { put("profile", it) }
+                    put("session_key", sessionKey)
+                    put("cwd", cwd)
+                },
+            )
+            return
+        }
+        val alreadySubscribed = rpc.subscribedSessions()
+        val resumed = rpc.request(
+            "session.resume",
+            buildJsonObject {
+                profile?.let { put("profile", it) }
+                put("session_id", sessionKey)
+                put("defer_history", true)
+                put("omit_messages", true)
+            },
+        ) as? JsonObject ?: throw RpcException(0, "Empty session.resume reply")
+        val runtimeId = resumed.text("session_id") ?: sessionKey
+        val subscriptionId = resumed.text("subscription_id")
+        val attachedHere = runtimeId !in alreadySubscribed && subscriptionId != null
+        try {
+            mutateWorkspace(
+                rpc = rpc,
+                profile = profile,
+                runtimeId = runtimeId,
+                cwd = cwd,
+                revision = resumed.number("revision") ?: 0L,
+                generation = resumed.number("execution_generation") ?: 0L,
+            )
+        } finally {
+            if (attachedHere) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        rpc.request(
+                            "session.detach",
+                            buildJsonObject {
+                                profile?.let { put("profile", it) }
+                                put("session_id", runtimeId)
+                                put("subscription_id", subscriptionId)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private suspend fun mutateWorkspace(
+        rpc: JsonRpcClient,
+        profile: String?,
+        runtimeId: String,
+        cwd: String,
+        revision: Long,
+        generation: Long,
+    ) {
+        suspend fun send(expectedRevision: Long, expectedGeneration: Long) {
+            rpc.request(
+                "session.mutate",
+                buildJsonObject {
+                    profile?.let { put("profile", it) }
+                    put("session_id", runtimeId)
+                    put("request_id", Uuid.random().toString())
+                    put("expected_revision", expectedRevision)
+                    put("expected_generation", expectedGeneration)
+                    put("operation", "workspace")
+                    putJsonObject("payload") { put("cwd", cwd) }
+                },
+            )
+        }
+        try {
+            send(revision, generation)
+        } catch (e: RpcException) {
+            if (e.reason !in FENCE_REFUSALS) throw e
+            val freshRevision = e.data?.number("revision")
+            val freshGeneration = e.data?.number("execution_generation")
+            if (freshRevision == null || freshGeneration == null) throw e
+            send(freshRevision, freshGeneration)
+        }
     }
 
     /**
@@ -250,5 +385,9 @@ class ProjectsApi(private val connection: GatewayConnection) {
         }
 
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+        private fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+
+        private val FENCE_REFUSALS = setOf("revision_conflict", "stale_generation")
     }
 }

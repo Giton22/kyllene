@@ -13,6 +13,8 @@ import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.voice.LiveAudioOutput
+import dev.hermeskotlin.core.voice.LiveAudioRoutes
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.core.voice.Recording
@@ -53,6 +55,8 @@ import dev.hermeskotlin.ui.JvmOnly
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.voice_error_live_vendor
@@ -101,7 +105,11 @@ class LiveConversationTest {
     }
 
     /** [calls]: shared by several, each connect and close, in order, by [name]. */
-    private class FakeCall(private val calls: MutableList<String>? = null, private val name: String = "") : LiveCall {
+    private class FakeCall(
+        private val calls: MutableList<String>? = null,
+        private val name: String = "",
+        override val audioOutput: LiveAudioOutput? = null,
+    ) : LiveCall {
         private val incoming = Channel<String>(Channel.UNLIMITED)
         override val events: ReceiveChannel<String> = incoming
         val sent = MutableStateFlow<List<JsonObject>>(emptyList())
@@ -182,7 +190,7 @@ class LiveConversationTest {
     )
 
     @Test
-    fun gptLiveDoesNotOpenChainedAudio() = runTest {
+    fun gptLiveExposesCallOutputWithoutOpeningChainedAudio() = runTest {
         val client = http("gpt-live", mutableListOf())
         val socket = Socket()
         val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> socket }, backgroundScope)
@@ -194,10 +202,17 @@ class LiveConversationTest {
             override suspend fun play(audio: SpokenAudio) = Unit
             override fun chainedChatAudio(): () -> Unit = error("GPT Live must not change chained audio")
         }
-        val voice = VoiceController(AudioApi(client), NoRecorder, player, backgroundScope, backgroundScope) { FakeCall() }
+        val output = object : LiveAudioOutput {
+            override val state = MutableStateFlow(LiveAudioRoutes())
+            override suspend fun select(id: Int) = false
+        }
+        val voice = VoiceController(AudioApi(client), NoRecorder, player, backgroundScope, backgroundScope) {
+            FakeCall(audioOutput = output)
+        }
         voice.startChat(session, gateway, "work")
-        voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        assertSame(output, voice.chat.first { it.live && it.phase == VoicePhase.Listening }.audioOutput)
         voice.stopChat()
+        assertNull(voice.chat.first { it.phase == VoicePhase.Off }.audioOutput)
     }
 
     /** One call at a time, app-wide: a live call started on another screen ends this one, and connects after it closed. */

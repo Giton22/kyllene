@@ -6,6 +6,11 @@ import dev.hermeskotlin.core.auth.SignInKeepAlive
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.auth.WebCookieJar
+import dev.hermeskotlin.core.backup.BackupCodec
+import dev.hermeskotlin.core.backup.BackupInstall
+import dev.hermeskotlin.core.backup.GatewayBackups
+import dev.hermeskotlin.core.backup.SettingsBackup
+import dev.hermeskotlin.core.backup.appBackupSections
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.OfflineDatabase
 import dev.hermeskotlin.core.chat.AttentionTracker
@@ -29,6 +34,7 @@ import dev.hermeskotlin.core.config.ConfigApi
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ConnectionCheck
+import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -76,7 +82,14 @@ import org.koin.dsl.module
 
 private const val OUTSIDE_CLIENT = "outside"
 
-/** Platform bindings: a [dev.hermeskotlin.core.storage.KeyValueStore] implementation and the file behind the [dev.hermeskotlin.core.settings.WallpaperStore]. */
+/** The platform's file for the chat background a restore replaced, kept for its undo (a [dev.hermeskotlin.core.settings.BlobFile]). */
+internal const val UNDO_WALLPAPER_FILE = "backup.undo.wallpaper"
+
+/**
+ * Platform bindings: a [dev.hermeskotlin.core.storage.KeyValueStore] implementation, the file behind the
+ * [dev.hermeskotlin.core.settings.WallpaperStore], and what backups need of the device (its cipher, its name and
+ * version, its checks, and the [UNDO_WALLPAPER_FILE]).
+ */
 expect val platformModule: Module
 
 val coreModule = module {
@@ -97,6 +110,8 @@ val coreModule = module {
     // The Android app holds itself up while the browser is in front; nothing needs to on the desktop.
     single { BrowserSignIn(get(), get(), getOrNull() ?: SignInKeepAlive.None) }
     single { GatewayRepository(get()) }
+    // Each app view model keeps its own window of misses.
+    factory { GatewayFailover() }
     single { SessionsApi(get()) }
     single { CronApi(get()) }
     single { CapabilitiesApi(get()) }
@@ -117,6 +132,7 @@ val coreModule = module {
             auth = get(),
             openSocket = { url, ticket -> client.openGatewaySocket(url, ticket) },
             scope = get(),
+            network = get(),
         )
     }
     single { ToolRiskStore(get()) }
@@ -161,4 +177,14 @@ val coreModule = module {
     single { PushApi(get()) }
     single { InboxStore(get()) }
     single { InboxLinks() }
+    single { BackupCodec(get()) }
+    single { BackupInstall(get()) }
+    single {
+        val auth = get<AuthApi>()
+        // An undo keeps a restored gateway that was signed in to since: only removing it in Gateways signs out of it.
+        val sections = appBackupSections(get(), get(), get(), auth::hasStoredSession, get(), get(named(UNDO_WALLPAPER_FILE)))
+        SettingsBackup(get(), sections, get(), get(), get(), get())
+    }
+    // Backups go to the gateway beside the chat's uploads, whose folder lookup they share.
+    single { GatewayBackups(get(), get<SessionsApi>().uploads, get(), get(), get(), get()) }
 }

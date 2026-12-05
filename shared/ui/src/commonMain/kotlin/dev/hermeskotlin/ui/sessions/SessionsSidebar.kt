@@ -25,6 +25,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.ChevronsUpDown
 import com.composables.icons.lucide.Folder
+import com.composables.icons.lucide.FolderInput
 import com.composables.icons.lucide.Folders
 import com.composables.icons.lucide.House
 import com.composeunstyled.AnchorAlignment
@@ -226,9 +227,11 @@ import dev.hermeskotlin.core.profiles.Profile
 import dev.hermeskotlin.core.profiles.ProfileRoster
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectIndex
+import dev.hermeskotlin.core.projects.moveTargetsFor
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.core.sessions.isExternalSource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.hermeskotlin.designsystem.accent
@@ -291,6 +294,7 @@ import androidx.compose.runtime.SideEffect
 import dev.hermeskotlin.ui.components.ConnectionLine
 import dev.hermeskotlin.ui.components.EmptyState
 import dev.hermeskotlin.ui.components.ListSkeleton
+import dev.hermeskotlin.ui.backup.BackupOfferBanner
 import dev.hermeskotlin.ui.update.SupportBanner
 import dev.hermeskotlin.ui.update.UpdateBanner
 import kotlinx.coroutines.delay
@@ -462,6 +466,7 @@ fun SessionsSidebar(
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
+    var moveTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var selection by remember { mutableStateOf(SelectionState()) }
     var deleteManyTarget by remember { mutableStateOf<List<SessionSummary>>(emptyList()) }
@@ -475,6 +480,7 @@ fun SessionsSidebar(
     val unarchiveWord = stringResource(Res.string.sessions_unarchive)
     val deleteWord = stringResource(Res.string.sessions_delete)
     val renameWord = stringResource(Res.string.sessions_rename)
+    val moveProjectWord = stringResource(Res.string.sessions_move_to_project)
     val selectWord = stringResource(Res.string.sessions_select)
     val openInWindowWord = stringResource(Res.string.sessions_open_in_new_window)
     val makeThreadWord = stringResource(Res.string.sessions_make_a_thread)
@@ -723,6 +729,9 @@ fun SessionsSidebar(
                 }
             },
             RowMenuItem(renameWord, Lucide.Pencil, key = Key.F2) { renameTarget = s },
+            // Only where another project has a folder to move it into.
+            RowMenuItem(moveProjectWord, Lucide.FolderInput) { moveTarget = s }
+                .takeIf { canMoveSessionToProject(s, state.projects) },
             RowMenuItem(makeThreadWord, Lucide.Hash) { viewModel.makeThread(s) }
                 .takeIf { !s.archived && threads.none { t -> t.holds(s) } },
             RowMenuItem(if (s.archived) unarchiveWord else archiveWord, if (s.archived) Lucide.ArchiveRestore else Lucide.Archive) {
@@ -948,6 +957,7 @@ fun SessionsSidebar(
                     )
                 }
                 if (isDesktop || mobileTab == MobileSidebarTab.Chats) {
+                    BackupOfferBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                 }
@@ -1305,6 +1315,13 @@ fun SessionsSidebar(
         onMakeThread = viewModel::makeThread.takeIf {
             actionTarget?.let { s -> !s.archived && threads.none { t -> t.holds(s) } } == true
         },
+        onMoveToProject = moveToProjectActionFor(actionTarget, state.projects) { moveTarget = it },
+    )
+    MoveToProjectSheet(
+        session = moveTarget,
+        projects = state.projects,
+        onMove = viewModel::moveToProject,
+        onDismiss = { moveTarget = null },
     )
     ThreadActionsSheet(
         row = threadActions,
@@ -3879,6 +3896,20 @@ internal fun ListNotice(text: String, action: String? = null, onAction: () -> Un
     }
 }
 
+/**
+ * Whether [session] may offer "Move to project": an unarchived local chat (messaging chats never group under projects)
+ * with at least one other folder-backed project to move into.
+ */
+internal fun canMoveSessionToProject(session: SessionSummary, projects: List<Project>): Boolean =
+    !session.archived && !isExternalSource(session.source) && projects.moveTargetsFor(session).isNotEmpty()
+
+/** The phone sheet's "Move to project" action for [session], or null when [canMoveSessionToProject] is false. */
+internal fun moveToProjectActionFor(
+    session: SessionSummary?,
+    projects: List<Project>,
+    onMove: (SessionSummary) -> Unit,
+): ((SessionSummary) -> Unit)? = onMove.takeIf { session != null && canMoveSessionToProject(session, projects) }
+
 /** A session's verbs, from a sidebar row or the open chat's menu; the chat adds export and copy id. */
 @Composable
 internal fun SessionActionsSheet(
@@ -3898,6 +3929,8 @@ internal fun SessionActionsSheet(
     onControl: ((SessionSummary) -> Unit)? = null,
     /** A bot's chat: archive it and begin an empty one. */
     onStartFresh: ((SessionSummary) -> Unit)? = null,
+    /** Moves the chat to another project; null when there is no other project with a folder. */
+    onMoveToProject: ((SessionSummary) -> Unit)? = null,
     /** Makes the chat a thread; null when it can't be one (a thread's chat already, or archived). */
     onMakeThread: ((SessionSummary) -> Unit)? = null,
     /** Enters multi-select mode with this chat ticked; null from inside an open chat's menu. */
@@ -3924,6 +3957,7 @@ internal fun SessionActionsSheet(
         onSelect?.let { SheetAction(stringResource(Res.string.sessions_select), Lucide.ListChecks, act(it)) }
         onStartFresh?.let { SheetAction(stringResource(Res.string.sessions_start_fresh), Lucide.RotateCcw, act(it)) }
         onRename?.let { SheetAction(stringResource(Res.string.sessions_rename), Lucide.Pencil, act(it)) }
+        onMoveToProject?.let { SheetAction(stringResource(Res.string.sessions_move_to_project), Lucide.FolderInput, act(it)) }
         onMakeThread?.let { SheetAction(stringResource(Res.string.sessions_make_thread), Lucide.Hash, act(it)) }
         onTogglePinned?.let {
             SheetAction(
@@ -4077,7 +4111,7 @@ private fun AccountSheet(
         SheetHeader(userLabel ?: stringResource(Res.string.sessions_signed_in), gateway.url)
         // In line with the rows: a desktop's menu is narrower than a phone's sheet.
         Box(Modifier.padding(horizontal = if (isDesktop) 12.dp else 20.dp, vertical = if (isDesktop) 6.dp else 8.dp)) {
-            ConnectionLine(connection, detailed = true)
+            ConnectionLine(connection, gateway.gatewayUrl, detailed = true)
         }
         if (profileLabel != null) {
             SheetAction(stringResource(Res.string.sessions_profile_named, profileLabel), Lucide.Bot, onClick = { onDismiss(); onOpenProfiles() })
