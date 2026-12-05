@@ -248,6 +248,10 @@ class JsonRpcClient(
     suspend fun subscriptionOf(sessionId: String): String? =
         if (sessionAuthority) authorityRequests.subscription(sessionId) else null
 
+    /** The chat ids already attached to this socket on the session authority; empty off the authority. */
+    internal suspend fun subscribedSessions(): Set<String> =
+        if (sessionAuthority) authorityRequests.subscribedSessions() else emptySet()
+
     suspend fun run(): Nothing = coroutineScope {
         try {
             transport.incoming.collect { text ->
