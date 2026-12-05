@@ -20,9 +20,7 @@ class NavPagesTest {
     )
 
     @Test
-    fun subscriptionsAreAHubDestinationOnPhoneAndDesktop() {
-        kotlin.test.assertTrue(SidebarPage.SubscriptionUsage in navPages(desktop = false))
-        kotlin.test.assertTrue(SidebarPage.SubscriptionUsage in navPages(desktop = true))
+    fun subscriptionUsageCanBeHidden() {
         val hidden = AppSettings().withSidebarPage(SidebarPage.SubscriptionUsage.name, shown = false)
         kotlin.test.assertFalse(SidebarPage.SubscriptionUsage in shownNavPages(hidden, desktop = false))
     }

@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.models
 
+import dev.hermeskotlin.core.chat.asObjectList
+import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -7,6 +9,17 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlin.time.Instant
+
+internal fun parseSubscriptions(result: JsonObject?): List<SubscriptionUsage> {
+    val providers = result?.get("providers") as? JsonArray
+        ?: throw RpcException(0, "The gateway returned an invalid model catalog.")
+    return providers.asObjectList().groupBy { it.text("slug") }.mapNotNull { (slug, matching) ->
+        if (slug.isNullOrBlank()) return@mapNotNull null
+        val row = matching.singleOrNull() ?: return@mapNotNull null
+        val name = row.text("name")?.trim()?.takeIf { it.isNotEmpty() } ?: slug
+        SubscriptionUsage.parse(slug, row["usage"] as? JsonObject).copy(name = name).takeIf { it.hasWindows }
+    }
+}
 
 /** Cached `model.options` allowances. No snapshot timestamp is reported on this wire. */
 data class SubscriptionUsage(

@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SubscriptionUsageTest {
-    private fun parse(wire: String) = ModelCatalog.parse(Json.parseToJsonElement(wire).jsonObject).subscriptions
+    private fun parse(wire: String) = parseSubscriptions(Json.parseToJsonElement(wire).jsonObject)
 
     @Test
     fun anyProviderWithUsableWindowsAppearsAndWindowlessProvidersDoNot() {
@@ -16,6 +16,7 @@ class SubscriptionUsageTest {
             {"slug":"slug-fallback","name":" ","usage":{"windows":[{"label":"Weekly","used_percent":30}]}},
             {"slug":"openai-codex","name":"Codex","usage":{"windows":[]}},
             {"slug":"anthropic","name":"Claude"},
+            {"slug":"empty-pool","usage":{"accounts":[],"windows":[{"label":"Ignored aggregate","used_percent":20}]}},
             {"slug":"stale-pool","usage":{"accounts":[{"id":"stale","state":"unknown","windows":[{"label":"Old","used_percent":20}]}]}}
         ]}""")
         assertEquals(listOf("new-quota-provider", "slug-fallback"), usage.map { it.provider })

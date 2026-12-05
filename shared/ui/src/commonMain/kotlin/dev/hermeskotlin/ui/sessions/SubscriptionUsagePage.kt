@@ -130,7 +130,6 @@ private fun Subscription(usage: SubscriptionUsage, clock: Clock) {
             color = Theme[colors][text], modifier = Modifier.semantics { heading() })
         val accounts = usage.accounts
         if (accounts == null) SubscriptionWindows(usage.windows, clock)
-        else if (accounts.isEmpty()) SubscriptionUnavailable()
         else accounts.forEachIndexed { index, account ->
             Text(account.label.ifBlank { stringResource(Res.string.chat_usage_subscription_account, (index + 1).toString()) },
                 style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])

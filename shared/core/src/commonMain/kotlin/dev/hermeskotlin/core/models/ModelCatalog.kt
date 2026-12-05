@@ -47,7 +47,6 @@ data class ModelCatalog(
     val providers: List<ModelProvider>,
     val currentModel: String? = null,
     val currentProvider: String? = null,
-    val subscriptions: List<SubscriptionUsage> = emptyList(),
 ) {
     fun find(provider: String?, model: String?): ModelOption? {
         if (model.isNullOrBlank()) return null
@@ -105,12 +104,6 @@ data class ModelCatalog(
                 providers = providers,
                 currentModel = result.string("model")?.takeIf { it.isNotBlank() },
                 currentProvider = result.string("provider")?.takeIf { it.isNotBlank() },
-                subscriptions = rows.groupBy { (it["slug"] as? JsonPrimitive)?.takeIf { slug -> slug.isString }?.content }.mapNotNull { (slug, matching) ->
-                    if (slug.isNullOrBlank()) return@mapNotNull null
-                    val row = matching.singleOrNull() ?: return@mapNotNull null
-                    val name = (row["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() } ?: slug
-                    SubscriptionUsage.parse(slug, row["usage"] as? JsonObject).copy(name = name).takeIf { it.hasWindows }
-                },
             )
         }
     }
@@ -165,7 +158,7 @@ class ModelsApi(private val connection: GatewayConnection) {
     /** The catalog for [runtimeSessionId] (its current model marked) or, without one, the profile default. */
     suspend fun options(runtimeSessionId: String? = null, profile: String? = null): ModelCatalog {
         val client = client()
-        val catalog = request(client, runtimeSessionId, profile, refresh = false)
+        val catalog = ModelCatalog.parse(request(client, runtimeSessionId, profile, refresh = false))
         val known = lock.withLock { if (pricedOver === client) prices[profile] else null }
         return known?.let(catalog::withPrices) ?: catalog
     }
@@ -173,9 +166,10 @@ class ModelsApi(private val connection: GatewayConnection) {
     /** Reads cached quota on the socket that triggered the page load, not a replacement gateway. */
     suspend fun subscriptions(connected: ConnectionState.Connected?, profile: String?): List<SubscriptionUsage> {
         if (connected == null || connection.state.value !== connected) throw RpcException(0, "Not connected to the gateway.")
-        val catalog = request(connected.client, null, profile, refresh = false, requireProviders = true)
+        // ponytail: share the wire request, not the model-picker parser.
+        val subscriptions = parseSubscriptions(request(connected.client, null, profile, refresh = false))
         if (connection.state.value !== connected) throw RpcException(0, "The gateway connection changed.")
-        return catalog.subscriptions
+        return subscriptions
     }
 
     /**
@@ -200,7 +194,7 @@ class ModelsApi(private val connection: GatewayConnection) {
             client
         }
         val fetched = try {
-            request(client, runtimeSessionId, profile, refresh = true).prices()
+            ModelCatalog.parse(request(client, runtimeSessionId, profile, refresh = true)).prices()
         } catch (e: CancellationException) {
             withContext(NonCancellable) { lock.withLock { if (pricedOver === client) asked.remove(profile) } }
             throw e
@@ -212,19 +206,15 @@ class ModelsApi(private val connection: GatewayConnection) {
     private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
         ?: throw RpcException(0, "Not connected to the gateway.")
 
-    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean, requireProviders: Boolean = false): ModelCatalog {
-        val result = client.request(
+    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean): JsonObject? =
+        client.request(
             "model.options",
             buildJsonObject {
                 runtimeSessionId?.let { put("session_id", it) }
                 profile?.let { put("profile", it) }
                 if (refresh) put("refresh", true)
             },
-        )
-        val catalog = result as? JsonObject
-        if (requireProviders && catalog?.get("providers") !is JsonArray) throw RpcException(0, "The gateway returned an invalid model catalog.")
-        return ModelCatalog.parse(catalog)
-    }
+        ) as? JsonObject
 }
 
 /**
