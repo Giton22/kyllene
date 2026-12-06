@@ -3,6 +3,8 @@ package dev.hermeskotlin.ui.chat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,10 +30,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +55,8 @@ import dev.hermeskotlin.designsystem.radiusMedium
 import dev.hermeskotlin.designsystem.stroke
 import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.textTertiary
+import dev.hermeskotlin.ui.isDesktop
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -107,6 +114,37 @@ internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyI
     fun canLoad(item: ReplyMedia): Boolean = replyImageWebHost(item) == null || state.isAllowed(item.source)
 
     fun allow(item: ReplyMedia) = state.allow(item.source)
+}
+
+/** Leave vertical drags to chat and multi-touch gestures to the viewer. */
+@Composable
+internal fun Modifier.gallerySwipe(gallery: ViewerGallery?, enabled: () -> Boolean = { true }): Modifier {
+    if (isDesktop || gallery == null || gallery.images.size < 2) return this
+    val canSwipe by rememberUpdatedState(enabled)
+    return pointerInput(gallery) {
+        val swipeDistance = 48.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!canSwipe() || down.type != PointerType.Touch) return@awaitEachGesture
+            var horizontal = false
+            while (true) {
+                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed || !canSwipe()) break
+                val distance = change.position - down.position
+                if (!change.pressed) {
+                    if (horizontal && abs(distance.x) >= swipeDistance) {
+                        gallery.move(if (distance.x < 0f) 1 else -1)
+                    }
+                    break
+                }
+                if (!horizontal && distance.getDistance() >= viewConfiguration.touchSlop) {
+                    if (abs(distance.x) <= abs(distance.y)) break
+                    horizontal = true
+                }
+                if (horizontal) change.consume()
+            }
+        }
+    }
 }
 
 @Composable
