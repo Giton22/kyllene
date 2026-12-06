@@ -184,6 +184,7 @@ enum class SidebarPage(val label: StringResource) {
     Config(Res.string.app_page_config),
     Plugins(Res.string.plugins_title),
     Insights(Res.string.app_page_insights),
+    SubscriptionUsage(Res.string.chat_usage_subscription_cached),
 }
 
 /** The keys of the shortcuts listed in the palette and on the shortcuts page, as the platform writes them. */

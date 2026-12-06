@@ -933,6 +933,7 @@ private fun Home(
                     if (app.openReportChat(chat, launch = profileRoster?.takeIf { it.launchKnown }?.launch)) closeDrawerToChat()
                 },
                 mainPage = mainPage,
+                onRestoreSubscriptionUsage = { if (!sidebar.isOpen) sidebar.open() },
                 shownChats = shownChats,
             )
         },

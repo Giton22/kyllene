@@ -572,6 +572,7 @@ internal fun hubSubtitle(page: SidebarPage): StringResource = when (page) {
     SidebarPage.Capabilities -> Res.string.sessions_hub_capabilities_detail
     SidebarPage.Plugins -> Res.string.sessions_hub_plugins_detail
     SidebarPage.Insights -> Res.string.sessions_hub_insights_detail
+    SidebarPage.SubscriptionUsage -> Res.string.sessions_hub_subscription_usage_detail
     SidebarPage.Config -> Res.string.sessions_hub_config_detail
     SidebarPage.Chats -> Res.string.sessions_mode_chats
     SidebarPage.Bots -> Res.string.sessions_mode_bots
