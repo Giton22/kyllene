@@ -50,6 +50,9 @@ class PhoneReplyWhileListeningTest {
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(10_000, 100) }
         // Paired through this gateway, replies read aloud (the default).
         app.store.phoneScope = WatchScope(home)
+        // The notifications question the screen asks once isn't left open: a second permission request while one
+        // is open is answered at once, empty, by the platform, which would end the microphone's question unasked.
+        app.store.askedToRing = true
         // Created, started and resumed, but its window isn't shown: the screen's orb animates for ever, and a paused
         // looper's idle never gets past an endless animation. Nothing here looks at the screen.
         screen = Robolectric.buildActivity(MainActivity::class.java).create().start().postCreate(null).resume().postResume()
@@ -122,6 +125,8 @@ class PhoneReplyWhileListeningTest {
         screen.pause().stop()
         advance(10)
         assertFalse(handOff("phone-under-recognizer"))
+        // The recognizer answers as the screen comes back: the platform restarts it, then delivers the result.
+        screen.restart()
         recognizerCancelled(request)
         assertTrue(handOff("phone-after-recognizer"))
     }
