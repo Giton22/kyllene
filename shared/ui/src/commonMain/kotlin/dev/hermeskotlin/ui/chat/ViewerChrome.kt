@@ -104,13 +104,13 @@ internal fun Modifier.viewerChromeInput(
                     lastPosition = null
                     if (!chrome.focused && !chrome.pointerDown) chrome.visible = false
                 } else {
-                    // Compose dispatches a synthetic Move at the unchanged pointer position when layout changes
-                    // (e.g. when the chrome hides); ignore zero-distance moves so auto-hide stays hidden.
-                    val moved = event.type != PointerEventType.Move || position != lastPosition
-                    if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
-                        lastPosition = position
-                    }
-                    if (!chrome.hiddenByPress && moved) {
+                    // Compose dispatches a synthetic Move (or Enter when no prior hover occurred) at the unchanged
+                    // pointer position when layout changes (e.g. when the chrome hides); ignore unchanged-position
+                    // hover events so auto-hide stays hidden.
+                    val syntheticHover = (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) &&
+                        (position == null || position == lastPosition)
+                    if (position != null) lastPosition = position
+                    if (!chrome.hiddenByPress && !syntheticHover) {
                         if (gallery == null || (isDesktop && !chrome.pointerDown &&
                                 (event.type == PointerEventType.Move || event.type == PointerEventType.Enter))) {
                             chrome.visible = true

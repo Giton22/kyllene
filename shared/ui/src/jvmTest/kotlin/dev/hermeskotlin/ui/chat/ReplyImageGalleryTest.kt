@@ -587,6 +587,36 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun autoHideStaysHiddenAfterScrollWithoutPriorHover() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val gallery = ViewerGallery(listOf(coast, hills), ReplyImageGalleryState())
+        val request = ViewerImage(coast.name, coast.source, gallery = gallery)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { png }) {
+                    ImageViewer(request, onDismiss = {})
+                }
+            }
+        }
+        val coastPicture = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPicture).fetchSemanticsNodes().size == 1 }
+        val save = onNodeWithContentDescription("Save")
+        // Scroll without any preceding Enter/Move: Compose 1.13 records the pointer position and later
+        // dispatches a synthetic Move when auto-hide removes the toolbar.
+        onNode(coastPicture).performMouseInput {
+            updatePointerTo(center)
+            scroll(1f)
+        }
+        mainClock.advanceTimeBy(2_500)
+        waitForIdle()
+        save.assertDoesNotExist()
+        onNode(coastPicture).performMouseInput { moveTo(center + Offset(10f, 0f)) }
+        waitForIdle()
+        save.assertExists()
+    }
+
+    @Test
     fun webImageConsentUsesFullInlineFrameAndMarginsInFullScreen() = runDesktopComposeUiTest(width = 360, height = 600) {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val web = ReplyMedia("https://example.com/hills.png", "Hills", isImage = true)
