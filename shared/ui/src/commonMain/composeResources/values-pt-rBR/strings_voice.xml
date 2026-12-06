@@ -94,6 +94,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Frase de ativação no celular</string>
     <string name="settings_phone_wake_detail">Ouve só por 5 segundos quando uma conversa abre, com o reconhecimento de voz deste celular. Nunca em segundo plano nem com a tela desligada. Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
+    <string name="settings_phone_wake_background">Frase de ativação em segundo plano</string>
+    <string name="settings_phone_wake_background_detail">Ouvir sua frase de ativação quando o app não estiver na tela.</string>
     <string name="settings_watch_wake">Frase de ativação no relógio</string>
     <string name="settings_watch_wake_detail">Ouve só por 5 segundos quando a tela do relógio acende com o app aberto, com o reconhecimento de voz do relógio. Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
     <string name="settings_wake_phrases">Frases de ativação</string>
@@ -103,4 +105,5 @@
     <string name="settings_wake_end_detail">Só para pedidos iniciados por uma frase de ativação.</string>
     <string name="settings_wake_seconds">%1$s segundos</string>
     <string name="settings_wake_state_no_microphone">Permita o microfone para ligar a frase de ativação do celular.</string>
+    <string name="settings_wake_state_no_notifications">Permita notificações para ligar a frase de ativação em segundo plano.</string>
 </resources>

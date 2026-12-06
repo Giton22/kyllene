@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Optional Watch background wake phrase standby uses a microphone foreground service while armed. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- The watch's own "Digital assistant app" screen, which is where the assistant role is picked there. -->
     <queries>
@@ -85,6 +88,12 @@
         <receiver
             android:name=".RingDeclineReceiver"
             android:exported="false" />
+
+        <!-- Keeps Watch background wake phrase standby armed when opted in; started only while the app is visible. -->
+        <service
+            android:name=".WatchWakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- Herald on the phone answers here: the turn's updates, the chats, its status, and the reply's voice. -->
         <service

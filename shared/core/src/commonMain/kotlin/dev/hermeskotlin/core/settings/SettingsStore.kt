@@ -120,6 +120,12 @@ data class AppSettings(
      * request itself.
      */
     val phoneWake: Boolean = false,
+    /**
+     * The phone's wake phrase also listens in its short window when the screen turns on while the app is out of sight,
+     * using an on-device recognizer and a microphone foreground service armed while the app was visible. Defaults off;
+     * toggling it never turns [phoneWake] on. Local to this phone.
+     */
+    val phoneWakeBackground: Boolean = false,
     val watchWake: Boolean = false,
     /** The phrases, space-separated, as saved ([WakePhrases.normalize]); empty is none, and neither device listens. Both devices. */
     val wakePhrases: String = "",

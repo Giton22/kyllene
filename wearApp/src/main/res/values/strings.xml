@@ -136,4 +136,10 @@
     <string name="wear_history_page_too_large">This conversation page is too large for the watch.</string>
     <string name="wear_history_transcript_changed">The conversation changed. Refresh to read it again.</string>
     <string name="wear_history_rate_limited">Too many attempts. Wait a minute and try again.</string>
+    <string name="wear_background_wake">Background wake phrase</string>
+    <string name="wear_background_wake_detail">When app isn’t open</string>
+    <string name="wear_channel_wake_standby_name">Wake phrase standby</string>
+    <string name="wear_channel_wake_standby_description">Shows while background wake phrase standby is armed on this watch.</string>
+    <string name="wear_wake_standby_title">Wake phrase standby</string>
+    <string name="wear_wake_standby_text">Listening briefly when the screen turns on</string>
 </resources>

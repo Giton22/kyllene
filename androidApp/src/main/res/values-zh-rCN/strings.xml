@@ -177,4 +177,7 @@
     <string name="notification_live_waiting">需要你处理</string>
     <string name="notification_live_open">打开</string>
     <string name="notification_live_review">在聊天中查看</string>
+    <string name="notification_wake_standby_title">唤醒词待机</string>
+    <string name="notification_wake_standby_text">屏幕亮起时短暂聆听</string>
+    <string name="notification_wake_standby_stop">停止</string>
 </resources>

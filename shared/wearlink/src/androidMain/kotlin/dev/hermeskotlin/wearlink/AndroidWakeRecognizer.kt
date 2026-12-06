@@ -29,23 +29,33 @@ class AndroidWakeRecognizer(
     private val context: Context,
     /** Whether Android has an on-device recognizer here; the platform's answer unless a test says otherwise. */
     private val onDeviceAvailable: (Context) -> Boolean = ::platformOnDevice,
+    /** When true (background wake), only an on-device recognizer is allowed; never falls back to off-device services. */
+    private val onDeviceOnly: Boolean = false,
+    /** Creates the on-device recognizer; Android 12+ platform API unless overridden in tests. */
+    private val createOnDevice: (Context) -> SpeechRecognizer = ::platformCreateOnDevice,
     private val korean: () -> Boolean,
 ) : WakeRecognizer {
 
     /** Whether this device can run it at all; null if it can, else why not. */
-    fun unavailable(): String? = if (!onDevice() && component() == null) NO_RECOGNIZER else null
+    fun unavailable(): String? = when {
+        onDevice() -> null
+        onDeviceOnly -> NO_ON_DEVICE_RECOGNIZER
+        component() == null -> NO_RECOGNIZER
+        else -> null
+    }
 
     private fun onDevice(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && onDeviceAvailable(context)
 
     override suspend fun session(onReady: () -> Unit, onText: (String) -> Unit): WakeSessionEnd = withContext(Dispatchers.Main) {
         val local = onDevice()
+        if (!local && onDeviceOnly) return@withContext WakeSessionEnd.Unavailable(NO_ON_DEVICE_RECOGNIZER)
         val selected = if (local) null else component() ?: return@withContext WakeSessionEnd.Unavailable(NO_RECOGNIZER)
         val recognizer = try {
-            if (local && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            if (local) createOnDevice(context)
             // The exact component found, never null (which would ask Android to choose its default again).
             else SpeechRecognizer.createSpeechRecognizer(context, checkNotNull(selected))
         } catch (e: RuntimeException) {
-            return@withContext WakeSessionEnd.Unavailable(e.message ?: NO_RECOGNIZER)
+            return@withContext WakeSessionEnd.Unavailable(e.message ?: if (local) NO_ON_DEVICE_RECOGNIZER else NO_RECOGNIZER)
         }
         try {
             suspendCancellableCoroutine<WakeSessionEnd> { continuation ->
@@ -87,7 +97,7 @@ class AndroidWakeRecognizer(
         } finally {
             // Always let go of the microphone, before anything the wake phrase starts takes it: cancelled, replaced or done.
             runCatching { recognizer.cancel() }
-            recognizer.destroy()
+            runCatching { recognizer.destroy() }
         }
     }
 
@@ -120,7 +130,15 @@ class AndroidWakeRecognizer(
         fun platformOnDevice(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
 
+        private fun platformCreateOnDevice(context: Context): SpeechRecognizer {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                return SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            }
+            throw IllegalStateException(NO_ON_DEVICE_RECOGNIZER)
+        }
+
         const val NO_RECOGNIZER = "no_recognizer"
+        const val NO_ON_DEVICE_RECOGNIZER = "no_on_device_recognizer"
         const val NO_PERMISSION = "no_microphone_permission"
         const val NO_LANGUAGE = "language_not_supported"
         private const val KOREAN = "ko-KR"

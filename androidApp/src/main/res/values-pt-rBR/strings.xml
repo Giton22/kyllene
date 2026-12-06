@@ -181,4 +181,7 @@
     <string name="notification_live_waiting">Precisa de você</string>
     <string name="notification_live_open">Abrir</string>
     <string name="notification_live_review">Revisar na conversa</string>
+    <string name="notification_wake_standby_title">Frase de ativação em espera</string>
+    <string name="notification_wake_standby_text">Ouve brevemente quando a tela acende</string>
+    <string name="notification_wake_standby_stop">Parar</string>
 </resources>

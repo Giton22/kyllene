@@ -121,4 +121,10 @@
     <string name="wear_history_page_too_large">Cette page de la conversation est trop volumineuse pour la montre.</string>
     <string name="wear_history_transcript_changed">La conversation a changé. Actualisez-la pour la relire.</string>
     <string name="wear_history_rate_limited">Trop de tentatives. Attendez une minute et réessayez.</string>
+    <string name="wear_background_wake">Phrase d’activation en arrière-plan</string>
+    <string name="wear_background_wake_detail">App fermée</string>
+    <string name="wear_channel_wake_standby_name">Veille de phrase d’activation</string>
+    <string name="wear_channel_wake_standby_description">S’affiche tant que la veille de la phrase d’activation est active sur cette montre.</string>
+    <string name="wear_wake_standby_title">Veille de phrase d’activation</string>
+    <string name="wear_wake_standby_text">Écoute brièvement quand l’écran s’allume</string>
 </resources>

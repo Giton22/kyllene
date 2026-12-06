@@ -26,10 +26,12 @@ class HeraldWatch : Application() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         rings.createChannel()
+        wakeStandby.createChannel()
     }
 
     val speech by lazy { SpeechOut(this) }
     val rings by lazy { WatchRings(this) }
+    val wakeStandby by lazy { WatchWakeStandbyKeeper(this) }
     val link by lazy { WatchLink(this, store, speech, scope, rings) }
     val wake by lazy { WatchWake(this, this) }
 

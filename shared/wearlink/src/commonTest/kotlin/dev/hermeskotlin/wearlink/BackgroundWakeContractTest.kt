@@ -11,10 +11,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * #661 shared wake-word contract guardrails in `:shared:wearlink`:
- * preserves mutual paired [WakeClaims], the bounded 5-second [WAKE_SCREEN_WINDOW_MS] budget,
- * immediate recognizer cancellation on match, late-callback suppression, empty-phrase denial,
- * and backward-compatible [PhoneStatus.wake] wire decoding.
+ * Shared wake-word contract tests in `:shared:wearlink`:
+ * mutual paired [WakeClaims], bounded 5-second [WAKE_SCREEN_WINDOW_MS] budget, immediate recognizer cancellation
+ * on match, late-callback suppression, empty-phrase denial, and backward-compatible [PhoneStatus.wake] decoding.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BackgroundWakeContractTest {
@@ -64,9 +63,7 @@ class BackgroundWakeContractTest {
 
     @Test
     fun emptyPhrasesAndNonStartUtterancesNeverMatchAndUnavailableStopsWithoutSpinning() = runTest {
-        var sessions = 0
         val chatter = WakeRecognizer { onReady, onText ->
-            sessions++
             onReady()
             delay(1_500)
             onText("talking about nova mid sentence")

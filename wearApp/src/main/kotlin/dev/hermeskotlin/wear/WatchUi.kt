@@ -1,14 +1,19 @@
 package dev.hermeskotlin.wear
 
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.content.Intent
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -823,10 +828,31 @@ fun AssistPanel(
 private fun SettingsScreen(link: WatchLink, store: WatchStore) {
     val speak by store.speak.collectAsState()
     val live by store.live.collectAsState()
+    val backgroundWake by store.backgroundWake.collectAsState()
     val liveVoice by link.liveVoice.collectAsState()
     // The assistant role belongs to the system, so it is asked rather than remembered: it can be taken away in
     // Settings at any time. A watch without the role (some builds drop it) simply doesn't show the row.
     val context = LocalContext.current
+    val askWakeNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            store.setBackgroundWake(true)
+        }
+    }
+    val requestBackgroundWakeNotifications = {
+        val enabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                if (enabled) store.setBackgroundWake(true)
+            } else {
+                askWakeNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else if (enabled) {
+            store.setBackgroundWake(true)
+        }
+    }
+    val askWakeMicrophone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) requestBackgroundWakeNotifications()
+    }
     val roles = remember(context) { context.getSystemService(RoleManager::class.java) }
     val canBeAssistant = remember(roles) { roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true }
     var isAssistant by remember { mutableStateOf(roles?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true) }
@@ -854,6 +880,21 @@ private fun SettingsScreen(link: WatchLink, store: WatchStore) {
                 item { VoiceSwitch(stringResource(R.string.wear_talk_live), stringResource(R.string.wear_talk_live_detail), live, store::setLive) }
             }
             item { VoiceSwitch(stringResource(R.string.wear_read_aloud), stringResource(R.string.wear_read_aloud_detail), speak, store::setSpeak) }
+            item {
+                VoiceSwitch(
+                    stringResource(R.string.wear_background_wake),
+                    stringResource(R.string.wear_background_wake_detail),
+                    backgroundWake,
+                ) { on ->
+                    if (!on) {
+                        store.setBackgroundWake(false)
+                    } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        requestBackgroundWakeNotifications()
+                    } else {
+                        askWakeMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+            }
             // Not a switch: the system's picker decides it, and it can be taken away there too.
             if (canBeAssistant && assistantRequest != null) {
                 item {

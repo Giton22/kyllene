@@ -94,6 +94,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Phrase d'activation sur le téléphone</string>
     <string name="settings_phone_wake_detail">Écoute seulement 5 secondes à l'ouverture d'un chat, avec la reconnaissance vocale de ce téléphone. Jamais en arrière-plan ni écran éteint. Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_phone_wake_background">Phrase d'activation en arrière-plan</string>
+    <string name="settings_phone_wake_background_detail">Écouter votre phrase d'activation lorsque l'app n'est pas à l'écran.</string>
     <string name="settings_watch_wake">Phrase d'activation sur la montre</string>
     <string name="settings_watch_wake_detail">Écoute seulement 5 secondes quand l'écran de la montre s'allume avec l'app ouverte, avec la reconnaissance vocale de la montre. Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
     <string name="settings_wake_phrases">Phrases d'activation</string>
@@ -103,4 +105,5 @@
     <string name="settings_wake_end_detail">Seulement pour les demandes lancées par une phrase d'activation.</string>
     <string name="settings_wake_seconds">%1$s secondes</string>
     <string name="settings_wake_state_no_microphone">Autorisez le micro pour activer la phrase d'activation du téléphone.</string>
+    <string name="settings_wake_state_no_notifications">Autorisez les notifications pour activer la phrase d'activation en arrière-plan.</string>
 </resources>

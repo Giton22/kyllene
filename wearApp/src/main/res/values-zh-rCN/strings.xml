@@ -121,4 +121,10 @@
     <string name="wear_history_page_too_large">此对话页面过大，无法在手表上显示。</string>
     <string name="wear_history_transcript_changed">对话已更改，请刷新后继续阅读。</string>
     <string name="wear_history_rate_limited">尝试次数过多，请等待一分钟后重试。</string>
+    <string name="wear_background_wake">后台唤醒词</string>
+    <string name="wear_background_wake_detail">应用未打开时</string>
+    <string name="wear_channel_wake_standby_name">唤醒词待机</string>
+    <string name="wear_channel_wake_standby_description">当此手表上的后台唤醒词待机已启用时显示。</string>
+    <string name="wear_wake_standby_title">唤醒词待机</string>
+    <string name="wear_wake_standby_text">屏幕亮起时短暂聆听</string>
 </resources>

@@ -121,4 +121,10 @@
     <string name="wear_history_page_too_large">Esta página de la conversación es demasiado grande para el reloj.</string>
     <string name="wear_history_transcript_changed">La conversación cambió. Actualízala para volver a leerla.</string>
     <string name="wear_history_rate_limited">Demasiados intentos. Espera un minuto e inténtalo de nuevo.</string>
+    <string name="wear_background_wake">Frase de activación en segundo plano</string>
+    <string name="wear_background_wake_detail">Sin la app abierta</string>
+    <string name="wear_channel_wake_standby_name">Frase de activación en espera</string>
+    <string name="wear_channel_wake_standby_description">Se muestra mientras la espera de la frase de activación está activa en este reloj.</string>
+    <string name="wear_wake_standby_title">Frase de activación en espera</string>
+    <string name="wear_wake_standby_text">Escucha brevemente al encenderse la pantalla</string>
 </resources>

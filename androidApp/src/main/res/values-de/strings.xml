@@ -179,4 +179,7 @@
     <string name="notification_live_waiting">Braucht dich</string>
     <string name="notification_live_open">Öffnen</string>
     <string name="notification_live_review">Im Chat prüfen</string>
+    <string name="notification_wake_standby_title">Aktivierungswort-Bereitschaft</string>
+    <string name="notification_wake_standby_text">Hört kurz zu, wenn der Bildschirm angeht</string>
+    <string name="notification_wake_standby_stop">Stopp</string>
 </resources>

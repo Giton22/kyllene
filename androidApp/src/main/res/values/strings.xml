@@ -215,4 +215,7 @@
     <string name="notification_live_waiting">Needs you</string>
     <string name="notification_live_open">Open</string>
     <string name="notification_live_review">Review in chat</string>
+    <string name="notification_wake_standby_title">Wake phrase standby</string>
+    <string name="notification_wake_standby_text">Listening briefly when the screen turns on</string>
+    <string name="notification_wake_standby_stop">Stop</string>
 </resources>

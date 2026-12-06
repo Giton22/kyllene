@@ -15,56 +15,21 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.descriptors.PrimitiveKind
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * #661 Phase 1 RED + guardrail tests on [PhoneWakeRunner].
- *
- * Pre-edit behavioral substitute note:
- * Until Phase 2 introduces the typed microphone FGS standby-admission seam on [PhoneWakeRunner] /
- * `PhoneWakeController`, [explicitBackgroundOptInAllowsFiveSecondScreenOnWindowAfterVisibleToHiddenWithoutChatInFront]
- * exercises [PhoneWakeRunner]'s existing constructor with an explicit Phone background-wake opt-in discovered from
- * [AppSettings.serializer]. In Phase 2, if [PhoneWakeRunner] receives an explicit FGS-admission state flow,
- * wire that flow here so truthful standby requires FGS admission.
+ * Background wake window behavior on [PhoneWakeRunner]:
+ * - Hidden windows require admitted standby ([standbyArmed]), [AppSettings.phoneWake] + [AppSettings.phoneWakeBackground],
+ *   and a genuine screen OFF -> ON edge; they run strictly on [backgroundRecognizer] and dispatch to [backgroundWake]
+ *   without requiring a screen ViewModel ([chatInFront]).
+ * - Duplicate ON, hidden entry, resume, setting churn, un-admitted standby, default OFF, busy voice, revoked policy,
+ *   and counterpart claim denial never start a background command.
  */
-@OptIn(ExperimentalCoroutinesApi::class, ExperimentalSerializationApi::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class PhoneBackgroundWakeRunnerRedTest {
-
-    private val defaultEncodingJson = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
-
-    private fun phoneBackgroundWakeKey(): String? {
-        val descriptor = AppSettings.serializer().descriptor
-        return (0 until descriptor.elementsCount)
-            .filter { descriptor.getElementDescriptor(it).kind == PrimitiveKind.BOOLEAN }
-            .map { descriptor.getElementName(it) }
-            .firstOrNull { name ->
-                name != "phoneWake" &&
-                    name != "watchWake" &&
-                    name.contains("wake", ignoreCase = true) &&
-                    !name.contains("watch", ignoreCase = true)
-            }
-    }
-
-    private fun withBackgroundWakeEnabled(base: AppSettings, key: String): AppSettings {
-        val encoded = defaultEncodingJson.encodeToJsonElement(AppSettings.serializer(), base).jsonObject
-        return defaultEncodingJson.decodeFromJsonElement(
-            AppSettings.serializer(),
-            JsonObject(encoded + (key to JsonPrimitive(true))),
-        )
-    }
 
     private class FakeRecognizer(
         private val script: suspend (onReady: () -> Unit, onText: (String) -> Unit) -> WakeSessionEnd,
@@ -93,69 +58,86 @@ class PhoneBackgroundWakeRunnerRedTest {
     }
 
     @Test
-    fun explicitBackgroundOptInAllowsFiveSecondScreenOnWindowAfterVisibleToHiddenWithoutChatInFront() = runTest {
-        val optInKey = assertNotNull(
-            phoneBackgroundWakeKey(),
-            "#661: AppSettings lacks a dedicated Phone background-wake opt-in boolean separate from phoneWake",
-        )
+    fun admittedStandbyAllowsFiveSecondScreenOnWindowWhileHiddenUsingBackgroundRecognizerOnly() = runTest {
         val settings = MutableStateFlow<AppSettings?>(
-            withBackgroundWakeEnabled(
-                AppSettings(phoneWake = true, wakePhrases = "nova", wakeEndSilenceMs = 3_500),
-                optInKey,
-            ),
+            AppSettings(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova", wakeEndSilenceMs = 3_500),
         )
         val visible = MutableStateFlow(true)
         val screenOn = MutableStateFlow(true)
         val busy = MutableStateFlow(false)
-        var chatInFront = false
+        val standbyArmed = MutableStateFlow(false)
         var claims = 0
-        val wakes = mutableListOf<Int>()
+        val foregroundWakes = mutableListOf<Int>()
+        val backgroundWakes = mutableListOf<Int>()
         val openAtWake = mutableListOf<Int>()
-        val recognizer = FakeRecognizer { onReady, onText ->
+
+        val foregroundRecognizer = FakeRecognizer { _, _ -> awaitCancellation() }
+        val backgroundRecognizer = FakeRecognizer { onReady, onText ->
             onReady()
             delay(1_000)
             onText("nova check status")
             awaitCancellation()
         }
         val runner = PhoneWakeRunner(
-            recognizer = recognizer,
+            recognizer = foregroundRecognizer,
             settings = settings,
             visible = visible,
             screenOn = screenOn,
             busy = busy,
             now = { testScheduler.currentTime },
             allowed = { true },
-            chatInFront = { chatInFront },
+            chatInFront = { false },
             claim = { claims++; true },
-            wake = { ms ->
-                wakes += ms
-                openAtWake += recognizer.open
+            wake = { foregroundWakes += it; true },
+            backgroundRecognizer = backgroundRecognizer,
+            standbyArmed = standbyArmed,
+            backgroundWake = { ms ->
+                backgroundWakes += ms
+                openAtWake += backgroundRecognizer.open
                 true
             },
         )
         runner.start(backgroundScope)
         step(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
 
-        // Armed while visible, then app leaves foreground with no Activity/ChatScreen/ViewModel bound.
+        // Leave foreground while standby is NOT yet admitted: hidden OFF -> ON must not open any recognizer.
         visible.value = false
-        chatInFront = false
         runCurrent()
+        screenOn.value = false
+        step(200)
+        screenOn.value = true
+        step(2_000)
+        assertEquals(0, backgroundRecognizer.sessions, "unadmitted standby must never listen in background")
+        assertEquals(0, foregroundRecognizer.sessions)
+        assertTrue(backgroundWakes.isEmpty())
 
-        // Actual screen OFF -> ON transition opens one bounded 5-second wake window without reopening UI.
+        // Admit standby: setting churn or staying screen-on must not mint a window without an OFF -> ON edge.
+        standbyArmed.value = true
+        step(1_000)
+        settings.value = settings.value?.copy(phoneWakeBackground = false)
+        runCurrent()
+        settings.value = settings.value?.copy(phoneWakeBackground = true)
+        step(1_000)
+        assertEquals(0, backgroundRecognizer.sessions, "standby admission or setting churn without OFF->ON must not listen")
+
+        // Genuine screen OFF -> ON while hidden opens one bounded window on backgroundRecognizer only.
         screenOn.value = false
         step(200)
         screenOn.value = true
         step(2_500)
 
-        assertEquals(1, recognizer.sessions, "#661: hidden screen OFF->ON after opt-in must open a wake window")
+        assertEquals(0, foregroundRecognizer.sessions, "hidden background wake must not use the foreground recognizer")
+        assertEquals(1, backgroundRecognizer.sessions, "genuine hidden OFF->ON must open one background window")
         assertEquals(1, claims, "matched hidden wake must arbitrate mutual paired WakeClaim")
-        assertEquals(listOf(3_500), wakes, "missing running Activity/ViewModel must not block app-scoped wake start")
-        assertEquals(listOf(0), openAtWake, "recognizer must release microphone before handing off to Talk/Live")
+        assertTrue(foregroundWakes.isEmpty())
+        assertEquals(listOf(3_500), backgroundWakes, "missing Activity/ViewModel must dispatch through backgroundWake")
+        assertEquals(listOf(0), openAtWake, "background recognizer must release mic before handing off to Talk/Live")
 
-        // Duplicate ON / staying on must not mint a fresh listening budget.
+        // Staying on / duplicate ON must not mint a fresh budget.
+        screenOn.value = true
         step(60_000)
-        assertEquals(1, recognizer.sessions)
-        assertEquals(1, wakes.size)
+        assertEquals(1, backgroundRecognizer.sessions)
+        assertEquals(1, backgroundWakes.size)
     }
 
     @Test
@@ -170,6 +152,7 @@ class PhoneBackgroundWakeRunnerRedTest {
         val visible = MutableStateFlow(true)
         val screenOn = MutableStateFlow(true)
         val busy = MutableStateFlow(false)
+        val standbyArmed = MutableStateFlow(true)
         var claims = 0
         var wakes = 0
         val runner = PhoneWakeRunner(
@@ -183,6 +166,9 @@ class PhoneBackgroundWakeRunnerRedTest {
             chatInFront = { false },
             claim = { claims++; true },
             wake = { wakes++; true },
+            backgroundRecognizer = recognizer,
+            standbyArmed = standbyArmed,
+            backgroundWake = { wakes++; true },
         )
         runner.start(backgroundScope)
         step(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
@@ -197,6 +183,86 @@ class PhoneBackgroundWakeRunnerRedTest {
         assertEquals(0, recognizer.sessions, "with background wake default OFF, hidden mode must not listen")
         assertEquals(0, claims)
         assertEquals(0, wakes)
+    }
+
+    @Test
+    fun standbyStopPolicyRevocationAndCounterpartClaimDenialCancelHiddenWakeImmediately() = runTest {
+        val settings = MutableStateFlow<AppSettings?>(
+            AppSettings(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova"),
+        )
+        val visible = MutableStateFlow(false)
+        val screenOn = MutableStateFlow(false)
+        val busy = MutableStateFlow(false)
+        val standbyArmed = MutableStateFlow(true)
+        var policyAllowed = true
+        var claimResult = true
+        var backgroundWakes = 0
+
+        val backgroundRecognizer = FakeRecognizer { onReady, onText ->
+            onReady()
+            delay(1_500)
+            onText("nova")
+            awaitCancellation()
+        }
+        val runner = PhoneWakeRunner(
+            recognizer = FakeRecognizer { _, _ -> awaitCancellation() },
+            settings = settings,
+            visible = visible,
+            screenOn = screenOn,
+            busy = busy,
+            now = { testScheduler.currentTime },
+            allowed = { true },
+            chatInFront = { false },
+            claim = { claimResult },
+            wake = { error("foreground wake must not run while hidden") },
+            backgroundRecognizer = backgroundRecognizer,
+            standbyArmed = standbyArmed,
+            backgroundWake = { backgroundWakes++; true },
+            backgroundAllowed = { policyAllowed },
+        )
+        runner.start(backgroundScope)
+        step(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+
+        // Start a hidden window, then simulate Stop disarming standby before the match lands.
+        screenOn.value = true
+        step(500)
+        assertEquals(1, backgroundRecognizer.open)
+
+        var handoffCompleted = false
+        val waiter = backgroundScope.launch {
+            VoiceMedia.wakeReleased()
+            handoffCompleted = true
+        }
+        runCurrent()
+        assertFalse(handoffCompleted)
+
+        standbyArmed.value = false
+        runCurrent()
+        assertEquals(0, backgroundRecognizer.open, "Stop/disarm must cancel active hidden recognizer immediately")
+        assertTrue(handoffCompleted, "mic handoff must complete on disarm")
+        waiter.cancel()
+        step(3_000)
+        assertEquals(0, backgroundWakes)
+
+        // Re-arm, trigger hidden match, but deny counterpart WakeClaim: nothing starts.
+        standbyArmed.value = true
+        claimResult = false
+        screenOn.value = false
+        step(200)
+        screenOn.value = true
+        step(3_000)
+        assertEquals(2, backgroundRecognizer.sessions)
+        assertEquals(0, backgroundWakes, "paired watch claiming first must block phone background wake")
+
+        // Policy revoked (e.g. mic muted or device locked): hidden OFF -> ON opens no recognizer.
+        claimResult = true
+        policyAllowed = false
+        screenOn.value = false
+        step(200)
+        screenOn.value = true
+        step(3_000)
+        assertEquals(2, backgroundRecognizer.sessions, "revoked privacy/lock policy must deny hidden window")
+        assertEquals(0, backgroundWakes)
     }
 
     @Test

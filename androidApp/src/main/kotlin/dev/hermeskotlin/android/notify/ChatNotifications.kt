@@ -351,6 +351,18 @@ class ChatNotifications(
         .addAction(0, str(R.string.notification_voice_end), end)
         .build()
 
+    /** The ongoing notification while background wake phrase standby is armed ([PhoneWakeService]): tap to open, or [stop]. */
+    fun wakeStandby(stop: PendingIntent): Notification = base(CHANNEL_VOICE)
+        .setContentTitle(str(R.string.notification_wake_standby_title))
+        .setContentText(str(R.string.notification_wake_standby_text))
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setOngoing(true)
+        .setAutoCancel(false)
+        .setSilent(true)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .addAction(0, str(R.string.notification_wake_standby_stop), stop)
+        .build()
+
     /**
      * The ongoing notification of a reply read aloud kept up like music ([ReadAloudService]): a media notification of
      * [session], so the lock screen shows it with Pause or Resume ([toggle]) and [stop]. It says nothing of the reply.
@@ -956,7 +968,9 @@ class ChatNotifications(
         unreadBotMessages.clear()
         unreadRoomLines.clear()
         // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
-        manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
+        manager.activeNotifications.filter {
+            it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID && it.id != WAKE_STANDBY_ID
+        }.forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */
@@ -1015,6 +1029,7 @@ class ChatNotifications(
         const val CALL_ID = 9
         const val READ_ALOUD_ID = 10
         const val SIGN_IN_ID = 11
+        const val WAKE_STANDBY_ID = 12
 
         /** On an Answer's launch intent: the request whose call was answered. */
         const val EXTRA_ANSWERED_CALL = "answered_call"

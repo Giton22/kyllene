@@ -1,27 +1,34 @@
 package dev.hermeskotlin.wear
 
 import android.Manifest
+import android.app.Application
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
 import dev.hermeskotlin.wearlink.AndroidWakeRecognizer
 import dev.hermeskotlin.wearlink.WAKE_PLAYBACK_COOLDOWN_MS
 import dev.hermeskotlin.wearlink.WAKE_SCREEN_WINDOW_MS
+import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchWakeSettings
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSpeechRecognizer
-import java.lang.reflect.Method
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,31 +38,39 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * #661 Phase 1 RED + guardrail tests at the real Wear OS Watch entry boundary:
- * - Merged manifest FGS permissions and dedicated non-exported microphone FGS declaration (and no boot start).
- * - Watch-local background-wake opt-in on [WatchStore] (default OFF, independent of phone-synced [WatchWakeSettings]).
- * - [WatchWake] receiver/recognizer boundary across visible->hidden and screen OFF->ON transitions,
- *   no off-device recognizer fallback from hidden mode, duplicate ON / resume budget denial, and negative controls.
+ * Wear OS Watch background wake phrase tests at the real manifest, [WatchStore], [WatchWakeService],
+ * [WatchWake], [AndroidWakeRecognizer], and [WatchBackgroundCommandOwner] entry boundaries on Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = HeraldWatch::class)
+@Config(sdk = [35], application = Application::class)
 class WatchBackgroundWakeRedTest {
 
-    private val app: HeraldWatch = RuntimeEnvironment.getApplication() as HeraldWatch
+    private val app: Application = RuntimeEnvironment.getApplication()
     private val powerManager: PowerManager = app.getSystemService(PowerManager::class.java)
+    private val audioManager: AudioManager = app.getSystemService(AudioManager::class.java)
+
+    private val activeWakes = mutableListOf<WatchWake>()
 
     @After
     fun tearDown() {
-        app.store.setWake(WatchWakeSettings())
-        app.wake.appHidden()
-        app.wake.inApp = null
-        app.wake.appRecording.value = false
+        WatchWakeService.testKeeper = null
+        WatchWakeService.foregroundAdmitter = null
+        audioManager.isMicrophoneMute = false
+        activeWakes.forEach { it.stop() }
+        activeWakes.clear()
         idle()
     }
 
     private fun idle(ms: Long = 0L) {
         val looper = shadowOf(Looper.getMainLooper())
         if (ms > 0L) looper.idleFor(Duration.ofMillis(ms)) else looper.idle()
+    }
+
+    private fun grantWakePermissions() {
+        shadowOf(app).grantPermissions(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.POST_NOTIFICATIONS,
+        )
     }
 
     private fun recognitionService(pkg: String, name: String) {
@@ -74,23 +89,8 @@ class WatchBackgroundWakeRedTest {
         idle(200)
         shadowOf(powerManager).setIsInteractive(true)
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-        idle(500)
+        idle(300)
     }
-
-    private fun watchBackgroundWakeGetter(): Method? =
-        WatchStore::class.java.declaredMethods.firstOrNull { method ->
-            method.parameterCount == 0 &&
-                StateFlow::class.java.isAssignableFrom(method.returnType) &&
-                method.name != "getWake" &&
-                (method.name.contains("wake", ignoreCase = true) || method.name.contains("background", ignoreCase = true))
-        }
-
-    private fun watchBackgroundWakeSetter(): Method? =
-        WatchStore::class.java.declaredMethods.firstOrNull { method ->
-            method.parameterCount == 1 &&
-                method.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
-                (method.name.contains("wake", ignoreCase = true) || method.name.contains("background", ignoreCase = true))
-        }
 
     @Suppress("DEPRECATION")
     @Test
@@ -102,140 +102,356 @@ class WatchBackgroundWakeRedTest {
         val permissions = pkgInfo.requestedPermissions.orEmpty().toSet()
         assertTrue(
             Manifest.permission.FOREGROUND_SERVICE in permissions,
-            "#661: wearApp manifest must declare FOREGROUND_SERVICE permission for Background wake standby",
+            "wearApp manifest must declare FOREGROUND_SERVICE permission",
         )
         assertTrue(
             Manifest.permission.FOREGROUND_SERVICE_MICROPHONE in permissions,
-            "#661: wearApp manifest must declare FOREGROUND_SERVICE_MICROPHONE permission for Background wake standby",
+            "wearApp manifest must declare FOREGROUND_SERVICE_MICROPHONE permission",
         )
 
-        val micFgsServices = pkgInfo.services.orEmpty().filter { info ->
-            !info.exported && (info.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
-        }
+        val service = pkgInfo.services.orEmpty().firstOrNull { it.name == WatchWakeService::class.java.name }
+        assertNotNull(service, "wearApp manifest must declare WatchWakeService")
+        assertFalse(service.exported, "WatchWakeService must be non-exported")
         assertTrue(
-            micFgsServices.isNotEmpty(),
-            "#661: wearApp manifest must declare a dedicated non-exported foregroundServiceType=\"microphone\" service",
+            (service.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0,
+            "WatchWakeService must declare foregroundServiceType=\"microphone\"",
         )
 
         val bootReceivers = app.packageManager.queryBroadcastReceivers(
             Intent(Intent.ACTION_BOOT_COMPLETED).setPackage(app.packageName),
             0,
         )
-        assertTrue(bootReceivers.isEmpty(), "#661: wearApp must not auto-start background wake on BOOT_COMPLETED")
+        assertTrue(bootReceivers.isEmpty(), "wearApp must not auto-start background wake on BOOT_COMPLETED")
     }
 
     @Test
-    fun watchStoreExposesLocalBackgroundWakeOptInDefaultOffSeparateFromPhoneSyncedWakeSettings() {
-        assertEquals(WatchWakeSettings(), app.store.wake.value)
+    fun watchStoreBackgroundWakeDefaultsOffPersistsLocallyAndNeverEnablesMasterWake() {
+        val store = WatchStore(app)
+        assertEquals(WatchWakeSettings(), store.wake.value)
+        assertFalse(store.backgroundWake.value, "Watch backgroundWake must default to false")
 
-        val getter = assertNotNull(
-            watchBackgroundWakeGetter(),
-            "#661: WatchStore must expose a Watch-local background-wake StateFlow<Boolean> separate from phone-synced wake",
-        )
-        val state = getter.invoke(app.store) as StateFlow<*>
-        assertEquals(false, state.value, "#661: Watch background-wake opt-in must default to false")
+        // Enabling Watch-local backgroundWake persists across reload and never turns on master watchWake.
+        store.setBackgroundWake(true)
+        val reloaded = WatchStore(app)
+        assertTrue(reloaded.backgroundWake.value)
+        assertFalse(reloaded.wake.value.enabled, "toggling Watch backgroundWake must never enable master watch wake")
     }
 
     @Test
-    fun watchVisibleToHiddenScreenOffToOnWithExplicitOptInArmsMicrophoneFgsWithoutRunningActivityAndAvoidsOffDeviceFallback() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    fun watchStandbyAdmissionIsTruthfulHandlesDenialSafelyAndStopsPromptlyFromNotification() {
+        shadowOf(powerManager).setIsInteractive(true)
+        val store = WatchStore(app)
+        val standby = WatchWakeStandbyKeeper(app)
+        WatchWakeService.testKeeper = standby
+
+        var stopCaptures = 0
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { true },
+            backgroundCommand = { _, _ -> false },
+            onStopBackgroundCapture = { stopCaptures++ },
+        ).also { activeWakes += it }
+
+        // Even with settings enabled, starting while hidden must never request WatchWakeService.
+        grantWakePermissions()
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        store.setBackgroundWake(true)
+        wake.start()
+        idle(200)
+        assertNull(shadowOf(app).nextStartedService, "WatchWake must never start microphone FGS while hidden")
+
+        // Showing the Watch app requests WatchWakeService, but standbyArmed stays false until native admission.
+        wake.appShown()
+        idle(200)
+        val startIntent = shadowOf(app).nextStartedService
+        assertNotNull(startIntent, "visible opt-in must request WatchWakeService")
+        assertEquals(WatchWakeService::class.java.name, startIntent.component?.className)
+        assertFalse(wake.standbyArmed.value, "requesting FGS alone must not publish standbyArmed")
+
+        // Denial during startForeground is safe and never marks standby armed.
+        WatchWakeService.foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
+        val deniedService = Robolectric.buildService(WatchWakeService::class.java, startIntent).create().startCommand(0, 0).get()
+        assertFalse(wake.standbyArmed.value)
+        assertTrue(shadowOf(deniedService).isStoppedBySelf)
+
+        // Genuine admission sets standbyArmed=true and posts ongoing "Wake phrase standby" with Stop action.
+        WatchWakeService.foregroundAdmitter = null
+        assertTrue(standby.requestStart())
+        val retryIntent = shadowOf(app).nextStartedService
+        assertNotNull(retryIntent)
+        val admittedService = Robolectric.buildService(WatchWakeService::class.java, retryIntent).create().startCommand(0, 0).get()
+        assertTrue(wake.standbyArmed.value)
+
+        val notification = shadowOf(admittedService).lastForegroundNotification
+        assertNotNull(notification)
+        assertEquals(WatchWakeService.NOTIFICATION_ID, shadowOf(admittedService).lastForegroundNotificationId)
+        assertEquals("Wake phrase standby", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertNotNull(notification.actions?.firstOrNull { it.title?.toString() == "Stop" })
+
+        // Stop action disables Watch backgroundWake persistently, disarms standby, cancels unsent capture, stops service.
+        val stopIntent = Intent(app, WatchWakeService::class.java).setAction(WatchWakeService.ACTION_STOP)
+        admittedService.onStartCommand(stopIntent, 0, 0)
+        idle(100)
+
+        assertFalse(wake.standbyArmed.value)
+        assertFalse(store.backgroundWake.value, "Stop must persistently disable Watch backgroundWake")
+        assertFalse(WatchStore(app).backgroundWake.value)
+        assertTrue(store.wake.value.enabled, "Stop must not alter phone-owned WatchWakeSettings.enabled")
+        assertEquals(1, stopCaptures)
+        assertTrue(shadowOf(admittedService).isStoppedBySelf)
+        assertNull(shadowOf(app).nextStartedActivity, "Stop must never reopen MainActivity")
+    }
+
+    @Test
+    fun watchHiddenOffToOnEnforcesOnDeviceOnlyAndDispatchesToRealBackgroundOwner() {
+        grantWakePermissions()
         shadowOf(powerManager).setIsInteractive(true)
         recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
-        app.store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
-        app.wake.appShown()
-        idle()
-
-        val setter = assertNotNull(
-            watchBackgroundWakeSetter(),
-            "#661: WatchStore must expose an explicit Watch-local background-wake opt-in setter",
-        )
-        setter.invoke(app.store, true)
-        idle(500)
-
-        val startedFgs = shadowOf(app).nextStartedService
-        assertNotNull(
-            startedFgs,
-            "#661: Explicit Watch background-wake opt-in while Watch activity is visible must start typed microphone FGS",
+        // Strictly on-device-only negative check: without on-device recognition, never falls back to off-device service.
+        assertEquals(
+            AndroidWakeRecognizer.NO_ON_DEVICE_RECOGNIZER,
+            AndroidWakeRecognizer(app, onDeviceAvailable = { false }, onDeviceOnly = true) { false }.unavailable(),
         )
 
-        // Visible -> hidden with no running Activity (inApp = null), then actual screen OFF -> ON.
-        app.wake.appHidden()
-        app.wake.inApp = null
+        val scope = WatchScope(gateway = "https://hermes.example", profile = "default")
+        val store = WatchStore(app)
+        store.phoneScope = scope
+        store.setChat("chat-1", "Work", scope = scope)
+        store.setLive(false)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        store.setBackgroundWake(true)
+
+        val standby = WatchWakeStandbyKeeper(app)
+        WatchWakeService.testKeeper = standby
+
+        var syncResult = true
+        val profileResetGen = 0L
+        var liveVoice = false
+        var liveCallsStarted = 0
+        var quietCalls = 0
+        var recordedSilenceMs: Long? = null
+        val submittedAudio = mutableListOf<ByteArray>()
+        var recordScript: suspend (Long) -> ByteArray? = { ms ->
+            recordedSilenceMs = ms
+            byteArrayOf(1, 2, 3, 4)
+        }
+        lateinit var wake: WatchWake
+        val owner = WatchBackgroundCommandOwner(
+            store = store,
+            synchronizeProfile = { syncResult },
+            profileReset = { profileResetGen },
+            liveVoice = { liveVoice },
+            callActive = { false },
+            startLiveCall = { liveCallsStarted++ },
+            quiet = { quietCalls++ },
+            recordAudio = { ms -> recordScript(ms) },
+            submitAsk = { submittedAudio += it },
+            awaitWakeReleased = { wake.released() },
+            canRecord = { true },
+            deviceLocked = { false },
+            standbyArmed = { standby.armed.value },
+        )
+
+        var claimResult = true
+        var listeningAtClaim: Boolean? = null
+        wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = {
+                listeningAtClaim = wake.listening.value
+                claimResult
+            },
+            backgroundCommand = { commandScope, endMs -> owner.dispatch(commandScope, endMs) },
+            onStopBackgroundCapture = { owner.cancelUnsentCapture() },
+            backgroundBusy = owner.capturing,
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val startIntent = shadowOf(app).nextStartedService
+        assertNotNull(startIntent)
+        val admittedService = Robolectric.buildService(WatchWakeService::class.java, startIntent).create().startCommand(0, 0).get()
+        assertTrue(wake.standbyArmed.value)
+
+        // Leave app (no MainActivity / inApp = null), pass cooldown, then screen OFF -> ON.
+        wake.appHidden()
+        wake.inApp = null
         idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
         screenOffThenOn()
 
-        // Hidden background wake must never fall back to an off-device RecognitionService.
-        if (!AndroidWakeRecognizer.platformOnDevice(app)) {
-            assertNull(
-                ShadowSpeechRecognizer.getLatestSpeechRecognizer(),
-                "#661: Watch hidden background wake must not fall back to off-device RecognitionService",
-            )
-        }
+        val sr = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr, "admitted hidden screen OFF->ON with on-device support must open recognizer")
+        shadowOf(sr).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+
+        assertEquals(false, listeningAtClaim, "wake recognizer must release microphone before claiming and handing off")
+        assertEquals(1, quietCalls)
+        assertEquals(2_500L, recordedSilenceMs)
+        assertEquals(1, submittedAudio.size, "real WatchBackgroundCommandOwner must submit recorded ask for verified target")
+        assertNull(shadowOf(app).nextStartedActivity, "background wake must never launch MainActivity")
+
+        // With liveVoice + store.live enabled, dispatches to startLiveCall without launching MainActivity.
+        liveVoice = true
+        store.setLive(true)
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        val srLive = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(srLive)
+        shadowOf(srLive).triggerOnReadyForSpeech(Bundle())
+        shadowOf(srLive).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+        assertEquals(1, liveCallsStarted, "Watch Live selection must start Live call on verified target")
+        assertNull(shadowOf(app).nextStartedActivity)
+        liveVoice = false
+        store.setLive(false)
+
+        // Counterpart phone claims first: watch dispatches nothing.
+        claimResult = false
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        val sr2 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr2)
+        shadowOf(sr2).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr2).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+        assertEquals(1, submittedAudio.size, "denied paired WakeClaim must prevent watch background dispatch")
+
+        // Failed profile sync or unselected target (null id & botProfile) must refuse without inventing a session.
+        claimResult = true
+        syncResult = false
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        val srUnsynced = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(srUnsynced)
+        shadowOf(srUnsynced).triggerOnReadyForSpeech(Bundle())
+        shadowOf(srUnsynced).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+        assertEquals(1, submittedAudio.size, "failed profile sync must refuse background dispatch")
+
+        syncResult = true
+        store.setChat(null, null, scope = scope)
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        val sr3 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr3)
+        shadowOf(sr3).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr3).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+        assertEquals(1, submittedAudio.size, "unselected chat target must not invent a new session in background")
+        assertEquals(1, liveCallsStarted)
+
+        // Stop cancels an unsent feature-owned recording before submission.
+        store.setChat("chat-1", "Work", scope = scope)
+        recordScript = { awaitCancellation() }
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        val sr4 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr4)
+        shadowOf(sr4).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr4).triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(200)
+        assertTrue(owner.capturing.value, "feature-owned unsent recording is active")
+
+        admittedService.onStartCommand(Intent(app, WatchWakeService::class.java).setAction(WatchWakeService.ACTION_STOP), 0, 0)
+        idle(100)
+        assertFalse(owner.capturing.value, "Stop must cancel unsent feature-owned recording immediately")
+        assertEquals(1, submittedAudio.size, "cancelled unsent recording must never be submitted")
     }
 
     @Test
-    fun watchForegroundScreenOnWindowWorksAndRejectsDuplicateScreenOnOrResumeBudget() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    fun watchForegroundScreenOnWindowDefaultOffAndNegativeControlsHold() {
+        grantWakePermissions()
         shadowOf(powerManager).setIsInteractive(true)
         recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
-        app.store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
-        app.wake.appShown()
-        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        val store = WatchStore(app)
+        val standby = WatchWakeStandbyKeeper(app)
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { true },
+            backgroundCommand = { _, _ -> false },
+        ).also { activeWakes += it }
+        wake.start()
 
+        // Default OFF background wake: visible -> hidden -> screen OFF -> ON starts no FGS and opens no recognizer.
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        wake.appShown()
+        idle(100)
+        wake.appHidden()
+        wake.inApp = null
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        assertNull(shadowOf(app).nextStartedService, "default OFF Watch backgroundWake must not start FGS")
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "default OFF Watch backgroundWake must not listen while hidden")
+
+        // Foreground screen-on wake window works and rejects duplicate ACTION_SCREEN_ON / resume without OFF->ON edge.
+        wake.appShown()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
         screenOffThenOn()
         val first = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
-        assertNotNull(first, "Existing Watch foreground screen-on wake window must be preserved")
+        assertNotNull(first, "existing Watch foreground screen-on wake window must be preserved")
 
-        // Duplicate ACTION_SCREEN_ON while already interactive must not open a fresh window.
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-        idle(500)
-        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Duplicate ACTION_SCREEN_ON must not mint a fresh budget")
+        idle(300)
+        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "duplicate ACTION_SCREEN_ON must not mint a fresh budget")
 
-        // Let the 5-second window expire and verify microphone is released.
         idle(WAKE_SCREEN_WINDOW_MS + 1_000L)
-        assertFalse(app.wake.listening.value, "5-second screen-on window must release the recognizer when expired")
+        assertFalse(wake.listening.value, "5-second screen-on window must release recognizer when expired")
 
-        // Hiding and resuming without an actual screen OFF->ON edge must not mint a fresh budget.
-        app.wake.appHidden()
+        wake.appHidden()
         idle(100)
-        app.wake.appShown()
+        wake.appShown()
         idle(1_000L)
-        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Resume without screen OFF->ON edge must not mint a fresh budget")
-    }
+        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "resume without screen OFF->ON must not mint a fresh budget")
 
-    @Test
-    fun watchDefaultOffHiddenScreenOnAndNegativeControlsNeverOpenRecognizer() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        shadowOf(powerManager).setIsInteractive(true)
-        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        // Negative controls: empty phrases, active recording, and disabled wake setting.
+        store.setWake(WatchWakeSettings(enabled = true, phrases = ""))
+        screenOffThenOn()
+        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "empty phrases must not open recognizer")
 
-        // Default OFF background wake: visible -> hidden -> screen OFF -> ON opens no recognizer.
-        app.store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
-        app.wake.appShown()
-        idle(100)
-        app.wake.appHidden()
-        app.wake.inApp = null
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        wake.appRecording.value = true
+        screenOffThenOn()
+        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "active recording must prevent wake window")
+
+        wake.appRecording.value = false
+        store.setWake(WatchWakeSettings(enabled = false, phrases = "nova"))
         idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
         screenOffThenOn()
-        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Default OFF Watch background wake must not listen while hidden")
-
-        // Negative controls while visible: empty phrases, busy recording, and disabled wake setting.
-        app.wake.appShown()
-        app.store.setWake(WatchWakeSettings(enabled = true, phrases = ""))
-        screenOffThenOn()
-        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Empty wake phrases must not open recognizer")
-
-        app.store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
-        app.wake.appRecording.value = true
-        screenOffThenOn()
-        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Active recording must prevent wake window")
-
-        app.wake.appRecording.value = false
-        app.store.setWake(WatchWakeSettings(enabled = false, phrases = "nova"))
-        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
-        screenOffThenOn()
-        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Disabled watch wake must not open recognizer")
+        assertSame(first, ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "disabled watch wake must not open recognizer")
     }
 }

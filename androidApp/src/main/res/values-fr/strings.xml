@@ -181,4 +181,7 @@
     <string name="notification_live_waiting">Attend votre réponse</string>
     <string name="notification_live_open">Ouvrir</string>
     <string name="notification_live_review">Consulter dans la conversation</string>
+    <string name="notification_wake_standby_title">Veille de phrase d’activation</string>
+    <string name="notification_wake_standby_text">Écoute brièvement quand l’écran s’allume</string>
+    <string name="notification_wake_standby_stop">Arrêter</string>
 </resources>

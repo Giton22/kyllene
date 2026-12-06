@@ -109,6 +109,20 @@ class WatchStore(context: Context) {
         prefs.edit { putString(WAKE, WearJson.encode(value).decodeToString()) }
     }
 
+    private val _backgroundWake = MutableStateFlow(prefs.getBoolean(WAKE_BACKGROUND, false))
+
+    /**
+     * Watch-local opt-in to listen in the short screen-on window when the watch app is not open, using an on-device
+     * recognizer and microphone standby service. Defaults off; toggling it never changes [wake].
+     */
+    val backgroundWake: StateFlow<Boolean> = _backgroundWake.asStateFlow()
+
+    fun setBackgroundWake(on: Boolean) {
+        if (_backgroundWake.value == on) return
+        _backgroundWake.value = on
+        prefs.edit { putBoolean(WAKE_BACKGROUND, on) }
+    }
+
     private val _live = MutableStateFlow(prefs.getBoolean(LIVE, true))
 
     /** Talk live, in a voice call, when the gateway can; off, the watch listens and sends what it heard. */
@@ -146,6 +160,7 @@ class WatchStore(context: Context) {
         const val SPEAK = "speak"
         const val LIVE = "live"
         const val WAKE = "wake"
+        const val WAKE_BACKGROUND = "wake_background"
         const val LAST_REPLY = "last_reply"
         const val ASKED_TO_RING = "asked_to_ring"
         const val MAX_KEPT = 400

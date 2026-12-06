@@ -3,23 +3,32 @@ package dev.hermeskotlin.android.wake
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.os.Bundle
 import android.os.Looper
 import android.os.PowerManager
 import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
 import dev.hermeskotlin.android.notify.AppVisibility
+import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.android.notify.RestartReceiver
 import dev.hermeskotlin.android.notify.VoiceCallService
 import dev.hermeskotlin.core.auth.AuthApi
+import dev.hermeskotlin.core.auth.NativeSession
+import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
@@ -28,35 +37,34 @@ import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.SpokenAudio
 import dev.hermeskotlin.core.voice.VoiceActivity
+import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.ui.voice.BackgroundWakeVoiceKeepAlive
+import dev.hermeskotlin.ui.voice.PhoneBackgroundVoiceOwner
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoiceMedia
+import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.voice.WakeTarget
 import dev.hermeskotlin.wearlink.AndroidWakeRecognizer
 import dev.hermeskotlin.wearlink.WAKE_PLAYBACK_COOLDOWN_MS
+import dev.hermeskotlin.wearlink.WakeSessionEnd
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.descriptors.PrimitiveKind
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
+import kotlinx.coroutines.launch
 import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -66,33 +74,39 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSpeechRecognizer
 import java.time.Duration
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
- * #661 Phase 1 RED + guardrail tests at the real Android Phone entry boundary:
- * - Merged manifest typed microphone FGS declaration distinct from [VoiceCallService].
- * - [PhoneWakeController] + [AppVisibility] + [Intent.ACTION_SCREEN_OFF]/[Intent.ACTION_SCREEN_ON] receiver
- *   and [AndroidWakeRecognizer] boundary across visible->hidden transitions with absent Activity/ViewModel.
- * - Default OFF preservation, foreground preservation, no off-device fallback from hidden mode,
- *   no boot start ([RestartReceiver]), and no invented chat session on unknown/stale state.
+ * Android Phone background wake phrase tests at the real manifest, [PhoneWakeService], [PhoneWakeController],
+ * [AndroidWakeRecognizer], and [PhoneBackgroundVoiceOwner] entry boundaries on Robolectric.
  */
-@OptIn(ExperimentalSerializationApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
 class PhoneBackgroundWakeRedTest {
 
     private val app: Application = RuntimeEnvironment.getApplication()
     private val powerManager: PowerManager = app.getSystemService(PowerManager::class.java)
-    private val defaultEncodingJson = Json {
-        encodeDefaults = true
-        ignoreUnknownKeys = true
-    }
+    private val audioManager: AudioManager = app.getSystemService(AudioManager::class.java)
 
     private val scopes = mutableListOf<CoroutineScope>()
     private val wakeOwners = mutableListOf<Any>()
+    private val controllers = mutableListOf<PhoneWakeController>()
     private val stores = mutableListOf<SettingsStore>()
 
     @After
     fun tearDown() {
+        PhoneWakeService.testKeeper = null
+        PhoneWakeService.testNotifications = null
+        PhoneWakeService.foregroundAdmitter = null
+        audioManager.isMicrophoneMute = false
+        controllers.forEach { it.stop() }
+        controllers.clear()
         stores.forEach { it.update { AppSettings() } }
         wakeOwners.forEach { owner ->
             WakeTarget.resumed(owner, false)
@@ -111,6 +125,13 @@ class PhoneBackgroundWakeRedTest {
         if (ms > 0L) looper.idleFor(Duration.ofMillis(ms)) else looper.idle()
     }
 
+    private fun grantWakePermissions() {
+        shadowOf(app).grantPermissions(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.POST_NOTIFICATIONS,
+        )
+    }
+
     private fun recognitionService(pkg: String, name: String) {
         val info = ResolveInfo().apply {
             serviceInfo = ServiceInfo().apply {
@@ -121,25 +142,35 @@ class PhoneBackgroundWakeRedTest {
         shadowOf(app.packageManager).addResolveInfoForIntent(Intent(RecognitionService.SERVICE_INTERFACE), info)
     }
 
-    private fun phoneBackgroundWakeKey(): String? {
-        val descriptor = AppSettings.serializer().descriptor
-        return (0 until descriptor.elementsCount)
-            .filter { descriptor.getElementDescriptor(it).kind == PrimitiveKind.BOOLEAN }
-            .map { descriptor.getElementName(it) }
-            .firstOrNull { name ->
-                name != "phoneWake" &&
-                    name != "watchWake" &&
-                    name.contains("wake", ignoreCase = true) &&
-                    !name.contains("watch", ignoreCase = true)
-            }
+    private class SuspendingRecorder : VoiceRecorder {
+        var calls = 0
+        var lastActivity: VoiceActivity? = null
+
+        override suspend fun record(activity: VoiceActivity, onLevel: (Float) -> Unit, onSpeech: () -> Unit): Recording {
+            calls++
+            lastActivity = activity
+            awaitCancellation()
+        }
+
+        override fun finish() = Unit
     }
 
-    private fun withBackgroundWakeEnabled(base: AppSettings, key: String): AppSettings {
-        val encoded = defaultEncodingJson.encodeToJsonElement(AppSettings.serializer(), base).jsonObject
-        return defaultEncodingJson.decodeFromJsonElement(
-            AppSettings.serializer(),
-            JsonObject(encoded + (key to JsonPrimitive(true))),
-        )
+    private class NoOpPlayer : SpeechPlayer {
+        override suspend fun play(audio: SpokenAudio) = Unit
+    }
+
+    private class FakeVoiceKeepAlive(var admit: Boolean = false) : VoiceKeepAlive {
+        var holds = 0
+        var releases = 0
+
+        override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
+            holds++
+            return admit
+        }
+
+        override fun release() {
+            releases++
+        }
     }
 
     private class Harness(
@@ -147,29 +178,44 @@ class PhoneBackgroundWakeRedTest {
         val settings: SettingsStore,
         val visibility: AppVisibility,
         val host: ChatHost,
+        val gateways: GatewayRepository,
+        val tokens: NativeTokens,
         val relay: WatchRelay,
         val audio: AudioApi,
+        val notifications: ChatNotifications,
+        val standby: PhoneWakeStandbyKeeper,
+        val recorder: SuspendingRecorder,
+        val userVoiceKeepAlive: FakeVoiceKeepAlive,
+        val backgroundOwner: PhoneBackgroundVoiceOwner,
         val controller: PhoneWakeController,
+        val gateway: GatewayUrl,
     )
 
-    private fun createHarness(): Harness {
+    private fun createHarness(
+        onDeviceAvailable: Boolean = false,
+        admitUserVoiceService: Boolean = false,
+        locked: () -> Boolean = { false },
+        seedVerifiedSession: Boolean = false,
+    ): Harness {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scopes += it }
         val settings = SettingsStore(InMemoryKeyValueStore(), scope).also { stores += it }
         val visibility = AppVisibility(app)
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
-        val http = createHttpClient(MockEngine { error("no network in wake boundary test") }, cookies)
-        val auth = AuthApi(http, cookies)
-        val connection = GatewayConnection(auth, { _, _ -> error("no websocket in wake boundary test") }, scope)
+        val tokens = NativeTokens(InMemoryKeyValueStore())
+        val http = createHttpClient(MockEngine { respond("", HttpStatusCode.ServiceUnavailable) }, cookies)
+        val auth = AuthApi(http, cookies, tokens)
+        val connection = GatewayConnection(auth, { _, _ -> awaitCancellation() }, scope)
         val sessions = SessionsApi(http)
         val audio = AudioApi(http)
         val host = ChatHost(connection, sessions, scope)
+        val gateways = GatewayRepository(InMemoryKeyValueStore())
         val bots = BotsApi(connection)
         val outbox = object : WatchOutbox {
             override suspend fun send(node: String, path: String, data: ByteArray): Boolean = false
             override suspend fun stream(node: String, path: String, data: ByteArray): Boolean = false
         }
         val relay = WatchRelay(
-            gateways = GatewayRepository(InMemoryKeyValueStore()),
+            gateways = gateways,
             auth = auth,
             profiles = ProfileStore(InMemoryKeyValueStore()),
             connection = connection,
@@ -183,19 +229,66 @@ class PhoneBackgroundWakeRedTest {
             settings = settings,
             profilesApi = ProfilesApi(http),
         )
-        val controller = PhoneWakeController(app, settings, visibility, relay)
-        return Harness(scope, settings, visibility, host, relay, audio, controller)
-    }
+        val notifications = ChatNotifications(app)
+        val standby = PhoneWakeStandbyKeeper(app)
+        PhoneWakeService.testKeeper = standby
+        PhoneWakeService.testNotifications = notifications
 
-    private class NoOpRecorder : VoiceRecorder {
-        override suspend fun record(activity: VoiceActivity, onLevel: (Float) -> Unit, onSpeech: () -> Unit): Recording =
-            Recording(byteArrayOf(), "audio/wav", false)
-
-        override fun finish() = Unit
-    }
-
-    private class NoOpPlayer : SpeechPlayer {
-        override suspend fun play(audio: SpokenAudio) = Unit
+        val recorder = SuspendingRecorder()
+        val userVoiceKeepAlive = FakeVoiceKeepAlive(admit = admitUserVoiceService)
+        val bridgeKeepAlive = BackgroundWakeVoiceKeepAlive(userVoiceKeepAlive) { standby.armed.value }
+        val backgroundOwner = PhoneBackgroundVoiceOwner(
+            host = host,
+            gateways = gateways,
+            auth = auth,
+            connection = connection,
+            settings = settings,
+            audio = audio,
+            recorder = recorder,
+            player = NoOpPlayer(),
+            appScope = scope,
+            keepAlive = bridgeKeepAlive,
+            deviceLock = DeviceLock(locked),
+            canRecord = {
+                app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                    !audioManager.isMicrophoneMute
+            },
+            standbyArmed = { standby.armed.value },
+            canPlaySpeech = { true },
+            dispatcher = Dispatchers.Main.immediate,
+        )
+        val gateway = GatewayUrl.parse("https://hermes.example")
+        if (seedVerifiedSession) {
+            scope.launch {
+                gateways.save(SavedGateway(gateway.value))
+                tokens.set(gateway, NativeSession(accessToken = "tok-1", refreshToken = "ref-1"))
+            }
+            host.open(gateway, storedSessionId = "chat-verified-1", title = "Work")
+            idle()
+        }
+        val controller = PhoneWakeController(
+            context = app,
+            settings = settings,
+            visibility = visibility,
+            relay = relay,
+            standby = standby,
+            backgroundWake = backgroundOwner::startWake,
+            onStopBackgroundCapture = backgroundOwner::onStandbyStopped,
+            recognizerFactory = { onDeviceOnly ->
+                AndroidWakeRecognizer(
+                    context = app,
+                    onDeviceAvailable = { onDeviceAvailable },
+                    onDeviceOnly = onDeviceOnly,
+                    createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                    korean = { false },
+                )
+            },
+            deviceLocked = locked,
+        ).also { controllers += it }
+        return Harness(
+            scope, settings, visibility, host, gateways, tokens, relay, audio, notifications,
+            standby, recorder, userVoiceKeepAlive, backgroundOwner, controller, gateway,
+        )
     }
 
     @Suppress("DEPRECATION")
@@ -209,24 +302,20 @@ class PhoneBackgroundWakeRedTest {
         assertTrue(Manifest.permission.FOREGROUND_SERVICE in permissions)
         assertTrue(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE in permissions)
 
-        val wakeMicServices = pkgInfo.services.orEmpty().filter { info ->
-            !info.exported &&
-                (info.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0 &&
-                info.name != VoiceCallService::class.java.name &&
-                !info.name.endsWith(".VoiceCallService")
-        }
+        val service = pkgInfo.services.orEmpty().firstOrNull { it.name == PhoneWakeService::class.java.name }
+        assertNotNull(service, "androidApp manifest must declare PhoneWakeService")
+        assertFalse(service.exported, "PhoneWakeService must be non-exported")
         assertTrue(
-            "#661: androidApp manifest must declare a dedicated non-exported foregroundServiceType=\"microphone\" " +
-                "service for Background wake phrase (distinct from VoiceCallService)",
-            wakeMicServices.isNotEmpty(),
+            (service.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0,
+            "PhoneWakeService must declare foregroundServiceType=\"microphone\"",
         )
+        assertNotEquals(VoiceCallService::class.java.name, service.name)
     }
 
     @Test
-    fun phoneVisibleToHiddenScreenOffToOnWithExplicitOptInArmsDedicatedMicrophoneFgsWithoutActivityOrViewModel() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    fun phoneStandbyIsTruthfulRequestedAloneIsNotArmedAndDenialIsSafe() {
+        grantWakePermissions()
         shadowOf(powerManager).setIsInteractive(true)
-        recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
         val h = createHarness()
         h.controller.start()
@@ -234,126 +323,235 @@ class PhoneBackgroundWakeRedTest {
 
         val activity = Robolectric.buildActivity(Activity::class.java).create().start()
         assertTrue(h.visibility.visible.value)
-        assertFalse("test starts with no ChatScreen/ViewModel bound", WakeTarget.canWake)
 
-        val optInKey = phoneBackgroundWakeKey()
-        assertNotNull(
-            "#661: AppSettings must expose an explicit Phone background-wake opt-in boolean",
-            optInKey,
-        )
+        h.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        idle(200)
 
-        h.settings.update {
-            withBackgroundWakeEnabled(
-                it.copy(phoneWake = true, wakePhrases = "nova", wakeEndSilenceMs = 2_500),
-                optInKey!!,
-            )
-        }
-        idle(1_000)
-
+        // Start was requested, but standby MUST NOT report armed until PhoneWakeService foreground admission succeeds.
         val startedFgs = shadowOf(app).nextStartedService
-        assertNotNull(
-            "#661: Explicit Phone background-wake opt-in while an eligible activity is visible must start a typed microphone FGS",
-            startedFgs,
-        )
-        assertFalse(
-            "Background wake standby must use a dedicated FGS, not VoiceCallService",
-            startedFgs?.component?.className == VoiceCallService::class.java.name,
-        )
+        assertNotNull(startedFgs, "visible opt-in must request PhoneWakeService")
+        assertEquals(PhoneWakeService::class.java.name, startedFgs.component?.className)
+        assertFalse(h.controller.standbyArmed.value, "requesting FGS alone must not publish standby as armed")
 
-        // Visible -> hidden with no running Activity/ViewModel, then screen OFF -> ON.
+        // Simulate platform foreground admission denial: safe, never published as armed, service stops itself.
+        PhoneWakeService.foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
+        val deniedService = Robolectric.buildService(PhoneWakeService::class.java, startedFgs).create().startCommand(0, 0).get()
+        assertFalse(h.controller.standbyArmed.value, "denied FGS admission must leave standbyArmed false")
+        assertTrue(shadowOf(deniedService).isStoppedBySelf, "denied PhoneWakeService must stop itself promptly")
+
+        // Clear denial hook, re-request while visible, and admit via real PhoneWakeService.
+        PhoneWakeService.foregroundAdmitter = null
+        assertTrue(h.standby.requestStart())
+        val retryIntent = shadowOf(app).nextStartedService
+        assertNotNull(retryIntent)
+        val admittedService = Robolectric.buildService(PhoneWakeService::class.java, retryIntent).create().startCommand(0, 0).get()
+
+        assertTrue(h.controller.standbyArmed.value, "standbyArmed must become true after microphone FGS admission")
+        val fgNotification = shadowOf(admittedService).lastForegroundNotification
+        assertNotNull(fgNotification, "admitted PhoneWakeService must post its ongoing notification")
+        assertEquals(ChatNotifications.WAKE_STANDBY_ID, shadowOf(admittedService).lastForegroundNotificationId)
+        assertEquals("Wake phrase standby", fgNotification.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue((fgNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        val stopAction = fgNotification.actions?.firstOrNull { it.title?.toString() == "Stop" }
+        assertNotNull(stopAction, "Wake phrase standby notification must expose a Stop action")
+
         activity.stop()
-        assertFalse(h.visibility.visible.value)
-        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
-
-        shadowOf(powerManager).setIsInteractive(false)
-        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
-        idle(200)
-
-        shadowOf(powerManager).setIsInteractive(true)
-        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-        idle(1_000)
-
-        // Hidden mode must never fall back to an off-device RecognitionService when on-device recognition is unavailable.
-        if (!AndroidWakeRecognizer.platformOnDevice(app)) {
-            assertNull(
-                "#661: Hidden background wake must not fall back to off-device RecognitionService",
-                ShadowSpeechRecognizer.getLatestSpeechRecognizer(),
-            )
-        }
+        idle()
     }
 
     @Test
-    fun phoneDefaultOffHiddenScreenOffToOnDoesNotStartFgsOrOpenRecognizer() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    fun phoneHiddenModeIsStrictlyOnDeviceOnlyAndLanguageErrorStaysSilent() {
+        grantWakePermissions()
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+
+        // Without on-device recognition, hidden onDeviceOnly recognizer refuses without creating an off-device recognizer.
+        val strictNoOnDevice = AndroidWakeRecognizer(app, onDeviceAvailable = { false }, onDeviceOnly = true) { false }
+        assertEquals(AndroidWakeRecognizer.NO_ON_DEVICE_RECOGNIZER, strictNoOnDevice.unavailable())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scopes += it }
+        var end: WakeSessionEnd? = null
+        scope.launch { end = strictNoOnDevice.session({}, {}) }
+        idle()
+        assertEquals(WakeSessionEnd.Unavailable(AndroidWakeRecognizer.NO_ON_DEVICE_RECOGNIZER), end)
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "onDeviceOnly must never open off-device SpeechRecognizer")
+
+        // On-device availability is not language support: ERROR_LANGUAGE_NOT_SUPPORTED returns Unavailable without fallback.
+        val strictOnDevice = AndroidWakeRecognizer(
+            context = app,
+            onDeviceAvailable = { true },
+            onDeviceOnly = true,
+            createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+        ) { false }
+        var langEnd: WakeSessionEnd? = null
+        scope.launch { langEnd = strictOnDevice.session({}, {}) }
+        idle()
+        val sr = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr)
+        shadowOf(sr).triggerOnError(12) // ERROR_LANGUAGE_NOT_SUPPORTED
+        idle()
+        assertEquals(WakeSessionEnd.Unavailable(AndroidWakeRecognizer.NO_LANGUAGE), langEnd)
+    }
+
+    @Test
+    fun phoneHiddenOffToOnWithOnDeviceRecognitionDispatchesToRealBackgroundOwnerWithoutActivity() {
+        grantWakePermissions()
         shadowOf(powerManager).setIsInteractive(true)
         recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
-        val h = createHarness()
-        h.settings.update { it.copy(phoneWake = true, wakePhrases = "nova") }
+        val h = createHarness(onDeviceAvailable = true, seedVerifiedSession = true)
         h.controller.start()
         idle()
 
         val activity = Robolectric.buildActivity(Activity::class.java).create().start()
-        assertTrue(h.visibility.visible.value)
+        h.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova", wakeEndSilenceMs = 2_500) }
+        idle(200)
+
+        // Admit PhoneWakeService while visible.
+        val startIntent = shadowOf(app).nextStartedService
+        assertNotNull(startIntent)
+        Robolectric.buildService(PhoneWakeService::class.java, startIntent).create().startCommand(0, 0)
+        assertTrue(h.controller.standbyArmed.value)
+
+        // Leave foreground with no Activity / ChatScreen / ViewModel bound.
         activity.stop()
         assertFalse(h.visibility.visible.value)
+        assertFalse(WakeTarget.canWake)
         idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
 
+        // Genuine screen OFF -> ON opens the on-device recognizer in hidden mode.
         shadowOf(powerManager).setIsInteractive(false)
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
         idle(200)
         shadowOf(powerManager).setIsInteractive(true)
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
-        idle(2_000)
+        idle(300)
 
-        assertNull("Default OFF background wake must not start any FGS", shadowOf(app).nextStartedService)
-        assertNull("Default OFF background wake must not open recognizer while hidden", ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        val sr = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
+        assertNotNull(sr, "admitted hidden screen OFF->ON with on-device support must open recognizer")
+
+        // Duplicate ACTION_SCREEN_ON while already on must not open a fresh recognizer.
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        idle(100)
+        assertSame(sr, ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+
+        // Valid on-device recognition dispatches to the real PhoneBackgroundVoiceOwner without opening any Activity.
+        val shadowSr = shadowOf(sr)
+        shadowSr.triggerOnReadyForSpeech(Bundle())
+        shadowSr.triggerOnPartialResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova check status"))
+        })
+        idle(300)
+
+        assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase, "real app-scoped owner must start Talk")
+        assertTrue(h.backgroundOwner.chat.value.manual)
+        assertEquals(1, h.recorder.calls, "real VoiceController must start recording on verified session")
+        assertEquals(2_500L, h.recorder.lastActivity?.silenceMs)
+        assertNull(shadowOf(app).nextStartedActivity, "background wake must never open visible UI")
+
+        h.backgroundOwner.voice.stopChat()
+        idle()
     }
 
     @Test
-    fun phoneForegroundWakeBehaviorPreservedAndNegativeControlsHold() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    fun phoneNotificationStopDisablesStandbyPreservesUserOwnedVoiceAndDoesNotRearm() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+
+        val h = createHarness(onDeviceAvailable = true, admitUserVoiceService = true, seedVerifiedSession = true)
+        h.controller.start()
+        idle()
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        idle(200)
+
+        val startIntent = shadowOf(app).nextStartedService
+        assertNotNull(startIntent)
+        val service = Robolectric.buildService(PhoneWakeService::class.java, startIntent).create().startCommand(0, 0).get()
+        assertTrue(h.controller.standbyArmed.value)
+
+        // Start a user-owned Talk turn (promoted to user-owned VoiceKeepAlive).
+        assertTrue(h.backgroundOwner.startWake(2_500))
+        idle(100)
+        assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase)
+
+        // Tap Stop in the Wake phrase standby notification.
+        val stopIntent = Intent(app, PhoneWakeService::class.java).setAction(PhoneWakeService.ACTION_STOP)
+        service.onStartCommand(stopIntent, 0, 0)
+        idle(100)
+
+        assertFalse(h.controller.standbyArmed.value, "Stop must disarm standby immediately")
+        assertEquals(false, h.settings.settings.value?.phoneWakeBackground, "Stop must turn off background wake persistently")
+        assertEquals(true, h.settings.settings.value?.phoneWake, "Stop must not alter master phoneWake setting")
+        assertTrue(shadowOf(service).isStoppedBySelf, "Stop must stop PhoneWakeService promptly")
+        assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase, "Stop must not stop an already user-owned Talk/Live")
+        assertNull(shadowOf(app).nextStartedActivity, "Stop/opt-out must never reopen UI")
+
+        // Leaving and turning screen OFF -> ON does not spontaneously rearm standby.
+        h.backgroundOwner.voice.stopChat()
+        activity.stop()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        shadowOf(powerManager).setIsInteractive(false)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idle(200)
+        shadowOf(powerManager).setIsInteractive(true)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        idle(500)
+        assertFalse(h.controller.standbyArmed.value)
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+    }
+
+    @Test
+    fun phoneDefaultOffForegroundPreservedAndBootOrPolicyDenialsHold() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO) // POST_NOTIFICATIONS omitted first
         shadowOf(powerManager).setIsInteractive(true)
         recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
-        val h = createHarness()
-        val owner = Any().also { wakeOwners += it }
-        val voice = VoiceController(h.audio, NoOpRecorder(), NoOpPlayer(), h.scope, h.scope)
-        WakeTarget.bind(owner, voice) { }
-        WakeTarget.resumed(owner, true)
-
-        // Empty phrases never open recognizer even while visible.
-        h.settings.update { it.copy(phoneWake = true, wakePhrases = "") }
-        h.controller.start()
-        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
-        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
-        idle(1_500)
-        assertNull("Empty wake phrases must not open SpeechRecognizer", ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-
-        // With phrases configured and Activity visible, foreground wake still uses the installed recognizer.
-        activity.stop()
-        idle(100)
-        h.settings.update { it.copy(phoneWake = true, wakePhrases = "nova") }
-        idle(100)
-        val foregroundActivity = Robolectric.buildActivity(Activity::class.java).create().start()
-        idle(1_500)
-        val foregroundRecognizer = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
-        assertNotNull("Existing foreground wake behavior must be preserved", foregroundRecognizer)
-        assertNull("Foreground-only wake must not start any FGS", shadowOf(app).nextStartedService)
-        foregroundActivity.stop()
-        idle(200)
-    }
-
-    @Test
-    fun phoneBootReceiverAndUnknownSessionNeverStartWakeFgsOrInventChat() {
+        // Boot / package replace never starts PhoneWakeService.
         RestartReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
         RestartReceiver().onReceive(app, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
         idle()
-        assertNull("#661: Boot/package-replace must never start a wake FGS", shadowOf(app).nextStartedService)
+        assertNull(shadowOf(app).nextStartedService, "Boot/package-replace must never start a wake FGS")
 
-        val h = createHarness()
-        assertNull(h.host.session.value)
-        assertFalse(WakeTarget.wake(2_000))
-        assertEquals(null, h.host.session.value)
+        // Hidden startup with persisted phoneWakeBackground=true must never start PhoneWakeService from background.
+        val hidden = createHarness()
+        hidden.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        hidden.controller.start()
+        idle(200)
+        assertFalse(hidden.visibility.visible.value)
+        assertNull(shadowOf(app).nextStartedService, "background wake must never start FGS while hidden")
+
+        // Even while visible, missing POST_NOTIFICATIONS or muted mic prevents FGS start.
+        val visibleNoNotif = Robolectric.buildActivity(Activity::class.java).create().start()
+        idle(200)
+        assertNull(shadowOf(app).nextStartedService, "missing POST_NOTIFICATIONS must block FGS start")
+
+        grantWakePermissions()
+        audioManager.isMicrophoneMute = true
+        hidden.settings.update { it.copy(wakePhrases = "nova hermes") }
+        idle(200)
+        assertNull(shadowOf(app).nextStartedService, "muted microphone must block FGS start")
+        audioManager.isMicrophoneMute = false
+        visibleNoNotif.stop()
+        hidden.controller.stop()
+        idle()
+
+        // Default OFF preserves foreground wake without starting any FGS, and never invents a chat when none is open.
+        val fg = createHarness()
+        val owner = Any().also { wakeOwners += it }
+        val voice = VoiceController(fg.audio, SuspendingRecorder(), NoOpPlayer(), fg.scope, fg.scope)
+        WakeTarget.bind(owner, voice) { }
+        WakeTarget.resumed(owner, true)
+        fg.settings.update { it.copy(phoneWake = true, phoneWakeBackground = false, wakePhrases = "nova") }
+        fg.controller.start()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        val fgActivity = Robolectric.buildActivity(Activity::class.java).create().start()
+        idle(1_500)
+        assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "foreground wake must still work with background OFF")
+        assertNull(shadowOf(app).nextStartedService, "default OFF background wake must not start any FGS")
+        assertNull(fg.host.session.value)
+        assertFalse(fg.backgroundOwner.startWake(2_000), "missing ChatHost session must refuse without inventing a chat")
+        assertNull(fg.host.session.value)
+        fgActivity.stop()
+        idle()
     }
 }

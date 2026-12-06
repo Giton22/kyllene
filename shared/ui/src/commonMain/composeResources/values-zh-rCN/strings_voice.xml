@@ -94,6 +94,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">手机唤醒词</string>
     <string name="settings_phone_wake_detail">仅在打开聊天时聆听 5 秒，使用这部手机的语音识别。从不在后台或屏幕关闭时聆听。没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
+    <string name="settings_phone_wake_background">后台唤醒词</string>
+    <string name="settings_phone_wake_background_detail">应用不在屏幕上时监听你的唤醒词。</string>
     <string name="settings_watch_wake">手表唤醒词</string>
     <string name="settings_watch_wake_detail">仅在应用打开、手表屏幕亮起时聆听 5 秒，使用手表的语音识别。没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
     <string name="settings_wake_phrases">唤醒词</string>
@@ -103,4 +105,5 @@
     <string name="settings_wake_end_detail">仅用于由唤醒词发起的请求。</string>
     <string name="settings_wake_seconds">%1$s 秒</string>
     <string name="settings_wake_state_no_microphone">请允许使用麦克风以打开手机唤醒词。</string>
+    <string name="settings_wake_state_no_notifications">请允许通知以打开后台唤醒词。</string>
 </resources>

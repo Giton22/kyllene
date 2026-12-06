@@ -94,6 +94,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Ébresztőkifejezés a telefonon</string>
     <string name="settings_phone_wake_detail">Csak 5 másodpercig figyel, amikor egy csevegés megnyílik, a telefon beszédfelismerésével. Soha nem a háttérben vagy kikapcsolt képernyővel. Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
+    <string name="settings_phone_wake_background">Háttérben futó ébresztőkifejezés</string>
+    <string name="settings_phone_wake_background_detail">Figyel az ébresztőkifejezésre, amikor az alkalmazás nincs a képernyőn.</string>
     <string name="settings_watch_wake">Ébresztőkifejezés az órán</string>
     <string name="settings_watch_wake_detail">Csak 5 másodpercig figyel, amikor az óra képernyője bekapcsol nyitott alkalmazással, az óra beszédfelismerésével. Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
     <string name="settings_wake_phrases">Ébresztőkifejezések</string>
@@ -103,4 +105,5 @@
     <string name="settings_wake_end_detail">Csak ébresztőkifejezéssel indított kérésekhez.</string>
     <string name="settings_wake_seconds">%1$s másodperc</string>
     <string name="settings_wake_state_no_microphone">Engedélyezd a mikrofont a telefon ébresztőkifejezésének bekapcsolásához.</string>
+    <string name="settings_wake_state_no_notifications">Engedélyezd az értesítéseket a háttérben futó ébresztőkifejezés bekapcsolásához.</string>
 </resources>

@@ -179,4 +179,7 @@
     <string name="notification_live_waiting">Rád vár</string>
     <string name="notification_live_open">Megnyitás</string>
     <string name="notification_live_review">Ellenőrzés a beszélgetésben</string>
+    <string name="notification_wake_standby_title">Ébresztőkifejezés készenlét</string>
+    <string name="notification_wake_standby_text">Röviden figyel, amikor a képernyő bekapcsol</string>
+    <string name="notification_wake_standby_stop">Leállítás</string>
 </resources>

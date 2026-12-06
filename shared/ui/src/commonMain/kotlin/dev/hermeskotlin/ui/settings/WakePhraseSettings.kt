@@ -30,6 +30,8 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.settings_phone_wake
+import dev.hermeskotlin.ui.resources.settings_phone_wake_background
+import dev.hermeskotlin.ui.resources.settings_phone_wake_background_detail
 import dev.hermeskotlin.ui.resources.settings_phone_wake_detail
 import dev.hermeskotlin.ui.resources.settings_wake_end
 import dev.hermeskotlin.ui.resources.settings_wake_end_detail
@@ -38,9 +40,11 @@ import dev.hermeskotlin.ui.resources.settings_wake_phrases_detail
 import dev.hermeskotlin.ui.resources.settings_wake_save
 import dev.hermeskotlin.ui.resources.settings_wake_seconds
 import dev.hermeskotlin.ui.resources.settings_wake_state_no_microphone
+import dev.hermeskotlin.ui.resources.settings_wake_state_no_notifications
 import dev.hermeskotlin.ui.resources.settings_watch_wake
 import dev.hermeskotlin.ui.resources.settings_watch_wake_detail
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
+import dev.hermeskotlin.ui.voice.rememberNotificationPermission
 import dev.hermeskotlin.wearlink.WakeEndSilence
 import dev.hermeskotlin.wearlink.WakePhrases
 import org.jetbrains.compose.resources.stringResource
@@ -48,13 +52,17 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Settings › Voice › the wake phrase on the phone and the watch, rows of the Voice section under Phone Live. Both
  * switches start off and no phrase is built in: blank, neither device listens. Turning the phone's switch on asks for
- * the microphone, and it stays off if that's refused; nothing else here asks, and the window itself never does. The
- * watch's rows are stored here and sent to it in the phone's status.
+ * the microphone, and it stays off if that's refused; turning Background wake phrase on asks for the microphone and
+ * notifications, stays independent of Phone wake phrase (never enabling it), and defaults off. The watch's rows are
+ * stored here and sent to it in the phone's status; the watch keeps its own Background wake phrase switch locally.
  */
 @Composable
 internal fun WakePhraseSettings(settings: AppSettings, onUpdate: ((AppSettings) -> AppSettings) -> Unit) {
     val microphone = rememberMicrophonePermission()
+    val notifications = rememberNotificationPermission()
     var needsMicrophone by remember { mutableStateOf(false) }
+    var needsBackgroundMicrophone by remember { mutableStateOf(false) }
+    var needsBackgroundNotifications by remember { mutableStateOf(false) }
     SwitchRow(
         title = stringResource(Res.string.settings_phone_wake),
         detail = stringResource(Res.string.settings_phone_wake_detail),
@@ -71,6 +79,32 @@ internal fun WakePhraseSettings(settings: AppSettings, onUpdate: ((AppSettings) 
         },
     )
     if (needsMicrophone && !settings.phoneWake) Note(stringResource(Res.string.settings_wake_state_no_microphone))
+    Divider()
+    SwitchRow(
+        title = stringResource(Res.string.settings_phone_wake_background),
+        detail = stringResource(Res.string.settings_phone_wake_background_detail),
+        checked = settings.phoneWakeBackground,
+        onCheckedChange = { on ->
+            if (!on) {
+                needsBackgroundMicrophone = false
+                needsBackgroundNotifications = false
+                onUpdate { it.copy(phoneWakeBackground = false) }
+            } else {
+                microphone.withMicrophone(onDenied = { needsBackgroundMicrophone = true }) {
+                    needsBackgroundMicrophone = false
+                    notifications.withNotifications(onDenied = { needsBackgroundNotifications = true }) {
+                        needsBackgroundNotifications = false
+                        onUpdate { it.copy(phoneWakeBackground = true) }
+                    }
+                }
+            }
+        },
+    )
+    if (needsBackgroundMicrophone && !settings.phoneWakeBackground) {
+        Note(stringResource(Res.string.settings_wake_state_no_microphone))
+    } else if (needsBackgroundNotifications && !settings.phoneWakeBackground) {
+        Note(stringResource(Res.string.settings_wake_state_no_notifications))
+    }
     Divider()
     SwitchRow(
         title = stringResource(Res.string.settings_watch_wake),

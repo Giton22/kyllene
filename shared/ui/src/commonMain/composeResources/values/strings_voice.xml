@@ -100,6 +100,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Phone wake phrase</string>
     <string name="settings_phone_wake_detail">Listens only for 5 seconds as a chat opens, with this phone's speech recognition. Never in the background or with the screen off. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_phone_wake_background">Background wake phrase</string>
+    <string name="settings_phone_wake_background_detail">Listen for your wake phrase when the app is not on screen.</string>
     <string name="settings_watch_wake">Watch wake phrase</string>
     <string name="settings_watch_wake_detail">Listens only for 5 seconds as the watch screen turns on with the app open, with the watch's speech recognition. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
     <string name="settings_wake_phrases">Wake phrases</string>
@@ -109,4 +111,5 @@
     <string name="settings_wake_end_detail">Only for requests a wake phrase started.</string>
     <string name="settings_wake_seconds">%1$s seconds</string>
     <string name="settings_wake_state_no_microphone">Allow the microphone to turn on the phone wake phrase.</string>
+    <string name="settings_wake_state_no_notifications">Allow notifications to turn on background wake phrase.</string>
 </resources>

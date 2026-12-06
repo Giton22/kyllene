@@ -94,6 +94,8 @@
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Aktivierungswort am Telefon</string>
     <string name="settings_phone_wake_detail">Hört nur 5 Sekunden lang zu, wenn ein Chat geöffnet wird, mit der Spracherkennung dieses Telefons. Nie im Hintergrund oder bei ausgeschaltetem Bildschirm. Ohne den On-Device-Erkenner von Android wird der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.</string>
+    <string name="settings_phone_wake_background">Aktivierungswort im Hintergrund</string>
+    <string name="settings_phone_wake_background_detail">Auf dein Aktivierungswort achten, wenn die App nicht auf dem Bildschirm ist.</string>
     <string name="settings_watch_wake">Aktivierungswort an der Uhr</string>
     <string name="settings_watch_wake_detail">Hört nur 5 Sekunden lang zu, wenn der Bildschirm der Uhr bei geöffneter App angeht, mit der Spracherkennung der Uhr. Ohne den On-Device-Erkenner von Android wird der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.</string>
     <string name="settings_wake_phrases">Aktivierungswörter</string>
@@ -103,4 +105,5 @@
     <string name="settings_wake_end_detail">Nur für Anfragen, die ein Aktivierungswort gestartet hat.</string>
     <string name="settings_wake_seconds">%1$s Sekunden</string>
     <string name="settings_wake_state_no_microphone">Erlaube das Mikrofon, um das Aktivierungswort am Telefon einzuschalten.</string>
+    <string name="settings_wake_state_no_notifications">Erlaube Benachrichtigungen, um das Aktivierungswort im Hintergrund einzuschalten.</string>
 </resources>
