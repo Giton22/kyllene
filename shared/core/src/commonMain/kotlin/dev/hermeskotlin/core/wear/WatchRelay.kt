@@ -52,6 +52,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -162,6 +164,22 @@ class WatchRelay(
     private var sessionScope: CoroutineScope? = null
     private var turn: Job? = null
     private var turnAskId: String? = null
+
+    /**
+     * A recorded watch ask (a recording the gateway transcribes) and the one-use owner of its final reply: only that
+     * request's own terminal is told and voiced, never another turn the chat ran meanwhile.
+     */
+    private class RecordedTurn {
+        val reply = ChatSession.ManualReply()
+        @kotlin.concurrent.Volatile var session: ChatSession? = null
+    }
+    private var recordedTurn: RecordedTurn? = null
+
+    /**
+     * Asks the watch stopped before they got here, the newest last. Stop is a message and a recording comes on a
+     * channel, so the Stop can land while the recording is still being read; its ask then goes no further.
+     */
+    private val stoppedBeforeAsked = ArrayDeque<String>()
     private val turnLock = Mutex()
     private var heldChat: String? = null
     private var releaseLater: Job? = null
@@ -187,14 +205,25 @@ class WatchRelay(
         asking = true
         scope.launch {
             turnLock.withLock {
+                // Stopped on the watch before it got here: as if the Stop had come after it, nothing is sent. Another
+                // ask being answered meanwhile is not this one's: it keeps its turn, its Stop and the busy hold.
+                if (stoppedBeforeAsked.remove(ask.id)) {
+                    if (turn?.isActive != true) {
+                        asking = false
+                        releaseHeldChatLater()
+                    }
+                    return@withLock
+                }
                 // Joined, so the old turn's last update can't land after the new one's first.
                 turn?.cancelAndJoin()
                 releaseLater?.cancel()
                 turnAskId = ask.id
+                val recorded = if (recording != null) RecordedTurn() else null
+                recordedTurn = recorded
                 asking = true
                 turn = scope.launch {
                     try {
-                        answer(node, ask, recording)
+                        answer(node, ask, recording, recorded)
                     } finally {
                         if (turnAskId == ask.id) {
                             asking = false
@@ -241,16 +270,29 @@ class WatchRelay(
         }
     }
 
-    /** The watch asked to stop: the running turn ends and the voice goes quiet. */
+    /**
+     * The watch asked to stop: the running turn ends and the voice goes quiet. A recorded ask retires its own reply
+     * first, so nothing of it is told or voiced afterwards, and is stopped remotely only through its own admission
+     * (or, on the legacy gateway, its own observed running reply); never another request's turn.
+     */
     fun stop(askId: String) {
         scope.launch {
-            val stopped = turnLock.withLock {
-                if (askId != turnAskId) return@withLock false
+            val (stopped, recorded, cancelOwned) = turnLock.withLock {
+                if (askId != turnAskId) {
+                    // Its recording may still be on its way (see stoppedBeforeAsked); a few are kept.
+                    if (askId !in stoppedBeforeAsked) stoppedBeforeAsked.addLast(askId)
+                    while (stoppedBeforeAsked.size > STOPPED_BEFORE_ASKED_KEPT) stoppedBeforeAsked.removeFirst()
+                    return@withLock Triple(false, false, null)
+                }
+                val owner = recordedTurn
+                val cancel = owner?.session?.prepareManualStop(owner.reply)
                 turn?.cancel()
                 asking = false
-                true
+                Triple(true, owner != null, cancel)
             }
-            if (stopped) _session.value?.takeIf { it.state.value.running }?.interrupt()
+            if (!stopped) return@launch
+            if (recorded) cancelOwned?.invoke()
+            else _session.value?.takeIf { it.state.value.running }?.interrupt()
         }
     }
 
@@ -573,7 +615,7 @@ class WatchRelay(
         scope.cancel()
     }
 
-    private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?) {
+    private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?, recorded: RecordedTurn? = null) {
         var seq = 0
         var last = ReplyUpdate(ask.id, ReplyPhase.Sending, chatId = ask.chatId)
         suspend fun tell(update: ReplyUpdate) {
@@ -630,37 +672,60 @@ class WatchRelay(
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
-        if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
-        session.state.value.storedSessionId?.let(::holdChat)
+        // A recorded ask (a recording the gateway transcribes) owns its final: its own terminal is told and voiced, not
+        // the last reply the chat shows. Typed asks and the other bridges keep the stock path.
+        recorded?.session = session
+        val manual = recorded?.reply
+        val terminal = try {
+            val sent = if (manual == null) session.send(text) else session.sendManual(text, manual)
+            if (!sent) return fail(session.state.value.error ?: "Couldn't send that.")
+            session.state.value.storedSessionId?.let(::holdChat)
 
-        // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
-        // Its own job, joined, so its last tell can't race the final one below for the next seq.
-        val streaming = scope.launch {
-            session.state.map(::progressOf).distinctUntilChanged().conflate().collect { progress ->
-                tell(
-                    last.copy(
-                        phase = progress.phase,
-                        chatId = progress.chatId,
-                        title = progress.title,
-                        text = progress.text,
-                        activity = progress.activity,
-                        model = progress.model,
-                        contextPercent = progress.contextPercent,
-                    ),
-                )
-                delay(UPDATE_EVERY_MS)
+            // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
+            // Its own job, joined, so its last tell can't race the final one below for the next seq.
+            val streaming = scope.launch {
+                session.state.map(::progressOf).distinctUntilChanged().conflate().collect { progress ->
+                    tell(
+                        last.copy(
+                            phase = progress.phase,
+                            chatId = progress.chatId,
+                            title = progress.title,
+                            text = progress.text,
+                            activity = progress.activity,
+                            model = progress.model,
+                            contextPercent = progress.contextPercent,
+                        ),
+                    )
+                    delay(UPDATE_EVERY_MS)
+                }
             }
-        }
-        try {
-            withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
-            session.state.first { !it.running }
+            try {
+                if (manual == null) {
+                    withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
+                    session.state.first { !it.running }
+                } else {
+                    // A canonical queued request can outlive another device making the shared chat idle; the legacy
+                    // receipt already published Running or saw its own terminal ordered with its acknowledgement.
+                    combine(session.state, manual.settlement) { chat, settlement ->
+                        when (settlement) {
+                            ChatSession.ManualReply.Settlement.Shared -> !chat.running
+                            ChatSession.ManualReply.Settlement.Pending -> false
+                            else -> true
+                        }
+                    }.first { it }
+                }
+            } finally {
+                withContext(NonCancellable) { streaming.cancelAndJoin() }
+            }
+            manual?.let { session.takeManualTerminal(it) }
         } finally {
-            withContext(NonCancellable) { streaming.cancelAndJoin() }
+            if (manual != null) withContext(NonCancellable) { session.takeManualTerminal(manual) }
         }
+        if (manual != null) currentCoroutineContext().ensureActive()
 
         val state = session.state.value
         state.storedSessionId?.let(::holdChat)
-        val reply = replyAfter(state)
+        val reply = if (manual == null) replyAfter(state) else null
         val done = last.copy(
             chatId = state.storedSessionId ?: last.chatId,
             title = state.title,
@@ -668,10 +733,18 @@ class WatchRelay(
             model = modelOf(state) ?: last.model,
             contextPercent = contextPercentOf(state) ?: last.contextPercent,
         )
-        if (reply?.outcome == TurnOutcome.Error) {
-            return tell(done.copy(phase = ReplyPhase.Failed, text = clipForWatch(reply.text), error = reply.error ?: "The turn failed."))
+        if (terminal?.failed == true || reply?.outcome == TurnOutcome.Error) {
+            return tell(
+                done.copy(
+                    phase = ReplyPhase.Failed,
+                    text = clipForWatch(reply?.text.orEmpty()),
+                    error = terminal?.error ?: reply?.error ?: "The turn failed.",
+                ),
+            )
         }
-        val replyText = reply?.text.orEmpty()
+        // A recorded ask's Done text (also the watch's own-voice fallback) is its owned final only, never the row the
+        // chat shows, which may be another request's reply; no owned final (settled uncertain) is told as no reply.
+        val replyText = if (manual == null) reply?.text.orEmpty() else terminal?.body.orEmpty()
         // Only punctuation left ("?!", say) has no words to voice and makes no pieces: nothing to read, not "coming".
         val spoken = if (ask.speak && reply?.outcome != TurnOutcome.Interrupted) speakableText(replyText).takeIf(::hasWordsToSay).orEmpty() else ""
         tell(done.copy(phase = ReplyPhase.Done, text = clipForWatch(replyText), speech = if (spoken.isEmpty()) ReplySpeech.Off else ReplySpeech.Coming))
@@ -766,6 +839,7 @@ class WatchRelay(
         private const val MAX_TITLE = 80
         private const val CONNECT_MS = 10_000L
         private const val TURN_START_MS = 15_000L
+        private const val STOPPED_BEFORE_ASKED_KEPT = 8
         private const val UPDATE_EVERY_MS = 400L
         private const val RELEASE_AFTER_MS = 30_000L
         private const val LIVE_VOICE_CHECK_MS = 5 * 60_000L
