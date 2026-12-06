@@ -38,9 +38,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Lucide
@@ -121,7 +123,8 @@ internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyI
 internal fun Modifier.gallerySwipe(gallery: ViewerGallery?, enabled: () -> Boolean = { true }): Modifier {
     if (isDesktop || gallery == null || gallery.images.size < 2) return this
     val canSwipe by rememberUpdatedState(enabled)
-    return pointerInput(gallery) {
+    val leftSwipeStep = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+    return pointerInput(gallery, leftSwipeStep) {
         val swipeDistance = 48.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -133,7 +136,7 @@ internal fun Modifier.gallerySwipe(gallery: ViewerGallery?, enabled: () -> Boole
                 val distance = change.position - down.position
                 if (!change.pressed) {
                     if (horizontal && abs(distance.x) >= swipeDistance) {
-                        gallery.move(if (distance.x < 0f) 1 else -1)
+                        gallery.move(if (distance.x < 0f) leftSwipeStep else -leftSwipeStep)
                     }
                     break
                 }
