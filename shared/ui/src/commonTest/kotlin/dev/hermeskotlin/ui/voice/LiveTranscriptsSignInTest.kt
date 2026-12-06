@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -300,6 +301,7 @@ class LiveTranscriptsSignInTest {
         val relay = WatchRelay(
             gateways, phone.auth, ProfileStore(phone.keys), phone.connection, sessions, AudioApi(phone.g.client),
             ChatHost(phone.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings,
+            ProfilesApi(phone.g.client),
         )
         val calls = WatchCalls(relay, AudioApi(phone.g.client), outbox, backgroundScope, transcripts = phone.store(dao, signInAfter = 2))
 

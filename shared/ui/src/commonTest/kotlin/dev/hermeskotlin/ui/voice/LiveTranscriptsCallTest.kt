@@ -21,6 +21,7 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -294,7 +295,7 @@ class LiveTranscriptsCallTest {
             override suspend fun send(node: String, path: String, data: ByteArray) = true
             override suspend fun stream(node: String, path: String, data: ByteArray) = true
         }
-        val relay = WatchRelay(gateways, auth, ProfileStore(keys), connection, sessions, AudioApi(g.client), ChatHost(connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings)
+        val relay = WatchRelay(gateways, auth, ProfileStore(keys), connection, sessions, AudioApi(g.client), ChatHost(connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, ProfilesApi(g.client))
         val store = store(dao, { "acct-A" }, clock)
         val calls = WatchCalls(relay, AudioApi(g.client), outbox, backgroundScope, transcripts = store)
 
