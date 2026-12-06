@@ -22,48 +22,55 @@ import androidx.core.app.PendingIntentCompat
 import androidx.core.content.ContextCompat
 import dev.hermeskotlin.ui.voice.BackgroundTalkAudioGate
 import dev.hermeskotlin.ui.voice.BackgroundTalkController
+import dev.hermeskotlin.ui.voice.voiceKeyEvent
 import org.koin.core.context.GlobalContext
 
 /**
  * Android permission, competing-audio, and transient focus gate for hidden Talk.
- * Never requests audio focus during standby, and yields to calls, Read aloud, and active media playback.
+ * Never requests audio focus during standby, fails closed when audio state cannot be verified,
+ * yields to calls, Read aloud, and active media playback (without treating a pending microphone FGS hold as our own
+ * playback), and stops hidden Talk on permanent or transient focus loss without restarting on regain.
  */
 class AndroidTalkAudioGate(
     private val context: Context,
     private val readAloud: ReadAloudKeeper,
-    private val voiceCall: VoiceCallKeeper,
 ) : BackgroundTalkAudioGate {
 
+    private val main = Handler(Looper.getMainLooper())
     private var focusRequest: AudioFocusRequest? = null
-    private var focusLossHandler: (() -> Unit)? = null
-
-    private val focusChanged = AudioManager.OnAudioFocusChangeListener { change ->
-        if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            val onLost = focusLossHandler
-            releaseFocus()
-            onLost?.invoke()
-        }
-    }
+    private var focusListener: AudioManager.OnAudioFocusChangeListener? = null
 
     override fun hasMicrophonePermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    override fun competingAudioActive(): Boolean {
+    override fun competingAudioActive(): Boolean = runCatching {
+        if (readAloud.holding) return true
         val audio = context.getSystemService(AudioManager::class.java) ?: return true
         val mode = audio.mode
         val inCall = mode == AudioManager.MODE_IN_CALL ||
             mode == AudioManager.MODE_IN_COMMUNICATION ||
             mode == AudioManager.MODE_RINGTONE ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING)
-        if (inCall) return true
-        return audio.isMusicActive && !readAloud.holding && !voiceCall.holding
-    }
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                (mode == AudioManager.MODE_CALL_REDIRECT || mode == AudioManager.MODE_COMMUNICATION_REDIRECT))
+        inCall || audio.isMusicActive
+    }.getOrDefault(true)
 
     override fun acquireFocus(onFocusLost: () -> Unit): Boolean {
+        if (focusRequest != null) return false
         val audio = context.getSystemService(AudioManager::class.java) ?: return false
-        if (focusRequest != null) {
-            focusLossHandler = onFocusLost
-            return true
+        val listener = object : AudioManager.OnAudioFocusChangeListener {
+            override fun onAudioFocusChange(change: Int) {
+                // Callbacks can already be queued when this focus request is abandoned. Never affect its successor.
+                if (focusListener !== this) return
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS,
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
+                    -> onFocusLost()
+                    // Gain never re-opens the microphone.
+                }
+            }
         }
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(
@@ -72,32 +79,35 @@ class AndroidTalkAudioGate(
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
-            .setOnAudioFocusChangeListener(focusChanged)
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(listener, main)
             .build()
-        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (granted) {
-            focusRequest = request
-            focusLossHandler = onFocusLost
-        }
-        return granted
+        val granted = runCatching { audio.requestAudioFocus(request) }.getOrNull() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!granted) return false
+        focusRequest = request
+        focusListener = listener
+        return true
     }
 
     override fun releaseFocus() {
         val request = focusRequest ?: return
         focusRequest = null
-        focusLossHandler = null
-        context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        focusListener = null
+        runCatching {
+            context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        }.onFailure { Log.w("TalkAudioGate", "Couldn't abandon Talk audio focus", it) }
     }
 }
 
 /**
  * First-party Android [MediaSession] entry for headset Talk presses while Kyllene's UI is hidden or locked.
  *
- * Uses honest non-playing standby state ([PlaybackState.STATE_STOPPED], zero silent audio) so competing media players
- * keep Android's media-button priority, registers a private non-exported [TalkMediaButtonReceiver] for system routing,
- * and fails closed on absent, invalid, or untrusted [MediaSession] controllers. On API 26–27 where
- * `MediaSession.getCurrentControllerInfo()` does not exist, direct `MediaSession.Callback` calls fail closed and
- * system media-button routing relies on the private non-exported [TalkMediaButtonReceiver].
+ * Talk does not claim media playback state to take button priority. On API 26+ the documented media-button selection
+ * favors local playback ([routing rules](https://developer.android.com/media/legacy/media-buttons)); an active session
+ * in [PlaybackState.STATE_STOPPED] is not a reliable cold/locked receiver or a guaranteed handoff from the Activity.
+ * The private [TalkMediaButtonReceiver] is available only if the system chooses it; it is not a fallback from an
+ * active session's rejected callback. On API 26–27, the direct callback fails closed because the platform has no
+ * `getCurrentControllerInfo()`. The microphone FGS is subject to the normal Android background/while-in-use policy.
  */
 class TalkMediaSession(
     private val context: Context,
@@ -169,13 +179,7 @@ class TalkMediaSession(
     internal fun handleMediaButtonIntent(intent: Intent?): Boolean {
         if (intent?.action != Intent.ACTION_MEDIA_BUTTON) return false
         val event = extractKeyEvent(intent) ?: return false
-        if (!isTalkMediaKey(event.keyCode)) return false
-        val down = when (event.action) {
-            KeyEvent.ACTION_DOWN -> true
-            KeyEvent.ACTION_UP -> false
-            else -> return false
-        }
-        return controller.onPress(down = down, repeat = event.repeatCount, downTime = event.downTime, device = event.deviceId)
+        return voiceKeyEvent(event, controller::onPress)
     }
 
     private fun ensureSession(): MediaSession {
@@ -241,15 +245,6 @@ class TalkMediaSession(
     companion object {
         private const val TAG = "TalkMediaSession"
         private const val SESSION_TAG = "Talk"
-
-        internal fun isTalkMediaKey(keyCode: Int): Boolean = when (keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_HEADSETHOOK,
-            KeyEvent.KEYCODE_MEDIA_PLAY,
-            KeyEvent.KEYCODE_MEDIA_PAUSE,
-            -> true
-            else -> false
-        }
 
         internal fun extractKeyEvent(intent: Intent): KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)

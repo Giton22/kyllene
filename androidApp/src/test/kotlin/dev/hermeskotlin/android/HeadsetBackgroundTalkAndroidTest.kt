@@ -211,7 +211,7 @@ class HeadsetBackgroundTalkAndroidTest {
             appScope = backgroundScope,
             keepAlive = voiceKeeper,
         )
-        val audioGate = AndroidTalkAudioGate(app, readAloudKeeper, voiceKeeper)
+        val audioGate = AndroidTalkAudioGate(app, readAloudKeeper)
         val controller = BackgroundTalkController(
             host = host,
             gateways = gateways,
@@ -250,7 +250,8 @@ class HeadsetBackgroundTalkAndroidTest {
         deviceId: Int,
         keyCode: Int = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
         repeat: Int = 0,
-    ): KeyEvent = KeyEvent(downTime, downTime, action, keyCode, repeat, 0, deviceId, 0)
+        eventTime: Long = downTime,
+    ): KeyEvent = KeyEvent(downTime, eventTime, action, keyCode, repeat, 0, deviceId, 0)
 
     private fun mediaButtonIntent(event: KeyEvent): Intent =
         Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, event)
@@ -372,6 +373,155 @@ class HeadsetBackgroundTalkAndroidTest {
         assertFalse(voiceKeeper.holding)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
         serviceController.destroy()
+    }
+
+    @Test
+    fun zeroDownTimeUsesEventTimeAcrossMediaSessionAndResumedChatWithoutReplacingTheCapture() = runTest {
+        var foreground = false
+        val env = createAndroidEnv(foregroundVisible = { foreground })
+        env.mediaSession.callerInfoProvider = { Process.SYSTEM_UID to "android" }
+        fun media(event: KeyEvent) = env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(event))
+        val down = keyEvent(KeyEvent.ACTION_DOWN, 0L, 27, eventTime = 31_000L)
+        val repeat = keyEvent(KeyEvent.ACTION_DOWN, 0L, 27, repeat = 1, eventTime = 31_010L)
+        val up = keyEvent(KeyEvent.ACTION_UP, 0L, 27, eventTime = 31_020L)
+        assertTrue(media(down))
+        val intent = assertNotNull(Shadows.shadowOf(app).nextStartedService)
+        val service = Robolectric.buildService(VoiceCallService::class.java, intent).create().startCommand(0, 1)
+        try {
+            awaitRecording(env.recorder, 1, "First headset press opens the owned hidden capture after FGS admission")
+            val fgRecorder = QuietRecorder()
+            val fgVoice = VoiceController(
+                audio = audioApi("Stop.", env.transcribes, StandardTestDispatcher(testScheduler)),
+                recorder = fgRecorder,
+                player = SilentPlayer(),
+                scope = backgroundScope,
+                appScope = backgroundScope,
+                keepAlive = voiceKeeper,
+            )
+            var foregroundStarts = 0
+            val owner = Any().also { boundOwners += it }
+            VoiceButton.bind(owner, fgVoice, canStart = { true }) {
+                foregroundStarts++
+                fgVoice.startChat(env.host.session.value!!, gateway, profile = null, mode = VoiceMode.Manual)
+            }
+            foreground = true
+            VoiceButton.resumed(owner, true)
+            assertTrue(voiceKeyEvent(down), "Duplicate down crossing ingress must not send or start a new turn")
+            assertTrue(voiceKeyEvent(repeat), "Repeat has its own eventTime but belongs to the held press")
+            assertTrue(voiceKeyEvent(up), "Key-up after resume belongs to the hidden down")
+            assertTrue(media(up), "The identical delivered release remains consumed")
+            assertEquals(0, env.recorder.finishes)
+            assertEquals(0, foregroundStarts)
+
+            val second = keyEvent(KeyEvent.ACTION_DOWN, 0L, 27, eventTime = 32_000L)
+            assertTrue(voiceKeyEvent(second))
+            assertTrue(media(second), "Duplicate second down must not send again")
+            assertTrue(media(keyEvent(KeyEvent.ACTION_UP, 0L, 27, eventTime = 32_014L)))
+            awaitPhase(env.voice, VoicePhase.Off, "Second press must finish the existing hidden capture")
+            assertEquals(0, foregroundStarts)
+            assertEquals(0, fgRecorder.recordings)
+            assertEquals(1, env.recorder.recordings)
+            assertEquals(1, env.recorder.finishes)
+            assertEquals(1, env.transcribes.size)
+            assertFalse(voiceKeeper.holding)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    @Test
+    fun anonymousZeroTimeKeyNeedsObservablePressBoundariesAndCanBeUsedAgain() = runTest {
+        val env = createAndroidEnv()
+        env.mediaSession.callerInfoProvider = { Process.BLUETOOTH_UID to "com.android.bluetooth" }
+        fun key(action: Int, repeat: Int = 0) = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(action, 0L, -1, repeat = repeat)),
+        )
+        assertFalse(key(KeyEvent.ACTION_UP), "An orphan key-up is not a press")
+        assertFalse(key(KeyEvent.ACTION_DOWN, repeat = 1), "An orphan repeat is not a press")
+        assertTrue(key(KeyEvent.ACTION_DOWN))
+        val intent = assertNotNull(Shadows.shadowOf(app).nextStartedService)
+        val service = Robolectric.buildService(VoiceCallService::class.java, intent).create().startCommand(0, 1)
+        try {
+            awaitRecording(env.recorder, 1, "Anonymous key down admitted capture")
+            assertTrue(key(KeyEvent.ACTION_DOWN), "Indistinguishable second down while held stays one press")
+            assertTrue(key(KeyEvent.ACTION_DOWN, repeat = 1))
+            assertEquals(0, env.recorder.finishes)
+            assertTrue(key(KeyEvent.ACTION_UP))
+            assertFalse(key(KeyEvent.ACTION_UP))
+            assertTrue(key(KeyEvent.ACTION_DOWN), "A new down after up is actionable even with no timestamp")
+            assertTrue(key(KeyEvent.ACTION_UP))
+            awaitPhase(env.voice, VoicePhase.Off, "Second anonymous press finishes the capture")
+            assertEquals(1, env.recorder.finishes)
+            assertEquals(1, env.transcribes.size)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    @Test
+    fun competingMusicStartingDuringTheHoldBlocksCaptureAfterTheExactServiceAck() = runTest {
+        val env = createAndroidEnv()
+        env.mediaSession.callerInfoProvider = { Process.SYSTEM_UID to "android" }
+        assertTrue(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 33_000L, 29))))
+        val intent = assertNotNull(Shadows.shadowOf(app).nextStartedService)
+        assertTrue(voiceKeeper.holding)
+        val audio = Shadows.shadowOf(app.getSystemService(AudioManager::class.java)!!)
+        assertNull(audio.lastAudioFocusRequest)
+        audio.setIsMusicActive(true)
+        val service = Robolectric.buildService(VoiceCallService::class.java, intent).create().startCommand(0, 1)
+        try {
+            assertEquals(ChatNotifications.VOICE_ID, Shadows.shadowOf(service.get()).lastForegroundNotificationId)
+            awaitPhase(env.voice, VoicePhase.Off, "Service ACK is not permission to interrupt newly active music")
+            assertNull(audio.lastAudioFocusRequest)
+            assertEquals(0, env.recorder.recordings)
+            assertTrue(env.transcribes.isEmpty())
+            assertFalse(voiceKeeper.holding)
+        } finally {
+            audio.setIsMusicActive(false)
+            service.destroy()
+        }
+    }
+
+    @Test
+    fun transientFocusLossTerminatesHiddenCaptureAndGainOrAStaleCallbackCannotRestartOrStopItsSuccessor() = runTest {
+        val env = createAndroidEnv()
+        env.mediaSession.callerInfoProvider = { Process.SYSTEM_UID to "android" }
+        fun press(time: Long) = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, time, 30)),
+        )
+        assertTrue(press(34_000L))
+        val intent = assertNotNull(Shadows.shadowOf(app).nextStartedService)
+        val service = Robolectric.buildService(VoiceCallService::class.java, intent).create().startCommand(0, 1)
+        try {
+            awaitRecording(env.recorder, 1, "Focus is held for the first recording")
+            val audio = Shadows.shadowOf(app.getSystemService(AudioManager::class.java)!!)
+            val first = assertNotNull(audio.lastAudioFocusRequest)
+            first.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertFalse(env.controller.active.value, "Transient focus loss revokes hidden ownership immediately")
+            awaitPhase(env.voice, VoicePhase.Off, "Transient loss ends the capture")
+            assertEquals(first.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+            first.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+            testScheduler.runCurrent()
+            assertEquals(1, env.recorder.cancelled)
+            assertEquals(1, env.recorder.recordings)
+            assertEquals(0, env.recorder.finishes)
+            assertTrue(env.transcribes.isEmpty())
+            assertFalse(voiceKeeper.holding)
+
+            assertTrue(press(34_100L), "Only a distinct deliberate press can start again")
+            val nextIntent = assertNotNull(Shadows.shadowOf(app).nextStartedService)
+            service.get().onStartCommand(nextIntent, 0, 2)
+            awaitRecording(env.recorder, 2, "A new exact admission can obtain a new focus request")
+            first.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            testScheduler.runCurrent()
+            assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
+            assertTrue(env.controller.active.value)
+            env.mediaSession.callback.onStop()
+            assertFalse(env.controller.active.value)
+            awaitPhase(env.voice, VoicePhase.Off, "Stop cleans up the successor")
+        } finally {
+            service.destroy()
+        }
     }
 
     @Test
@@ -543,7 +693,7 @@ class HeadsetBackgroundTalkAndroidTest {
             appScope = backgroundScope,
             keepAlive = voiceKeeper,
         )
-        val rawGate = AndroidTalkAudioGate(app, readAloudKeeper, voiceKeeper)
+        val rawGate = AndroidTalkAudioGate(app, readAloudKeeper)
         val enforcedGate = ForegroundEnforcedAudioGate(rawGate, isForegroundServiceRunning)
         val controller = BackgroundTalkController(
             host = host,
@@ -683,7 +833,7 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, env.recorder.recordings)
         assertEquals(0, env.transcribes.size)
 
-        voiceKeeper.lost()
+        voiceKeeper.lost(assertNotNull(deniedIntent).getLongExtra(VoiceCallService.EXTRA_GENERATION, 0L))
         testScheduler.runCurrent()
         assertEquals(VoicePhase.Off, env.voice.chat.value.phase)
         assertFalse(voiceKeeper.holding)
@@ -763,8 +913,17 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, gate.focusAcquires, "Stale generation start must not admit the newer turn")
         assertEquals(0, env.recorder.recordings)
 
-        // Now deliver the fresh generation intent: the newer turn admits cleanly.
-        serviceController.get().onStartCommand(freshIntent, 0, 4)
+        // A service command untagged with the current hidden hold may enter foreground but cannot admit capture.
+        serviceController.get().onStartCommand(Intent(app, VoiceCallService::class.java), 0, 4)
+        voiceKeeper.lost(0L)
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Connecting, env.voice.chat.value.phase)
+        assertEquals(0, gate.focusAcquires, "Generation zero must not acknowledge a hidden turn")
+        assertEquals(0, env.recorder.recordings)
+
+        // Now deliver the fresh, positively tagged generation intent: the newer turn admits cleanly.
+        assertTrue(freshIntent.getLongExtra(VoiceCallService.EXTRA_GENERATION, 0L) > 0L)
+        serviceController.get().onStartCommand(freshIntent, 0, 5)
         testScheduler.runCurrent()
         assertEquals(1, gate.focusAcquires, "Fresh generation start must admit audio focus")
         awaitRecording(env.recorder, 1, "Fresh generation start must open recording")
@@ -855,7 +1014,7 @@ class HeadsetBackgroundTalkAndroidTest {
         testScheduler.runCurrent()
         assertFalse(voiceKeeper.holding)
 
-        // Private non-exported receiver (system-dispatched path across API levels) queues VoiceCallService cleanly.
+        // A direct invocation verifies the private receiver's handler, not that the OS will route to it.
         while (Shadows.shadowOf(app).nextStartedService != null) {}
         TalkMediaButtonReceiver().onReceive(
             app,

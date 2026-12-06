@@ -275,6 +275,8 @@ class VoiceController(
         pauseMs: Long = VoiceActivity().silenceMs,
         admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
         prepareCapture: suspend () -> Boolean = { true },
+        onEnd: () -> Unit,
+        onEnded: () -> Unit,
     ): Boolean = startChatInternal(
         session = session,
         gateway = gateway,
@@ -286,6 +288,8 @@ class VoiceController(
         requireKeepAlive = true,
         admissionTimeoutMs = admissionTimeoutMs,
         prepareCapture = prepareCapture,
+        onEnd = onEnd,
+        onEnded = onEnded,
     )
 
     private fun startChatInternal(
@@ -299,6 +303,8 @@ class VoiceController(
         requireKeepAlive: Boolean,
         admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
         prepareCapture: suspend () -> Boolean = { true },
+        onEnd: () -> Unit = ::stopChat,
+        onEnded: () -> Unit = {},
     ): Boolean {
         if (chatJob?.isActive == true) return false
         cancelDictation()
@@ -377,7 +383,7 @@ class VoiceController(
         // One chat at a time, app-wide. This one counts as on first, so another screen's, ending at once inside
         // endOthers on the main thread, leaves the call service up for it. It routes only once every earlier one (this
         // screen's last, still winding down, too) has let its route and microphone go.
-        VoiceChats.started(job, this, manual = mode == VoiceMode.Manual) {
+        VoiceChats.started(job, this, manual = mode == VoiceMode.Manual, hidden = requireKeepAlive) {
             endedElsewhere = true
             stopChat()
         }
@@ -385,11 +391,11 @@ class VoiceController(
         // Held now, on the tap: Android only lets the microphone go to the background from the foreground.
         held = if (admitted != null) {
             keepAlive?.holdWithAdmission(
-                onEnd = ::stopChat,
+                onEnd = onEnd,
                 onLost = {
                     if (chatJob === job) held = false
                     admitted.complete(false)
-                    if (away && chatJob === job) stopChat()
+                    if (away && chatJob === job) onEnd()
                 },
                 onAdmitted = {
                     if (chatJob === job && !job.isCancelled && !job.isCompleted) {
@@ -413,6 +419,7 @@ class VoiceController(
             VoiceChats.ended(job)
             _chat.value = VoiceChatState()
             job.cancel()
+            onEnded()
             return false
         }
         // After the hold, so a chat that can't start (its screen closing) still lets it go.
@@ -429,6 +436,7 @@ class VoiceController(
             // The call service is one for all: up while a chat is on, here or on another screen, and let go once none
             // is, by whichever ends last, whether or not it's still this screen's newest.
             if (!VoiceChats.on) keepAlive?.release()
+            onEnded()
         }
         job.start()
         return true
@@ -665,6 +673,12 @@ class VoiceController(
         chainedAudio?.let { chainedAudio = null; it() }
     }
 
+    /** Hidden End is terminal, even while the coroutine/native recorder still has cleanup to do. */
+    internal fun stopBackgroundTalk() {
+        stopChat()
+        _chat.value = VoiceChatState()
+    }
+
     /** Cuts the reply being read aloud and listens again. */
     fun skipSpeech() {
         speechJob?.cancel()
@@ -714,6 +728,7 @@ class VoiceController(
             is Heard.Words -> heard.text.also { if (isVoiceStopCommand(it)) return Turn.End }
         }
 
+        currentCoroutineContext().ensureActive()
         _chat.update { it.copy(phase = VoicePhase.Thinking, caption = transcript.trim(), captionIsVoice = false) }
         val sentAt = session.state.value.messages.size
         voicedSoFar = ""
@@ -1666,7 +1681,7 @@ private object Readings {
  * speak for another. All on the main thread, as the voice chat is.
  */
 internal object VoiceChats {
-    private class Chat(val job: Job, val owner: VoiceController, val manual: Boolean, val stop: () -> Unit)
+    private class Chat(val job: Job, val owner: VoiceController, val manual: Boolean, val hidden: Boolean, val stop: () -> Unit)
 
     private val running = MutableStateFlow(emptyList<Chat>())
     private val dictations = MutableStateFlow(emptyList<Job>())
@@ -1675,8 +1690,8 @@ internal object VoiceChats {
     /** Increments whenever an app-wide voice chat, dictation, or Read aloud session starts or stops. */
     val changes: StateFlow<Long> = _changes.asStateFlow()
 
-    fun started(job: Job, owner: VoiceController, manual: Boolean = false, stop: () -> Unit) {
-        running.update { it + Chat(job, owner, manual, stop) }
+    fun started(job: Job, owner: VoiceController, manual: Boolean = false, hidden: Boolean = false, stop: () -> Unit) {
+        running.update { it + Chat(job, owner, manual, hidden, stop) }
         _changes.update { it + 1 }
     }
 
@@ -1725,12 +1740,17 @@ internal object VoiceChats {
      */
     val on: Boolean get() = running.value.any { !it.job.isCancelled && !it.job.isCompleted }
 
-    /** The active manual Talk controller anywhere in the app (foreground screen or background owner), or null. */
-    val activeManual: VoiceController?
+    private val manualChat: Chat?
         get() = running.value.lastOrNull {
             it.manual && !it.job.isCancelled && !it.job.isCompleted &&
                 it.owner.chat.value.manual && it.owner.chat.value.phase != VoicePhase.Off
-        }?.owner
+        }
+
+    /** The active manual Talk controller anywhere in the app (foreground screen or background owner), or null. */
+    val activeManual: VoiceController? get() = manualChat?.owner
+
+    /** The active manual controller only if it owns a hidden-started turn. */
+    val activeBackgroundTalk: VoiceController? get() = manualChat?.takeIf { it.hidden }?.owner
 
     /** True while any dictation is recording or transcribing. */
     val dictating: Boolean get() = dictations.value.any { !it.isCancelled && !it.isCompleted }

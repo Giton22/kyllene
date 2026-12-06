@@ -34,8 +34,8 @@ interface BackgroundTalkAudioGate {
     fun competingAudioActive(): Boolean
 
     /**
-     * Requests transient audio focus for an active hidden Talk turn. [onFocusLost] runs if another app or call takes
-     * permanent audio focus while Talk runs. Returns false if focus is refused.
+     * Requests transient audio focus for an active hidden Talk turn. [onFocusLost] runs when that request is revoked,
+     * including transient loss. Returns false if focus is refused.
      */
     fun acquireFocus(onFocusLost: () -> Unit): Boolean
 
@@ -126,9 +126,8 @@ class BackgroundTalkController(
     fun stop() {
         watchJobs.forEach { it.cancel() }
         watchJobs = emptyList()
-        stopHiddenTalk()
         verifiedAuth = null
-        onStateChanged?.invoke()
+        stopHiddenTalk()
     }
 
     /** Re-evaluates authorization for the current candidate target and tears down invalid hidden Talk turns. */
@@ -158,22 +157,14 @@ class BackgroundTalkController(
      * Handles one headset Talk press event delivered from the platform media-button entry.
      * Shares `(device, downTime)` deduplication with foreground [VoiceButton] without suppressing later presses.
      */
-    fun onPress(down: Boolean, repeat: Int, downTime: Long, device: Int): Boolean {
-        VoiceButton.dedupCheck(down, repeat, downTime, device)?.let { return it }
+    fun onPress(down: Boolean, repeat: Int, downTime: Long, device: Int, fromEventTime: Boolean = false): Boolean {
+        VoiceButton.dedupCheck(down, repeat, downTime, device, fromEventTime)?.let { return it }
         if (isReadAloudActive() || VoiceChats.reading || isDictationActive() || VoiceChats.dictating || isWatchCallActive()) {
             return false
         }
         val active = activeManualTalk()
         if (active != null) {
-            val action = voicePress(active.chat.value, canStart = false)
-            if (action == VoicePress.None) return false
-            VoiceButton.rememberActed(downTime, device)
-            when (action) {
-                VoicePress.Send -> active.sendNow()
-                VoicePress.Record -> active.talk()
-                VoicePress.Wait -> Unit
-                VoicePress.Start, VoicePress.None -> Unit
-            }
+            if (!VoiceButton.dispatchActive(active, downTime, device)) return false
             onStateChanged?.invoke()
             return true
         }
@@ -197,6 +188,10 @@ class BackgroundTalkController(
             prepareCapture = {
                 prepareAdmittedCapture(target, generation)
             },
+            onEnd = {
+                if (turnGeneration == generation) stopHiddenTalk()
+            },
+            onEnded = { finishTurn(generation) },
         )
         if (!started) {
             if (turnGeneration == generation) {
@@ -205,29 +200,26 @@ class BackgroundTalkController(
             onStateChanged?.invoke()
             return false
         }
-        _active.value = true
+        // A synchronous cancellation/denial can complete the job before startBackgroundTalk returns.
+        if (turnGeneration == generation) _active.value = true
         VoiceButton.rememberActed(downTime, device)
         onStateChanged?.invoke()
         return true
     }
 
-    /** Explicit End (e.g., MediaSession stop or notification action): discards an in-flight Talk turn cleanly. */
+    /**
+     * Explicit End (e.g., MediaSession stop or notification action): when hidden Talk owns the turn, immediately
+     * invalidates generation, target, audio focus, and the enclosing `chatJob` (without retracting any message
+     * already submitted to the gateway). When a foreground screen owns manual Talk, delegates to its normal `end()`.
+     */
     fun end() {
         val active = activeManualTalk()
-        if (active === voice && voice.chat.value.phase == VoicePhase.Connecting) {
-            stopHiddenTalk()
-        } else if (active != null) {
+        if (active != null && active !== voice) {
             active.end()
-        } else if (voice.chat.value.phase != VoicePhase.Off) {
+            onStateChanged?.invoke()
+        } else {
             stopHiddenTalk()
         }
-        if (voice.chat.value.phase == VoicePhase.Off) {
-            turnGeneration++
-            activeTarget = null
-            releaseFocusIfHeld()
-            _active.value = false
-        }
-        onStateChanged?.invoke()
     }
 
     /** Returns the currently active manual Talk controller anywhere in the app (foreground or background), or null. */
@@ -272,7 +264,7 @@ class BackgroundTalkController(
         if (!audioGate.hasMicrophonePermission() || audioGate.competingAudioActive()) return false
         val focused = audioGate.acquireFocus(onFocusLost = {
             if (turnGeneration == generation) {
-                onFocusLost()
+                stopHiddenTalk()
             }
         })
         if (!focused) return false
@@ -327,8 +319,12 @@ class BackgroundTalkController(
         onStateChanged?.invoke()
     }
 
-    private fun onFocusLost() {
-        stopHiddenTalk()
+    private fun finishTurn(generation: Long) {
+        if (turnGeneration != generation) return
+        turnGeneration++
+        activeTarget = null
+        releaseFocusIfHeld()
+        _active.value = false
         onStateChanged?.invoke()
     }
 
@@ -337,9 +333,8 @@ class BackgroundTalkController(
         activeTarget = null
         releaseFocusIfHeld()
         _active.value = false
-        if (voice.chat.value.phase != VoicePhase.Off) {
-            voice.stopChat()
-        }
+        voice.stopBackgroundTalk()
+        onStateChanged?.invoke()
     }
 
     private fun releaseFocusIfHeld() {

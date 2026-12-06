@@ -112,6 +112,9 @@
         </intent>
         <!-- The Health phone tool: Health Connect, an app of its own before Android 14. -->
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Platform-signed MediaSession controllers verified by UID + platform signature for headset Talk. -->
+        <package android:name="com.android.systemui" />
+        <package android:name="com.android.bluetooth" />
     </queries>
 
     <!--

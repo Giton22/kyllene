@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.LastChat
@@ -30,12 +31,14 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.AfterTest
@@ -71,7 +74,7 @@ class HeadsetBackgroundTalkTest {
      * Captures a quiet valid sample: never calls [onSpeech] (so `hearing` stays false), waits until [finish] is
      * invoked, and then returns a valid recording (`heardSpeech = true`).
      */
-    private class QuietManualRecorder : VoiceRecorder {
+    private class QuietManualRecorder(private val cancelDrain: CompletableDeferred<Unit>? = null) : VoiceRecorder {
         var recordings = 0
         var finishes = 0
         var cancelled = 0
@@ -87,6 +90,7 @@ class HeadsetBackgroundTalkTest {
                 finishGate.await()
             } catch (e: CancellationException) {
                 cancelled++
+                if (cancelDrain != null) withContext(NonCancellable) { cancelDrain.await() }
                 throw e
             }
             return Recording(byteArrayOf(1, 2, 3, 4), "audio/wav", heardSpeech = true)
@@ -200,6 +204,7 @@ class HeadsetBackgroundTalkTest {
         val connection: GatewayConnection,
         val settings: SettingsStore,
         val recorder: QuietManualRecorder,
+        val player: FakePlayer,
         val keeper: FakeKeepAlive,
         val audioGate: FakeAudioGate,
         val voice: VoiceController,
@@ -220,6 +225,8 @@ class HeadsetBackgroundTalkTest {
         profile: String? = null,
         phoneLive: Boolean = false,
         authorized: Boolean = true,
+        socket: TalkFixtures.Socket? = null,
+        cancelDrain: CompletableDeferred<Unit>? = null,
     ): TalkHarness {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val store = InMemoryKeyValueStore()
@@ -228,12 +235,20 @@ class HeadsetBackgroundTalkTest {
             MockEngine(
                 MockEngineConfig().apply {
                     this.dispatcher = dispatcher
-                    addHandler { respond("""{"messages":[]}""", HttpStatusCode.OK, json) }
+                    addHandler { request ->
+                        val body = if (request.url.encodedPath == "/api/auth/ws-ticket") {
+                            """{"ticket":"T","ttl_seconds":30}"""
+                        } else {
+                            """{"messages":[]}"""
+                        }
+                        respond(body, HttpStatusCode.OK, json)
+                    }
                 },
             ),
             cookies,
         )
-        val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> error("not connecting") }, backgroundScope)
+        val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> socket ?: error("not connecting") }, backgroundScope)
+        if (socket != null) connection.start(gateway)
         val sessions = SessionsApi(http)
         val host = ChatHost(connection, sessions, backgroundScope)
         val gateways = GatewayRepository(store)
@@ -241,13 +256,14 @@ class HeadsetBackgroundTalkTest {
         val settings = SettingsStore(store, backgroundScope)
         settings.update { it.copy(phoneLive = phoneLive) }
         val transcribes = mutableListOf<String>()
-        val recorder = QuietManualRecorder()
+        val recorder = QuietManualRecorder(cancelDrain)
+        val player = FakePlayer()
         val keeper = FakeKeepAlive(grants = true)
         val audioGate = FakeAudioGate()
         val voice = VoiceController(
             audio = audioApi(transcript, transcribes, dispatcher, transcribeGate),
             recorder = recorder,
-            player = FakePlayer(),
+            player = player,
             scope = backgroundScope,
             appScope = backgroundScope,
             keepAlive = keeper,
@@ -274,6 +290,7 @@ class HeadsetBackgroundTalkTest {
             connection = connection,
             settings = settings,
             recorder = recorder,
+            player = player,
             keeper = keeper,
             audioGate = audioGate,
             voice = voice,
@@ -458,6 +475,106 @@ class HeadsetBackgroundTalkTest {
         assertEquals(1, h.recorder.recordings)
         assertFalse(h.keeper.holding)
         assertFalse(h.audioGate.focusHeld)
+        h.controller.stop()
+    }
+
+    @Test
+    fun endRetiresHiddenOwnerBeforeRecorderDrainsAndNeverReopensALegacyQuestion() = runTest {
+        val socket = TalkFixtures.Socket()
+        val drain = CompletableDeferred<Unit>()
+        val h = createHarness(transcript = "Dim the lights", openStoredSessionId = "stored-9", socket = socket, cancelDrain = drain)
+        val session = h.host.session.value!!
+        session.state.first { it.attachment is Attachment.Attached }
+        assertFalse(session.usesCanonicalControls())
+        assertEquals("stored-9", h.controller.verifiedTarget()?.storedSessionId)
+        fun press(time: Long) = h.controller.onPress(down = true, repeat = 0, downTime = time, device = 19)
+        try {
+            assertTrue(press(40_000L))
+            assertEquals(1, h.recorder.started.receive())
+            socket.event("approval.request", """{"prompt_id":"legacy-question","description":"Dim the lights?"}""")
+            session.state.first { it.inputRequests.singleOrNull()?.id == "legacy-question" }
+
+            h.controller.end()
+            assertEquals(VoicePhase.Off, h.voice.chat.value.phase, "End is terminal even while native capture drains")
+            assertFalse(h.controller.active.value)
+            assertNull(VoiceChats.activeManual)
+            assertFalse(h.audioGate.focusHeld)
+            assertTrue(press(40_000L), "Late duplicate does not act as Send or as a new start")
+            h.voice.sendNow()
+            testScheduler.runCurrent()
+            assertEquals(1, h.recorder.cancelled)
+            drain.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(0, h.recorder.finishes)
+            assertEquals(1, h.recorder.recordings)
+            assertTrue(h.transcribes.isEmpty())
+            assertNull(h.player.started.tryReceive().getOrNull(), "The legacy question must not reopen and speak")
+            assertTrue(socket.submits.value.isEmpty())
+            assertFalse(h.keeper.holding)
+            assertEquals("legacy-question", session.state.value.inputRequests.single().id, "End does not erase a server question")
+
+            socket.event("approval.cancelled", """{"prompt_id":"legacy-question"}""")
+            session.state.first { it.inputRequests.isEmpty() }
+            assertTrue(press(40_100L), "A deliberate new press can start on the same still-verified session")
+            assertEquals(2, h.recorder.started.receive())
+            assertTrue(press(40_200L))
+            assertTrue(press(40_200L))
+            val submitted = socket.submits.first { it.isNotEmpty() }.single()
+            assertTrue("Dim the lights" in submitted)
+            assertTrue("rt9" in submitted)
+            assertFalse("session.create" in socket.methods)
+            socket.reply("Dimmed.")
+            assertEquals("reply", h.player.started.receive())
+            h.voice.chat.first { it.phase == VoicePhase.Ready }
+            assertEquals(1, h.recorder.finishes)
+            assertEquals(1, h.transcribes.size)
+            assertEquals(1, socket.submits.value.size)
+        } finally {
+            drain.complete(Unit)
+            h.controller.stop()
+        }
+    }
+
+    @Test
+    fun notificationEndDiscardsPendingTranscriptButDoesNotInterruptAcceptedGatewayWork() = runTest {
+        val socket = TalkFixtures.Socket()
+        val transcribe = CompletableDeferred<Unit>()
+        val h = createHarness("Dim the lights", transcribe, openStoredSessionId = "stored-9", socket = socket)
+        h.host.session.value!!.state.first { it.attachment is Attachment.Attached }
+        assertTrue(h.controller.onPress(true, 0, 41_000L, 20))
+        assertEquals(1, h.recorder.started.receive())
+        assertTrue(h.controller.onPress(true, 0, 41_100L, 20))
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Transcribing, h.voice.chat.value.phase)
+        assertEquals(1, h.transcribes.size)
+        h.keeper.onEnd!!.invoke()
+        assertEquals(VoicePhase.Off, h.voice.chat.value.phase)
+        assertFalse(h.controller.active.value)
+        assertFalse(h.audioGate.focusHeld)
+        transcribe.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(socket.submits.value.isEmpty())
+        assertFalse(h.keeper.holding)
+        assertEquals(1, h.recorder.recordings)
+
+        // Once the gateway has accepted a distinct request, End closes local Talk without cancelling that work.
+        assertTrue(h.controller.onPress(true, 0, 41_200L, 20))
+        assertEquals(2, h.recorder.started.receive())
+        assertTrue(h.controller.onPress(true, 0, 41_300L, 20))
+        val accepted = socket.submits.first { it.isNotEmpty() }.single()
+        assertTrue("Dim the lights" in accepted)
+        val session = h.host.session.value!!
+        session.state.first { it.running }
+        h.keeper.onEnd!!.invoke()
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, h.voice.chat.value.phase)
+        assertFalse(h.keeper.holding)
+        assertTrue(session.state.value.running)
+        assertFalse("session.interrupt" in socket.methods)
+        socket.reply("Dimmed after End.")
+        session.state.first { !it.running }
+        assertEquals(1, socket.submits.value.size)
+        assertNull(h.player.started.tryReceive().getOrNull(), "A late reply is not spoken by the ended owner")
         h.controller.stop()
     }
 

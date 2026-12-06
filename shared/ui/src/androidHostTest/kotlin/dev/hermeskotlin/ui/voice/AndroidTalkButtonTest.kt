@@ -46,21 +46,31 @@ class AndroidTalkButtonTest {
     @Test
     fun aKeyEventIsToldAsItsPressDownOrUpRepeatDownTimeAndDevice() {
         val told = mutableListOf<List<Any>>()
-        val press = { down: Boolean, repeat: Int, downTime: Long, device: Int -> told += listOf(down, repeat, downTime, device); true }
+        val press = { down: Boolean, repeat: Int, time: Long, device: Int, fromEventTime: Boolean ->
+            told += listOf(down, repeat, time, device, fromEventTime)
+            true
+        }
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_DOWN, 100), press))
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_DOWN, 100, repeat = 1, eventTime = 600), press))
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_UP, 100, eventTime = 700), press))
         // No down time (an injected key): its own time stands in.
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.ACTION_DOWN, 0, eventTime = 900), press))
+        assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.ACTION_UP, 0, eventTime = 910), press))
         assertEquals(
-            listOf<List<Any>>(listOf(true, 0, 100L, 3), listOf(true, 1, 100L, 3), listOf(false, 0, 100L, 3), listOf(true, 0, 900L, 3)),
+            listOf(
+                listOf(true, 0, 100L, 3, false),
+                listOf(true, 1, 100L, 3, false),
+                listOf(false, 0, 100L, 3, false),
+                listOf(true, 0, 900L, 3, true),
+                listOf(false, 0, 910L, 3, true),
+            ),
             told,
         )
         // Not the button, or not a down or an up: never told.
         assertFalse(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.ACTION_DOWN, 1_000), press))
         assertFalse(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.ACTION_DOWN, 1_100), press))
         assertFalse(voiceKeyEvent(key(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_MULTIPLE, 1_200), press))
-        assertEquals(4, told.size)
+        assertEquals(5, told.size)
     }
 
     @Test

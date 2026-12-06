@@ -53,7 +53,7 @@ val notifyModule = module {
     single { RequestAnswers(get(), get(), get(), get(), get()) }
     single { VoiceCallKeeper(androidContext()) } bind VoiceKeepAlive::class
     single { ReadAloudKeeper(androidContext()) } bind ReadAloudKeepAlive::class
-    single { AndroidTalkAudioGate(androidContext(), get(), get()) } bind BackgroundTalkAudioGate::class
+    single { AndroidTalkAudioGate(androidContext(), get()) } bind BackgroundTalkAudioGate::class
     single {
         val koin = getKoin()
         val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
