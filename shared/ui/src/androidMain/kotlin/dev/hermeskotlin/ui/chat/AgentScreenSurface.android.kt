@@ -7,6 +7,7 @@ import androidx.a2ui.compose.runtime.A2uiMessageProcessor
 import androidx.a2ui.compose.runtime.ProvideActionInterceptor
 import androidx.a2ui.compose.runtime.observeA2uiComponentState
 import androidx.a2ui.compose.ui.A2uiCatalog
+import androidx.a2ui.compose.ui.toJsonSchemaString
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.processor.A2uiActionInterceptor
 import androidx.a2ui.model.processor.A2uiMessageProcessor
@@ -248,7 +249,7 @@ private class DrawnScreen(context: Context, private val screen: AgentScreen) {
     @Volatile var onTap: ((A2uiClientEventMessage) -> Unit)? = null
 
     val processor: A2uiMessageProcessor = A2uiMessageProcessor(
-        catalogs = listOf(catalog(context)),
+        catalogs = listOf(kylleneA2uiCatalog(context)),
         interceptors = listOf(A2uiActionInterceptor { action -> action.takeIf { allowsActions } }),
     )
     private val parser = A2uiMessageParser()
@@ -352,7 +353,7 @@ private fun closedSurfaces(screen: AgentScreen): Set<String> = buildSet {
 private suspend fun drawsWithoutError(context: Context, screen: AgentScreen, shown: Set<String>): String? =
     coroutineScope {
         val parser = A2uiMessageParser()
-        val processor = A2uiMessageProcessor(catalogs = listOf(catalog(context.applicationContext)))
+        val processor = A2uiMessageProcessor(catalogs = listOf(kylleneA2uiCatalog(context.applicationContext)))
         val errors = MutableStateFlow<String?>(null)
         val listen = launch(start = CoroutineStart.UNDISPATCHED) {
             processor.outboundEvents.collect { if (it is A2uiClientErrorMessage) errors.compareAndSet(null, it.describe()) }
@@ -377,21 +378,39 @@ private fun AgentScreen.surfaceOf(error: A2uiClientErrorMessage): String =
 
 private fun A2uiClientErrorMessage.describe() = "$code: $message"
 
+private const val KYLLENE_A2UI_CATALOG_TITLE = "Kyllene Agent Screen Catalog"
+private const val KYLLENE_A2UI_CATALOG_DESCRIPTION =
+    "A2UI Basic Catalog v1 components with Kyllene custom CodeBlock, DiffCard, and QuickApproval components."
+
 /**
- * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt) and
- * its pictures, video and audio (AgentScreenMedia.kt).
+ * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt),
+ * its pictures, video and audio (AgentScreenMedia.kt), and custom Kyllene components (AgentScreenCustomCatalog.android.kt).
  */
-private fun catalog(context: Context): A2uiCatalog = materialA2uiBasicCatalogV1(
-    image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
-    video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
-    audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
-    functions = A2uiBasicCatalogV1.Functions(context),
-    row = ScreenRow,
-    list = ScreenList,
-    card = ScreenCard,
-    button = ScreenButton,
-    textField = ScreenTextField,
-)
+internal fun kylleneA2uiCatalog(context: Context): A2uiCatalog {
+    val basic = materialA2uiBasicCatalogV1(
+        image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
+        video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
+        audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
+        functions = A2uiBasicCatalogV1.Functions(context),
+        row = ScreenRow,
+        list = ScreenList,
+        card = ScreenCard,
+        button = ScreenButton,
+        textField = ScreenTextField,
+    )
+    return A2uiCatalog(
+        catalogId = basic.id,
+        components = basic.components + kylleneCustomA2uiComponents,
+        functions = basic.functions,
+        themeSchema = basic.themeSchema,
+        title = KYLLENE_A2UI_CATALOG_TITLE,
+        description = KYLLENE_A2UI_CATALOG_DESCRIPTION,
+    )
+}
+
+/** Exports Kyllene's registered A2UI catalog as a JSON Schema string for capability metadata and tests. */
+internal fun kylleneA2uiCatalogSchemaJson(context: Context): String =
+    kylleneA2uiCatalog(context).toJsonSchemaString()
 
 /** The app's colors in Material's roles, so the catalog's components look like the rest of the chat. */
 @Composable
