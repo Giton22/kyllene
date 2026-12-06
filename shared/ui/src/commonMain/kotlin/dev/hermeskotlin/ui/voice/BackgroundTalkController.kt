@@ -231,10 +231,7 @@ class BackgroundTalkController(
     }
 
     /** Returns the currently active manual Talk controller anywhere in the app (foreground or background), or null. */
-    private fun activeManualTalk(): VoiceController? {
-        if (voice.chat.value.manual && voice.chat.value.phase != VoicePhase.Off) return voice
-        return VoiceChats.activeManual
-    }
+    private fun activeManualTalk(): VoiceController? = VoiceChats.activeManual
 
     /** Candidate target proven synchronously from [ChatHost], [GatewayRepository], and [GatewayConnection]. */
     private fun candidateTarget(): VerifiedTalkTarget? {

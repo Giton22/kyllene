@@ -419,7 +419,13 @@ class VoiceController(
         job.invokeOnCompletion {
             admitted?.cancel()
             VoiceChats.ended(job)
-            if (chatJob === job || chatJob == null) held = false
+            if (chatJob === job || chatJob == null) {
+                held = false
+                // If cancelled before the coroutine body ran, its finally block never executes; reset to Off here.
+                if (_chat.value.phase != VoicePhase.Off) {
+                    _chat.update { VoiceChatState(error = it.error.takeUnless { stoppedByUser }) }
+                }
+            }
             // The call service is one for all: up while a chat is on, here or on another screen, and let go once none
             // is, by whichever ends last, whether or not it's still this screen's newest.
             if (!VoiceChats.on) keepAlive?.release()
