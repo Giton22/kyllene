@@ -16,6 +16,10 @@ updates:
       - dependency-name: "org.robolectric:android-all-instrumented"
       # Compile-only API jar pinned to match the JetBrains Runtime's bundled JCEF API (1.21).
       - dependency-name: "org.jetbrains.intellij.deps.jcef:jcef"
+      # Pinned to the Maven Central version brought in by multiplatform-markdown-renderer;
+      # Dependabot otherwise picks IntelliJ-only 4-part builds (e.g. 0.7.18.5) from the
+      # exclusiveContent intellij-dependencies repository that Gradle does not query for it.
+      - dependency-name: "org.jetbrains:markdown"
     groups:
       minor-and-patch:
         patterns:

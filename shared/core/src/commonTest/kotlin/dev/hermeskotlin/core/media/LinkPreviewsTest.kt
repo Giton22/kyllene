@@ -52,7 +52,7 @@ class LinkPreviewsTest {
     }
 
     @Test fun formattedBareLinksKeepTheirActualDestination() {
-        for (text in listOf("**https://example.com**", "*https://example.com*", "~~https://example.com~~", "https://example.com**bold**")) {
+        for (text in listOf("**https://example.com**", "*https://example.com*", "~~https://example.com~~", "==https://example.com==", "https://example.com**bold**", "https://example.com==marked==")) {
             assertEquals(listOf("https://example.com"), replyWebLinks(text), text)
         }
         assertEquals(listOf("https://example.com/?x=one&y=two"), replyWebLinks("**https://example.com/?x=one&y=two**"))
