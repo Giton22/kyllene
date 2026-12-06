@@ -592,4 +592,48 @@ class PhoneBackgroundWakeRedTest {
         fgActivity.stop()
         idle()
     }
+
+    private fun wakeReceiverFilter() = shadowOf(app).registeredReceivers
+        .map { it.intentFilter }
+        .single { it.hasAction(Intent.ACTION_SCREEN_ON) && it.hasAction(Intent.ACTION_USER_PRESENT) }
+
+    @Test
+    @Config(sdk = [27])
+    fun phoneBeforeApi28RegistersNoMuteBroadcastButKeepsRecheckEdges() {
+        val h = createHarness()
+        h.controller.start()
+        idle()
+
+        val filter = wakeReceiverFilter()
+        assertFalse(filter.hasAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED), "mute broadcast is API 28+")
+        assertTrue(filter.hasAction(Intent.ACTION_SCREEN_OFF))
+    }
+
+    @Test
+    fun phoneMuteBroadcastReleasesArmedStandby() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+
+        val h = createHarness()
+        h.controller.start()
+        idle()
+        assertTrue(wakeReceiverFilter().hasAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED))
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        idle(200)
+        val startIntent = assertNotNull(shadowOf(app).nextStartedService)
+        Robolectric.buildService(PhoneWakeService::class.java, startIntent).create().startCommand(0, 0)
+        assertTrue(h.controller.standbyArmed.value)
+
+        audioManager.isMicrophoneMute = true
+        idle(100)
+        assertTrue(h.controller.standbyArmed.value, "muting alone is not observed without the broadcast")
+        app.sendBroadcast(Intent(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED))
+        idle(100)
+        assertFalse(h.controller.standbyArmed.value, "mute broadcast must release standby")
+
+        activity.stop()
+        idle()
+    }
 }

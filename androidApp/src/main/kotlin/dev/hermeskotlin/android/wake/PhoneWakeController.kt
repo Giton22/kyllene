@@ -136,7 +136,11 @@ class PhoneWakeController(
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+                // The mute broadcast exists from API 28. On 26/27 the screen-on and user-present edges still
+                // re-check isMicrophoneMute (API 1), so standby stays fail-closed there.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+                }
                 addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
