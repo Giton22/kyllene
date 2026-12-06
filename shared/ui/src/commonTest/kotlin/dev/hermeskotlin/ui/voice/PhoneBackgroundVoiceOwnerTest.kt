@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.auth.NativeSession
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -16,6 +17,8 @@ import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.DeviceLock
+import dev.hermeskotlin.core.voice.LiveCall
+import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.SpokenAudio
@@ -24,8 +27,12 @@ import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,8 +68,16 @@ class PhoneBackgroundVoiceOwnerTest {
             calls++
             lastActivity = activity
             recorderDispatcher = currentCoroutineContext()[ContinuationInterceptor]
-            awaitCancellation()
+            recording = true
+            try {
+                awaitCancellation()
+            } finally {
+                recording = false
+            }
         }
+
+        /** A recording is open and not yet let go. */
+        var recording = false
 
         override fun finish() = Unit
     }
@@ -97,6 +112,32 @@ class PhoneBackgroundVoiceOwnerTest {
         }
     }
 
+    /** A Live call that connects at once and reports `session.started` only when told to. */
+    private class FakeLiveCall : LiveCall {
+        private val incoming = Channel<String>(Channel.UNLIMITED)
+        override val events: ReceiveChannel<String> = incoming
+        var connected = false
+        var closed = false
+
+        override suspend fun connect(answer: suspend (offerSdp: String) -> String) {
+            answer("v=0 offer\r\n")
+            connected = true
+        }
+
+        fun start() {
+            incoming.trySend("""{"type":"session.started","session":{"id":"s"}}""")
+        }
+
+        override fun send(event: String) = true
+        override fun speaking() = false
+        override fun micLevel() = 0f
+        override fun setMuted(muted: Boolean) = Unit
+        override fun close() {
+            closed = true
+            incoming.close()
+        }
+    }
+
     private class Fixture(
         val host: ChatHost,
         val gateways: GatewayRepository,
@@ -107,7 +148,10 @@ class PhoneBackgroundVoiceOwnerTest {
         val bridgeKeepAlive: BackgroundWakeVoiceKeepAlive,
         val owner: PhoneBackgroundVoiceOwner,
         val gateway: GatewayUrl,
-    )
+    ) {
+        /** Prompts the chat shows as sent: none while a wake capture is still unsent. */
+        fun userPrompts() = host.session.value?.state?.value?.messages.orEmpty().filterIsInstance<ChatMessage.User>()
+    }
 
     private suspend fun TestScope.createFixture(
         dispatcher: CoroutineDispatcher,
@@ -117,11 +161,24 @@ class PhoneBackgroundVoiceOwnerTest {
         canRecord: () -> Boolean = { true },
         standbyArmed: MutableStateFlow<Boolean> = MutableStateFlow(true),
         admissionPending: Boolean = false,
+        liveCall: FakeLiveCall? = null,
     ): Fixture {
         val gateway = GatewayUrl.parse("https://hermes.example")
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val tokens = NativeTokens(InMemoryKeyValueStore())
-        val http = createHttpClient(MockEngine { respond("", HttpStatusCode.ServiceUnavailable) }, cookies)
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val http = createHttpClient(
+            MockEngine { request ->
+                when {
+                    liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/status") ->
+                        respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, json)
+                    liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/session") ->
+                        respond("""{"transport":{"sdp":"v=0 answer\r\n"}}""", HttpStatusCode.OK, json)
+                    else -> respond("", HttpStatusCode.ServiceUnavailable)
+                }
+            },
+            cookies,
+        )
         val auth = AuthApi(http, cookies, tokens)
         val connection = GatewayConnection(auth, { _, _ -> awaitCancellation() }, backgroundScope)
         val sessions = SessionsApi(http)
@@ -151,6 +208,7 @@ class PhoneBackgroundVoiceOwnerTest {
             appScope = backgroundScope,
             keepAlive = bridgeKeepAlive,
             deviceLock = DeviceLock { locked },
+            liveCalls = liveCall?.let { call -> LiveCalls { call } },
             canRecord = canRecord,
             standbyArmed = standbyArmed,
             canPlaySpeech = { true },
@@ -194,10 +252,10 @@ class PhoneBackgroundVoiceOwnerTest {
     }
 
     @Test
-    fun stopOnStandbyCancelsUnpromotedCaptureButPreservesUserOwnedVoice() = runTest {
+    fun stopOnStandbyCancelsUnsentCaptureEvenWhenTheVoiceServiceAdmitsItsHold() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
 
-        // Case A: unpromoted feature-owned capture (VoiceCallService refused; riding wake standby).
+        // Case A: the voice service refused; the capture rides wake standby alone.
         val unpromoted = createFixture(dispatcher, phoneLive = false, admitUserVoiceService = false)
         assertTrue(unpromoted.owner.startWake(2_500))
         runCurrent()
@@ -207,21 +265,82 @@ class PhoneBackgroundVoiceOwnerTest {
         unpromoted.owner.onStandbyStopped()
         runCurrent()
         assertEquals(VoicePhase.Off, unpromoted.owner.chat.value.phase, "Stop must cancel unpromoted feature-owned capture")
+        assertFalse(unpromoted.recorder.recording)
 
-        // Case B: promoted user-owned Talk session (VoiceCallService admitted).
+        // Case B: the voice service admitted its hold, but nothing has been sent. Admission is a microphone hold,
+        // not the person accepting a capture the wake phrase started, so Stop still ends it.
         val promoted = createFixture(dispatcher, phoneLive = false, admitUserVoiceService = true)
         assertTrue(promoted.owner.startWake(2_500))
         runCurrent()
         assertTrue(promoted.bridgeKeepAlive.isPromotedToUserVoice)
+        assertTrue(promoted.recorder.recording)
         assertNotEquals(VoicePhase.Off, promoted.owner.chat.value.phase)
 
         promoted.owner.onStandbyStopped()
         runCurrent()
-        assertNotEquals(VoicePhase.Off, promoted.owner.chat.value.phase, "Stop on wake standby must not stop user-owned Talk/Live")
-        assertEquals(0, promoted.userVoiceKeepAlive.releaseCalls)
+        assertEquals(VoicePhase.Off, promoted.owner.chat.value.phase, "admission alone must not keep an unsent capture")
+        assertFalse(promoted.recorder.recording, "the recording must be let go")
+        assertEquals(1, promoted.userVoiceKeepAlive.releaseCalls, "the voice service hold is released with it")
+        assertTrue(promoted.userPrompts().isEmpty(), "nothing is submitted")
+        assertFalse(promoted.bridgeKeepAlive.isPromotedToUserVoice)
+    }
 
-        promoted.owner.voice.stopChat()
+    @Test
+    fun optOutCancelsAnUnsentCaptureTheVoiceServiceHolds() = runTest {
+        val f = createFixture(StandardTestDispatcher(testScheduler), admitUserVoiceService = true)
+        assertTrue(f.owner.startWake(2_500))
         runCurrent()
+        assertTrue(f.bridgeKeepAlive.isPromotedToUserVoice)
+        assertTrue(f.recorder.recording)
+
+        f.settings.update { it.copy(phoneWakeBackground = false) }
+        advanceTimeBy(251)
+        runCurrent()
+        assertEquals(VoicePhase.Off, f.owner.chat.value.phase)
+        assertFalse(f.recorder.recording)
+        assertEquals(1, f.userVoiceKeepAlive.releaseCalls)
+        assertTrue(f.userPrompts().isEmpty())
+    }
+
+    @Test
+    fun stopOnStandbyEndsConnectingLiveButLeavesAStartedOne() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        fun settle() = repeat(5) {
+            runCurrent()
+            advanceTimeBy(100)
+        }
+
+        // Still connecting: not accepted yet, so Stop ends it though the voice service holds it.
+        val connectingCall = FakeLiveCall()
+        val connecting = createFixture(dispatcher, phoneLive = true, admitUserVoiceService = true, liveCall = connectingCall)
+        assertTrue(connecting.owner.startWake(2_500))
+        settle()
+        assertTrue(connectingCall.connected)
+        assertTrue(connecting.owner.chat.value.live)
+        assertTrue(connecting.bridgeKeepAlive.isPromotedToUserVoice)
+        connecting.owner.onStandbyStopped()
+        runCurrent()
+        assertEquals(VoicePhase.Off, connecting.owner.chat.value.phase)
+        assertTrue(connectingCall.closed)
+        assertEquals(1, connecting.userVoiceKeepAlive.releaseCalls)
+
+        // Genuinely started: Stop leaves it, and its voice service hold, alone.
+        val startedCall = FakeLiveCall()
+        val started = createFixture(dispatcher, phoneLive = true, admitUserVoiceService = true, liveCall = startedCall)
+        assertTrue(started.owner.startWake(2_500))
+        settle()
+        startedCall.start()
+        settle()
+        started.owner.onStandbyStopped()
+        settle()
+        assertNotEquals(VoicePhase.Off, started.owner.chat.value.phase, "a started Live call is not stopped by standby Stop")
+        assertTrue(started.owner.chat.value.live)
+        assertFalse(startedCall.closed)
+        assertEquals(0, started.userVoiceKeepAlive.releaseCalls)
+
+        started.owner.voice.stopChat()
+        runCurrent()
+        assertTrue(startedCall.closed)
     }
 
     @Test

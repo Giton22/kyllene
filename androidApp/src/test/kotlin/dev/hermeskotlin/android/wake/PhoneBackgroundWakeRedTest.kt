@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -152,8 +153,16 @@ class PhoneBackgroundWakeRedTest {
         override suspend fun record(activity: VoiceActivity, onLevel: (Float) -> Unit, onSpeech: () -> Unit): Recording {
             calls++
             lastActivity = activity
-            awaitCancellation()
+            recording = true
+            try {
+                awaitCancellation()
+            } finally {
+                recording = false
+            }
         }
+
+        /** A recording is open and not yet let go. */
+        var recording = false
 
         override fun finish() = Unit
     }
@@ -490,8 +499,11 @@ class PhoneBackgroundWakeRedTest {
         idle()
     }
 
+    private fun Harness.userPrompts() =
+        host.session.value?.state?.value?.messages.orEmpty().filterIsInstance<ChatMessage.User>()
+
     @Test
-    fun phoneNotificationStopDisablesStandbyPreservesUserOwnedVoiceAndDoesNotRearm() {
+    fun phoneNotificationStopDisablesStandbyEndsAdmittedUnsentCaptureAndDoesNotRearm() {
         grantWakePermissions()
         shadowOf(powerManager).setIsInteractive(true)
 
@@ -508,10 +520,12 @@ class PhoneBackgroundWakeRedTest {
         val service = Robolectric.buildService(PhoneWakeService::class.java, startIntent).create().startCommand(0, 0).get()
         assertTrue(h.controller.standbyArmed.value)
 
-        // Start a user-owned Talk turn (promoted to user-owned VoiceKeepAlive).
+        // A wake-started Talk capture the ordinary voice service admitted: a microphone hold, nothing sent yet.
         assertTrue(h.backgroundOwner.startWake(2_500))
         idle(100)
         assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase)
+        assertTrue(h.recorder.recording)
+        assertEquals(1, h.userVoiceKeepAlive.holds, "the voice service was asked to hold the microphone")
 
         // Tap Stop in the Wake phrase standby notification.
         val stopIntent = Intent(app, PhoneWakeService::class.java).setAction(PhoneWakeService.ACTION_STOP)
@@ -522,11 +536,13 @@ class PhoneBackgroundWakeRedTest {
         assertEquals(false, h.settings.settings.value?.phoneWakeBackground, "Stop must turn off background wake persistently")
         assertEquals(true, h.settings.settings.value?.phoneWake, "Stop must not alter master phoneWake setting")
         assertTrue(shadowOf(service).isStoppedBySelf, "Stop must stop PhoneWakeService promptly")
-        assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase, "Stop must not stop an already user-owned Talk/Live")
+        assertEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase, "admission is not acceptance: Stop ends the unsent capture")
+        assertFalse(h.recorder.recording, "Stop must let the recording go")
+        assertEquals(1, h.userVoiceKeepAlive.releases, "the voice service hold is released with it")
+        assertTrue(h.userPrompts().isEmpty(), "an unsent capture is never submitted")
         assertNull(shadowOf(app).nextStartedActivity, "Stop/opt-out must never reopen UI")
 
         // Leaving and turning screen OFF -> ON does not spontaneously rearm standby.
-        h.backgroundOwner.voice.stopChat()
         activity.stop()
         idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
         shadowOf(powerManager).setIsInteractive(false)
@@ -537,6 +553,41 @@ class PhoneBackgroundWakeRedTest {
         idle(500)
         assertFalse(h.controller.standbyArmed.value)
         assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+    }
+
+    @Test
+    fun phoneScreenOffEndsAdmittedUnsentCaptureWithoutSubmitting() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+
+        val h = createHarness(onDeviceAvailable = true, admitUserVoiceService = true, seedVerifiedSession = true)
+        h.controller.start()
+        idle()
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        idle(200)
+        val startIntent = assertNotNull(shadowOf(app).nextStartedService)
+        Robolectric.buildService(PhoneWakeService::class.java, startIntent).create().startCommand(0, 0)
+        assertTrue(h.controller.standbyArmed.value)
+
+        assertTrue(h.backgroundOwner.startWake(2_500))
+        idle(100)
+        assertNotEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase)
+        assertTrue(h.recorder.recording)
+
+        // The voice service holds the microphone, but nothing was sent: screen-off still ends the capture.
+        shadowOf(powerManager).setIsInteractive(false)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idle(100)
+
+        assertEquals(VoicePhase.Off, h.backgroundOwner.chat.value.phase)
+        assertFalse(h.recorder.recording)
+        assertEquals(1, h.userVoiceKeepAlive.releases)
+        assertTrue(h.userPrompts().isEmpty())
+
+        activity.stop()
+        idle()
     }
 
     @Test

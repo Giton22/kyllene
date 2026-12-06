@@ -31,6 +31,10 @@ import kotlinx.coroutines.launch
  * Forces hidden capture to have *actual* foreground microphone authority. A queued voice-service promotion is
  * not authority; until it succeeds, the existing wake FGS holds the capture. An asynchronous promotion refusal
  * simply leaves that original authority in place. Revocation is handled at the owning turn's submit boundary.
+ *
+ * Admission of the voice service is only a microphone/runtime hold. It never stands for the person accepting an
+ * automatically triggered capture: standby Stop, opt-out and screen-off still revoke a capture that hasn't been sent.
+ * The hold matters only once the wake turn has been accepted (a dispatched Talk prompt or a started Live call).
  */
 class BackgroundWakeVoiceKeepAlive(
     private val voiceKeepAlive: VoiceKeepAlive?,
@@ -43,28 +47,37 @@ class BackgroundWakeVoiceKeepAlive(
     private var liveId: String? = null
     private var end: (() -> Unit)? = null
     private var nextLiveId = 0L
+    private var liveAccepted = false
 
+    /** The voice service holds the microphone for this capture. A runtime hold, not standby or capture authority. */
     val isPromotedToUserVoice: Boolean get() = voiceQueued && voiceServiceAdmitted()
+
+    /** The held Live call has genuinely started, so the voice service may carry it past standby loss. */
+    fun liveStarted() {
+        liveAccepted = true
+    }
 
     override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
         if (!standbyArmed.value) return false
         end = onEnd
         voiceQueued = voiceKeepAlive?.hold(onEnd = onEnd, onLost = { voiceQueued = false }) == true
-        return standbyArmed.value || isPromotedToUserVoice
+        return standbyArmed.value
     }
 
     /** Reserve the current standby service before Live opens native audio; don't start another hidden FGS. */
     fun holdLive(): Boolean {
         val endCall = end ?: return false
         val id = "phone-wake-${++nextLiveId}"
-        if (retainLive(id, endCall) { if (!isPromotedToUserVoice) endCall() }) liveId = id
-        return standbyArmed.value || isPromotedToUserVoice
+        // Standby loss ends a call that hasn't started; a started one goes on only where the voice service holds it.
+        if (retainLive(id, endCall) { if (!liveAccepted || !isPromotedToUserVoice) endCall() }) liveId = id
+        return standbyArmed.value
     }
 
     override fun release() {
         val hadVoice = voiceQueued
         voiceQueued = false
         end = null
+        liveAccepted = false
         liveId?.let(releaseLive)
         liveId = null
         if (hadVoice) voiceKeepAlive?.release()
@@ -102,6 +115,8 @@ class PhoneBackgroundVoiceOwner(
 
     private var committed = false
     private var liveStarted = false
+    /** Set by standby Stop/opt-out/screen-off for the current unsent capture; checked again at the dispatch edge. */
+    private var captureRevoked = false
     private var captureAllowed: (() -> Boolean)? = null
 
     val voice = VoiceController(
@@ -123,7 +138,10 @@ class PhoneBackgroundVoiceOwner(
             }
         },
         beforeWakeLive = { captureAllowed?.invoke() == true && keepAlive.holdLive() },
-        onWakeLiveStarted = { liveStarted = true },
+        onWakeLiveStarted = {
+            liveStarted = true
+            keepAlive.liveStarted()
+        },
     )
 
     val chat: StateFlow<VoiceChatState> = voice.chat
@@ -152,11 +170,13 @@ class PhoneBackgroundVoiceOwner(
                 }
                 committed = false
                 liveStarted = false
+                captureRevoked = false
+                // The voice service's hold is not authority for a capture nobody accepted: armed, opted-in standby is.
                 captureAllowed = {
                     val current = settings.settings.value
-                    sessionStillBound(session, expectedOwner) && canRecord() && !deviceLock.locked() &&
-                        (keepAlive.isPromotedToUserVoice || (standbyArmed.value && current?.phoneWake == true &&
-                            current.phoneWakeBackground && current.wakePhrases.isNotBlank()))
+                    !captureRevoked && sessionStillBound(session, expectedOwner) && canRecord() && !deviceLock.locked() &&
+                        standbyArmed.value && current?.phoneWake == true && current.phoneWakeBackground &&
+                        current.wakePhrases.isNotBlank()
                 }
                 val prefs = settings.settings.value
                 val pauseMs = (prefs?.voicePause ?: VoicePause.Normal).millis
@@ -181,14 +201,18 @@ class PhoneBackgroundVoiceOwner(
     }
 
     /**
-     * Called on standby Stop, opt-out, permission/privacy/lock loss, or standby destroy.
-     * Cancels only a pending unstarted launch or still-unsent feature-owned capture without interrupting an already
-     * admitted user-owned Talk/Live session or an already submitted Talk turn.
+     * Called on standby Stop, opt-out, screen-off, permission/privacy/lock loss, or standby destroy.
+     * Cancels a pending unstarted launch or a still-unsent wake capture, whether or not the voice service has
+     * admitted its microphone hold, so no later transcribe/send callback can dispatch it. A Talk prompt already
+     * dispatched or a Live call already started goes on under its own hold.
      */
     fun onStandbyStopped() {
         pendingLaunchJob?.cancel()
         pendingLaunchJob = null
-        if (isUnsent() && !keepAlive.isPromotedToUserVoice) voice.stopChat()
+        if (isUnsent()) {
+            captureRevoked = true
+            voice.stopChat()
+        }
     }
 
     private fun isUnsent(): Boolean = voice.chat.value.phase != VoicePhase.Off && !committed && !liveStarted
