@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
@@ -597,9 +598,28 @@ class PhoneBackgroundWakeRedTest {
         .map { it.intentFilter }
         .single { it.hasAction(Intent.ACTION_SCREEN_ON) && it.hasAction(Intent.ACTION_USER_PRESENT) }
 
+    /**
+     * Below API 33, AndroidX `ContextCompat.registerReceiver(…, RECEIVER_NOT_EXPORTED)` guards the receiver with
+     * `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. The androidx.core manifest declares it at signature level
+     * and requests it, so Android grants it to the app at install. Robolectric grants only what a test grants, so
+     * check the merged manifest declares and requests it, then grant just that one.
+     */
+    private fun grantInstallTimeReceiverPermission() {
+        val name = "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        val pkgInfo = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+        val declared = pkgInfo.permissions.orEmpty().singleOrNull { it.name == name }
+        assertNotNull(declared, "merged manifest must declare $name")
+        @Suppress("DEPRECATION") // getProtection() is API 28 and later; this runs on 27.
+        val base = declared.protectionLevel and PermissionInfo.PROTECTION_MASK_BASE
+        assertEquals(PermissionInfo.PROTECTION_SIGNATURE, base, "$name must be signature-level")
+        assertTrue(name in pkgInfo.requestedPermissions.orEmpty(), "merged manifest must request $name")
+        shadowOf(app).grantPermissions(name)
+    }
+
     @Test
     @Config(sdk = [27])
     fun phoneBeforeApi28RegistersNoMuteBroadcastButKeepsRecheckEdges() {
+        grantInstallTimeReceiverPermission()
         val h = createHarness()
         h.controller.start()
         idle()
