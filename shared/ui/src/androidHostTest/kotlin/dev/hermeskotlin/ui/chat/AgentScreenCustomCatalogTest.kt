@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -12,15 +13,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.components.CodeToken
+import dev.hermeskotlin.designsystem.components.SyntaxColors
+import dev.hermeskotlin.designsystem.components.highlightedCode
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -392,6 +401,235 @@ class AgentScreenCustomCatalogTest {
         assertNotNull(opened)
         assertEquals(Intent.ACTION_VIEW, opened.action)
         assertEquals("https://example.com/docs", opened.dataString)
+    }
+
+    @Test
+    fun codeBlockBlocksCopyOnQuietCardViaPointerAndSemantics() {
+        val screen = AgentScreen(
+            messages = listOf(
+                """{"version":"v0.9","createSurface":{"surfaceId":"code-quiet","catalogId":"${A2uiBasicCatalogV1.CatalogId}"}}""",
+                """
+                {
+                  "version": "v0.9",
+                  "updateComponents": {
+                    "surfaceId": "code-quiet",
+                    "components": [
+                      {"id": "root", "component": "Column", "children": ["snippet"]},
+                      {"id": "snippet", "component": "CodeBlock", "title": "Quiet.kt", "language": "kotlin", "code": "val quiet = true"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+            surfaceIds = setOf("code-quiet"),
+            wait = true,
+        )
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("seed", "before"))
+        var takesTaps by mutableStateOf(false)
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-code-quiet",
+                    screen = screen,
+                    live = takesTaps,
+                    takesTaps = takesTaps,
+                    onAnswer = { _, _ -> },
+                    onFail = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("val quiet = true")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val copyNode = composeRule.onNode(hasText("Copy") and hasClickAction())
+        copyNode.assertIsNotEnabled()
+        copyNode.performClick()
+        copyNode.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("before", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(composeRule.onAllNodes(hasText("Copied")).fetchSemanticsNodes().isEmpty())
+
+        composeRule.runOnIdle { takesTaps = true }
+        copyNode.assertIsEnabled()
+        copyNode.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("Copied")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("val quiet = true", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun diffCardHandlesExtremelyLongLineAndLargeDiffWithoutCrashing() {
+        val longLine = "+" + "a".repeat(30_000)
+        val extraLines = (1..449).joinToString("\n") { "+val line$it = $it" }
+        val diffBody = "$longLine\n$extraLines"
+        val escapedDiff = diffBody.replace("\n", "\\n")
+        val screen = AgentScreen(
+            messages = listOf(
+                """{"version":"v0.9","createSurface":{"surfaceId":"diff-huge","catalogId":"${A2uiBasicCatalogV1.CatalogId}"}}""",
+                """
+                {
+                  "version": "v0.9",
+                  "updateComponents": {
+                    "surfaceId": "diff-huge",
+                    "components": [
+                      {"id": "root", "component": "Column", "children": ["huge_diff"]},
+                      {"id": "huge_diff", "component": "DiffCard", "filePath": "bundle.min.js", "diff": "$escapedDiff"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+            surfaceIds = setOf("diff-huge"),
+            wait = true,
+        )
+        val errors = CopyOnWriteArrayList<Pair<String, String>>()
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Dark) {
+                AgentScreenSurface(
+                    key = "a2ui-diff-huge",
+                    screen = screen,
+                    live = true,
+                    takesTaps = true,
+                    onAnswer = { _, _ -> },
+                    onFail = { id, msg -> errors += id to msg },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("bundle.min.js")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(errors.isEmpty(), "unexpected draw errors: $errors")
+        composeRule.onNode(hasText("+450")).assertIsDisplayed()
+        composeRule.onNode(hasText("-0")).assertIsDisplayed()
+        composeRule.onNode(hasText(trimDiffLine(longLine))).assertIsDisplayed()
+    }
+
+    @Test
+    fun codeBlockHeaderKeepsCopyButtonAndTitleVisibleAt360dpWithLongLanguage() {
+        val longTitle = "VeryLongComponentFileNameThatShouldEllipsizeGracefullyInNarrowViewports.kt"
+        val longLanguage = "extremely-long-custom-language-identifier-that-must-not-push-copy-button-offscreen"
+        val screen = AgentScreen(
+            messages = listOf(
+                """{"version":"v0.9","createSurface":{"surfaceId":"code-360","catalogId":"${A2uiBasicCatalogV1.CatalogId}"}}""",
+                """
+                {
+                  "version": "v0.9",
+                  "updateComponents": {
+                    "surfaceId": "code-360",
+                    "components": [
+                      {"id": "root", "component": "Column", "children": ["narrow_code"]},
+                      {"id": "narrow_code", "component": "CodeBlock", "title": "$longTitle", "language": "$longLanguage", "code": "val ok = 1"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+            surfaceIds = setOf("code-360"),
+            wait = true,
+        )
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-code-360",
+                    screen = screen,
+                    live = true,
+                    takesTaps = true,
+                    onAnswer = { _, _ -> },
+                    onFail = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText(longTitle)).fetchSemanticsNodes().isNotEmpty()
+        }
+        val titleBounds = composeRule.onNode(hasText(longTitle)).getUnclippedBoundsInRoot()
+        val langBounds = composeRule.onNode(hasText(longLanguage)).getUnclippedBoundsInRoot()
+        val copyNode = composeRule.onNode(hasText("Copy") and hasClickAction())
+        copyNode.assertIsDisplayed()
+        val copyBounds = copyNode.getUnclippedBoundsInRoot()
+        assertTrue(titleBounds.width >= 80.dp, "expected title to retain readable width at 360dp, got $titleBounds")
+        assertTrue(langBounds.width <= 96.dp, "expected language badge to stay bounded at 360dp, got $langBounds")
+        assertTrue(copyBounds.width >= 32.dp, "expected Copy pill to retain full width at 360dp, got $copyBounds")
+        assertTrue(copyBounds.right <= 360.dp, "expected Copy pill to fit inside 360dp viewport, got $copyBounds")
+    }
+
+    @Test
+    fun highlightsCodeByExplicitLanguageOrFilenameExtension() {
+        assertEquals(CodeSyntaxProfile.Kotlin, resolveCodeSyntaxProfile("kotlin", null))
+        assertEquals(CodeSyntaxProfile.Kotlin, resolveCodeSyntaxProfile(null, "Greeting.kt"))
+        assertEquals(CodeSyntaxProfile.Shell, resolveCodeSyntaxProfile(null, "deploy.sh"))
+        assertNull(resolveCodeSyntaxProfile(null, "README"))
+
+        val snippet = "// greet\nfun greet(name: String, count: Int = 1) = \"Hello, \$name\""
+        val spans = tokenizeCode(snippet, CodeSyntaxProfile.Kotlin)
+        val tokens = spans.map { it.token }.toSet()
+        assertTrue(CodeToken.Comment in tokens, "expected comment token in $spans")
+        assertTrue(CodeToken.Keyword in tokens, "expected keyword token in $spans")
+        assertTrue(CodeToken.Literal in tokens, "expected literal token in $spans")
+        assertTrue(CodeToken.Text in tokens, "expected string token in $spans")
+
+        val styled = highlightedCode(snippet, spans, SyntaxColors.Dark)
+        assertTrue(styled.spanStyles.isNotEmpty(), "expected syntax highlight spans for Kotlin snippet")
+    }
+
+    @Test
+    fun normalizesCrAndCrlfLineEndingsInCodeBlockAndDiffCard() {
+        val screen = AgentScreen(
+            messages = listOf(
+                """{"version":"v0.9","createSurface":{"surfaceId":"line-endings","catalogId":"${A2uiBasicCatalogV1.CatalogId}"}}""",
+                """
+                {
+                  "version": "v0.9",
+                  "updateComponents": {
+                    "surfaceId": "line-endings",
+                    "components": [
+                      {"id": "root", "component": "Column", "children": ["cr_code", "cr_diff"]},
+                      {"id": "cr_code", "component": "CodeBlock", "filename": "Lines.kt", "code": "val a = 1\r\nval b = 2\rval c = 3\r\n"},
+                      {"id": "cr_diff", "component": "DiffCard", "filePath": "Lines.kt", "diff": "--- a/Lines.kt\r+++ b/Lines.kt\r@@ -1,1 +1,1 @@\r-val a = 1\r\n+val a = 2\r"}
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ),
+            surfaceIds = setOf("line-endings"),
+            wait = true,
+        )
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("seed", ""))
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-line-endings",
+                    screen = screen,
+                    live = true,
+                    takesTaps = true,
+                    onAnswer = { _, _ -> },
+                    onFail = { _, _ -> },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("-val a = 1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasText("val a = 1\nval b = 2\nval c = 3")).assertIsDisplayed()
+        composeRule.onNode(hasText("+1")).assertIsDisplayed()
+        composeRule.onNode(hasText("-1")).assertIsDisplayed()
+        composeRule.onNode(hasText("+val a = 2")).assertIsDisplayed()
+
+        composeRule.onNode(hasText("Copy") and hasClickAction()).performClick()
+        composeRule.waitUntil(WAIT_MS) {
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString() == "val a = 1\nval b = 2\nval c = 3"
+        }
     }
 
     private fun requiredKeys(schema: JsonObject): Set<String> = buildSet {

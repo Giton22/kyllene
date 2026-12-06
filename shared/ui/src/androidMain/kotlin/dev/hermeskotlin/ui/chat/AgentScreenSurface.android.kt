@@ -168,7 +168,11 @@ internal actual fun AgentScreenSurface(
     val scheme = materialColors().let { if (takesTaps) it else it.quieted() }
     MaterialTheme(colorScheme = scheme, shapes = materialShapes(), typography = materialType()) {
         // Material's text takes its color from a Surface around it; there's none here, so it's given the app's.
-        CompositionLocalProvider(LocalContentColor provides textColor) {
+        val allowsInput = LocalAgentScreenAllowsInput.current && takesTaps
+        CompositionLocalProvider(
+            LocalContentColor provides textColor,
+            LocalAgentScreenAllowsInput provides allowsInput,
+        ) {
             Box(modifier) {
                 // Taking no taps: pointer presses are held back before the screen sees them, so buttons don't ripple,
                 // a drag still scrolls the card and the chat, and a player still plays. TalkBack still reads it; any
@@ -414,7 +418,7 @@ internal fun kylleneA2uiCatalogSchemaJson(context: Context): String =
 
 /** The app's colors in Material's roles, so the catalog's components look like the rest of the chat. */
 @Composable
-private fun materialColors(): ColorScheme {
+internal fun materialColors(): ColorScheme {
     val dark = Theme[colors][background].luminance() < 0.5f
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
@@ -451,7 +455,7 @@ private fun materialColors(): ColorScheme {
  * and the rest are no bigger than a heading, so a screen with three headings doesn't shout.
  */
 @Composable
-private fun materialType(): Typography {
+internal fun materialType(): Typography {
     val display = Theme[typography][display]
     val title = Theme[typography][title]
     val heading = Theme[typography][heading]
@@ -511,7 +515,7 @@ private fun AgentColor(color: Color?, content: @Composable () -> Unit) {
 
 /** The app's corner radii in Material's shape steps: fields, menus and cards round off like the rest of the chat. */
 @Composable
-private fun materialShapes(): Shapes = Shapes(
+internal fun materialShapes(): Shapes = Shapes(
     extraSmall = RoundedCornerShape(Theme[radii][radiusSmall]),
     small = RoundedCornerShape(Theme[radii][radiusSmall]),
     medium = RoundedCornerShape(Theme[radii][radiusMedium]),
