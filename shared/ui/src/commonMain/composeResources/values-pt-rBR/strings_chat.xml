@@ -494,6 +494,7 @@
     <string name="chat_editing_queued_banner">Editando uma mensagem na fila. Enviar altera ela e a coloca no fim da fila.</string>
 
     <string name="chat_copy">Copiar</string>
+    <string name="chat_reply">Responder</string>
     <string name="chat_edit">Editar</string>
     <string name="chat_edit_last_prompt">Editar o último prompt</string>
     <string name="chat_branch">Ramificar</string>

@@ -494,6 +494,7 @@
     <string name="chat_editing_queued_banner">Modification d’un message en file. L’envoi le modifie et le place en fin de file.</string>
 
     <string name="chat_copy">Copier</string>
+    <string name="chat_reply">Répondre</string>
     <string name="chat_edit">Modifier</string>
     <string name="chat_edit_last_prompt">Modifier le dernier prompt</string>
     <string name="chat_branch">Dériver</string>

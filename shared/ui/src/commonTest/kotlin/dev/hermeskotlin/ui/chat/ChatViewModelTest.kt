@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModelStore
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
@@ -30,6 +31,7 @@ import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.NoDeviceDictation
 import dev.hermeskotlin.core.voice.Recording
@@ -479,6 +481,235 @@ class ChatViewModelTest {
         vm.send(null)
         // The fake gateway can't start the chat, so what was sent comes back to the composer as it went out.
         assertEquals("1. eggs\n2. bread", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aReplyQuotedInTheComposerIsAnsweredUnderIt() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.composer.setTextAndPlaceCursorAtEnd("half typed")
+
+        vm.replyTo("reply", "Done.\n\nOpen the file.")
+
+        // The quote on one line above, then a blank line and what was already typed; the caret under the quote.
+        val text = vm.composer.text.toString()
+        assertEquals("> Done. Open the file.\n\nhalf typed", text)
+        assertTrue(vm.composer.selection.start == text.indexOf("half typed"), "caret at ${vm.composer.selection.start}")
+    }
+
+    @Test
+    fun replyingToTheSameReplyAgainLeavesTheDraftAsItIs() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+
+        vm.replyTo("reply", "Done.")
+        vm.composer.edit { append("typing my answer") }
+        vm.replyTo("reply", "Done.")
+
+        // One quote, the answer under it still there.
+        assertEquals("> Done.\n\ntyping my answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aReplyWhileAPromptIsEditedDoesntTouchTheEdit() = runTest(dispatcher) {
+        val vm = queuedChat()
+        vm.startQueuedEdit(vm.queuedKey())
+        vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
+
+        vm.replyTo("reply", "Done.")
+
+        // The quote would land in an edit whose send rewrites the transcript after it.
+        assertEquals("second, edited", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aReplyWhileAnApprovalWaitsDoesntTouchTheComposer() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":false,"revision":1}"""
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "s1" }
+        socket!!.push(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"approval.request","session_id":"s1","payload":{"id":"r1","command":"rm -rf /"}}}""",
+        )
+        vm.state.first { it.inputRequests.isNotEmpty() }
+
+        vm.replyTo("a", "First.")
+
+        // The composer sits hidden behind the approval; the quote would land in it unseen.
+        assertEquals("", vm.composer.text.toString())
+    }
+
+    @Test
+    fun replyingToTheSameReplyAgainRaisesTheKeyboard() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+
+        vm.replyTo("reply", "Done.")
+        vm.replyTo("reply", "Done.")
+
+        // The draft stays as it is, but the keyboard comes up again all the same.
+        assertEquals(ChatRequest.FocusComposer, vm.requests.first())
+        assertEquals(ChatRequest.FocusComposer, vm.requests.first())
+    }
+
+    @Test
+    fun aQuoteTheTrackerLostIsStillReplaced() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+
+        vm.replyTo("a", "First.")
+        // A draft restored, or text given back, with the quote ahead of it: the tracker no longer knows it.
+        vm.composer.setTextAndPlaceCursorAtEnd("> Old.\n\nstuff")
+
+        vm.replyTo("b", "Second.")
+
+        assertEquals("> Second.\n\nstuff", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aQuotedReplyAloneDoesntGoOutAsATurn() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":false,"revision":1}"""
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        vm.replyTo("a", "First.")
+        vm.send()
+        runCurrent()
+
+        val calls = sent.map { Json.parseToJsonElement(it).jsonObject }
+            .map { it["method"]?.jsonPrimitive?.content }
+        assertTrue("prompt.submit" !in calls, "sent the bare quote: $calls")
+        assertEquals("> First.\n\n", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aFailedSendTracksTheQuoteItsTextCameBackWith() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":false,"revision":1}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        vm.replyTo("a", "First.")
+        vm.composer.edit { append("My answer") }
+        vm.send()
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":500,"message":"no"}}""")
+        runCurrent()
+        assertEquals("> First.\n\nMy answer", vm.composer.text.toString())
+
+        // The quote came back with its text, so a second Reply replaces it instead of stacking.
+        vm.replyTo("b", "Second.")
+        assertEquals("> Second.\n\nMy answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aReplyBeforeTheDraftRestoresDoesntLoseTheDraft() = runTest(dispatcher) {
+        // A draft store that parks its first read, so the restore stays in flight while Reply is tapped.
+        val gate = CompletableDeferred<Unit>()
+        val memory = InMemoryKeyValueStore()
+        val slow = object : KeyValueStore {
+            var hold = false
+            override suspend fun get(key: String): String? = if (hold) { gate.await(); memory.get(key) } else memory.get(key)
+            override suspend fun put(key: String, value: String) = memory.put(key, value)
+            override suspend fun remove(key: String) = memory.remove(key)
+        }
+        DraftStore(slow).set(gateway.gatewayUrl, "s1", "saved draft")
+        slow.hold = true
+        val (vm, _) = viewModel(drafts = DraftStore(slow))
+
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.replyTo("a", "First.") // The restore is still parked on its draft read.
+        assertEquals("", vm.composer.text.toString())
+
+        gate.complete(Unit)
+        assertEquals("saved draft", vm.composer.text.toString())
+    }
+
+    @Test
+    fun choosingAnotherReplyReplacesTheQuoteAndPreservesTheAnswer() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.replyTo("first", "First.")
+        vm.composer.edit { append("My answer") }
+        vm.replyTo("second", "Second.")
+        assertEquals("> Second.\n\nMy answer", vm.composer.text.toString())
+
+        vm.replyTo("first", "First.")
+        assertEquals("> First.\n\nMy answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aDifferentReplyWithTheSameExcerptStillMovesTheCaret() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        vm.replyTo("first", "Done.")
+        vm.composer.edit {
+            append("My answer")
+            selection = TextRange(length)
+        }
+        vm.replyTo("second", "Done.")
+
+        assertEquals("> Done.\n\nMy answer", vm.composer.text.toString())
+        assertEquals("> Done.\n\n".length, vm.composer.selection.start)
+    }
+
+    @Test
+    fun aQuoteInAnUnsentDraftStaysReplaceableAfterSwitchingChats() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, "first", "First chat")
+        val second = ChatTarget(gateway, "second", "Second chat")
+        vm.open(first)
+        runCurrent()
+        vm.replyTo("a", "First reply.")
+        vm.composer.edit { append("My answer") }
+        vm.open(second)
+        runCurrent()
+        vm.replyTo("a", "Different chat.")
+        vm.open(first)
+        runCurrent()
+
+        vm.replyTo("b", "Second reply.")
+        assertEquals("> Second reply.\n\nMy answer", vm.composer.text.toString())
+    }
+
+    @Test
+    fun quotingAReplyLeavesAnAsideDraftRoutedToTheSideQuestion() = runTest(dispatcher) {
+        val (vm, _) = viewModel(authority = true) { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"s1","running":false,"revision":1}"""
+                "prompt.btw" -> """{"task_id":"side-1"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "s1" }
+        vm.askAside(CommentSource("first", "your last reply"), SelectionAnchor.whole("Two options"))
+        vm.composer.edit { append("Which option is shorter?") }
+        val draft = vm.composer.text.toString()
+
+        vm.replyTo("second", "Both options are available.")
+        assertEquals(draft, vm.composer.text.toString())
+        vm.send()
+        runCurrent()
+
+        assertEquals(listOf("prompt.btw"), sentMethods().filter { it == "prompt.btw" || it == "prompt.submit" })
     }
 
     private val scribe = BotIdentity("scribe", "Scribe")
