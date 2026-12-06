@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Implemented by the Wear [android.app.Application] that owns [WatchWakeStandbyKeeper]. */
+interface WatchWakeStandbyOwner {
+    val wakeStandby: WatchWakeStandbyKeeper
+}
+
 /**
  * Non-exported microphone foreground service for Watch Background wake phrase standby.
  *
@@ -27,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * standby persistently and stops this service promptly.
  */
 class WatchWakeService : Service() {
+
+    internal var foregroundAdmitter: ((Service, Int, Notification, Int) -> Unit)? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val keeper = resolveKeeper()
@@ -96,16 +103,13 @@ class WatchWakeService : Service() {
     }
 
     private fun resolveKeeper(): WatchWakeStandbyKeeper? =
-        testKeeper ?: (applicationContext as? HeraldWatch)?.wakeStandby
+        (applicationContext as? WatchWakeStandbyOwner)?.wakeStandby
 
     companion object {
         const val ACTION_STOP = "dev.hermeskotlin.wear.wake.STOP"
         const val CHANNEL_ID = "wake_standby"
         const val NOTIFICATION_ID = 42
         private const val TAG = "WatchWakeService"
-
-        internal var testKeeper: WatchWakeStandbyKeeper? = null
-        internal var foregroundAdmitter: ((Service, Int, Notification, Int) -> Unit)? = null
     }
 }
 

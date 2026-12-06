@@ -9,7 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import java.util.UUID
 
 /** The watch app's few long-lived parts, shared by the screen, the listener, the tile and the complication. */
-class HeraldWatch : Application() {
+class HeraldWatch : Application(), WatchWakeStandbyOwner {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val store by lazy { WatchStore(this) }
@@ -31,7 +31,7 @@ class HeraldWatch : Application() {
 
     val speech by lazy { SpeechOut(this) }
     val rings by lazy { WatchRings(this) }
-    val wakeStandby by lazy { WatchWakeStandbyKeeper(this) }
+    override val wakeStandby by lazy { WatchWakeStandbyKeeper(this) }
     val link by lazy { WatchLink(this, store, speech, scope, rings) }
     val wake by lazy { WatchWake(this, this) }
 

@@ -42,10 +42,14 @@ import kotlin.test.assertTrue
  * [WatchWake], [AndroidWakeRecognizer], and [WatchBackgroundCommandOwner] entry boundaries on Robolectric.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], application = Application::class)
+@Config(sdk = [35], application = WatchBackgroundWakeRedTest.TestWatchApplication::class)
 class WatchBackgroundWakeRedTest {
 
-    private val app: Application = RuntimeEnvironment.getApplication()
+    class TestWatchApplication : Application(), WatchWakeStandbyOwner {
+        override val wakeStandby: WatchWakeStandbyKeeper by lazy { WatchWakeStandbyKeeper(this) }
+    }
+
+    private val app: TestWatchApplication = RuntimeEnvironment.getApplication() as TestWatchApplication
     private val powerManager: PowerManager = app.getSystemService(PowerManager::class.java)
     private val audioManager: AudioManager = app.getSystemService(AudioManager::class.java)
 
@@ -53,8 +57,6 @@ class WatchBackgroundWakeRedTest {
 
     @After
     fun tearDown() {
-        WatchWakeService.testKeeper = null
-        WatchWakeService.foregroundAdmitter = null
         audioManager.isMicrophoneMute = false
         activeWakes.forEach { it.stop() }
         activeWakes.clear()
@@ -141,8 +143,7 @@ class WatchBackgroundWakeRedTest {
     fun watchStandbyAdmissionIsTruthfulHandlesDenialSafelyAndStopsPromptlyFromNotification() {
         shadowOf(powerManager).setIsInteractive(true)
         val store = WatchStore(app)
-        val standby = WatchWakeStandbyKeeper(app)
-        WatchWakeService.testKeeper = standby
+        val standby = app.wakeStandby
 
         var stopCaptures = 0
         val wake = WatchWake(
@@ -173,13 +174,13 @@ class WatchBackgroundWakeRedTest {
         assertFalse(wake.standbyArmed.value, "requesting FGS alone must not publish standbyArmed")
 
         // Denial during startForeground is safe and never marks standby armed.
-        WatchWakeService.foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
-        val deniedService = Robolectric.buildService(WatchWakeService::class.java, startIntent).create().startCommand(0, 0).get()
+        val deniedController = Robolectric.buildService(WatchWakeService::class.java, startIntent).create()
+        deniedController.get().foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
+        val deniedService = deniedController.startCommand(0, 0).get()
         assertFalse(wake.standbyArmed.value)
         assertTrue(shadowOf(deniedService).isStoppedBySelf)
 
         // Genuine admission sets standbyArmed=true and posts ongoing "Wake phrase standby" with Stop action.
-        WatchWakeService.foregroundAdmitter = null
         assertTrue(standby.requestStart())
         val retryIntent = shadowOf(app).nextStartedService
         assertNotNull(retryIntent)
@@ -227,8 +228,7 @@ class WatchBackgroundWakeRedTest {
         store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
         store.setBackgroundWake(true)
 
-        val standby = WatchWakeStandbyKeeper(app)
-        WatchWakeService.testKeeper = standby
+        val standby = app.wakeStandby
 
         var syncResult = true
         val profileResetGen = 0L
@@ -395,7 +395,7 @@ class WatchBackgroundWakeRedTest {
         recognitionService("com.example.speech", "com.example.speech.Recognizer")
 
         val store = WatchStore(app)
-        val standby = WatchWakeStandbyKeeper(app)
+        val standby = app.wakeStandby
         val wake = WatchWake(
             context = app,
             store = store,
