@@ -18,6 +18,7 @@ import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.bots.AVATAR_EDGE
 import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
@@ -72,8 +73,13 @@ class PhoneCallModel(
     keepAlive: VoiceKeepAlive,
     liveCalls: LiveCalls,
     deviceLock: DeviceLock,
+    /** A call's voice requests are the latest input too, arming nothing ([LatestVoiceReplies]). */
+    latestVoiceReplies: LatestVoiceReplies? = null,
 ) : ViewModel() {
-    val voice = VoiceController(audio, recorder, player, viewModelScope, appScope, keepAlive, liveCalls = liveCalls, deviceLock = deviceLock)
+    val voice = VoiceController(
+        audio, recorder, player, viewModelScope, appScope, keepAlive, liveCalls = liveCalls, deviceLock = deviceLock,
+        latestVoiceReplies = latestVoiceReplies,
+    )
 
     private val _state = MutableStateFlow<PhoneCallState?>(null)
     val state: StateFlow<PhoneCallState?> = _state.asStateFlow()

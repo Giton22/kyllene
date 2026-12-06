@@ -12,10 +12,12 @@ import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.calls.PhoneCallModel
 import dev.hermeskotlin.ui.chat.decodeImageBitmap
 import dev.hermeskotlin.ui.voice.CatalogueWatchCallWords
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import dev.hermeskotlin.ui.voice.WatchCalls
 import dev.hermeskotlin.wearlink.CallPicture
 import java.io.ByteArrayOutputStream
 import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
@@ -32,11 +34,15 @@ val wearModule = module {
     single<WatchOutbox> { RoutingOutbox(get(wearOsOutbox), get()) }
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
-    single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
+    single {
+        val latest = get<LatestVoiceReplies>()
+        WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) { latest.otherInput() }
+    }
     single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail) }
     single { WearRequests(get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.
-    viewModelOf(::PhoneCallModel)
+    // Spelled out, for the voice requests it takes.
+    viewModel { PhoneCallModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), latestVoiceReplies = get()) }
 }
 
 internal fun callThumbnail(bytes: ByteArray): ByteArray? {

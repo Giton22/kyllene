@@ -111,6 +111,8 @@ class WatchRelay(
     private val settings: SettingsStore,
     private val profilesApi: ProfilesApi,
     private val words: WatchCallWords = WatchCallWords.English,
+    /** A watch's ask is being sent: the latest input on the phone now (what reads later finals stops for it). */
+    private val inputTaken: () -> Unit = {},
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
@@ -630,6 +632,7 @@ class WatchRelay(
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
+        inputTaken()
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
 

@@ -172,6 +172,20 @@ interface SpeechPlayer {
     suspend fun play(audio: SpokenAudio)
 
     /**
+     * [play] for a reading nobody asked for just now: [mayStart] is asked where [audio] would first make sound (once
+     * ready, and again when a hold is let go before it ever sounded); no, and it never starts and this returns false.
+     * Once it has sounded it plays on like [play]. [mayStart] may be asked under the player's own lock, on any thread:
+     * it must answer at once, without suspending, blocking or taking a lock.
+     *
+     * A player whose [play] starts the sound at once asks just before it.
+     */
+    suspend fun playIf(audio: SpokenAudio, mayStart: () -> Boolean): Boolean {
+        if (!mayStart()) return false
+        play(audio)
+        return true
+    }
+
+    /**
      * Holds the voice where it is, and what starts meanwhile, until it's let go, when it goes on from there.
      * False for a player that can't, whose voice goes on regardless.
      */
