@@ -379,6 +379,11 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Receives system-routed headset media-button intents for Talk's MediaSession; non-exported so other apps cannot forge it. -->
+        <receiver
+            android:name=".notify.TalkMediaButtonReceiver"
+            android:exported="false" />
+
         <!-- Keeps the app answering the browser's return to it (on 127.0.0.1) while a sign-in in the browser waits. -->
         <service
             android:name=".notify.SignInService"

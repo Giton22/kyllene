@@ -2,13 +2,17 @@ package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.Recording
@@ -43,15 +47,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Phase 1 RED + control tests for #646: headphones' Talk button on the phone while Kyllene's UI is hidden or the
- * screen is locked.
- *
- * Pre-edit behavioral substitute note: the predecessor has no app/service-owned Talk command or Android MediaSession
- * Talk entry yet — [VoiceButton] is the sole headset Talk dispatch seam and explicitly rejects presses whenever no
- * chat screen is resumed (`VoiceButton.resumed(owner, false)`). The RED tests below exercise that real observable
- * production path across activity pause/stop (`resumed(false)` + `VoiceController.onBackground()`) so they compile
- * against the predecessor and fail specifically because hidden-UI start, hidden-UI finish, and hidden-UI busy-key
- * ownership are not yet supported.
+ * Behavioral tests for app-scoped background headset Talk without an Activity or screen ViewModel,
+ * covering hidden start/finish on quiet samples, foreground-to-locked handoff, busy consumption,
+ * deduplication across foreground and background, explicit End, precedence, and scope/refusal fail-closed guards.
  */
 class HeadsetBackgroundTalkTest {
 
@@ -108,7 +106,7 @@ class HeadsetBackgroundTalkTest {
         }
     }
 
-    private class FakeKeepAlive(private val grants: Boolean = true) : VoiceKeepAlive {
+    private class FakeKeepAlive(var grants: Boolean = true) : VoiceKeepAlive {
         var holding = false
         var holds = 0
         var releases = 0
@@ -126,6 +124,42 @@ class HeadsetBackgroundTalkTest {
         override fun release() {
             releases++
             holding = false
+        }
+    }
+
+    private class FakeAudioGate(
+        var micPermission: Boolean = true,
+        var competingAudio: Boolean = false,
+        var grantsFocus: Boolean = true,
+    ) : BackgroundTalkAudioGate {
+        var focusHeld = false
+        var focusAcquires = 0
+        var focusReleases = 0
+        var onFocusLost: (() -> Unit)? = null
+
+        override fun hasMicrophonePermission(): Boolean = micPermission
+
+        override fun competingAudioActive(): Boolean = competingAudio
+
+        override fun acquireFocus(onFocusLost: () -> Unit): Boolean {
+            focusAcquires++
+            if (!grantsFocus) return false
+            focusHeld = true
+            this.onFocusLost = onFocusLost
+            return true
+        }
+
+        override fun releaseFocus() {
+            if (!focusHeld) return
+            focusHeld = false
+            focusReleases++
+            onFocusLost = null
+        }
+
+        fun loseFocus() {
+            val callback = onFocusLost
+            releaseFocus()
+            callback?.invoke()
         }
     }
 
@@ -160,316 +194,466 @@ class HeadsetBackgroundTalkTest {
         ),
     )
 
-    private fun TestScope.eligibleSession(storedId: String? = "session-eligible"): ChatSession {
-        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
-        val http = createHttpClient(MockEngine { error("no REST in this test") }, cookies)
+    private class TalkHarness(
+        val host: ChatHost,
+        val gateways: GatewayRepository,
+        val connection: GatewayConnection,
+        val settings: SettingsStore,
+        val recorder: QuietManualRecorder,
+        val keeper: FakeKeepAlive,
+        val audioGate: FakeAudioGate,
+        val voice: VoiceController,
+        val controller: BackgroundTalkController,
+        val transcribes: MutableList<String>,
+        var authorized: Boolean = true,
+        var foregroundVisible: Boolean = false,
+        var watchCallActive: Boolean = false,
+        var readAloudActive: Boolean = false,
+        var dictationActive: Boolean = false,
+        var allowedProfile: Boolean = true,
+    )
+
+    private suspend fun TestScope.createHarness(
+        transcript: String = "Stop.",
+        transcribeGate: CompletableDeferred<Unit>? = null,
+        openStoredSessionId: String? = "session-eligible",
+        profile: String? = null,
+        phoneLive: Boolean = false,
+        authorized: Boolean = true,
+    ): TalkHarness {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryKeyValueStore()
+        val cookies = PersistentCookiesStorage(store)
+        val http = createHttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    this.dispatcher = dispatcher
+                    addHandler { respond("""{"messages":[]}""", HttpStatusCode.OK, json) }
+                },
+            ),
+            cookies,
+        )
         val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> error("not connecting") }, backgroundScope)
-        return ChatSession(gateway, storedId, "Eligible chat", connection, SessionsApi(http), backgroundScope)
-    }
-
-    /**
-     * RED (#646): While the activity is stopped (UI hidden / screen locked), a first headset press on an eligible
-     * signed-in chat must begin Talk recording and a second press must submit the quiet valid sample once with no
-     * auto-listen afterward. Fails on predecessor because [VoiceButton.press] drops every event when not resumed.
-     */
-    @Test
-    fun hiddenPressWhileActivityStoppedStartsTalkAndSecondPressSubmitsQuietSampleOnce() = runTest {
+        val sessions = SessionsApi(http)
+        val host = ChatHost(connection, sessions, backgroundScope)
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway(gateway.value))
+        val settings = SettingsStore(store, backgroundScope)
+        settings.update { it.copy(phoneLive = phoneLive) }
         val transcribes = mutableListOf<String>()
         val recorder = QuietManualRecorder()
         val keeper = FakeKeepAlive(grants = true)
+        val audioGate = FakeAudioGate()
         val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
+            audio = audioApi(transcript, transcribes, dispatcher, transcribeGate),
+            recorder = recorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
             keepAlive = keeper,
         )
-        val session = eligibleSession()
-        val owner = Any()
-        VoiceButton.bind(owner, voice, canStart = { true }) {
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
+        lateinit var harness: TalkHarness
+        val controller = BackgroundTalkController(
+            host = host,
+            gateways = gateways,
+            connection = connection,
+            settings = settings,
+            voice = voice,
+            audioGate = audioGate,
+            scope = backgroundScope,
+            isAuthorized = { harness.authorized },
+            isForegroundVisible = { harness.foregroundVisible },
+            isWatchCallActive = { harness.watchCallActive },
+            isReadAloudActive = { harness.readAloudActive },
+            isDictationActive = { harness.dictationActive },
+            isProfileAllowed = { harness.allowedProfile },
+        )
+        harness = TalkHarness(
+            host = host,
+            gateways = gateways,
+            connection = connection,
+            settings = settings,
+            recorder = recorder,
+            keeper = keeper,
+            audioGate = audioGate,
+            voice = voice,
+            controller = controller,
+            transcribes = transcribes,
+            authorized = authorized,
+        )
+        if (openStoredSessionId != null) {
+            host.open(gateway, openStoredSessionId, "Eligible chat", profile)
         }
-        // Activity was visible, then moved to background / screen locked.
-        VoiceButton.resumed(owner, true)
-        VoiceButton.resumed(owner, false)
-        voice.onBackground()
-
-        val startDown = VoiceButton.press(down = true, repeat = 0, downTime = 1_000L, device = 7)
-        val startUp = VoiceButton.press(down = false, repeat = 0, downTime = 1_000L, device = 7)
-
-        assertTrue(startDown, "Hidden Talk start press must be accepted while UI is stopped (#646)")
-        assertTrue(startUp, "Matching key-up for accepted Talk press must be consumed")
-        assertEquals(1, recorder.started.receive())
-        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
-        assertTrue(voice.chat.value.manual)
-        assertFalse(voice.chat.value.hearing, "Quiet valid sample should not require VAD speech detection")
-        assertTrue(keeper.holding)
-
-        val sendDown = VoiceButton.press(down = true, repeat = 0, downTime = 2_000L, device = 7)
-        val sendUp = VoiceButton.press(down = false, repeat = 0, downTime = 2_000L, device = 7)
-
-        assertTrue(sendDown, "Second hidden press must submit the quiet Talk recording (#646)")
-        assertTrue(sendUp)
-        voice.chat.first { it.phase == VoicePhase.Off }
+        controller.start()
         testScheduler.runCurrent()
-        assertEquals(1, recorder.finishes)
-        assertEquals(1, transcribes.size)
-        assertEquals(1, recorder.recordings, "Must not auto-listen after turn finishes")
-        assertFalse(keeper.holding, "Microphone foreground hold must release with no idle mic")
+        return harness
     }
 
-    /**
-     * RED (#646): If Talk began recording and the screen locks mid-recording (`ON_PAUSE` + `ON_STOP`), the second
-     * headphone press must still finish and submit the quiet recording once. Fails on predecessor because
-     * `VoiceButton.resumed(owner, false)` stops [VoiceButton.press] from dispatching `voice.sendNow()`.
-     */
     @Test
-    fun hiddenSecondPressFinishesInFlightTalkRecordingAfterScreenLocks() = runTest {
-        val transcribes = mutableListOf<String>()
-        val recorder = QuietManualRecorder()
-        val keeper = FakeKeepAlive(grants = true)
-        val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
+    fun hiddenPressWithoutViewModelStartsTalkSubmitsQuietSampleOnceAndAllowsNextPress() = runTest {
+        val h = createHarness()
+
+        assertTrue(h.controller.sessionShouldBeActive)
+        assertEquals(0, h.recorder.recordings, "Standby must not open the microphone")
+        assertFalse(h.audioGate.focusHeld, "Standby must not hold audio focus")
+        assertFalse(h.keeper.holding, "Standby must not hold microphone foreground service")
+
+        val startDown = h.controller.onPress(down = true, repeat = 0, downTime = 1_000L, device = 7)
+        val startUp = h.controller.onPress(down = false, repeat = 0, downTime = 1_000L, device = 7)
+
+        assertTrue(startDown)
+        assertTrue(startUp)
+        assertEquals(1, h.recorder.started.receive())
+        assertEquals(VoicePhase.Listening, h.voice.chat.value.phase)
+        assertTrue(h.voice.chat.value.manual)
+        assertFalse(h.voice.chat.value.hearing)
+        assertTrue(h.keeper.holding)
+        assertTrue(h.audioGate.focusHeld)
+
+        val sendDown = h.controller.onPress(down = true, repeat = 0, downTime = 2_000L, device = 7)
+        val sendUp = h.controller.onPress(down = false, repeat = 0, downTime = 2_000L, device = 7)
+
+        assertTrue(sendDown)
+        assertTrue(sendUp)
+        h.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, h.recorder.finishes)
+        assertEquals(1, h.transcribes.size)
+        assertEquals(1, h.recorder.recordings, "Must not auto-listen after turn completes")
+        assertFalse(h.keeper.holding, "Microphone foreground hold must release after turn")
+        assertFalse(h.audioGate.focusHeld, "Transient audio focus must release after turn")
+
+        // A later independent press starts a fresh recording without any auto-listen in between.
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 4_000L, device = 7))
+        assertEquals(2, h.recorder.started.receive())
+        assertEquals(VoicePhase.Listening, h.voice.chat.value.phase)
+        h.controller.stop()
+    }
+
+    @Test
+    fun hiddenSecondPressFinishesForegroundStartedRecordingAfterScreenLocks() = runTest {
+        val h = createHarness()
+        val fgRecorder = QuietManualRecorder()
+        val fgVoice = VoiceController(
+            audio = audioApi("Stop.", h.transcribes, StandardTestDispatcher(testScheduler)),
+            recorder = fgRecorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = h.keeper,
         )
-        val session = eligibleSession()
+        val session = h.host.session.value!!
         val owner = Any()
-        VoiceButton.bind(owner, voice, canStart = { true }) {
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
+        VoiceButton.bind(owner, fgVoice, canStart = { true }) {
+            fgVoice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
         }
+        h.foregroundVisible = true
         VoiceButton.resumed(owner, true)
 
         assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 1_000L, device = 9))
         assertTrue(VoiceButton.press(down = false, repeat = 0, downTime = 1_000L, device = 9))
-        assertEquals(1, recorder.started.receive())
-        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
+        assertEquals(1, fgRecorder.started.receive())
+        assertEquals(VoicePhase.Listening, fgVoice.chat.value.phase)
 
-        // Screen locks while the user is still speaking into the headset.
+        // Screen locks mid-recording: Activity pauses/stops while Talk stays held by VoiceKeepAlive.
         VoiceButton.resumed(owner, false)
-        voice.onBackground()
-        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
-        assertTrue(keeper.holding)
+        h.foregroundVisible = false
+        fgVoice.onBackground()
+        assertEquals(VoicePhase.Listening, fgVoice.chat.value.phase)
+        assertTrue(h.keeper.holding)
 
-        val finishDown = VoiceButton.press(down = true, repeat = 0, downTime = 2_500L, device = 9)
-        val finishUp = VoiceButton.press(down = false, repeat = 0, downTime = 2_500L, device = 9)
+        // Second press delivered via the app-scoped background entry finishes the active recording once.
+        val finishDown = h.controller.onPress(down = true, repeat = 0, downTime = 2_500L, device = 9)
+        val finishUp = h.controller.onPress(down = false, repeat = 0, downTime = 2_500L, device = 9)
 
-        assertTrue(finishDown, "Second headset press must finish an active Talk recording after screen lock (#646)")
+        assertTrue(finishDown)
         assertTrue(finishUp)
-        voice.chat.first { it.phase == VoicePhase.Off }
+        fgVoice.chat.first { it.phase == VoicePhase.Off }
         testScheduler.runCurrent()
-        assertEquals(1, recorder.finishes)
-        assertEquals(1, transcribes.size)
-        assertEquals(1, recorder.recordings)
+        assertEquals(1, fgRecorder.finishes)
+        assertEquals(1, h.transcribes.size)
+        assertEquals(1, fgRecorder.recordings)
+        assertEquals(0, h.recorder.recordings, "Must reuse the active foreground Talk turn rather than starting a second one")
+        h.controller.stop()
     }
 
-    /**
-     * RED (#646): While hidden Talk owns the turn and is busy transcribing/thinking/speaking, a headset press must be
-     * consumed (so competing playback is not toggled over Talk) without submitting twice or starting another recording.
-     */
     @Test
     fun busyKeyIsConsumedWhileHiddenTalkOwnsItWithoutDuplicateSubmit() = runTest {
-        val transcribes = mutableListOf<String>()
         val gate = CompletableDeferred<Unit>()
-        val recorder = QuietManualRecorder()
-        val keeper = FakeKeepAlive(grants = true)
-        val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler), transcribeGate = gate),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
-        )
-        val session = eligibleSession()
-        val owner = Any()
-        VoiceButton.bind(owner, voice, canStart = { true }) {
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
-        }
-        VoiceButton.resumed(owner, true)
+        val h = createHarness(transcribeGate = gate)
 
-        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 1_000L, device = 5))
-        assertEquals(1, recorder.started.receive())
-        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 2_000L, device = 5))
-        voice.chat.first { it.phase == VoicePhase.Transcribing }
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 1_000L, device = 5))
+        assertEquals(1, h.recorder.started.receive())
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 2_000L, device = 5))
+        h.voice.chat.first { it.phase == VoicePhase.Transcribing }
 
-        // Activity stops while Talk owns the busy transcribing phase.
-        VoiceButton.resumed(owner, false)
-        voice.onBackground()
+        val busyDown = h.controller.onPress(down = true, repeat = 0, downTime = 3_000L, device = 5)
+        val busyUp = h.controller.onPress(down = false, repeat = 0, downTime = 3_000L, device = 5)
 
-        val busyDown = VoiceButton.press(down = true, repeat = 0, downTime = 3_000L, device = 5)
-        val busyUp = VoiceButton.press(down = false, repeat = 0, downTime = 3_000L, device = 5)
-
-        assertTrue(busyDown, "Busy headset press must be consumed while hidden Talk owns the turn (#646)")
+        assertTrue(busyDown)
         assertTrue(busyUp)
-        assertEquals(1, recorder.finishes)
-        assertEquals(1, recorder.recordings)
+        assertEquals(1, h.recorder.finishes)
+        assertEquals(1, h.recorder.recordings)
 
         gate.complete(Unit)
-        voice.chat.first { it.phase == VoicePhase.Off }
+        h.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        h.controller.stop()
     }
 
-    /** Control: key repeats, ups, and duplicate downs with the same (device, downTime) must not double-fire. */
     @Test
-    fun keyRepeatsUpsAndDuplicateDownsForSamePressDoNotDoubleFire() = runTest {
+    fun pressDeduplicationSpansForegroundAndBackgroundWithoutSuppressingNextPress() = runTest {
+        val h = createHarness()
+        val fgRecorder = QuietManualRecorder()
+        val fgVoice = VoiceController(
+            audio = audioApi("Stop.", h.transcribes, StandardTestDispatcher(testScheduler)),
+            recorder = fgRecorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = h.keeper,
+        )
+        val session = h.host.session.value!!
+        val owner = Any()
+        VoiceButton.bind(owner, fgVoice, canStart = { true }) {
+            fgVoice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
+        }
+        h.foregroundVisible = true
+        VoiceButton.resumed(owner, true)
+
+        // Foreground takes the initial press; duplicate delivery of the same press to background must not submit it.
+        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 4_000L, device = 3))
+        assertEquals(1, fgRecorder.started.receive())
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 4_000L, device = 3))
+        assertTrue(h.controller.onPress(down = true, repeat = 1, downTime = 4_000L, device = 3))
+        assertTrue(h.controller.onPress(down = false, repeat = 0, downTime = 4_000L, device = 3))
+        assertEquals(0, fgRecorder.finishes)
+
+        // Independent subsequent press submits once even after the UI hides.
+        VoiceButton.resumed(owner, false)
+        h.foregroundVisible = false
+        fgVoice.onBackground()
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 5_000L, device = 3))
+        assertTrue(VoiceButton.press(down = false, repeat = 0, downTime = 5_000L, device = 3))
+        fgVoice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, fgRecorder.finishes)
+        assertEquals(1, h.transcribes.size)
+        h.controller.stop()
+    }
+
+    @Test
+    fun explicitEndDiscardsHiddenRecordingWithoutSubmittingAndReleasesResources() = runTest {
+        val h = createHarness(transcript = "never used")
+
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 1_000L, device = 6))
+        assertEquals(1, h.recorder.started.receive())
+        h.controller.end()
+
+        h.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, h.recorder.cancelled)
+        assertEquals(0, h.recorder.finishes)
+        assertEquals(0, h.transcribes.size)
+        assertEquals(1, h.recorder.recordings)
+        assertFalse(h.keeper.holding)
+        assertFalse(h.audioGate.focusHeld)
+        h.controller.stop()
+    }
+
+    @Test
+    fun readyPhaseAcceptsNextPressInForegroundAndExplicitEndLeavesNoAutoListen() = runTest {
         val transcribes = mutableListOf<String>()
         val recorder = QuietManualRecorder()
+        val keeper = FakeKeepAlive(grants = true)
         val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
+            audio = audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
+            recorder = recorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = keeper,
         )
-        val session = eligibleSession()
+        val store = InMemoryKeyValueStore()
+        val cookies = PersistentCookiesStorage(store)
+        val http = createHttpClient(MockEngine { error("no REST in this test") }, cookies)
+        val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> error("not connecting") }, backgroundScope)
+        val session = ChatSession(gateway, "session-eligible", "Eligible chat", connection, SessionsApi(http), backgroundScope)
         val owner = Any()
         VoiceButton.bind(owner, voice, canStart = { true }) {
             voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
         }
         VoiceButton.resumed(owner, true)
 
-        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 4_000L, device = 3))
-        assertEquals(1, recorder.started.receive())
-        assertTrue(VoiceButton.press(down = true, repeat = 1, downTime = 4_000L, device = 3))
-        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 4_000L, device = 3))
-        assertTrue(VoiceButton.press(down = false, repeat = 0, downTime = 4_000L, device = 3))
-        assertEquals(0, recorder.finishes, "Repeats, duplicate downs, and key-up must not submit the first press")
-
-        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 5_000L, device = 3))
-        assertTrue(VoiceButton.press(down = true, repeat = 1, downTime = 5_000L, device = 3))
-        assertTrue(VoiceButton.press(down = false, repeat = 0, downTime = 5_000L, device = 3))
-        voice.chat.first { it.phase == VoicePhase.Off }
-        assertEquals(1, recorder.finishes, "Second distinct press must submit exactly once")
-        assertEquals(1, transcribes.size)
-    }
-
-    /** Control: explicit End discards an in-progress Talk recording without submitting and never auto-listens. */
-    @Test
-    fun explicitEndDiscardsRecordingWithoutSubmittingAndLeavesNoAutoListen() = runTest {
-        val transcribes = mutableListOf<String>()
-        val recorder = QuietManualRecorder()
-        val keeper = FakeKeepAlive(grants = true)
-        val voice = VoiceController(
-            audioApi("never used", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
-        )
-        val session = eligibleSession()
-
-        voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
+        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 100L, device = 1))
         assertEquals(1, recorder.started.receive())
         voice.end()
-
         voice.chat.first { it.phase == VoicePhase.Ready }
-        assertEquals(1, recorder.cancelled)
-        assertEquals(0, recorder.finishes)
-        assertEquals(0, transcribes.size, "Explicit End must discard without transcribing or submitting")
-        assertEquals(1, recorder.recordings, "Must stay at Ready without auto-listening")
+        assertEquals(1, recorder.recordings)
+        assertEquals(0, transcribes.size)
 
-        voice.end()
+        // Ready accepts the next press to begin recording again.
+        assertTrue(VoiceButton.press(down = true, repeat = 0, downTime = 200L, device = 1))
+        assertEquals(2, recorder.started.receive())
+        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
+        voice.stopChat()
         voice.chat.first { it.phase == VoicePhase.Off }
         testScheduler.runCurrent()
         assertFalse(keeper.holding)
     }
 
-    /** Control: Phone Live ON, Read aloud, dictation, and non-manual calls retain precedence over Talk. */
     @Test
-    fun phoneLiveReadAloudDictationAndChainedCallKeepPrecedenceOverTalkButton() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val recorder = QuietManualRecorder()
-        val player = FakePlayer(hold = true)
-        val voice = VoiceController(
-            audioApi("unused", mutableListOf(), dispatcher),
-            recorder,
-            player,
-            backgroundScope,
-            backgroundScope,
+    fun phoneLiveCallsReadAloudDictationCompetingPlaybackAndFocusLossKeepPrecedence() = runTest {
+        val h = createHarness()
+
+        // Phone Live ON has precedence.
+        h.settings.update { it.copy(phoneLive = true) }
+        testScheduler.runCurrent()
+        assertFalse(h.controller.sessionShouldBeActive)
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_000L, device = 2))
+        h.settings.update { it.copy(phoneLive = false) }
+        testScheduler.runCurrent()
+
+        // Watch call has precedence.
+        h.watchCallActive = true
+        assertFalse(h.controller.sessionShouldBeActive)
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_100L, device = 2))
+        h.watchCallActive = false
+
+        // Read aloud has precedence.
+        h.readAloudActive = true
+        assertFalse(h.controller.sessionShouldBeActive)
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_200L, device = 2))
+        h.readAloudActive = false
+
+        // Active dictation on another controller has precedence.
+        val dictRecorder = QuietManualRecorder()
+        val otherVoice = VoiceController(
+            audio = audioApi("unused", mutableListOf(), StandardTestDispatcher(testScheduler)),
+            recorder = dictRecorder,
+            player = FakePlayer(hold = true),
+            scope = backgroundScope,
+            appScope = backgroundScope,
         )
-        val session = eligibleSession()
-        val owner = Any()
-        var phoneLive = true
-        var starts = 0
-        VoiceButton.bind(owner, voice, canStart = { phoneVoiceMode(phoneLive) == VoiceMode.Manual }) {
-            starts++
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
-        }
-        VoiceButton.resumed(owner, true)
+        otherVoice.startDictation(gateway, null) {}
+        assertEquals(1, dictRecorder.started.receive())
+        assertFalse(h.controller.sessionShouldBeActive)
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_300L, device = 2))
+        otherVoice.cancelDictation()
+        testScheduler.runCurrent()
 
-        // Phone Live ON has precedence: headset button is not taken by Talk.
-        assertFalse(VoiceButton.press(down = true, repeat = 0, downTime = 6_000L, device = 2))
-        assertEquals(0, starts)
+        // Active chained/live voice chat has precedence.
+        val callRecorder = QuietManualRecorder()
+        val callVoice = VoiceController(
+            audio = audioApi("unused", mutableListOf(), StandardTestDispatcher(testScheduler)),
+            recorder = callRecorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+        )
+        callVoice.startChat(h.host.session.value!!, gateway, profile = null, mode = VoiceMode.Stock)
+        assertEquals(1, callRecorder.started.receive())
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_400L, device = 2))
+        callVoice.stopChat()
+        callVoice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
 
-        phoneLive = false
+        // Competing active playback or telecom call has precedence.
+        h.audioGate.competingAudio = true
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_500L, device = 2))
+        h.audioGate.competingAudio = false
 
-        // Read aloud has precedence: headset button is left for Read aloud media controls.
-        voice.readAloud("reply-1", "Reading reply aloud.", gateway, null)
-        player.started.receive()
-        assertFalse(VoiceButton.press(down = true, repeat = 0, downTime = 6_500L, device = 2))
-        assertEquals("reply-1", voice.reading.value.key)
-        voice.stopReading()
+        // Refused audio focus fails closed without opening the microphone.
+        h.audioGate.grantsFocus = false
+        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_600L, device = 2))
+        assertEquals(0, h.recorder.recordings)
+        h.audioGate.grantsFocus = true
 
-        // Dictation has precedence: headset button does not hijack active dictation.
-        voice.startDictation(gateway, null) {}
-        assertEquals(1, recorder.started.receive())
-        assertFalse(VoiceButton.press(down = true, repeat = 0, downTime = 7_000L, device = 2))
-        assertTrue(voice.dictation.value.active)
-        voice.cancelDictation()
+        // Permanent focus loss mid-turn stops hidden Talk cleanly and allows a later legitimate press.
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 6_700L, device = 2))
+        assertEquals(1, h.recorder.started.receive())
+        h.audioGate.loseFocus()
+        h.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, h.recorder.cancelled)
+        assertFalse(h.keeper.holding)
+        assertFalse(h.audioGate.focusHeld)
 
-        // Active non-manual / foreground call leaves the key alone.
-        assertEquals(VoicePress.None, voicePress(VoiceChatState(VoicePhase.Listening, manual = false, live = false), canStart = true))
-        assertEquals(VoicePress.None, voicePress(VoiceChatState(VoicePhase.Listening, manual = false, live = true), canStart = true))
-        assertEquals(0, starts)
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 6_800L, device = 2))
+        assertEquals(2, h.recorder.started.receive())
+        h.controller.stop()
     }
 
-    /**
-     * Control: wrong-scope / missing eligible chat does not open a new chat or microphone, and OS refusal of the
-     * microphone foreground hold while out of sight fails closed with no idle microphone.
-     */
     @Test
-    fun wrongScopeOrBackgroundRefusedMicHoldFailsClosedWithNoNewChatOrIdleMic() = runTest {
-        val store = LastChatStore(InMemoryKeyValueStore())
-        store.set(gateway, LastChat("session-work", title = "Work"), profile = "work")
+    fun coldProcessLastChatOnlyNewChatWrongScopeAndOsRefusalFailClosed() = runTest {
+        // LastChatStore alone is gateway/profile-keyed and never authorizes hidden Talk without a verified ChatHost session.
+        val lastChats = LastChatStore(InMemoryKeyValueStore())
+        lastChats.set(gateway, LastChat("session-work", title = "Work"), profile = "work")
+        assertNull(lastChats.get(gateway, profile = null))
+        assertNull(lastChats.get(otherGateway, profile = "work"))
 
-        // Stale or mismatched gateway/profile scopes must never resolve another scope's chat.
-        assertNull(store.get(gateway, profile = null))
-        assertNull(store.get(otherGateway, profile = "work"))
-        assertEquals("session-work", store.get(gateway, profile = "work")?.sessionId)
+        val cold = createHarness(openStoredSessionId = null)
+        assertFalse(cold.controller.sessionShouldBeActive)
+        assertFalse(cold.controller.onPress(down = true, repeat = 0, downTime = 7_000L, device = 4))
+        assertEquals(0, cold.recorder.recordings)
+        cold.controller.stop()
 
-        val recorder = QuietManualRecorder()
-        val keeper = FakeKeepAlive(grants = true)
-        val voice = VoiceController(
-            audioApi("unused", mutableListOf(), StandardTestDispatcher(testScheduler)),
-            recorder,
-            FakePlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
-        )
-        val owner = Any()
-        var startedNewChat = false
-        VoiceButton.bind(owner, voice, canStart = { false }) { startedNewChat = true }
-        VoiceButton.resumed(owner, true)
-
-        assertFalse(VoiceButton.press(down = true, repeat = 0, downTime = 8_000L, device = 4))
-        assertFalse(startedNewChat)
-        assertEquals(0, recorder.recordings)
-        assertFalse(keeper.holding)
-
-        // If the OS refuses/revokes the microphone foreground service while out of sight, fail closed.
-        voice.startChat(eligibleSession(), gateway, profile = "work", mode = VoiceMode.Manual)
-        assertEquals(1, recorder.started.receive())
-        voice.onBackground()
-        keeper.onLost!!.invoke()
-        voice.chat.first { it.phase == VoicePhase.Off }
+        // Empty new chat (storedSessionId == null) must never silently create a new chat.
+        val newChat = createHarness(openStoredSessionId = null)
+        newChat.host.open(gateway, storedSessionId = null, title = null, profile = null)
         testScheduler.runCurrent()
-        assertEquals(1, recorder.cancelled)
-        assertFalse(keeper.holding)
+        assertFalse(newChat.controller.sessionShouldBeActive)
+        assertFalse(newChat.controller.onPress(down = true, repeat = 0, downTime = 7_100L, device = 4))
+        assertEquals(0, newChat.recorder.recordings)
+        newChat.controller.stop()
+
+        // Invalidated ownerVersion (profile or account change), wrong gateway, or revoked auth fails closed.
+        val scoped = createHarness(openStoredSessionId = "session-work", profile = "work")
+        assertTrue(scoped.controller.sessionShouldBeActive)
+        scoped.host.invalidateOwner()
+        testScheduler.runCurrent()
+        assertFalse(scoped.controller.sessionShouldBeActive)
+        assertFalse(scoped.controller.onPress(down = true, repeat = 0, downTime = 7_200L, device = 4))
+
+        // Re-open under current ownerVersion, then switch current gateway: must fail closed.
+        scoped.host.open(gateway, "session-work", "Work", profile = "work")
+        testScheduler.runCurrent()
+        assertTrue(scoped.controller.sessionShouldBeActive)
+        scoped.gateways.save(SavedGateway(otherGateway.value))
+        testScheduler.runCurrent()
+        assertFalse(scoped.controller.sessionShouldBeActive)
+        assertFalse(scoped.controller.onPress(down = true, repeat = 0, downTime = 7_300L, device = 4))
+
+        // Switch back and verify immediate OS FGS refusal fails closed with zero recording or focus leak.
+        scoped.gateways.select(gateway.value)
+        testScheduler.runCurrent()
+        assertTrue(scoped.controller.sessionShouldBeActive)
+        scoped.keeper.grants = false
+        assertFalse(scoped.controller.onPress(down = true, repeat = 0, downTime = 7_400L, device = 4))
+        assertEquals(0, scoped.recorder.recordings)
+        assertFalse(scoped.audioGate.focusHeld)
+
+        // Deferred OS FGS loss while recording fails closed immediately with no idle microphone.
+        scoped.keeper.grants = true
+        assertTrue(scoped.controller.onPress(down = true, repeat = 0, downTime = 7_500L, device = 4))
+        assertEquals(1, scoped.recorder.started.receive())
+        scoped.keeper.onLost!!.invoke()
+        scoped.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, scoped.recorder.cancelled)
+        assertFalse(scoped.keeper.holding)
+        assertFalse(scoped.audioGate.focusHeld)
+
+        // Sign-out / host.close mid-turn immediately cancels the recording and releases focus.
+        assertTrue(scoped.controller.onPress(down = true, repeat = 0, downTime = 7_600L, device = 4))
+        assertEquals(2, scoped.recorder.started.receive())
+        scoped.authorized = false
+        scoped.host.close()
+        scoped.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(2, scoped.recorder.cancelled)
+        assertFalse(scoped.keeper.holding)
+        assertFalse(scoped.audioGate.focusHeld)
+        scoped.controller.stop()
     }
 }

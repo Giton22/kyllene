@@ -22,6 +22,9 @@ import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.voice.FocusPause
 import dev.hermeskotlin.core.voice.ReadAloudControls
 import dev.hermeskotlin.core.voice.ReadAloudKeepAlive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.koin.android.ext.android.inject
 
 /**
@@ -223,8 +226,13 @@ class ReadAloudKeeper(private val context: Context) : ReadAloudKeepAlive {
 
     private var controls: ReadAloudControls? = null
     private var onLost: (() -> Unit)? = null
+    private val _held = MutableStateFlow(false)
     /** A reading holds it. */
     private var wanted = false
+        set(value) {
+            field = value
+            _held.value = value
+        }
     /** The service is in the foreground, so it may be stopped. */
     private var foreground = false
     /** The reading is paused, as the controls show it. */
@@ -234,6 +242,8 @@ class ReadAloudKeeper(private val context: Context) : ReadAloudKeepAlive {
     internal var service: ReadAloudService? = null
     /** A reading holds the service up now. */
     internal val holding: Boolean get() = wanted
+    /** [holding], to follow. */
+    val held: StateFlow<Boolean> = _held.asStateFlow()
 
     override fun hold(controls: ReadAloudControls, onLost: () -> Unit): Boolean = try {
         this.controls = controls

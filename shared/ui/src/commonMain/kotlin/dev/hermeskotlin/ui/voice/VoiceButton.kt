@@ -30,7 +30,8 @@ internal fun voicePress(chat: VoiceChatState, canStart: Boolean): VoicePress = w
  * otherwise busy a press is taken and does nothing, so music doesn't start over it. End stays on the screen.
  *
  * Only while a chat screen is resumed, and only for Talk: a live call, the chained chat, dictation, Read aloud and Phone
- * Live on leave the key where it would have gone. Nothing holds the button out of sight.
+ * Live on leave the key where it would have gone. Out of sight, [BackgroundTalkController] handles presses delivered
+ * through the platform media session while sharing press deduplication with [VoiceButton].
  *
  * A press is one press however it's told (its down, repeats while held, its up, the same event again): each is known by
  * its device and the time it went down, so the next press, which went down later, is its own.
@@ -69,17 +70,14 @@ object VoiceButton {
      * [device]. True when Talk took it, false to let it go on.
      */
     fun press(down: Boolean, repeat: Int, downTime: Long, device: Int): Boolean {
-        val id = device to downTime
-        // A press's repeats, its up and the same down told again follow what its down did.
-        if (!down || repeat > 0 || id in acted) return id in acted
+        dedupCheck(down, repeat, downTime, device)?.let { return it }
         val target = targets.lastOrNull { target -> resumed.any { it === target.owner } } ?: return false
         val voice = target.voice
         // Read aloud and dictation keep the button while they run.
         val idle = voice.reading.value.key == null && !voice.dictation.value.active
         val action = voicePress(voice.chat.value, canStart = idle && target.canStart())
         if (action == VoicePress.None) return false
-        acted.addLast(id)
-        while (acted.size > MAX_REMEMBERED) acted.removeFirst()
+        rememberActed(downTime, device)
         when (action) {
             VoicePress.Start -> target.start()
             VoicePress.Send -> voice.sendNow()
@@ -87,6 +85,21 @@ object VoiceButton {
             VoicePress.Wait, VoicePress.None -> Unit
         }
         return true
+    }
+
+    /**
+     * Shared down/repeat/up deduplication across foreground and background Talk entry points. Returns a final
+     * consumed verdict for repeats, key-ups, and duplicate downs; null for a fresh initial press.
+     */
+    internal fun dedupCheck(down: Boolean, repeat: Int, downTime: Long, device: Int): Boolean? {
+        val id = device to downTime
+        return if (!down || repeat > 0 || id in acted) id in acted else null
+    }
+
+    /** Records an acted-on press so its repeats, ups, and duplicate deliveries follow the same verdict. */
+    internal fun rememberActed(downTime: Long, device: Int) {
+        acted.addLast(device to downTime)
+        while (acted.size > MAX_REMEMBERED) acted.removeFirst()
     }
 
     /** For tests: forgets every binding and press. */

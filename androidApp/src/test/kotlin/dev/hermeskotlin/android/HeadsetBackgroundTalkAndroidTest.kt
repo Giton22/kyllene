@@ -2,28 +2,41 @@ package dev.hermeskotlin.android
 
 import android.Manifest
 import android.app.Application
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Process
 import android.view.KeyEvent
+import dev.hermeskotlin.android.notify.AndroidTalkAudioGate
 import dev.hermeskotlin.android.notify.ChatNotifications
+import dev.hermeskotlin.android.notify.ReadAloudKeeper
+import dev.hermeskotlin.android.notify.TalkMediaButtonReceiver
+import dev.hermeskotlin.android.notify.TalkMediaSession
 import dev.hermeskotlin.android.notify.VoiceCallKeeper
 import dev.hermeskotlin.android.notify.VoiceCallService
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
-import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.voice.ReadAloudControls
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.SpokenAudio
 import dev.hermeskotlin.core.voice.VoiceActivity
 import dev.hermeskotlin.core.voice.VoiceRecorder
+import dev.hermeskotlin.ui.voice.BackgroundTalkController
 import dev.hermeskotlin.ui.voice.VoiceButton
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoiceMode
@@ -63,11 +76,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Phase 1 RED + Android boundary tests for #646: headphones' Talk button on Android while Kyllene's UI is hidden or
- * the screen is locked.
- *
- * Uses the real merged `AndroidManifest.xml`, [VoiceCallService], [VoiceCallKeeper], and Android [KeyEvent] delivery
- * (`voiceKeyEvent`) under Robolectric SDK 35 without inventing unbuilt Phase 2 symbols.
+ * Android integration tests for background headset Talk using the merged `AndroidManifest.xml`,
+ * [TalkMediaSession], [TalkMediaButtonReceiver], [AndroidTalkAudioGate], [VoiceCallKeeper],
+ * [VoiceCallService], and [ReadAloudKeeper] under Robolectric SDK 35.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
@@ -78,7 +89,9 @@ class HeadsetBackgroundTalkAndroidTest {
     private val boundOwners = mutableListOf<Any>()
 
     private lateinit var app: Application
-    private lateinit var keeper: VoiceCallKeeper
+    private lateinit var voiceKeeper: VoiceCallKeeper
+    private lateinit var readAloudKeeper: ReadAloudKeeper
+    private var activeMediaSession: TalkMediaSession? = null
 
     @Before
     fun setUp() {
@@ -88,19 +101,14 @@ class HeadsetBackgroundTalkAndroidTest {
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.FOREGROUND_SERVICE_MICROPHONE,
         )
-        keeper = VoiceCallKeeper(app)
-        startKoin {
-            modules(
-                module {
-                    single { ChatNotifications(app) }
-                    single { keeper }
-                },
-            )
-        }
+        voiceKeeper = VoiceCallKeeper(app)
+        readAloudKeeper = ReadAloudKeeper(app)
     }
 
     @After
     fun tearDown() {
+        activeMediaSession?.close()
+        activeMediaSession = null
         boundOwners.forEach(VoiceButton::unbind)
         boundOwners.clear()
         if (GlobalContext.getOrNull() != null) stopKoin()
@@ -157,26 +165,102 @@ class HeadsetBackgroundTalkAndroidTest {
             ),
         )
 
-    private fun TestScope.eligibleSession(): ChatSession {
-        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
-        val http = createHttpClient(MockEngine { error("no REST in this test") }, cookies)
+    private class AndroidTalkEnv(
+        val host: ChatHost,
+        val settings: SettingsStore,
+        val recorder: QuietRecorder,
+        val voice: VoiceController,
+        val audioGate: AndroidTalkAudioGate,
+        val controller: BackgroundTalkController,
+        val mediaSession: TalkMediaSession,
+        val transcribes: MutableList<String>,
+    )
+
+    private suspend fun TestScope.createAndroidEnv(
+        transcript: String = "Stop.",
+        phoneLive: Boolean = false,
+        foregroundVisible: () -> Boolean = { false },
+    ): AndroidTalkEnv {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryKeyValueStore()
+        val cookies = PersistentCookiesStorage(store)
+        val http = createHttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    this.dispatcher = dispatcher
+                    addHandler { respond("""{"messages":[]}""", HttpStatusCode.OK, json) }
+                },
+            ),
+            cookies,
+        )
         val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> error("not connecting") }, backgroundScope)
-        return ChatSession(gateway, "session-eligible", "Eligible chat", connection, SessionsApi(http), backgroundScope)
+        val host = ChatHost(connection, SessionsApi(http), backgroundScope)
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway(gateway.value))
+        val settings = SettingsStore(store, backgroundScope)
+        settings.update { it.copy(phoneLive = phoneLive) }
+        val transcribes = mutableListOf<String>()
+        val recorder = QuietRecorder()
+        val voice = VoiceController(
+            audio = audioApi(transcript, transcribes, dispatcher),
+            recorder = recorder,
+            player = SilentPlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = voiceKeeper,
+        )
+        val audioGate = AndroidTalkAudioGate(app, readAloudKeeper, voiceKeeper)
+        val controller = BackgroundTalkController(
+            host = host,
+            gateways = gateways,
+            connection = connection,
+            settings = settings,
+            voice = voice,
+            audioGate = audioGate,
+            scope = backgroundScope,
+            isAuthorized = { true },
+            isForegroundVisible = foregroundVisible,
+            isReadAloudActive = { readAloudKeeper.holding },
+            extraSignals = listOf(readAloudKeeper.held),
+        )
+        val mediaSession = TalkMediaSession(app, controller)
+        activeMediaSession = mediaSession
+        if (GlobalContext.getOrNull() != null) stopKoin()
+        startKoin {
+            modules(
+                module {
+                    single { ChatNotifications(app) }
+                    single { voiceKeeper }
+                    single { readAloudKeeper }
+                    single { mediaSession }
+                },
+            )
+        }
+        host.open(gateway, "session-eligible", "Eligible chat", profile = null)
+        mediaSession.start()
+        testScheduler.runCurrent()
+        return AndroidTalkEnv(host, settings, recorder, voice, audioGate, controller, mediaSession, transcribes)
     }
 
-    private fun keyEvent(action: Int, downTime: Long, deviceId: Int, repeat: Int = 0): KeyEvent =
-        KeyEvent(downTime, downTime, action, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, repeat, 0, deviceId, 0)
+    private fun keyEvent(
+        action: Int,
+        downTime: Long,
+        deviceId: Int,
+        keyCode: Int = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        repeat: Int = 0,
+    ): KeyEvent = KeyEvent(downTime, downTime, action, keyCode, repeat, 0, deviceId, 0)
+
+    private fun mediaButtonIntent(event: KeyEvent): Intent =
+        Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, event)
 
     /**
-     * RED (#646) — static assertion at the actual Android entry boundary (`AndroidManifest.xml`):
-     * Kyllene must declare a sanctioned Android `ACTION_MEDIA_BUTTON` entry component (receiver or service) for
-     * hidden/locked-screen media-button delivery and must NOT declare accessibility or device-admin takeover hooks.
-     *
-     * Note: if Phase 2 uses a purely runtime-registered `MediaSession` without a manifest `ACTION_MEDIA_BUTTON`
-     * filter, replace the final assertion with a delivery test against that Phase 2 `MediaSession` owner.
+     * Verifies the Android manifest boundary: `VoiceCallService` is microphone-typed and non-exported,
+     * `TalkMediaButtonReceiver` is declared non-exported (so third-party apps cannot forge explicit intents),
+     * no AccessibilityService or DeviceAdminReceiver exists, and [TalkMediaSession] exposes an honest
+     * non-playing standby `MediaSession` that rejects untrusted third-party controllers.
      */
     @Test
-    fun androidEntryBoundaryDeclaresSanctionedMediaButtonEntryWithoutForbiddenTakeover() {
+    fun androidEntryBoundaryQualifiesPrivateMediaSessionAndRejectsUntrustedCallers() = runTest {
         val pm = app.packageManager
         val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SERVICES.toLong()))
@@ -185,121 +269,186 @@ class HeadsetBackgroundTalkAndroidTest {
             pm.getPackageInfo(app.packageName, PackageManager.GET_SERVICES)
         }
         val voiceService = pkgInfo.services?.firstOrNull { it.name == VoiceCallService::class.java.name }
-        assertNotNull(voiceService, "VoiceCallService must be declared in AndroidManifest.xml")
-        assertTrue(
-            (voiceService.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0,
-            "VoiceCallService must declare foregroundServiceType=microphone",
-        )
+        assertNotNull(voiceService)
+        assertFalse(voiceService.exported)
+        assertTrue((voiceService.foregroundServiceType and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0)
 
-        // Forbidden Android-wide takeover surfaces must never exist.
+        val receiverComponent = ComponentName(app, TalkMediaButtonReceiver::class.java)
+        val receiverInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getReceiverInfo(receiverComponent, PackageManager.ComponentInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getReceiverInfo(receiverComponent, 0)
+        }
+        assertFalse(receiverInfo.exported, "TalkMediaButtonReceiver must be non-exported so other apps cannot forge it")
+
         val accessibilityServices = queryServices(pm, Intent("android.accessibilityservice.AccessibilityService").setPackage(app.packageName))
         val deviceAdmins = queryReceivers(pm, Intent("android.app.action.DEVICE_ADMIN_ENABLED").setPackage(app.packageName))
-        assertTrue(accessibilityServices.isEmpty(), "Must not declare an AccessibilityService for media buttons")
-        assertTrue(deviceAdmins.isEmpty(), "Must not declare a DeviceAdminReceiver for media buttons")
+        assertTrue(accessibilityServices.isEmpty())
+        assertTrue(deviceAdmins.isEmpty())
 
-        val mediaButtonIntent = Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(app.packageName)
-        val mediaReceivers = queryReceivers(pm, mediaButtonIntent)
-        val mediaServices = queryServices(pm, mediaButtonIntent)
-        assertTrue(
-            mediaReceivers.isNotEmpty() || mediaServices.isNotEmpty(),
-            "AndroidManifest.xml lacks an Android-delivered ACTION_MEDIA_BUTTON entry point for hidden/locked-screen Talk (#646)",
+        val env = createAndroidEnv()
+        val session = env.mediaSession.mediaSession
+        assertNotNull(session)
+        assertTrue(session.isActive)
+        assertEquals(
+            PlaybackState.STATE_STOPPED,
+            session.controller.playbackState?.state,
+            "Standby Talk MediaSession must not claim STATE_PLAYING",
         )
+
+        // Untrusted third-party controller must be rejected even with a valid ACTION_MEDIA_BUTTON key event.
+        env.mediaSession.callerInfoProvider = { 10_999 to "com.untrusted.forger" }
+        assertFalse(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 1_000L, 1))))
+        assertEquals(0, env.recorder.recordings)
+        assertFalse(voiceKeeper.holding)
+
+        // Foreign UID spoofing Kyllene's own package name or "android" must also be rejected.
+        assertFalse(TalkMediaSession.isTrustedCaller(10_999, app.packageName, Process.myUid()))
+        assertFalse(TalkMediaSession.isTrustedCaller(10_999, "android", Process.myUid()))
+        assertTrue(TalkMediaSession.isTrustedCaller(Process.SYSTEM_UID, "android", Process.myUid()))
+        assertTrue(TalkMediaSession.isTrustedCaller(Process.BLUETOOTH_UID, "com.android.bluetooth", Process.myUid()))
+        assertTrue(TalkMediaSession.isTrustedCaller(Process.myUid(), app.packageName, Process.myUid()))
     }
 
-    /**
-     * RED (#646) — discriminating Android production-path test: while the activity is stopped, Kyllene's Android
-     * headphone play/pause key path (`voiceKeyEvent` + [VoiceCallKeeper] + [VoiceCallService]) must start Talk
-     * recording, finish and submit on the second press, and never launch an Activity or unlock screen.
-     */
     @Test
-    fun stoppedActivityHeadphoneMediaKeyStartsAndFinishesTalkWithoutLaunchingActivity() = runTest {
-        val transcribes = mutableListOf<String>()
-        val recorder = QuietRecorder()
-        val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            SilentPlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
+    fun mediaSessionCallbackStartsAndSubmitsHiddenTalkWithoutLaunchingActivity() = runTest {
+        val env = createAndroidEnv()
+        env.mediaSession.callerInfoProvider = { Process.BLUETOOTH_UID to "com.android.bluetooth" }
+
+        val firstDown = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 10_000L, deviceId = 11)),
         )
-        val session = eligibleSession()
-        val owner = Any().also { boundOwners += it }
-        VoiceButton.bind(owner, voice, canStart = { true }) {
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
-        }
-        // Activity was resumed, then stopped/hidden.
-        VoiceButton.resumed(owner, true)
-        VoiceButton.resumed(owner, false)
-        voice.onBackground()
+        val firstUp = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(KeyEvent.ACTION_UP, downTime = 10_000L, deviceId = 11)),
+        )
 
-        val firstDown = voiceKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 10_000L, deviceId = 11))
-        val firstUp = voiceKeyEvent(keyEvent(KeyEvent.ACTION_UP, downTime = 10_000L, deviceId = 11))
-
-        assertTrue(firstDown, "Hidden Android media-button press must start Talk when UI is stopped (#646)")
+        assertTrue(firstDown)
         assertTrue(firstUp)
-        assertEquals(1, recorder.started.receive())
-        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
-        assertTrue(keeper.holding)
+        assertEquals(1, env.recorder.started.receive())
+        assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
+        assertTrue(voiceKeeper.holding)
         assertEquals(VoiceCallService::class.java.name, Shadows.shadowOf(app).nextStartedService?.component?.className)
-        assertNull(Shadows.shadowOf(app).nextStartedActivity, "Hidden Talk must never launch an activity or unlock UI")
+        assertNull(Shadows.shadowOf(app).nextStartedActivity)
 
-        val secondDown = voiceKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 11_000L, deviceId = 11))
-        val secondUp = voiceKeyEvent(keyEvent(KeyEvent.ACTION_UP, downTime = 11_000L, deviceId = 11))
+        val secondDown = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 11_000L, deviceId = 11)),
+        )
+        val secondUp = env.mediaSession.callback.onMediaButtonEvent(
+            mediaButtonIntent(keyEvent(KeyEvent.ACTION_UP, downTime = 11_000L, deviceId = 11)),
+        )
 
-        assertTrue(secondDown, "Second hidden media-button press must finish and submit Talk (#646)")
+        assertTrue(secondDown)
         assertTrue(secondUp)
-        voice.chat.first { it.phase == VoicePhase.Off }
+        env.voice.chat.first { it.phase == VoicePhase.Off }
         testScheduler.runCurrent()
-        assertEquals(1, recorder.finishes)
-        assertEquals(1, transcribes.size)
+        assertEquals(1, env.recorder.finishes)
+        assertEquals(1, env.transcribes.size)
+        assertFalse(voiceKeeper.holding)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
     }
 
-    /**
-     * Control: foreground `voiceKeyEvent` deduplicates repeats/ups and [VoiceCallService] enters microphone foreground
-     * mode, handles explicit End, and fails closed if the OS refuses/revokes the microphone foreground service away.
-     */
     @Test
-    fun foregroundKeyDeduplicationAndVoiceCallServiceFailClosedControl() = runTest {
-        val transcribes = mutableListOf<String>()
-        val recorder = QuietRecorder()
-        val voice = VoiceController(
-            audioApi("Stop.", transcribes, StandardTestDispatcher(testScheduler)),
-            recorder,
-            SilentPlayer(),
-            backgroundScope,
-            backgroundScope,
-            keepAlive = keeper,
+    fun privateMediaButtonReceiverRejectsGenericIntentsAndRoutesValidHeadsetHookPresses() = runTest {
+        val env = createAndroidEnv()
+        val receiver = TalkMediaButtonReceiver()
+
+        // Generic explicit broadcast, missing KeyEvent, or non-Talk keycode must do nothing.
+        receiver.onReceive(app, Intent("dev.hermeskotlin.FORGED"))
+        receiver.onReceive(app, Intent(Intent.ACTION_MEDIA_BUTTON))
+        receiver.onReceive(app, mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 12_000L, 14, keyCode = KeyEvent.KEYCODE_VOLUME_UP)))
+        assertEquals(0, env.recorder.recordings)
+        assertFalse(voiceKeeper.holding)
+
+        // Authentic system-routed ACTION_MEDIA_BUTTON with KEYCODE_HEADSETHOOK starts and finishes Talk.
+        receiver.onReceive(app, mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 13_000L, 14, keyCode = KeyEvent.KEYCODE_HEADSETHOOK)))
+        receiver.onReceive(app, mediaButtonIntent(keyEvent(KeyEvent.ACTION_UP, 13_000L, 14, keyCode = KeyEvent.KEYCODE_HEADSETHOOK)))
+        assertEquals(1, env.recorder.started.receive())
+        assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
+        assertNull(Shadows.shadowOf(app).nextStartedActivity)
+
+        // MediaSession onStop discards the recording without submitting.
+        env.mediaSession.callerInfoProvider = { Process.SYSTEM_UID to "android" }
+        env.mediaSession.callback.onStop()
+        env.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, env.recorder.cancelled)
+        assertEquals(0, env.transcribes.size)
+        assertFalse(voiceKeeper.holding)
+    }
+
+    @Test
+    fun competingAudioReadAloudAndOsFgsRefusalKeepPrecedenceAndFailClosed() = runTest {
+        val env = createAndroidEnv()
+        val audioManager = app.getSystemService(AudioManager::class.java)
+
+        // Active music playback keeps precedence over starting hidden Talk.
+        Shadows.shadowOf(audioManager).setIsMusicActive(true)
+        assertFalse(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 15_000L, 15))))
+        assertEquals(0, env.recorder.recordings)
+        Shadows.shadowOf(audioManager).setIsMusicActive(false)
+
+        // Ongoing telecom call keeps precedence.
+        audioManager.mode = AudioManager.MODE_IN_CALL
+        assertFalse(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 15_100L, 15))))
+        assertEquals(0, env.recorder.recordings)
+        audioManager.mode = AudioManager.MODE_NORMAL
+
+        // Active Read aloud deactivates Talk's MediaSession and keeps precedence.
+        readAloudKeeper.hold(
+            object : ReadAloudControls {
+                override fun pause() = Unit
+                override fun resume() = Unit
+                override fun stop() = Unit
+            },
         )
-        val session = eligibleSession()
+        testScheduler.runCurrent()
+        assertFalse(env.mediaSession.mediaSession?.isActive == true)
+        assertFalse(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 15_200L, 15))))
+        readAloudKeeper.release()
+        testScheduler.runCurrent()
+        assertTrue(env.mediaSession.mediaSession?.isActive == true)
+
+        // Missing RECORD_AUDIO permission fails closed.
+        Shadows.shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        assertFalse(env.mediaSession.callback.onMediaButtonEvent(mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 15_300L, 15))))
+        assertEquals(0, env.recorder.recordings)
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+
+        // Foreground voiceKeyEvent dedup + VoiceCallService microphone foreground lifecycle + OS refusal fail-closed.
+        val fgRecorder = QuietRecorder()
+        val fgVoice = VoiceController(
+            audio = audioApi("Stop.", env.transcribes, StandardTestDispatcher(testScheduler)),
+            recorder = fgRecorder,
+            player = SilentPlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = voiceKeeper,
+        )
         val owner = Any().also { boundOwners += it }
-        VoiceButton.bind(owner, voice, canStart = { true }) {
-            voice.startChat(session, gateway, profile = null, mode = VoiceMode.Manual)
+        VoiceButton.bind(owner, fgVoice, canStart = { true }) {
+            fgVoice.startChat(env.host.session.value!!, gateway, profile = null, mode = VoiceMode.Manual)
         }
         VoiceButton.resumed(owner, true)
 
         assertTrue(voiceKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 20_000L, deviceId = 12, repeat = 0)))
-        assertEquals(1, recorder.started.receive())
+        assertEquals(1, fgRecorder.started.receive())
         assertTrue(voiceKeyEvent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 20_000L, deviceId = 12, repeat = 1)))
         assertTrue(voiceKeyEvent(keyEvent(KeyEvent.ACTION_UP, downTime = 20_000L, deviceId = 12, repeat = 0)))
-        assertEquals(0, recorder.finishes)
-        assertEquals(VoiceCallService::class.java.name, Shadows.shadowOf(app).nextStartedService?.component?.className)
+        assertEquals(0, fgRecorder.finishes)
 
-        // Start the real VoiceCallService into microphone foreground mode and verify no activity is launched.
         val serviceController = Robolectric.buildService(VoiceCallService::class.java).create().startCommand(0, 1)
         val serviceShadow = Shadows.shadowOf(serviceController.get())
         assertEquals(ChatNotifications.VOICE_ID, serviceShadow.lastForegroundNotificationId)
         assertFalse(serviceShadow.isStoppedBySelf)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
 
-        // Simulating OS refusal/revocation of the background microphone FGS while away must fail closed.
-        voice.onBackground()
-        keeper.lost()
-        voice.chat.first { it.phase == VoicePhase.Off }
+        fgVoice.onBackground()
+        voiceKeeper.lost()
+        fgVoice.chat.first { it.phase == VoicePhase.Off }
         testScheduler.runCurrent()
-        assertEquals(1, recorder.cancelled)
-        assertFalse(keeper.holding)
+        assertEquals(1, fgRecorder.cancelled)
+        assertFalse(voiceKeeper.holding)
         serviceController.destroy()
     }
 
