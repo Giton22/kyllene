@@ -1,0 +1,219 @@
+package dev.hermeskotlin.ui.chat
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.composables.icons.lucide.Image
+import com.composables.icons.lucide.Lucide
+import com.composeunstyled.UnstyledIcon
+import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.components.handCursor
+import dev.hermeskotlin.designsystem.radii
+import dev.hermeskotlin.designsystem.radiusMedium
+import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.surface
+import dev.hermeskotlin.designsystem.textTertiary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal fun replyGalleryImages(media: List<ReplyMedia>): List<ReplyMedia> =
+    media.filter { it.isImage && widgetFile(it) == null }.distinctBy { it.source }
+
+/** Belongs to one reply, even when a newly delivered image moves the gallery above the text. */
+internal class ReplyImageGalleryState {
+    var chosenSource by mutableStateOf<String?>(null)
+    private var allowedSources by mutableStateOf(emptySet<String>())
+    private val retries = mutableStateMapOf<String, Int>()
+
+    // A tool result can move the gallery to the earlier media slot in the same reply.
+    val content = movableContentOf { images: List<ReplyMedia> -> ReplyImageGallery(images, this) }
+
+    fun loadAttempt(source: String): Int = retries[source] ?: 0
+
+    fun retry(source: String) {
+        retries[source] = loadAttempt(source) + 1
+    }
+
+    fun isAllowed(source: String): Boolean = source in allowedSources
+
+    fun allow(source: String) {
+        allowedSources = allowedSources + source
+    }
+}
+
+internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyImageGalleryState) {
+    var images by mutableStateOf(images)
+        private set
+
+    fun updateImages(images: List<ReplyMedia>) {
+        this.images = images
+    }
+
+    val selected: ReplyMedia
+        get() = images.firstOrNull { it.source == state.chosenSource } ?: images.first()
+
+    fun select(item: ReplyMedia) {
+        state.chosenSource = item.source
+    }
+
+    fun move(direction: Int) {
+        select(images[(images.indexOf(selected) + direction).coerceIn(images.indices)])
+    }
+
+    fun loadAttempt(item: ReplyMedia): Int = state.loadAttempt(item.source)
+
+    fun retry(item: ReplyMedia) = state.retry(item.source)
+
+    fun canLoad(item: ReplyMedia): Boolean = replyImageWebHost(item) == null || state.isAllowed(item.source)
+
+    fun allow(item: ReplyMedia) = state.allow(item.source)
+}
+
+@Composable
+private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
+    val gallery = remember(state) { ViewerGallery(images, state) }
+    SideEffect { gallery.updateImages(images) }
+    val selected = gallery.selected
+    if (state.chosenSource == null) SideEffect { gallery.select(selected) }
+    val hasThumbnails = gallery.images.size > 1
+    val load = rememberGalleryLoader(timeout = INLINE_IMAGE_LOAD_TIMEOUT)
+
+    CompositionLocalProvider(LocalMediaLoader provides load) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReplyImage(
+                selected,
+                webImageAllowed = gallery.canLoad(selected),
+                onAllowWebImage = { gallery.allow(selected) },
+                viewerGallery = gallery,
+                stablePreview = true,
+                onRetry = { gallery.retry(selected) },
+            )
+            if (hasThumbnails) GalleryThumbnails(gallery, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+internal fun GalleryThumbnails(gallery: ViewerGallery, modifier: Modifier = Modifier) {
+    val selected = gallery.selected
+    val list = rememberLazyListState()
+    val index = gallery.images.indexOf(selected)
+    LaunchedEffect(selected.source, index) {
+        val layout = list.layoutInfo
+        if (layout.visibleItemsInfo.none { it.index == index && it.offset >= layout.viewportStartOffset &&
+                it.offset + it.size <= layout.viewportEndOffset }) {
+            list.scrollToItem(index)
+        }
+    }
+    LazyRow(
+        modifier.selectableGroup(),
+        state = list,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(gallery.images, key = { it.source }, contentType = { "image" }) { item ->
+            GalleryThumbnail(
+                item,
+                selected = item.source == selected.source,
+                canLoad = gallery.canLoad(item),
+                attempt = gallery.loadAttempt(item),
+                onSelect = { gallery.select(item) },
+            )
+        }
+    }
+}
+
+internal const val INLINE_IMAGE_LOAD_TIMEOUT = 20_000L
+
+/** The preview and its thumbnail may request the same bytes before the chat's cache has them. */
+@Composable
+internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> ByteArray? {
+    val load = LocalMediaLoader.current
+    val scope = rememberCoroutineScope()
+    return remember(load, scope, timeout) {
+        val inFlight = mutableMapOf<String, Deferred<ByteArray?>>()
+        val sharedLoad: suspend (String) -> ByteArray? = { source ->
+            inFlight.getOrPut(source) {
+                scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        if (timeout == null) load(source) else withTimeoutOrNull(timeout) { load(source) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // A failed picture should not cancel loads for the rest of the reply.
+                        null
+                    } finally {
+                        inFlight.remove(source)
+                    }
+                }
+            }.await()
+        }
+        sharedLoad
+    }
+}
+
+@Composable
+private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
+    val load = LocalMediaLoader.current
+    val bytes by produceState<ByteArray?>(null, item.source, canLoad, attempt) {
+        if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+    }
+    val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Box(
+        Modifier.size(width = 72.dp, height = 58.dp)
+            .clip(shape)
+            .background(Theme[colors][surface])
+            .border(if (selected) 2.dp else 1.dp, Theme[colors][if (selected) accent else stroke], shape)
+            .handCursor()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .semantics { contentDescription = item.name }
+            .padding(3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(bitmap, null, Modifier.fillMaxSize().clip(shape), contentScale = ContentScale.Crop)
+        } else {
+            UnstyledIcon(Lucide.Image, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+        }
+    }
+}

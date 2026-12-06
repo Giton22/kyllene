@@ -17,6 +17,7 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.models.displayModelName
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
@@ -108,6 +109,7 @@ class WatchRelay(
     private val bots: BotsApi,
     private val botChats: BotChats,
     private val settings: SettingsStore,
+    private val profilesApi: ProfilesApi,
     private val words: WatchCallWords = WatchCallWords.English,
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
@@ -390,6 +392,17 @@ class WatchRelay(
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
         return CallChat.Ready(session, gateway, profile)
+    }
+
+    suspend fun callPicture(chat: CallChat.Ready): ByteArray? = withTimeoutOrNull(3_000) {
+        try {
+            bots.callPicture(chat.gateway, chat.profile, profilesApi)
+                ?.takeIf { gateways.current()?.gatewayUrl == chat.gateway }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private suspend fun failCall(line: WatchCallLine) = CallChat.Failed(words.say(line))

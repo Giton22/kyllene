@@ -1,12 +1,18 @@
 package dev.hermeskotlin.core.voice
 
+import android.annotation.TargetApi
 import android.content.Context
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
@@ -20,6 +26,7 @@ import org.webrtc.SessionDescription
 import org.webrtc.audio.JavaAudioDeviceModule
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -45,6 +52,10 @@ class AndroidLiveCall(context: Context) : LiveCall {
     private var audioSource: org.webrtc.AudioSource? = null
     private var previousMode = AudioManager.MODE_NORMAL
     private var routed = false
+    private val communicationOutput = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AndroidLiveAudioOutput(audioManager, appContext.mainExecutor)
+    } else null
+    override val audioOutput: LiveAudioOutput? get() = communicationOutput
 
     @Volatile private var closed = false
     @Volatile private var micLevel = 0f
@@ -181,14 +192,27 @@ class AndroidLiveCall(context: Context) : LiveCall {
 
     /** A call goes to the speaker (or the headset when one is in), with the phone's call processing. */
     @Suppress("DEPRECATION")
-    private fun routeAudio() {
+    internal fun routeAudio() {
         previousMode = audioManager.mode
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         routed = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = audioManager.availableCommunicationDevices
             val headset = devices.firstOrNull { it.type in HEADSETS }
-            (headset ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER })?.let(audioManager::setCommunicationDevice)
+            val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            val preferred = headset ?: speaker
+            val set = preferred != null && try {
+                audioManager.setCommunicationDevice(preferred)
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            if (!set && headset != null && speaker != null) {
+                try {
+                    audioManager.setCommunicationDevice(speaker)
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            communicationOutput?.start()
         } else {
             audioManager.isSpeakerphoneOn = !audioManager.isWiredHeadsetOn && !audioManager.isBluetoothScoOn
         }
@@ -198,8 +222,10 @@ class AndroidLiveCall(context: Context) : LiveCall {
     private fun unrouteAudio() {
         if (!routed) return
         routed = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) audioManager.clearCommunicationDevice()
-        else audioManager.isSpeakerphoneOn = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            communicationOutput?.stop()
+            audioManager.clearCommunicationDevice()
+        } else audioManager.isSpeakerphoneOn = false
         audioManager.mode = previousMode
     }
 
@@ -210,6 +236,7 @@ class AndroidLiveCall(context: Context) : LiveCall {
         val HEADSETS = setOf(
             AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID,
         )
 
         @Volatile private var initialized = false
@@ -235,6 +262,81 @@ class AndroidLiveCall(context: Context) : LiveCall {
             }
             return min(1.0, sqrt(sum / count) / 256.0 / 42.0).toFloat()
         }
+    }
+}
+
+@TargetApi(Build.VERSION_CODES.S)
+private class AndroidLiveAudioOutput(
+    private val audio: AudioManager,
+    private val executor: Executor,
+) : LiveAudioOutput {
+    private val routes = MutableStateFlow(LiveAudioRoutes())
+    override val state = routes.asStateFlow()
+    private var active = false
+    private val routeChanges = AudioManager.OnCommunicationDeviceChangedListener { refresh() }
+    private val deviceChanges = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refresh()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refresh()
+    }
+
+    @Synchronized
+    fun start() {
+        if (active) return
+        audio.addOnCommunicationDeviceChangedListener(executor, routeChanges)
+        try {
+            audio.registerAudioDeviceCallback(deviceChanges, Handler(Looper.getMainLooper()))
+        } catch (e: Throwable) {
+            audio.removeOnCommunicationDeviceChangedListener(routeChanges)
+            throw e
+        }
+        active = true
+        refresh()
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!active) return
+        active = false
+        audio.removeOnCommunicationDeviceChangedListener(routeChanges)
+        audio.unregisterAudioDeviceCallback(deviceChanges)
+        routes.value = LiveAudioRoutes()
+    }
+
+    override suspend fun select(id: Int): Boolean = synchronized(this) {
+        if (!active) return@synchronized false
+        val device = audio.availableCommunicationDevices.firstOrNull { it.id == id }
+        val accepted = try {
+            device != null && audio.setCommunicationDevice(device)
+        } catch (_: IllegalArgumentException) {
+            // Android can invalidate the device between listing it and requesting it.
+            false
+        }
+        refresh()
+        accepted
+    }
+
+    @Synchronized
+    private fun refresh() {
+        if (!active) return
+        routes.value = LiveAudioRoutes(
+            routes = audio.availableCommunicationDevices.map { device ->
+                val kind = when (device.type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> LiveAudioRouteKind.Earpiece
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> LiveAudioRouteKind.Speaker
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+                    AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID -> LiveAudioRouteKind.Bluetooth
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_USB_HEADSET -> LiveAudioRouteKind.Headset
+                    else -> LiveAudioRouteKind.Other
+                }
+                val name = when (device.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> null
+                    else -> device.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != Build.MODEL }
+                }
+                LiveAudioRoute(device.id, kind, name)
+            },
+            selectedId = audio.communicationDevice?.id,
+        )
     }
 }
 

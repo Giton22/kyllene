@@ -18,6 +18,7 @@ import dev.hermeskotlin.core.voice.BargeIn
 import dev.hermeskotlin.core.voice.BargeInSettings
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceDictationUnavailable
+import dev.hermeskotlin.core.voice.LiveAudioOutput
 import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.LiveTranscripts
 import dev.hermeskotlin.core.voice.ReadAloudVoices
@@ -99,6 +100,7 @@ data class VoiceChatState(
     val working: String? = null,
     /** Talking over the reply cuts in (the profile's `voice.barge_in`). */
     val bargeIn: Boolean = false,
+    val audioOutput: LiveAudioOutput? = null,
 )
 
 data class DictationState(
@@ -416,7 +418,7 @@ class VoiceController(
         val earlierNotice = if (earlier != null && (earlier.unreadable > 0 || earlier.failed)) {
             runCatching { getString(Res.string.voice_error_transcript_unreadable) }.getOrNull() ?: TRANSCRIPT_UNREADABLE
         } else null
-        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, error = earlierNotice)
+        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, error = earlierNotice, audioOutput = call.audioOutput)
         val conversation = LiveConversation(
             call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult,
             recording = recording,

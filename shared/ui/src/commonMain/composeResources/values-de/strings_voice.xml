@@ -71,6 +71,12 @@
     <string name="call_reason_approval">Braucht deine Freigabe</string>
     <string name="call_reason_question">Hat eine Frage an dich</string>
     <string name="call_reason_agent">Ruft dich an</string>
+    <string name="call_audio_output">Audioausgabe</string>
+    <string name="call_audio_earpiece">Telefonhörer</string>
+    <string name="call_audio_speaker">Lautsprecher</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Headset</string>
+    <string name="call_audio_output_error">Die Audioausgabe konnte nicht gewechselt werden.</string>
     <string name="call_ended">Anruf beendet</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Hört zu</string>

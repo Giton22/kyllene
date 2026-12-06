@@ -207,6 +207,30 @@ class WearLinkTest {
     }
 
     @Test
+    fun callPictureOnlyBelongsToItsCallAndScope() {
+        val scope = WatchScope("https://example.com", "bot")
+        val image = CallPicture("call-one", scope, "AQID")
+        val decoded = WearJson.decode<CallPicture>(WearJson.encode(image))
+        assertEquals(image, decoded)
+        assertEquals(listOf<Byte>(1, 2, 3), decoded?.bytesFor("call-one", scope)?.toList())
+        assertNull(image.bytesFor("call-two", scope))
+        assertNull(image.bytesFor("call-one", scope.copy(profile = "other")))
+        assertNull(image.copy(image = "!!!!").bytesFor("call-one", scope))
+        assertNull(image.copy(image = "AAAA".repeat(CallPicture.MAX_IMAGE_BYTES)).bytesFor("call-one", scope))
+    }
+
+    @Test
+    fun callPictureMayArriveBeforeScopeButStillRequiresItsOwnCallAndGateway() {
+        val scope = WatchScope("https://example.com", "bot")
+        val picture = CallPicture("call-one", scope, "AQID")
+        assertTrue(picture.canReceiveFor("call-one", null, null))
+        assertTrue(picture.canReceiveFor("call-one", scope, scope.gateway))
+        assertFalse(picture.canReceiveFor("call-two", null, null))
+        assertFalse(picture.canReceiveFor("call-one", null, "https://other.example"))
+        assertFalse(picture.canReceiveFor("call-one", scope.copy(profile = "other"), scope.gateway))
+    }
+
+    @Test
     fun anOlderPhoneSaysNothingOfLiveVoice() {
         val status = WearJson.decode<PhoneStatus>("""{"signedIn":true,"connected":true}""".encodeToByteArray())
         assertEquals(PhoneStatus(signedIn = true, connected = true, failed = false, liveVoice = null), status)

@@ -71,6 +71,12 @@
     <string name="call_reason_approval">Precisa da sua aprovação</string>
     <string name="call_reason_question">Tem uma pergunta para você</string>
     <string name="call_reason_agent">Está ligando para você</string>
+    <string name="call_audio_output">Saída de áudio</string>
+    <string name="call_audio_earpiece">Auricular do telefone</string>
+    <string name="call_audio_speaker">Alto-falante</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Fone de ouvido</string>
+    <string name="call_audio_output_error">Não foi possível trocar a saída de áudio.</string>
     <string name="call_ended">Chamada encerrada</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Escutando</string>

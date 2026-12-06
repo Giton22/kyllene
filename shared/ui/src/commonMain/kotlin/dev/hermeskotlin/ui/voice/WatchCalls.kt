@@ -14,6 +14,7 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.CallEnd
 import dev.hermeskotlin.wearlink.CallEvents
 import dev.hermeskotlin.wearlink.CallPhase
+import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.CallUpdate
 import dev.hermeskotlin.wearlink.InOrder
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 import dev.hermeskotlin.core.voice.LiveTranscripts
 import dev.hermeskotlin.ui.resources.*
@@ -61,6 +63,7 @@ class WatchCalls(
     private val outbox: WatchOutbox,
     appScope: CoroutineScope,
     private val openers: CallOpeners = CallOpeners(),
+    private val thumbnail: (ByteArray) -> ByteArray? = { null },
     /** The watch's live calls are kept on the phone with its own, and given to the session's next call. */
     private val transcripts: LiveTranscripts? = null,
 ) {
@@ -130,7 +133,10 @@ class WatchCalls(
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }
-        last = last.copy(scope = WatchScope(chat.gateway.value, chat.profile))
+        if (held.over) return
+        val callScope = WatchScope(chat.gateway.value, chat.profile)
+        // A slow connection can show the photo once this update arrives. If it stalls, Live will also carry it.
+        withTimeoutOrNull(SCOPE_UPDATE_MS) { tell(last.copy(scope = callScope)) }
         if (held.over) return
         when (val status = audio.voiceLiveStatus(chat.gateway, chat.profile)) {
             is ApiResult.Success -> {
@@ -203,6 +209,14 @@ class WatchCalls(
             }
         }
         val watching = scope.launch { held.watch() }
+        val artwork = scope.launch {
+            val bytes = relay.callPicture(chat) ?: return@launch
+            val picture = withContext(Dispatchers.Default) {
+                thumbnail(bytes)?.let { CallPicture.fromBytes(start.id, callScope, it) }
+            } ?: return@launch
+            if (held.over) return@launch
+            outbox.sendSafely(node, WearPaths.CALL_PICTURE, WearJson.encode(picture))
+        }
         val error = try {
             conversation.run {
                 held.connect { offer ->
@@ -219,6 +233,7 @@ class WatchCalls(
             }
         } finally {
             withContext(NonCancellable) {
+                artwork.cancel()
                 watching.cancel()
                 answering.cancel()
                 forward.cancelAndJoin()
@@ -339,6 +354,7 @@ class WatchCalls(
     }
 
     companion object {
+        private const val SCOPE_UPDATE_MS = 500L
         private const val UPDATE_EVERY_MS = 250L
         private const val ANSWER_AGAIN_MS = 1_500L
         private const val SEND_GATHER_MS = 60L
