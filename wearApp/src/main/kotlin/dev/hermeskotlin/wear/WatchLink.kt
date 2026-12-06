@@ -237,6 +237,10 @@ class WatchLink(
 
     private val _liveVoice = MutableStateFlow(false)
     @Volatile private var botChats = false
+    private var safeBackgroundWake = false
+    private var remoteWakeBusy = false
+
+    internal suspend fun synchronizeWakeProfile(): Boolean = synchronizeProfile() && safeBackgroundWake && !remoteWakeBusy
 
     /** The phone's gateway talks live, so the watch can hold a voice call instead of sending what it heard. */
     val liveVoice: StateFlow<Boolean> = _liveVoice.asStateFlow()
@@ -353,10 +357,16 @@ class WatchLink(
             if (generation != _profileReset.value || _turn.value?.askId != id) return@launch
             if (chat.scope != null && !profileSync) return@launch fail(id, say(R.string.wear_update_for_profiles))
             val bot = chat.botProfile != null
-            val sent = if (audio != null) stream(WearPaths.recordingPath(id, bot), RecordedAsk.write(ask, audio)) { generation == _profileReset.value && profileChecked && _turn.value?.askId == id }
-                else send(if (bot) WearPaths.BOT_ASK else WearPaths.ASK, WearJson.encode(ask)) { generation == _profileReset.value && profileChecked && _turn.value?.askId == id }
+            val current = { generation == _profileReset.value && profileChecked && _turn.value?.askId == id }
+            val committing = { unsettledAsk = id }
+            val sent = if (audio != null) stream(WearPaths.recordingPath(id, bot), RecordedAsk.write(ask, audio), current, committing)
+                else send(if (bot) WearPaths.BOT_ASK else WearPaths.ASK, WearJson.encode(ask), current, committing)
             if (sent != null) fail(id, sent)
         }
+        watchForAnswer(id)
+    }
+
+    private fun watchForAnswer(id: String) {
         watchdog?.cancel()
         watchdog = scope.launch {
             delay(ANSWER_WITHIN_MS)
@@ -366,6 +376,39 @@ class WatchLink(
                 fail(id, NO_HERALD.text(context))
             }
         }
+    }
+
+    /** Hidden wake never uses quiet(): even a pending reply can make quiet send STOP. */
+    // UI timeout or changing the displayed chat doesn't prove a submitted request stopped on the Phone.
+    private var unsettledAsk: String? = null
+    internal fun wakeTurnBusy(): Boolean = unsettledAsk != null ||
+        _turn.value?.let { it.running || it.update.speech == ReplySpeech.Coming } == true
+
+    private fun verifiedWakeTarget(chat: WatchChatChoice): Boolean = profileChecked && profileSync && safeBackgroundWake && !remoteWakeBusy &&
+        store.chat.value == chat && (chat.botProfile == null || botChats) &&
+        store.phoneScope?.let(chat::isVerifiedWakeTarget) == true
+
+    internal suspend fun submitWakeAsk(audio: ByteArray, current: () -> Boolean, committed: () -> Unit) {
+        val chat = store.chat.value
+        val generation = _profileReset.value
+        val node = phoneNode ?: return
+        fun maySend() = current() && generation == _profileReset.value && node == phoneNode &&
+            !wakeTurnBusy() && _call.value?.active != true && !speech.speaking.value && verifiedWakeTarget(chat)
+        if (!maySend()) return
+        val id = UUID.randomUUID().toString()
+        val ask = WatchAsk(id, "", chat.id, speak = store.speak.value && speech.canPlay(), audioType = WatchRecorder.MIME_TYPE,
+            botProfile = chat.botProfile, scope = chat.scope, backgroundWake = true)
+        var dispatched = false
+        val sent = stream(WearPaths.recordingPath(id, chat.botProfile != null), RecordedAsk.write(ask, audio), ::maySend) {
+            // On Main, after the final check and just before handing the bytes to the transport.
+            dispatched = true
+            unsettledAsk = id
+            committed()
+            dismissCall()
+            _turn.value = WatchTurn(id, null, ReplyUpdate(id, ReplyPhase.Transcribing, chatId = chat.id, title = chat.title))
+            watchForAnswer(id)
+        }
+        if (sent != null && dispatched) fail(id, sent)
     }
 
     /** Stops the running turn, and the voice reading a reply. */
@@ -387,7 +430,11 @@ class WatchLink(
         val now = _turn.value ?: return
         silenced = now.askId
         if (now.running || now.update.speech == ReplySpeech.Coming) {
-            scope.launch { send(WearPaths.STOP, WearJson.encode(WatchStop(now.askId))) }
+            scope.launch(main) {
+                if (send(WearPaths.STOP, WearJson.encode(WatchStop(now.askId))) == null && unsettledAsk == now.askId) {
+                    unsettledAsk = null
+                }
+            }
         }
     }
 
@@ -431,30 +478,64 @@ class WatchLink(
     }
 
     fun startCall(defaultRequestId: String? = null) {
-        if (_call.value?.active == true) return
-        quiet()
+        startCall(defaultRequestId, null)
+    }
+
+    private var wakeCallId: String? = null
+    private var unsentWakeCall: String? = null
+    internal val hasUnsentWakeCall: Boolean get() = unsentWakeCall != null
+    internal val hasWakeCall: Boolean get() = wakeCallId != null
+
+    internal fun cancelUnsentWakeCall() {
+        unsentWakeCall?.let { finishCall(it, null) }
+    }
+
+    internal fun startWakeCall(current: () -> Boolean): Boolean = startCall(null, current)
+
+    private fun startCall(defaultRequestId: String?, wakeAuthority: (() -> Boolean)?): Boolean {
+        if (_call.value?.active == true) return false
+        val chat = store.chat.value
+        val node = phoneNode
+        if (wakeAuthority != null && (node == null || !wakeAuthority() || !verifiedWakeTarget(chat) ||
+                wakeTurnBusy() || speech.speaking.value)) return false
         val id = UUID.randomUUID().toString()
+        if (wakeAuthority == null) quiet() else {
+            if (!HeraldWatch.of(context).wakeStandby.retainCall(id) { endCall() }) return false
+            unsentWakeCall = id
+            wakeCallId = id
+        }
         callUpdateSeq = 0
         callEventsSeq = 0
         callSends = InOrder { batch -> watchCall?.let { call -> batch.events.forEach(call::send) } }
         _turn.value = null
         _call.value = WatchCallState(id, CallStage.Starting)
-        val chat = store.chat.value
-        if (defaultRequestId != null && resolvedDefault != defaultRequestId) return finishCall(id, say(R.string.wear_default_call_target_changed))
-        if (defaultRequestId == null && chat.botProfile != null && !botChats) return finishCall(id, say(R.string.wear_update_for_bot_calls))
+        if (defaultRequestId != null && resolvedDefault != defaultRequestId) {
+            finishCall(id, say(R.string.wear_default_call_target_changed))
+            return false
+        }
+        if (defaultRequestId == null && chat.botProfile != null && !botChats) {
+            finishCall(id, say(R.string.wear_update_for_bot_calls))
+            return false
+        }
         val generation = _profileReset.value
+        fun current(): Boolean = generation == _profileReset.value && profileChecked && _call.value?.id == id &&
+            (wakeAuthority == null || (wakeAuthority() && node == phoneNode && verifiedWakeTarget(chat) &&
+                !wakeTurnBusy() && !speech.speaking.value))
         callJob = scope.launch(main) {
-            if (!synchronizeProfile()) return@launch finishCall(id, notConnected)
-            if (generation != _profileReset.value || _call.value?.id != id) return@launch
+            if (wakeAuthority == null && !synchronizeProfile()) return@launch finishCall(id, notConnected)
+            if (!current()) return@launch finishCall(id, null)
             if (chat.scope != null && !profileSync) return@launch finishCall(id, say(R.string.wear_update_for_profiles))
             val ringing = launch { ringCall(defaultRequestId) { playCallRingback(context) } }
             val call = WatchCall(context)
             watchCall = call
             try {
                 val offer = call.offer()
-                if (generation != _profileReset.value || _call.value?.id != id) return@launch
+                if (!current()) return@launch finishCall(id, null)
                 send(if (defaultRequestId != null) WearPaths.DEFAULT_CALL_START else if (chat.botProfile == null) WearPaths.CALL_START else WearPaths.BOT_CALL_START,
-                    WearJson.encode(CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope))) { generation == _profileReset.value && profileChecked && _call.value?.id == id }?.let { return@launch finishCall(id, it) }
+                    WearJson.encode(CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope, backgroundWake = wakeAuthority != null)),
+                    current = ::current,
+                    committing = { if (unsentWakeCall == id) unsentWakeCall = null },
+                )?.let { return@launch finishCall(id, it) }
                 _call.update { if (it?.id == id && it.stage == CallStage.Starting) it.copy(stage = CallStage.Connecting) else it }
                 launch {
                     delay(ANSWER_WITHIN_MS)
@@ -494,6 +575,7 @@ class WatchLink(
                 ringing.cancel()
             }
         }
+        return true
     }
 
     /**
@@ -520,11 +602,15 @@ class WatchLink(
         scope.launch { send(WearPaths.RING_END, WearJson.encode(RingEnd(requestId))) }
     }
 
+    internal fun endForegroundCall() {
+        if (wakeCallId == null) endCall()
+    }
+
     /** Hangs up. */
     fun endCall() {
         cancelDefault()
         val now = _call.value?.takeIf { it.active } ?: return
-        scope.launch { send(WearPaths.CALL_END, WearJson.encode(CallEnd(now.id))) }
+        if (unsentWakeCall != now.id) scope.launch { send(WearPaths.CALL_END, WearJson.encode(CallEnd(now.id))) }
         finishCall(now.id, null)
     }
 
@@ -561,6 +647,11 @@ class WatchLink(
         if (_call.value?.let { it.id == id && it.active } != true) return
         watchCall?.close()
         watchCall = null
+        if (unsentWakeCall == id) unsentWakeCall = null
+        if (wakeCallId == id) {
+            wakeCallId = null
+            HeraldWatch.of(context).wakeStandby.releaseCall(id)
+        }
         _call.update { if (it?.id == id) it.copy(stage = CallStage.Ended, picture = null, error = error, speaking = false, level = 0f, thinking = false, working = null) else it }
         // Something went wrong: what the phone can do may have changed (live voice gone, signed out).
         if (error != null) refreshPhone()
@@ -753,6 +844,8 @@ class WatchLink(
                     else if (!valid && (store.phoneScope != null || store.chat.value.id != null || store.chat.value.botProfile != null || store.chat.value.scope != null || _chats.value != null)) resetProfile(null)
                     profileChecked = valid
                     botChats = status.botChats
+                    safeBackgroundWake = status.safeBackgroundWake
+                    remoteWakeBusy = status.backgroundWakeBusy
                     historySupported = status.history
                     if (status.botProfile == store.chat.value.botProfile && (store.chat.value.scope == null || status.scope == store.chat.value.scope)) status.liveVoice?.let { _liveVoice.value = it }
                     _phone.value = when {
@@ -785,6 +878,9 @@ class WatchLink(
     }
 
     private fun onReply(update: ReplyUpdate) {
+        if (unsettledAsk == update.askId && (update.phase == ReplyPhase.Done || update.phase == ReplyPhase.Failed)) {
+            unsettledAsk = null
+        }
         var taken = false
         _turn.update { now ->
             taken = false
@@ -817,23 +913,32 @@ class WatchLink(
     }
 
     /** Sends a message to Herald on the phone; null when it went, else what to tell the person. */
-    private suspend fun send(path: String, data: ByteArray, current: () -> Boolean = { true }): String? = reach(path, data, current) { node ->
-        messages.sendMessage(node, path, data).await()
-    }
+    private suspend fun send(path: String, data: ByteArray, current: () -> Boolean = { true }): String? =
+        send(path, data, current, committing = {})
 
-    private suspend fun stream(path: String, data: ByteArray, current: () -> Boolean = { true }): String? = reach(path, data, current) { node ->
-        val channel = channels.openChannel(node, path).await()
-        try {
-            val output = channels.getOutputStream(channel).await()
-            if (!current()) return@reach
-            withContext(Dispatchers.IO) { output.use { it.write(data) } }
-        } finally {
-            channels.close(channel)
+    private suspend fun send(path: String, data: ByteArray, current: () -> Boolean, committing: () -> Unit): String? =
+        reach(path, data, current, fakeCommitting = committing) { node ->
+            committing()
+            messages.sendMessage(node, path, data).await()
         }
-    }
+
+    private suspend fun stream(path: String, data: ByteArray, current: () -> Boolean, committing: () -> Unit): String? =
+        reach(path, data, current, fakeCommitting = committing) { node ->
+            val channel = channels.openChannel(node, path).await()
+            try {
+                val output = channels.getOutputStream(channel).await()
+                if (!current()) return@reach
+                committing()
+                withContext(Dispatchers.IO) { output.use { it.write(data) } }
+            } finally {
+                channels.close(channel)
+            }
+        }
 
     /** Runs [block] with Herald's phone node; [path] and [data] go to the fake phone when it stands in. */
-    private suspend fun reach(path: String, data: ByteArray, current: () -> Boolean = { true }, block: suspend (String) -> Unit): String? {
+    private suspend fun reach(
+        path: String, data: ByteArray, current: () -> Boolean, fakeCommitting: () -> Unit, block: suspend (String) -> Unit,
+    ): String? {
         return try {
             val node = reachablePhone()
             if (!current()) return say(R.string.wear_profile_changed_short)
@@ -841,6 +946,7 @@ class WatchLink(
                 if (fake != null) {
                     phoneNode = "debug-fake"
                     _phone.value = PhoneState.Ready
+                    fakeCommitting()
                     fake.receive(path, data)
                     return null
                 }

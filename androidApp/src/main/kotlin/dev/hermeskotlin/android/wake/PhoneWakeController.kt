@@ -105,6 +105,9 @@ class PhoneWakeController(
             settings.update { it.copy(phoneWakeBackground = false) }
             onStopBackgroundCapture()
         }
+        standby.setLossHandler {
+            onStopBackgroundCapture()
+        }
         screenOn.value = interactiveCheck()
         val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -116,8 +119,12 @@ class PhoneWakeController(
                             screenOn.value = true
                         }
                     }
+                    AudioManager.ACTION_MICROPHONE_MUTE_CHANGED, Intent.ACTION_USER_PRESENT ->
+                        syncStandby(visibility.visible.value, settings.settings.value)
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn.value = false
+                        // Screen turning off revokes pending/unsent background wake capture without affecting user Live/submitted turns.
+                        onStopBackgroundCapture()
                     }
                 }
             }
@@ -129,6 +136,8 @@ class PhoneWakeController(
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+                addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )

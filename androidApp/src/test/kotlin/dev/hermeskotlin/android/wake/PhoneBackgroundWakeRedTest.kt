@@ -105,7 +105,6 @@ class PhoneBackgroundWakeRedTest {
 
     @After
     fun tearDown() {
-        PhoneWakeService.foregroundAdmitter = null
         audioManager.isMicrophoneMute = false
         controllers.forEach { it.stop() }
         controllers.clear()
@@ -245,7 +244,7 @@ class PhoneBackgroundWakeRedTest {
 
         val recorder = SuspendingRecorder()
         val userVoiceKeepAlive = FakeVoiceKeepAlive(admit = admitUserVoiceService)
-        val bridgeKeepAlive = BackgroundWakeVoiceKeepAlive(userVoiceKeepAlive) { standby.armed.value }
+        val bridgeKeepAlive = BackgroundWakeVoiceKeepAlive(userVoiceKeepAlive, standby.armed, { userVoiceKeepAlive.admit })
         val backgroundOwner = PhoneBackgroundVoiceOwner(
             host = host,
             gateways = gateways,
@@ -262,7 +261,7 @@ class PhoneBackgroundWakeRedTest {
                 app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                     !audioManager.isMicrophoneMute
             },
-            standbyArmed = { standby.armed.value },
+            standbyArmed = standby.armed,
             canPlaySpeech = { true },
             dispatcher = Dispatchers.Main.immediate,
         )
@@ -301,6 +300,36 @@ class PhoneBackgroundWakeRedTest {
     }
 
     @Suppress("DEPRECATION")
+    @Test
+    fun phoneObsoleteStandbyStartDrainsOnceWithoutArmingOrStoppingTheReplacement() {
+        grantWakePermissions()
+        val h = createHarness()
+        val keeper = h.standby
+        assertTrue(keeper.requestStart())
+        assertTrue(keeper.requestStart())
+        val first = assertNotNull(shadowOf(app).nextStartedService)
+        assertNull(shadowOf(app).nextStartedService, "pending start must be requested only once")
+        keeper.release()
+        assertTrue(keeper.requestStart())
+        val next = assertNotNull(shadowOf(app).nextStartedService)
+        var promotions = 0
+        val old = Robolectric.buildService(PhoneWakeService::class.java, first).create()
+        old.get().foregroundAdmitter = { _, _, _, _ -> promotions++ }
+        old.startCommand(0, 1)
+        assertEquals(1, promotions, "obsolete but legitimate FGS request must drain")
+        assertFalse(keeper.armed.value)
+        assertFalse(shadowOf(old.get()).isStoppedBySelf, "replacement delivery is still pending")
+        val current = Robolectric.buildService(PhoneWakeService::class.java, next).create()
+        current.get().foregroundAdmitter = { _, _, _, _ -> promotions++ }
+        current.startCommand(0, 2)
+        assertTrue(keeper.armed.value)
+        old.destroy()
+        assertTrue(keeper.armed.value, "stale destroy must not disarm the replacement")
+        current.destroy()
+        assertFalse(keeper.armed.value, "actual service destruction invalidates admission")
+        assertEquals(2, promotions)
+    }
+
     @Test
     fun phoneManifestDeclaresDedicatedNonExportedMicrophoneFgsForBackgroundWake() {
         val pkgInfo = app.packageManager.getPackageInfo(
@@ -343,13 +372,13 @@ class PhoneBackgroundWakeRedTest {
         assertFalse(h.controller.standbyArmed.value, "requesting FGS alone must not publish standby as armed")
 
         // Simulate platform foreground admission denial: safe, never published as armed, service stops itself.
-        PhoneWakeService.foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
-        val deniedService = Robolectric.buildService(PhoneWakeService::class.java, startedFgs).create().startCommand(0, 0).get()
+        val deniedController = Robolectric.buildService(PhoneWakeService::class.java, startedFgs).create()
+        deniedController.get().foregroundAdmitter = { _, _, _, _ -> throw SecurityException("denied") }
+        val deniedService = deniedController.startCommand(0, 0).get()
         assertFalse(h.controller.standbyArmed.value, "denied FGS admission must leave standbyArmed false")
         assertTrue(shadowOf(deniedService).isStoppedBySelf, "denied PhoneWakeService must stop itself promptly")
 
         // Clear denial hook, re-request while visible, and admit via real PhoneWakeService.
-        PhoneWakeService.foregroundAdmitter = null
         assertTrue(h.standby.requestStart())
         val retryIntent = shadowOf(app).nextStartedService
         assertNotNull(retryIntent)

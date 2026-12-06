@@ -51,12 +51,12 @@ class VoiceCallService : Service() {
             return START_NOT_STICKY
         }
         // The chat ended while it was starting: it was left to stop here.
-        if (!keeper.started()) stopSelf()
+        if (!keeper.started(this)) stopSelf()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        keeper.stopped()
+        keeper.stopped(this)
         super.onDestroy()
     }
 
@@ -87,41 +87,68 @@ class VoiceCallKeeper(private val context: Context) : VoiceKeepAlive {
     val holding: Boolean get() = wanted
     /** [holding], to follow. */
     val held: StateFlow<Boolean> = _held.asStateFlow()
-    /** The service is in the foreground, so it may be stopped. */
-    private var foreground = false
+    private var foreground: VoiceCallService? = null
+    private var startPending = false
+
+    /** A distinct view of the shared keeper; a retired wake can never release a replacement's hold. */
+    inner class ScopedHold : VoiceKeepAlive {
+        private var end: (() -> Unit)? = null
+        private val ownsHold: Boolean get() = end != null && this@VoiceCallKeeper.onEnd === end
+        val admitted: Boolean get() = ownsHold && foreground != null
+
+        override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
+            end = onEnd
+            return this@VoiceCallKeeper.hold(onEnd, onLost)
+        }
+
+        override fun release() {
+            val wasOwner = ownsHold
+            end = null
+            if (wasOwner) this@VoiceCallKeeper.release()
+        }
+    }
 
     override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean = try {
         this.onEnd = onEnd
         this.onLost = onLost
         wanted = true
-        ContextCompat.startForegroundService(context, Intent(context, VoiceCallService::class.java))
+        if (foreground == null && !startPending) {
+            startPending = true
+            ContextCompat.startForegroundService(context, Intent(context, VoiceCallService::class.java))
+        }
         true
     } catch (e: Exception) {
-        // Refused, e.g. from the background; the chat then ends when the app goes away.
         Log.w("VoiceCallService", "Couldn't keep the voice chat up", e)
+        startPending = false
         forget()
         false
     }
 
     override fun release() {
         forget()
-        // One still starting stops itself once it's in the foreground (started).
-        if (foreground) context.stopService(Intent(context, VoiceCallService::class.java))
+        // One still starting stops itself once it fulfills the foreground contract.
+        if (foreground != null) {
+            foreground = null
+            context.stopService(Intent(context, VoiceCallService::class.java))
+        }
     }
 
     /** The service is in the foreground; false when the chat ended meanwhile, so it should stop. */
-    internal fun started(): Boolean {
-        foreground = wanted
+    internal fun started(service: VoiceCallService): Boolean {
+        startPending = false
+        foreground = service.takeIf { wanted }
         return wanted
     }
 
-    internal fun stopped() {
-        foreground = false
+    internal fun stopped(service: VoiceCallService) {
+        if (foreground === service) lost()
     }
 
-    /** The service couldn't go into the foreground after all. */
+    /** The service couldn't go into the foreground after all or was destroyed while still held. */
     internal fun lost() {
         val lost = onLost
+        foreground = null
+        startPending = false
         forget()
         lost?.invoke()
     }

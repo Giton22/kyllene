@@ -18,7 +18,13 @@ import dev.hermeskotlin.wearlink.WAKE_PLAYBACK_COOLDOWN_MS
 import dev.hermeskotlin.wearlink.WAKE_SCREEN_WINDOW_MS
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchWakeSettings
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Test
@@ -140,6 +146,57 @@ class WatchBackgroundWakeRedTest {
     }
 
     @Test
+    fun watchObsoleteStandbyStartDrainsOnceWithoutArmingOrStoppingTheReplacement() {
+        grantWakePermissions()
+        val keeper = app.wakeStandby
+        assertTrue(keeper.requestStart())
+        assertTrue(keeper.requestStart())
+        val first = assertNotNull(shadowOf(app).nextStartedService)
+        assertNull(shadowOf(app).nextStartedService, "pending start must be requested only once")
+        keeper.release()
+        assertTrue(keeper.requestStart())
+        val next = assertNotNull(shadowOf(app).nextStartedService)
+        var promotions = 0
+        val old = Robolectric.buildService(WatchWakeService::class.java, first).create()
+        old.get().foregroundAdmitter = { _, _, _, _ -> promotions++ }
+        old.startCommand(0, 1)
+        assertEquals(1, promotions, "obsolete but legitimate FGS request must drain")
+        assertFalse(keeper.armed.value)
+        assertFalse(shadowOf(old.get()).isStoppedBySelf, "replacement delivery is still pending")
+        val current = Robolectric.buildService(WatchWakeService::class.java, next).create()
+        current.get().foregroundAdmitter = { _, _, _, _ -> promotions++ }
+        current.startCommand(0, 2)
+        assertTrue(keeper.armed.value)
+        old.destroy()
+        assertTrue(keeper.armed.value, "stale destroy must not disarm the replacement")
+        current.destroy()
+        assertFalse(keeper.armed.value, "actual service destruction invalidates admission")
+        assertEquals(2, promotions)
+    }
+
+    @Test
+    fun watchPublicStandbyStopKeepsTheExactRetainedCallAndReplacesItsNotification() {
+        grantWakePermissions()
+        val standby = app.wakeStandby
+        assertTrue(standby.requestStart())
+        val intent = assertNotNull(shadowOf(app).nextStartedService)
+        val service = Robolectric.buildService(WatchWakeService::class.java, intent).create().startCommand(0, 1).get()
+        var ended = 0
+        assertTrue(standby.retainCall("owned-call") { ended++ })
+        service.onStartCommand(Intent(app, WatchWakeService::class.java).setAction(WatchWakeService.ACTION_STOP), 0, 2)
+        assertFalse(standby.armed.value)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        assertEquals(0, ended)
+        standby.endRetainedCall("wrong-id")
+        assertEquals(0, ended)
+        val end = assertNotNull(shadowOf(service).lastForegroundNotification.actions.single().actionIntent)
+        val endIntent = shadowOf(end).savedIntent
+        service.onStartCommand(endIntent, 0, 3)
+        assertEquals(1, ended)
+        standby.releaseCall("owned-call")
+    }
+
+    @Test
     fun watchStandbyAdmissionIsTruthfulHandlesDenialSafelyAndStopsPromptlyFromNotification() {
         shadowOf(powerManager).setIsInteractive(true)
         val store = WatchStore(app)
@@ -234,7 +291,10 @@ class WatchBackgroundWakeRedTest {
         val profileResetGen = 0L
         var liveVoice = false
         var liveCallsStarted = 0
-        var quietCalls = 0
+        var submittedWorkActive = false
+        var onProfileSync: () -> Unit = {}
+        var stallProfile = false
+        var profileWaitEntered = false
         var recordedSilenceMs: Long? = null
         val submittedAudio = mutableListOf<ByteArray>()
         var recordScript: suspend (Long) -> ByteArray? = { ms ->
@@ -244,15 +304,21 @@ class WatchBackgroundWakeRedTest {
         lateinit var wake: WatchWake
         val owner = WatchBackgroundCommandOwner(
             store = store,
-            synchronizeProfile = { syncResult },
+            synchronizeProfile = {
+                onProfileSync()
+                if (stallProfile) {
+                    profileWaitEntered = true
+                    awaitCancellation()
+                }
+                syncResult
+            },
             profileReset = { profileResetGen },
             liveVoice = { liveVoice },
             callActive = { false },
-            startLiveCall = { liveCallsStarted++ },
-            quiet = { quietCalls++ },
+            startLiveCall = { liveCallsStarted++; true },
+            busy = { submittedWorkActive },
             recordAudio = { ms -> recordScript(ms) },
-            submitAsk = { submittedAudio += it },
-            awaitWakeReleased = { wake.released() },
+            submitAsk = { audio, current, commit -> if (current()) { commit(); submittedAudio += audio } },
             canRecord = { true },
             deviceLocked = { false },
             standbyArmed = { standby.armed.value },
@@ -272,7 +338,8 @@ class WatchBackgroundWakeRedTest {
             },
             backgroundCommand = { commandScope, endMs -> owner.dispatch(commandScope, endMs) },
             onStopBackgroundCapture = { owner.cancelUnsentCapture() },
-            backgroundBusy = owner.capturing,
+            backgroundBusy = owner.pending,
+            awaitBackgroundRelease = owner::awaitUnsentRelease,
             backgroundRecognizer = AndroidWakeRecognizer(
                 context = app,
                 onDeviceAvailable = { true },
@@ -305,7 +372,6 @@ class WatchBackgroundWakeRedTest {
         idle(300)
 
         assertEquals(false, listeningAtClaim, "wake recognizer must release microphone before claiming and handing off")
-        assertEquals(1, quietCalls)
         assertEquals(2_500L, recordedSilenceMs)
         assertEquals(1, submittedAudio.size, "real WatchBackgroundCommandOwner must submit recorded ask for verified target")
         assertNull(shadowOf(app).nextStartedActivity, "background wake must never launch MainActivity")
@@ -368,6 +434,74 @@ class WatchBackgroundWakeRedTest {
         assertEquals(1, submittedAudio.size, "unselected chat target must not invent a new session in background")
         assertEquals(1, liveCallsStarted)
 
+        fun matchHiddenWake() {
+            idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+            screenOffThenOn()
+            val recognizer = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            shadowOf(recognizer).triggerOnPartialResults(Bundle().apply {
+                putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+            })
+            idle(200)
+        }
+
+        // A same-gateway explicitly selected bot can differ from the phone's browsing profile.
+        store.setChat(null, "Coder", "coder", scope.copy(profile = "coder"))
+        matchHiddenWake()
+        assertEquals(2, submittedAudio.size)
+        store.setChat(null, "Coder", "coder", WatchScope("https://other.example", "coder"))
+        matchHiddenWake()
+        assertEquals(2, submittedAudio.size)
+        store.setChat("chat-foreign-profile", "Work", scope = scope.copy(profile = "coder"))
+        matchHiddenWake()
+        assertEquals(2, submittedAudio.size)
+
+        // A turn becoming busy during status sync must not be replaced by wake capture.
+        store.setChat("chat-1", "Work", scope = scope)
+        onProfileSync = { submittedWorkActive = true }
+        matchHiddenWake()
+        assertEquals(2, submittedAudio.size)
+        onProfileSync = {}
+        submittedWorkActive = false
+
+        // Showing the app while status is suspended cancels the hidden handoff, not merely the recognizer.
+        stallProfile = true
+        matchHiddenWake()
+        assertTrue(profileWaitEntered)
+        wake.appShown()
+        idle()
+        assertFalse(owner.capturing.value)
+        stallProfile = false
+        wake.appHidden()
+
+        // Assist/foreground acquisition shares the same lease. A cancelled recorder may still be closing natively.
+        val nativeRelease = CompletableDeferred<Unit>()
+        recordScript = {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { nativeRelease.await() }
+            }
+        }
+        matchHiddenWake()
+        assertTrue(owner.capturing.value)
+        var foregroundLease: AutoCloseable? = null
+        val assist = Any()
+        wake.assistShown(assist)
+        val foregroundJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            foregroundLease = wake.acquireForegroundMic()
+        }
+        idle()
+        assertNull(foregroundLease, "foreground mic is not admitted while the cancelled recorder still owns it")
+        assertTrue(owner.capturing.value)
+        nativeRelease.complete(Unit)
+        idle()
+        assertNotNull(foregroundLease, "release of the original native recorder admits foreground microphone")
+        assertFalse(owner.capturing.value)
+        assertTrue(foregroundJob.isCompleted)
+        foregroundLease?.close()
+        wake.assistHidden(assist)
+        assertEquals(2, submittedAudio.size)
+
         // Stop cancels an unsent feature-owned recording before submission.
         store.setChat("chat-1", "Work", scope = scope)
         recordScript = { awaitCancellation() }
@@ -385,7 +519,7 @@ class WatchBackgroundWakeRedTest {
         admittedService.onStartCommand(Intent(app, WatchWakeService::class.java).setAction(WatchWakeService.ACTION_STOP), 0, 0)
         idle(100)
         assertFalse(owner.capturing.value, "Stop must cancel unsent feature-owned recording immediately")
-        assertEquals(1, submittedAudio.size, "cancelled unsent recording must never be submitted")
+        assertEquals(2, submittedAudio.size, "cancelled unsent recording must never be submitted")
     }
 
     @Test

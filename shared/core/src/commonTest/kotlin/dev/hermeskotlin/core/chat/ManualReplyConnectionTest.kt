@@ -4,12 +4,18 @@ import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.SessionsApi
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.seconds
 
@@ -45,6 +51,35 @@ class ManualReplyConnectionTest {
     private fun stamped(type: String, admission: String, payload: String) =
         """{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"rt1","admission_id":"$admission",""" +
             """"authority_epoch":1,"execution_generation":2,"payload":$payload}}"""
+
+    @Test
+    fun wakeAuthorityIsCheckedAtTheRealPromptDispatchBeforeAwaitingTheAck() = runTest(timeout = 10.seconds) {
+        val (chat, gateway) = chat(canonical = true)
+        val refused = ChatSession.ManualReply { false }
+        assertFailsWith<CancellationException> { chat.sendManual("Revoked before dispatch", refused) }
+        assertTrue(gateway.sent("prompt.submit").isEmpty())
+        assertFalse(chat.state.value.messages.any { it is ChatMessage.User && it.pending })
+        chat.takeManualFinal(refused)
+
+        var committed = false
+        val received = CompletableDeferred<FakeGateway.Call>()
+        val answer = gateway.answer
+        gateway.answer = { call ->
+            if (call.method == "prompt.submit") {
+                received.complete(call)
+                null // Withhold ACK so dispatch is deliberately distinct from acceptance.
+            } else answer(call)
+        }
+        val owned = ChatSession.ManualReply { committed = true; true }
+        val sending = async { chat.sendManual("One valid wake request", owned) }
+        val call = received.await()
+        assertTrue(committed)
+        assertFalse(sending.isCompleted)
+        assertEquals(1, gateway.sent("prompt.submit").size)
+        gateway.socket.push(call.reply("""{"admission_id":"wake","status":"queued","authority_epoch":1}"""))
+        assertTrue(sending.await())
+        chat.takeManualFinal(owned)
+    }
 
     @Test
     fun aCanonicalReceiptIsRetiredWhenTheLinkDropsAndItsLaterFinalIsNotTaken() = runTest(timeout = 10.seconds) {

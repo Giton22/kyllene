@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -17,81 +18,66 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.ui.hasSpeechPlayback
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Keep-alive bridge for voice turns started from background wake standby.
- *
- * First attempts to promote the active Talk/Live turn onto the user-owned [voiceKeepAlive] (e.g. `VoiceCallService`).
- * If promoted, the turn becomes user-owned and is not cancelled when the user taps Stop on the wake-standby
- * notification. If the platform refuses starting a second foreground service while wake standby is already admitted
- * ([standbyArmed]), falls back to the admitted standby service; in that unpromoted state, [onStandbyStopped] cancels
- * the feature-owned capture promptly.
+ * Forces hidden capture to have *actual* foreground microphone authority. A queued voice-service promotion is
+ * not authority; until it succeeds, the existing wake FGS holds the capture. An asynchronous promotion refusal
+ * simply leaves that original authority in place. Revocation is handled at the owning turn's submit boundary.
  */
 class BackgroundWakeVoiceKeepAlive(
     private val voiceKeepAlive: VoiceKeepAlive?,
-    private val standbyArmed: () -> Boolean,
+    private val standbyArmed: StateFlow<Boolean>,
+    private val voiceServiceAdmitted: () -> Boolean = { false },
+    private val retainLive: (String, () -> Unit, () -> Unit) -> Boolean = { _, _, _ -> false },
+    private val releaseLive: (String) -> Unit = {},
 ) : VoiceKeepAlive {
-    private var promoted = false
-    private var standbyHeld = false
-    private var onStandbyEnd: (() -> Unit)? = null
+    private var voiceQueued = false
+    private var liveId: String? = null
+    private var end: (() -> Unit)? = null
+    private var nextLiveId = 0L
 
-    /** True while the active turn is held by the user-owned voice call service rather than wake standby. */
-    val isPromotedToUserVoice: Boolean get() = promoted
+    val isPromotedToUserVoice: Boolean get() = voiceQueued && voiceServiceAdmitted()
 
     override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
-        promoted = false
-        standbyHeld = false
-        onStandbyEnd = null
-        val userOwned = voiceKeepAlive?.hold(
-            onEnd = onEnd,
-            onLost = {
-                promoted = false
-                if (!standbyArmed()) onLost()
-            },
-        ) == true
-        if (userOwned) {
-            promoted = true
-            return true
-        }
-        if (standbyArmed()) {
-            standbyHeld = true
-            onStandbyEnd = onEnd
-            return true
-        }
-        return false
+        if (!standbyArmed.value) return false
+        end = onEnd
+        voiceQueued = voiceKeepAlive?.hold(onEnd = onEnd, onLost = { voiceQueued = false }) == true
+        return standbyArmed.value || isPromotedToUserVoice
+    }
+
+    /** Reserve the current standby service before Live opens native audio; don't start another hidden FGS. */
+    fun holdLive(): Boolean {
+        val endCall = end ?: return false
+        val id = "phone-wake-${++nextLiveId}"
+        if (retainLive(id, endCall) { if (!isPromotedToUserVoice) endCall() }) liveId = id
+        return standbyArmed.value || isPromotedToUserVoice
     }
 
     override fun release() {
-        val wasPromoted = promoted
-        promoted = false
-        standbyHeld = false
-        onStandbyEnd = null
-        if (wasPromoted) voiceKeepAlive?.release()
-    }
-
-    /** Cancels an unpromoted feature-owned capture without stopping an already user-owned Talk/Live turn. */
-    fun onStandbyStopped() {
-        if (standbyHeld && !promoted) {
-            val end = onStandbyEnd
-            standbyHeld = false
-            onStandbyEnd = null
-            end?.invoke()
-        }
+        val hadVoice = voiceQueued
+        voiceQueued = false
+        end = null
+        liveId?.let(releaseLive)
+        liveId = null
+        if (hadVoice) voiceKeepAlive?.release()
     }
 }
 
 /**
  * App/service-scoped owner for a phone wake phrase detected while no Activity or screen ViewModel is open.
  *
+ * Binds [VoiceController] to a child scope of [appScope] on [dispatcher] (`Dispatchers.Main.immediate` in production)
+ * so microphone, state, and keep-alive effects stay on the main thread while inheriting [appScope]'s job lifetime.
  * Reuses only a verified existing [ChatHost.session] whose account/profile lifetime ([ChatHost.ownerVersion]),
- * current gateway ([GatewayRepository]), and stored credentials ([AuthApi]) match and are not expired. Never invents
- * a new chat, never silently redirects on unknown/stale provenance, and never forces visible UI open.
+ * current gateway ([GatewayRepository]), and stored credentials ([AuthApi]) match and are not expired.
  */
 class PhoneBackgroundVoiceOwner(
     private val host: ChatHost,
@@ -102,26 +88,42 @@ class PhoneBackgroundVoiceOwner(
     audio: AudioApi,
     recorder: VoiceRecorder,
     player: SpeechPlayer,
-    private val appScope: CoroutineScope,
+    appScope: CoroutineScope,
     private val keepAlive: BackgroundWakeVoiceKeepAlive,
     speechStreams: SpeechStreams? = null,
     private val deviceLock: DeviceLock = DeviceLock.None,
     liveCalls: LiveCalls? = null,
     private val canRecord: () -> Boolean = { true },
-    private val standbyArmed: () -> Boolean = { true },
+    private val standbyArmed: StateFlow<Boolean> = MutableStateFlow(false),
     private val canPlaySpeech: () -> Boolean = { hasSpeechPlayback },
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
+    private val voiceScope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + dispatcher)
+
+    private var committed = false
+    private var liveStarted = false
+    private var captureAllowed: (() -> Boolean)? = null
+
     val voice = VoiceController(
         audio = audio,
         recorder = recorder,
         player = player,
-        scope = appScope,
+        scope = voiceScope,
         appScope = appScope,
         keepAlive = keepAlive,
         speechStreams = speechStreams,
         deviceLock = deviceLock,
         liveCalls = liveCalls,
+        ownsKeepAlive = true,
+        beforeWakeCapture = { captureAllowed?.invoke() == true },
+        beforeWakePrompt = {
+            if (captureAllowed?.invoke() != true) false else {
+                committed = true
+                true
+            }
+        },
+        beforeWakeLive = { captureAllowed?.invoke() == true && keepAlive.holdLive() },
+        onWakeLiveStarted = { liveStarted = true },
     )
 
     val chat: StateFlow<VoiceChatState> = voice.chat
@@ -139,7 +141,7 @@ class PhoneBackgroundVoiceOwner(
         val session = host.session.value ?: return false
         val expectedOwner = host.ownerVersion.value
         if (!passesSyncGates(session, expectedOwner)) return false
-        pendingLaunchJob = appScope.launch(dispatcher) {
+        val launch = voiceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val currentGateway = gateways.current()?.gatewayUrl
                 if (currentGateway != session.gateway) return@launch
@@ -147,6 +149,14 @@ class PhoneBackgroundVoiceOwner(
                 if (!passesSyncGates(session, expectedOwner)) return@launch
                 if (connection.state.value is ConnectionState.Idle) {
                     connection.start(session.gateway)
+                }
+                committed = false
+                liveStarted = false
+                captureAllowed = {
+                    val current = settings.settings.value
+                    sessionStillBound(session, expectedOwner) && canRecord() && !deviceLock.locked() &&
+                        (keepAlive.isPromotedToUserVoice || (standbyArmed.value && current?.phoneWake == true &&
+                            current.phoneWakeBackground && current.wakePhrases.isNotBlank()))
                 }
                 val prefs = settings.settings.value
                 val pauseMs = (prefs?.voicePause ?: VoicePause.Normal).millis
@@ -166,48 +176,48 @@ class PhoneBackgroundVoiceOwner(
                 if (pendingLaunchJob === coroutineContext[Job]) pendingLaunchJob = null
             }
         }
-        return true
+        pendingLaunchJob = launch
+        return launch.start()
     }
 
     /**
-     * Called when the user taps Stop on the wake-standby notification or revokes standby.
-     * Cancels any pending unstarted launch and any unpromoted feature-owned capture, while leaving an already
-     * user-owned Talk/Live session undisturbed.
+     * Called on standby Stop, opt-out, permission/privacy/lock loss, or standby destroy.
+     * Cancels only a pending unstarted launch or still-unsent feature-owned capture without interrupting an already
+     * admitted user-owned Talk/Live session or an already submitted Talk turn.
      */
     fun onStandbyStopped() {
         pendingLaunchJob?.cancel()
         pendingLaunchJob = null
-        keepAlive.onStandbyStopped()
+        if (isUnsent() && !keepAlive.isPromotedToUserVoice) voice.stopChat()
     }
 
-    private fun passesSyncGates(session: dev.hermeskotlin.core.chat.ChatSession, expectedOwner: Long): Boolean {
+    private fun isUnsent(): Boolean = voice.chat.value.phase != VoicePhase.Off && !committed && !liveStarted
+
+    private fun sessionStillBound(session: ChatSession, expectedOwner: Long): Boolean {
         if (host.session.value !== session) return false
         if (session.ownerVersion != expectedOwner || host.ownerVersion.value != expectedOwner) return false
         if (session.state.value.storedSessionId.isNullOrBlank()) return false
         val connState = connection.state.value
         if (connState is ConnectionState.SessionExpired) return false
         val connectedGateway = (connState as? ConnectionState.Connected)?.gateway
-        if (connectedGateway != null && connectedGateway != session.gateway) return false
-        if (deviceLock.locked()) return false
-        if (!canRecord() || !standbyArmed() || !canPlaySpeech()) return false
-        if (VoiceMedia.busyNow() || VoiceChats.on) return false
-        if (voice.chat.value.phase != VoicePhase.Off) return false
-        return true
+        return connectedGateway == null || connectedGateway == session.gateway
     }
 
-    private fun watchSessionIntegrity(session: dev.hermeskotlin.core.chat.ChatSession, expectedOwner: Long) {
+    private fun passesSyncGates(session: ChatSession, expectedOwner: Long): Boolean =
+        sessionStillBound(session, expectedOwner) && !deviceLock.locked() && canRecord() && standbyArmed.value &&
+            canPlaySpeech() && !VoiceMedia.busyNow() && !VoiceChats.on && voice.chat.value.phase == VoicePhase.Off
+
+    private fun watchSessionIntegrity(session: ChatSession, expectedOwner: Long) {
         watchJob?.cancel()
-        watchJob = appScope.launch(dispatcher) {
-            combine(host.session, host.ownerVersion, connection.state, voice.chat) { curSession, curOwner, connState, chatState ->
-                val ended = chatState.phase == VoicePhase.Off
-                val revoked = curSession !== session ||
-                    curOwner != expectedOwner ||
-                    connState is ConnectionState.SessionExpired ||
-                    (connState as? ConnectionState.Connected)?.gateway?.let { it != session.gateway } == true
-                ended to revoked
-            }.first { (ended, revoked) ->
-                if (revoked && !ended) voice.stopChat()
-                ended || revoked
+        watchJob = voiceScope.launch {
+            while (isUnsent()) {
+                if (captureAllowed?.invoke() != true || gateways.current()?.gatewayUrl != session.gateway ||
+                    !sessionStillBound(session, expectedOwner)) {
+                    if (isUnsent()) voice.stopChat()
+                    break
+                }
+                // Poll only while capture can still be cancelled. Permission/keyguard are not both observable flows.
+                delay(250)
             }
         }
     }

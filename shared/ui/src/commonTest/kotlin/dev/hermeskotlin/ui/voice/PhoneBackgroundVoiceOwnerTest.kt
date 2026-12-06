@@ -28,16 +28,21 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -50,10 +55,12 @@ class PhoneBackgroundVoiceOwnerTest {
     private class FakeRecorder : VoiceRecorder {
         var calls = 0
         var lastActivity: VoiceActivity? = null
+        var recorderDispatcher: ContinuationInterceptor? = null
 
         override suspend fun record(activity: VoiceActivity, onLevel: (Float) -> Unit, onSpeech: () -> Unit): Recording {
             calls++
             lastActivity = activity
+            recorderDispatcher = currentCoroutineContext()[ContinuationInterceptor]
             awaitCancellation()
         }
 
@@ -68,11 +75,19 @@ class PhoneBackgroundVoiceOwnerTest {
         var holdCalls = 0
         var releaseCalls = 0
         var onEnd: (() -> Unit)? = null
+        var onLost: (() -> Unit)? = null
+        var admitted = admit
+
+        fun denyPending() {
+            admitted = false
+            onLost?.invoke()
+        }
 
         override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
             holdCalls++
             if (!admit) return false
             this.onEnd = onEnd
+            this.onLost = onLost
             return true
         }
 
@@ -100,7 +115,8 @@ class PhoneBackgroundVoiceOwnerTest {
         admitUserVoiceService: Boolean = false,
         locked: Boolean = false,
         canRecord: () -> Boolean = { true },
-        standbyArmed: () -> Boolean = { true },
+        standbyArmed: MutableStateFlow<Boolean> = MutableStateFlow(true),
+        admissionPending: Boolean = false,
     ): Fixture {
         val gateway = GatewayUrl.parse("https://hermes.example")
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -121,7 +137,8 @@ class PhoneBackgroundVoiceOwnerTest {
 
         val recorder = FakeRecorder()
         val userVoiceKeepAlive = FakeVoiceKeepAlive(admit = admitUserVoiceService)
-        val bridgeKeepAlive = BackgroundWakeVoiceKeepAlive(userVoiceKeepAlive, standbyArmed)
+        if (admissionPending) userVoiceKeepAlive.admitted = false
+        val bridgeKeepAlive = BackgroundWakeVoiceKeepAlive(userVoiceKeepAlive, standbyArmed, { userVoiceKeepAlive.admitted })
         val owner = PhoneBackgroundVoiceOwner(
             host = host,
             gateways = gateways,
@@ -156,6 +173,7 @@ class PhoneBackgroundVoiceOwnerTest {
         assertTrue(f.owner.chat.value.manual, "Phone Live off must start Talk mode")
         assertNotEquals(VoicePhase.Off, f.owner.chat.value.phase, "real VoiceController must leave Off")
         assertEquals(1, f.recorder.calls, "real VoiceController must open VoiceRecorder for the wake turn")
+        assertSame(dispatcher, f.recorder.recorderDispatcher, "native capture must use the owner's dispatcher, not the app scope's")
         assertEquals(2_500L, f.recorder.lastActivity?.silenceMs)
         assertTrue(VoiceMedia.busyNow(), "active background voice turn must report busy on VoiceMedia")
 
@@ -204,6 +222,36 @@ class PhoneBackgroundVoiceOwnerTest {
 
         promoted.owner.voice.stopChat()
         runCurrent()
+    }
+
+    @Test
+    fun asynchronouslyDeniedPromotionLeavesCaptureBoundToActualStandby() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val f = createFixture(dispatcher, admitUserVoiceService = true, admissionPending = true)
+        assertTrue(f.owner.startWake(2_500))
+        runCurrent()
+        assertEquals(1, f.recorder.calls)
+        assertFalse(f.bridgeKeepAlive.isPromotedToUserVoice, "queued is not admitted")
+        f.userVoiceKeepAlive.denyPending()
+        runCurrent()
+        assertNotEquals(VoicePhase.Off, f.owner.chat.value.phase, "admitted wake standby still backs capture")
+        f.owner.onStandbyStopped()
+        runCurrent()
+        assertEquals(VoicePhase.Off, f.owner.chat.value.phase)
+    }
+
+    @Test
+    fun micRevocationWithoutASettingsOrScreenTransitionCancelsOnlyThePendingRecording() = runTest {
+        var micAllowed = true
+        val f = createFixture(StandardTestDispatcher(testScheduler), canRecord = { micAllowed })
+        assertTrue(f.owner.startWake(2_500))
+        runCurrent()
+        assertEquals(1, f.recorder.calls)
+        micAllowed = false
+        advanceTimeBy(251)
+        runCurrent()
+        assertEquals(VoicePhase.Off, f.owner.chat.value.phase)
+        assertFalse(f.owner.startWake(2_500))
     }
 
     @Test

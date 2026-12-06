@@ -20,11 +20,18 @@ import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.wearlink.PhoneStatus
+import dev.hermeskotlin.wearlink.ReplyPhase
+import dev.hermeskotlin.wearlink.ReplyUpdate
+import dev.hermeskotlin.wearlink.WatchAsk
+import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WakeClaim
 import dev.hermeskotlin.wearlink.WakeEndSilence
 import dev.hermeskotlin.wearlink.WatchWakeSettings
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
+import io.ktor.http.encodedPath
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -45,11 +52,14 @@ class WatchWakeRelayTest {
         override suspend fun stream(node: String, path: String, data: ByteArray) = true
     }
 
-    private suspend fun TestScope.setup(): Triple<WatchRelay, Outbox, SettingsStore> {
+    private suspend fun TestScope.setup(transcribe: suspend () -> Unit = {}): Triple<WatchRelay, Outbox, SettingsStore> {
         val store = InMemoryKeyValueStore()
         val gateway = FakeGateway(backgroundScope).apply {
             ready = { FakeGateway.QUIET_READY }
-            http = { json("{}") }
+            http = { request ->
+                if (request.url.encodedPath.endsWith("/transcribe")) transcribe()
+                json("{}")
+            }
         }
         gateway.start()
         val tokens = NativeTokens(store).apply { set(FakeGateway.URL, NativeSession("test-access", "test-refresh")) }
@@ -78,9 +88,41 @@ class WatchWakeRelayTest {
         relay.wakeSettings("watch")
         val status = WearJson.decode<PhoneStatus>(outbox.last(WearPaths.STATUS))!!
         assertEquals(WatchWakeSettings(enabled = true, phrases = "hermes 헤르메스", endSilenceMs = 3_500), status.wake)
+        assertTrue(status.safeBackgroundWake)
+        assertFalse(WearJson.decode<PhoneStatus>("""{"signedIn":true,"connected":true}""".encodeToByteArray())!!.safeBackgroundWake)
         // The phone's own wake word isn't the watch's: only the watch's rows go.
         assertEquals(watchWakeSettings(AppSettings(phoneWake = true)).enabled, false)
         assertEquals(WakeEndSilence.MAX_MS, watchWakeSettings(AppSettings(wakeEndSilenceMs = 99_000)).endSilenceMs)
+    }
+
+    @Test
+    fun automaticWakeCannotReplaceAnIncumbentWatchRequestAtThePhoneRelay() = runTest {
+        val admitted = CompletableDeferred<Unit>()
+        var incumbentCancelled = false
+        val (relay, outbox, _) = setup {
+            try {
+                admitted.complete(Unit)
+                awaitCancellation()
+            } finally {
+                incumbentCancelled = true
+            }
+        }
+        val scope = WatchScope(FakeGateway.URL.value)
+        relay.ask("watch", WatchAsk("incumbent", chatId = "stored", scope = scope), byteArrayOf(1))
+        admitted.await() // Actual WatchRelay sent the incumbent to transcription and has not received a result.
+        relay.ask("watch", WatchAsk("wake", chatId = "stored", scope = scope, backgroundWake = true), byteArrayOf(2))
+        val newReply = withTimeout(5_000) {
+            var refused: ReplyUpdate? = null
+            while (refused == null) {
+                refused = outbox.sent.filter { it.first == WearPaths.REPLY }
+                    .mapNotNull { WearJson.decode<ReplyUpdate>(it.second) }.firstOrNull { it.askId == "wake" }
+                if (refused == null) delay(10)
+            }
+            checkNotNull(refused)
+        }
+        assertEquals(ReplyPhase.Failed, newReply.phase)
+        assertFalse(incumbentCancelled)
+        assertTrue(relay.busy.value)
     }
 
     @Test

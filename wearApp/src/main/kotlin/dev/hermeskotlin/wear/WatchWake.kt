@@ -22,6 +22,7 @@ import dev.hermeskotlin.wearlink.WakeLoop
 import dev.hermeskotlin.wearlink.WakePhrases
 import dev.hermeskotlin.wearlink.WakeRecognizer
 import dev.hermeskotlin.wearlink.WakeWindowEnd
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,11 +55,9 @@ class WatchBackgroundCommandOwner(
     private val profileReset: () -> Long,
     private val liveVoice: () -> Boolean,
     private val callActive: () -> Boolean,
-    private val startLiveCall: () -> Unit,
-    private val quiet: () -> Unit,
+    private val startLiveCall: (current: () -> Boolean) -> Boolean,
     private val recordAudio: suspend (endMs: Long) -> ByteArray?,
-    private val submitAsk: (ByteArray) -> Unit,
-    private val awaitWakeReleased: suspend () -> Unit,
+    private val submitAsk: suspend (ByteArray, current: () -> Boolean, committed: () -> Unit) -> Unit,
     private val canRecord: () -> Boolean,
     private val deviceLocked: () -> Boolean,
     private val standbyArmed: () -> Boolean,
@@ -68,6 +67,8 @@ class WatchBackgroundCommandOwner(
 
     /** True while this owner holds the microphone for an unsent background wake request. */
     val capturing: StateFlow<Boolean> = _capturing.asStateFlow()
+    private val _pending = MutableStateFlow(false)
+    val pending: StateFlow<Boolean> = _pending.asStateFlow()
 
     private var unsentJob: Job? = null
 
@@ -81,22 +82,16 @@ class WatchBackgroundCommandOwner(
         if (profileReset() != genBefore) return false
         val phoneScope = store.phoneScope ?: return false
         val choice = store.chat.value
-        val hasVerifiedTarget = !choice.id.isNullOrBlank() || !choice.botProfile.isNullOrBlank()
-        if (!hasVerifiedTarget || choice.scope == null || choice.scope != phoneScope) return false
-        if (!passesSyncGates()) return false
-        awaitWakeReleased()
-        if (unsentJob != null || _capturing.value || !passesSyncGates() || profileReset() != genBefore ||
-            store.phoneScope != phoneScope || store.chat.value != choice
-        ) {
-            return false
-        }
+        if (!choice.isVerifiedWakeTarget(phoneScope)) return false
+        fun ownsTarget(): Boolean = profileReset() == genBefore && store.phoneScope == phoneScope && store.chat.value == choice
+        if (!passesSyncGates() || !ownsTarget()) return false
         if (liveVoice() && store.live.value) {
-            startLiveCall()
-            return true
+            // Once the link reserves this call, its own call state is no longer a competing owner.
+            return startLiveCall { hasWakeAuthority() && ownsTarget() && liveVoice() && store.live.value }
         }
-        quiet()
-        fun stillOwnsCapture(job: Job?): Boolean = job != null && unsentJob === job && passesSyncGates() &&
-            profileReset() == genBefore && store.phoneScope == phoneScope && store.chat.value == choice
+        fun stillOwnsCapture(job: Job?): Boolean = job != null && job.isActive && unsentJob === job &&
+            passesSyncGates() && ownsTarget()
+
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val owner = coroutineContext[Job]
             try {
@@ -105,19 +100,33 @@ class WatchBackgroundCommandOwner(
                 val audio = recordAudio(endMs.toLong())
                 if (audio == null || audio.isEmpty()) return@launch
                 if (!stillOwnsCapture(owner)) return@launch
-                submitAsk(audio)
+                _capturing.value = false // The recorder has released its native microphone before link dispatch.
+                submitAsk(audio, { stillOwnsCapture(owner) }) {
+                    // The transfer can now have an effect. Do not cancel it on standby loss.
+                    if (unsentJob === owner) {
+                        unsentJob = null
+                        _pending.value = false
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // Recorder unavailable or revoked mid-capture: stay silent, never invent or open UI.
             } finally {
-                _capturing.value = false
-                if (unsentJob === owner) unsentJob = null
+                if (unsentJob === owner) {
+                    _capturing.value = false
+                    unsentJob = null
+                    _pending.value = false
+                }
             }
         }
         unsentJob = job
+        _pending.value = true
         if (!job.start()) {
-            if (unsentJob === job) unsentJob = null
+            if (unsentJob === job) {
+                unsentJob = null
+                _pending.value = false
+            }
             return false
         }
         return true
@@ -129,11 +138,24 @@ class WatchBackgroundCommandOwner(
      */
     fun cancelUnsentCapture() {
         unsentJob?.cancel()
-        unsentJob = null
     }
 
-    private fun passesSyncGates(): Boolean =
-        canRecord() && !deviceLocked() && standbyArmed() && !callActive() && !busy()
+    suspend fun awaitUnsentRelease() {
+        unsentJob?.join()
+    }
+
+    private fun hasWakeAuthority(): Boolean = canRecord() && !deviceLocked() && standbyArmed() && !busy() &&
+        store.backgroundWake.value && store.wake.value.enabled && WakePhrases.parse(store.wake.value.phrases).isNotEmpty()
+
+    private fun passesSyncGates(): Boolean = hasWakeAuthority() && !callActive()
+}
+
+/** Mirrors the link/relay contract: a selected bot belongs to the confirmed gateway, not its browsing profile. */
+internal fun WatchChatChoice.isVerifiedWakeTarget(phoneScope: WatchScope): Boolean {
+    val target = scope ?: return false
+    val bot = botProfile
+    return if (bot == null) !id.isNullOrBlank() && target == phoneScope
+    else bot.isNotBlank() && target.gateway == phoneScope.gateway && target.profile == bot
 }
 
 /**
@@ -156,6 +178,11 @@ class WatchWake(
     private val backgroundCommand: suspend (CoroutineScope, Int) -> Boolean,
     private val onStopBackgroundCapture: () -> Unit = {},
     private val backgroundBusy: StateFlow<Boolean> = MutableStateFlow(false),
+    private val awaitBackgroundRelease: suspend () -> Unit = {},
+    private val profileResetFlow: StateFlow<Long> = MutableStateFlow(0L),
+    private val submittedBusy: () -> Boolean = { false },
+    private val callBusyNow: () -> Boolean = { callActiveFlow.value },
+    private val pendingBackgroundCall: () -> Boolean = { false },
     foregroundRecognizer: WakeRecognizer = AndroidWakeRecognizer(
         context = context,
         onDeviceOnly = false,
@@ -196,6 +223,9 @@ class WatchWake(
     val standbyArmed: StateFlow<Boolean> = standby.armed
 
     private var appVisible = false
+    private var foregroundMic: Any? = null
+    private var externalRecognizerMic: AutoCloseable? = null
+    private var assistOwner: Any? = null
     private var screenOn = false
     private val busy = MutableStateFlow(false)
     private var idleSince = now()
@@ -225,10 +255,18 @@ class WatchWake(
         callActiveFlow = owner.callActive,
         claimWake = { app.link.claimWake() },
         backgroundCommand = { commandScope, endMs -> owner.owner.dispatch(commandScope, endMs) },
-        onStopBackgroundCapture = { owner.owner.cancelUnsentCapture() },
-        backgroundBusy = owner.owner.capturing,
+        onStopBackgroundCapture = {
+            owner.owner.cancelUnsentCapture()
+            app.link.cancelUnsentWakeCall()
+        },
+        awaitBackgroundRelease = { owner.owner.awaitUnsentRelease() },
+        profileResetFlow = app.link.profileReset,
+        submittedBusy = { app.link.wakeTurnBusy() },
+        callBusyNow = { app.link.call.value?.active == true },
+        pendingBackgroundCall = { app.link.hasUnsentWakeCall },
+        backgroundBusy = owner.owner.pending,
     ) {
-        owner.bindRelease { released() }
+        owner.blocked = { !backgroundAccessAllowed() || speaking.value || submittedBusy() }
     }
 
     fun start() {
@@ -237,6 +275,7 @@ class WatchWake(
             clearWindow()
             onStopBackgroundCapture()
         }
+        standby.setLossHandler { if (windowIsBackground || backgroundBusy.value || pendingBackgroundCall()) clearWindow(revoke = true) }
         screenOn = interactiveCheck()
         val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -249,9 +288,10 @@ class WatchWake(
                         screenWindowUsed = false
                         startPendingWindow()
                     }
+                    AudioManager.ACTION_MICROPHONE_MUTE_CHANGED, Intent.ACTION_USER_PRESENT -> checkRuntimePolicy()
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn = false
-                        clearWindow()
+                        clearWindow(revoke = true)
                     }
                 }
             }
@@ -263,29 +303,38 @@ class WatchWake(
             IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+                addAction(Intent.ACTION_USER_PRESENT)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        // Busy: recording, a call, a reply playing, or an unsent background capture.
+        // Don't mistake the hidden standby's own dispatch/recorder/call for a new competing mic owner.
         scope.launch {
-            combine(callActiveFlow, speaking, appRecording, backgroundBusy) { call, isSpeaking, recording, bgCapturing ->
-                call || isSpeaking || recording || bgCapturing
+            combine(callActiveFlow, speaking, appRecording, backgroundBusy) { call, isSpeaking, recording, bg ->
+                call || isSpeaking || recording || bg
             }.distinctUntilChanged().collect { isBusy ->
                 busy.value = isBusy
-                if (isBusy) window?.cancel() else idleSince = now()
+                if (!isBusy) idleSince = now()
+                else if (windowIsBackground && (speaking.value || appRecording.value)) clearWindow(revoke = true)
+                else if (!windowIsBackground) window?.cancel()
             }
         }
-        // Watch settings or standby changes: enforce immediate cancellation and FGS release on opt-out/revocation.
+        // FGS admission callbacks must not themselves trigger another start. Only current visible policy may request it.
         scope.launch {
-            combine(store.wake, store.backgroundWake, standby.armed) { wakeSettings, bgOptIn, armed ->
-                Triple(wakeSettings, bgOptIn, armed)
-            }.collect { (wakeSettings, bgOptIn, armed) ->
-                if (!wakeSettings.enabled || WakePhrases.parse(wakeSettings.phrases).isEmpty()) {
-                    clearWindow()
-                } else if (windowIsBackground && (!bgOptIn || !armed)) {
-                    clearWindow()
+            combine(store.wake, store.backgroundWake) { wakeSettings, bgOptIn -> wakeSettings to bgOptIn }
+                .collect { (wakeSettings, bgOptIn) ->
+                    if (!wakeSettings.enabled || phrases().isEmpty()) clearWindow(revoke = true)
+                    else if (!bgOptIn && windowIsBackground) clearWindow(revoke = true)
+                    syncStandby()
                 }
-                syncStandby()
+        }
+        scope.launch {
+            var prior = profileResetFlow.value
+            profileResetFlow.collect { current ->
+                if (current != prior) {
+                    prior = current
+                    clearWindow(revoke = true)
+                }
             }
         }
     }
@@ -294,7 +343,7 @@ class WatchWake(
     fun stop() {
         receiver?.let { runCatching { context.unregisterReceiver(it) } }
         receiver = null
-        clearWindow()
+        clearWindow(revoke = true)
         standby.release()
         scope.cancel()
     }
@@ -302,10 +351,7 @@ class WatchWake(
     /** The activity is in sight: arm standby if eligible, and use what's left of a screen-on window without making one up. */
     fun appShown() {
         appVisible = true
-        if (windowIsBackground) {
-            window?.cancel()
-            windowIsBackground = false
-        }
+        if (windowIsBackground || backgroundBusy.value || pendingBackgroundCall()) clearWindow(revoke = true)
         syncStandby()
         startPendingWindow()
     }
@@ -319,20 +365,68 @@ class WatchWake(
         syncStandby()
     }
 
-    /**
-     * Waits until the recognizer has let go of the microphone, so the app's own recording or call never opens it while
-     * the recognizer still has it. Bounded, should it never say so.
-     */
-    suspend fun released() {
-        withTimeoutOrNull(RELEASE_MS) { _listening.first { !it } }
+    /** Fence hidden ownership before launching any foreground/Assist mic; timeout is a refusal. */
+    internal suspend fun acquireForegroundMic(): AutoCloseable? {
+        if (foregroundMic != null) return null
+        val token = Any()
+        foregroundMic = token
+        val lease = AutoCloseable { if (foregroundMic === token) foregroundMic = null }
+        var acquired = false
+        try {
+            window?.cancel()
+            onStopBackgroundCapture()
+            acquired = withTimeoutOrNull(RELEASE_MS) {
+                released()
+                awaitBackgroundRelease()
+                !callBusyNow()
+            } == true
+            return lease.takeIf { acquired }
+        } finally {
+            if (!acquired) lease.close()
+        }
     }
 
-    private fun clearWindow() {
+    // The system recognition Activity can outlive this Activity's onStop or configuration change.
+    internal fun externalRecognizerStarted(lease: AutoCloseable) {
+        externalRecognizerMic = lease
+    }
+
+    internal fun externalRecognizerFinished() {
+        val lease = externalRecognizerMic
+        externalRecognizerMic = null
+        lease?.close()
+    }
+
+    internal fun assistShown(owner: Any) {
+        assistOwner = owner
+        clearWindow(revoke = true)
+    }
+
+    internal fun assistHidden(owner: Any) {
+        if (assistOwner === owner) assistOwner = null
+    }
+
+    suspend fun released() {
+        _listening.first { !it }
+    }
+
+    private fun clearWindow(revoke: Boolean = false) {
+        val hadWork = windowIsBackground || backgroundBusy.value || pendingBackgroundCall()
         screenWindowUntil = null
         window?.cancel()
         window = null
         windowIsBackground = false
+        if (revoke && hadWork) onStopBackgroundCapture()
     }
+
+    private fun checkRuntimePolicy() {
+        syncStandby()
+        if (windowIsBackground && !backgroundAccessAllowed()) clearWindow(revoke = true)
+    }
+
+    private fun backgroundAccessAllowed(): Boolean = screenOn && interactiveCheck() && !appVisible &&
+        assistOwner == null && foregroundMic == null && !appRecording.value && allowed() && micPrivacyAllowed() &&
+        !deviceLocked() && notificationsAllowed()
 
     private fun syncStandby() {
         val eligibleConfig = store.wake.value.enabled &&
@@ -340,6 +434,7 @@ class WatchWake(
             phrases().isNotEmpty()
         val policyOk = eligibleConfig && micPermissionCheck() && micPrivacyAllowed() && notificationsAllowed()
         if (!policyOk) {
+            if (windowIsBackground || backgroundBusy.value || pendingBackgroundCall()) clearWindow(revoke = true)
             standby.release()
             return
         }
@@ -368,21 +463,38 @@ class WatchWake(
         } else if (mayListenBackground()) {
             screenWindowUsed = true
             windowIsBackground = true
-            window = scope.launch {
-                val cooling = WAKE_PLAYBACK_COOLDOWN_MS - (now() - idleSince)
-                if (cooling > 0) delay(cooling)
-                listenBackground(until)
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                val monitor = launch {
+                    while (true) {
+                        delay(AUTHORITY_CHECK_MS)
+                        if (!backgroundAccessAllowed() || submittedBusy() || speaking.value) {
+                            clearWindow(revoke = true)
+                            break
+                        }
+                    }
+                }
+                try {
+                    val cooling = WAKE_PLAYBACK_COOLDOWN_MS - (now() - idleSince)
+                    if (cooling > 0) delay(cooling)
+                    listenBackground(until)
+                    while (backgroundBusy.value || pendingBackgroundCall()) delay(AUTHORITY_CHECK_MS)
+                } finally {
+                    monitor.cancel()
+                    if (window === coroutineContext[Job]) windowIsBackground = false
+                }
             }
+            window = job
+            job.start()
         }
     }
 
-    private fun mayListenForeground(): Boolean = screenOn && interactiveCheck() && appVisible && !busy.value && allowed() &&
+    private fun mayListenForeground(): Boolean = screenOn && interactiveCheck() && appVisible && !busy.value && !_listening.value &&
+        foregroundMic == null && assistOwner == null && allowed() &&
         store.wake.value.enabled && phrases().isNotEmpty()
 
-    private fun mayListenBackground(): Boolean = screenOn && interactiveCheck() && !appVisible &&
-        standby.armed.value && store.backgroundWake.value && !busy.value &&
-        allowed() && micPrivacyAllowed() && !deviceLocked() && notificationsAllowed() &&
-        store.wake.value.enabled && phrases().isNotEmpty()
+    private fun mayListenBackground(): Boolean = backgroundAccessAllowed() && standby.armed.value &&
+        store.backgroundWake.value && !busy.value && !_listening.value && !submittedBusy() &&
+        !speaking.value && !callBusyNow() && store.wake.value.enabled && phrases().isNotEmpty()
 
     /** The one foreground window, up to [until]; heard and still allowed, claimed, then started. */
     private suspend fun listenForeground(until: Long) {
@@ -410,7 +522,6 @@ class WatchWake(
             backgroundLoop.window(ms)
         } finally {
             _listening.value = false
-            windowIsBackground = false
         }
         screenWindowUntil = null
         if (end == WakeWindowEnd.Matched && mayListenBackground() && claimWake() && mayListenBackground()) {
@@ -421,18 +532,14 @@ class WatchWake(
 
     fun allowed(): Boolean = micPermissionCheck()
 
-    private class WatchBackgroundCommandOwnerHolder(
-        val owner: WatchBackgroundCommandOwner,
-        val callActive: StateFlow<Boolean>,
-        private val releaseRef: Array<(suspend () -> Unit)?>,
-    ) {
-        fun bindRelease(fn: suspend () -> Unit) {
-            releaseRef[0] = fn
-        }
+    private class WatchBackgroundCommandOwnerHolder(val callActive: StateFlow<Boolean>) {
+        lateinit var owner: WatchBackgroundCommandOwner
+        var blocked: () -> Boolean = { true }
     }
 
     companion object {
         private const val RELEASE_MS = 2_000L
+        private const val AUTHORITY_CHECK_MS = 250L
 
         internal fun defaultNotificationsAllowed(context: Context): Boolean {
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
@@ -447,26 +554,22 @@ class WatchWake(
             recorder.record({}, endMs)
 
         private fun createAppBackgroundOwner(context: Context, app: HeraldWatch): WatchBackgroundCommandOwnerHolder {
-            val releaseRef = arrayOfNulls<suspend () -> Unit>(1)
             val recorder = WatchRecorder()
             val callActive = MutableStateFlow(app.link.call.value?.active == true)
-            app.scope.launch {
+            app.scope.launch(Dispatchers.Main.immediate) {
                 app.link.call.map { it?.active == true }.distinctUntilChanged().collect { callActive.value = it }
             }
-            val owner = WatchBackgroundCommandOwner(
+            val holder = WatchBackgroundCommandOwnerHolder(callActive)
+            holder.owner = WatchBackgroundCommandOwner(
                 store = app.store,
-                synchronizeProfile = { app.link.synchronizeProfile() },
+                synchronizeProfile = app.link::synchronizeWakeProfile,
                 profileReset = { app.link.profileReset.value },
                 liveVoice = { app.link.liveVoice.value },
                 callActive = { app.link.call.value?.active == true },
-                startLiveCall = {
-                    app.link.dismissCall()
-                    app.link.startCall()
-                },
-                quiet = { app.link.quiet() },
+                startLiveCall = app.link::startWakeCall,
                 recordAudio = { endMs -> recordWithPermission(recorder, endMs) },
-                submitAsk = { audio -> app.link.ask(null, audio, WatchRecorder.MIME_TYPE) },
-                awaitWakeReleased = { releaseRef[0]?.invoke() },
+                submitAsk = app.link::submitWakeAsk,
+                busy = { holder.blocked() },
                 canRecord = {
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                         context.getSystemService(AudioManager::class.java)?.isMicrophoneMute != true
@@ -476,7 +579,7 @@ class WatchWake(
                 },
                 standbyArmed = { app.wakeStandby.armed.value },
             )
-            return WatchBackgroundCommandOwnerHolder(owner, callActive, releaseRef)
+            return holder
         }
     }
 }
