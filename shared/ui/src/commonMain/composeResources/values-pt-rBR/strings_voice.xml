@@ -83,4 +83,7 @@
     <string name="call_thinking">Pensando</string>
     <string name="call_working">Trabalhando: %1$s</string>
     <string name="call_speaking">Falando</string>
+    <!-- Earphones lost or unusable in a voice chat or Talk. -->
+    <string name="voice_error_headset_lost">Seus fones se desconectaram, então a conversa por voz parou em vez de continuar no alto-falante do telefone.</string>
+    <string name="voice_error_headset_mic_unavailable">O microfone dos seus fones não pode ser usado aqui, então o microfone do telefone está ouvindo.</string>
 </resources>
