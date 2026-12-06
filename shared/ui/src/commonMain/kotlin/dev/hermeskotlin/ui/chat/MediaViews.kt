@@ -393,9 +393,11 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             offset = Offset.Zero
         }
     }
+    // Treat small residual zoom as fit for gallery navigation.
+    val fitZoom = if (!isDesktop && gallery != null) 1.05f else 1f
     val transform = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan
+        offset = if (scale <= fitZoom) Offset.Zero else offset + pan
     }
 
     val chrome = remember { ViewerChrome() }
@@ -426,7 +428,8 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                 }
             } else Modifier
             Box(
-                Modifier.fillMaxSize().then(toggle).then(gestures).gallerySwipe(gallery) { scale == 1f },
+                Modifier.fillMaxSize().then(toggle).then(gestures)
+                    .gallerySwipe(gallery, consumeMoves = remoteHost != null) { scale <= fitZoom },
                 contentAlignment = Alignment.Center,
             ) {
                 val painter = shownPicture?.painter
@@ -442,7 +445,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                         contentDescription = shownPicture.image.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize()
-                            .transformable(transform, canPan = { isDesktop || gallery == null || scale > 1f })
+                            .transformable(transform, canPan = { isDesktop || gallery == null || scale > fitZoom })
                             .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
                     )
                     else -> {

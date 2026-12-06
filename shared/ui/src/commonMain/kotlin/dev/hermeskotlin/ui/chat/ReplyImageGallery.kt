@@ -35,8 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -120,23 +122,40 @@ internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyI
 
 /** Leave vertical drags to chat and multi-touch gestures to the viewer. */
 @Composable
-internal fun Modifier.gallerySwipe(gallery: ViewerGallery?, enabled: () -> Boolean = { true }): Modifier {
+internal fun Modifier.gallerySwipe(
+    gallery: ViewerGallery?,
+    consumeMoves: Boolean = true,
+    enabled: () -> Boolean = { true },
+): Modifier {
     if (isDesktop || gallery == null || gallery.images.size < 2) return this
     val canSwipe by rememberUpdatedState(enabled)
     val leftSwipeStep = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-    return pointerInput(gallery, leftSwipeStep) {
+    return pointerInput(gallery, leftSwipeStep, consumeMoves) {
         val swipeDistance = 48.dp.toPx()
+        val flickDistance = 24.dp.toPx()
+        val flickSpeed = 800.dp.toPx() // dp per second
+        // The viewer leaves moves available for a second finger. Claim its release before child click handlers.
+        val pass = if (consumeMoves) PointerEventPass.Main else PointerEventPass.Initial
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             if (!canSwipe() || down.type != PointerType.Touch) return@awaitEachGesture
+            val velocityTracker = VelocityTracker()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
             var horizontal = false
             while (true) {
-                val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                val change = awaitPointerEvent(pass).changes.singleOrNull() ?: break
                 if (change.id != down.id || change.isConsumed || !canSwipe()) break
                 val distance = change.position - down.position
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
                 if (!change.pressed) {
-                    if (horizontal && abs(distance.x) >= swipeDistance) {
-                        gallery.move(if (distance.x < 0f) leftSwipeStep else -leftSwipeStep)
+                    if (horizontal) {
+                        change.consume()
+                        val speed = velocityTracker.calculateVelocity()
+                        val isFlick = abs(distance.x) >= flickDistance &&
+                            abs(speed.x) >= flickSpeed && abs(speed.x) > abs(speed.y) && speed.x * distance.x > 0f
+                        if (abs(distance.x) >= swipeDistance || isFlick) {
+                            gallery.move(if (distance.x < 0f) leftSwipeStep else -leftSwipeStep)
+                        }
                     }
                     break
                 }
@@ -144,7 +163,7 @@ internal fun Modifier.gallerySwipe(gallery: ViewerGallery?, enabled: () -> Boole
                     if (abs(distance.x) <= abs(distance.y)) break
                     horizontal = true
                 }
-                if (horizontal) change.consume()
+                if (horizontal && consumeMoves) change.consume()
             }
         }
     }
