@@ -656,4 +656,100 @@ class HeadsetBackgroundTalkTest {
         assertFalse(scoped.audioGate.focusHeld)
         scoped.controller.stop()
     }
+
+    @Test
+    fun delayedForegroundServiceAdmissionBlocksFocusAndRecordUntilAdmittedAndFailsClosedOnDenialOrEnd() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = InMemoryKeyValueStore()
+        val cookies = PersistentCookiesStorage(store)
+        val http = createHttpClient(
+            MockEngine(
+                MockEngineConfig().apply {
+                    this.dispatcher = dispatcher
+                    addHandler { respond("""{"messages":[]}""", HttpStatusCode.OK, json) }
+                },
+            ),
+            cookies,
+        )
+        val connection = GatewayConnection(AuthApi(http, cookies), { _, _ -> error("not connecting") }, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(http), backgroundScope)
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway(gateway.value))
+        val settings = SettingsStore(store, backgroundScope)
+        settings.update { it.copy(phoneLive = false) }
+        val transcribes = mutableListOf<String>()
+        val recorder = QuietManualRecorder()
+        // Models Android's real hold(): queues service start synchronously, while foreground admission happens later.
+        val keeper = FakeKeepAlive(grants = true)
+        var serviceAdmitted = false
+        val audioGate = object : BackgroundTalkAudioGate {
+            var focusAcquires = 0
+            var focusHeld = false
+            override fun hasMicrophonePermission(): Boolean = true
+            override fun competingAudioActive(): Boolean = false
+            override fun acquireFocus(onFocusLost: () -> Unit): Boolean {
+                focusAcquires++
+                // Android 15+ denies background audio focus until the foreground service is actually running.
+                if (!serviceAdmitted) return false
+                focusHeld = true
+                return true
+            }
+            override fun releaseFocus() {
+                focusHeld = false
+            }
+        }
+        val voice = VoiceController(
+            audio = audioApi("Stop.", transcribes, dispatcher),
+            recorder = recorder,
+            player = FakePlayer(),
+            scope = backgroundScope,
+            appScope = backgroundScope,
+            keepAlive = keeper,
+        )
+        val controller = BackgroundTalkController(
+            host = host,
+            gateways = gateways,
+            connection = connection,
+            settings = settings,
+            voice = voice,
+            audioGate = audioGate,
+            scope = backgroundScope,
+            isAuthorized = { true },
+        )
+        host.open(gateway, "session-eligible", "Eligible chat", profile = null)
+        controller.start()
+        testScheduler.runCurrent()
+
+        // Press must synchronously queue foreground service start without requesting focus or recording yet.
+        val accepted = controller.onPress(down = true, repeat = 0, downTime = 8_000L, device = 8)
+        testScheduler.runCurrent()
+        assertTrue(accepted, "Hidden press must synchronously request foreground service admission")
+        assertEquals(1, keeper.holds, "Foreground service start must be queued before focus or microphone capture")
+        assertEquals(0, audioGate.focusAcquires, "Must not request audio focus before foreground service admission succeeds")
+        assertFalse(audioGate.focusHeld)
+        assertEquals(0, recorder.recordings, "Must not open microphone before foreground service admission succeeds")
+        assertEquals(0, transcribes.size)
+
+        // Denial before admission fails closed with zero focus, recording, or submission.
+        keeper.onLost?.invoke()
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, voice.chat.value.phase)
+        assertEquals(0, audioGate.focusAcquires)
+        assertEquals(0, recorder.recordings)
+        assertEquals(0, transcribes.size)
+
+        // Explicit End while admission is pending also fails closed with zero focus, recording, or submission.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_500L, device = 8))
+        testScheduler.runCurrent()
+        assertEquals(2, keeper.holds)
+        assertEquals(0, audioGate.focusAcquires)
+        assertEquals(0, recorder.recordings)
+        controller.end()
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, voice.chat.value.phase)
+        assertEquals(0, audioGate.focusAcquires)
+        assertEquals(0, recorder.recordings)
+        assertEquals(0, transcribes.size)
+        controller.stop()
+    }
 }
