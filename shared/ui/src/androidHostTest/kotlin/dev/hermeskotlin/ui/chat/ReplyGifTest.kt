@@ -44,6 +44,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
 import kotlin.io.encoding.Base64
+import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h720dp-mdpi")
@@ -74,7 +76,7 @@ class ReplyGifTest {
     }
 
     @Test
-    fun touchKeepsInlineActionsVisibleAndRevealsIdleViewerControls() {
+    fun touchKeepsInlineActionsVisibleAndTogglesViewerControlsWithoutResizing() {
         val png = ByteArrayOutputStream().use { output ->
             val bitmap = Bitmap.createBitmap(16, 8, Bitmap.Config.ARGB_8888)
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
@@ -90,11 +92,19 @@ class ReplyGifTest {
         val viewer = compose.onNodeWithContentDescription("GIF viewer")
         val close = compose.onNodeWithContentDescription("Close")
         compose.waitUntilExactlyOneExists(hasContentDescription("GIF viewer"), 5_000)
-        close.assertIsDisplayed()
+        val imageBounds = viewer.fetchSemanticsNode().boundsInRoot
+        val actionBounds = close.fetchSemanticsNode().boundsInRoot
+        assertTrue(actionBounds.top >= imageBounds.bottom)
         compose.mainClock.advanceTimeBy(3_000)
         close.assertDoesNotExist()
         viewer.performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(400)
         close.assertIsDisplayed()
+        assertEquals(imageBounds, viewer.fetchSemanticsNode().boundsInRoot)
+        viewer.performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(400)
+        close.assertDoesNotExist()
+        assertEquals(imageBounds, viewer.fetchSemanticsNode().boundsInRoot)
     }
 
     @Test

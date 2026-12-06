@@ -11,6 +11,7 @@ import dev.hermeskotlin.wearlink.InOrder
 import dev.hermeskotlin.wearlink.CallEnd
 import dev.hermeskotlin.wearlink.CallEvents
 import dev.hermeskotlin.wearlink.CallPhase
+import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.CallUpdate
 import dev.hermeskotlin.wearlink.ChatList
@@ -92,6 +93,8 @@ data class WatchCallState(
     val level: Float = 0f,
     /** When it went live, on [android.os.SystemClock.elapsedRealtime], for the time on the call. */
     val liveSince: Long? = null,
+    val scope: WatchScope? = null,
+    val picture: CallPicture? = null,
 ) {
     val active: Boolean get() = stage != CallStage.Ended
 }
@@ -535,7 +538,7 @@ class WatchLink(
         if (_call.value?.let { it.id == id && it.active } != true) return
         watchCall?.close()
         watchCall = null
-        _call.update { if (it?.id == id) it.copy(stage = CallStage.Ended, error = error, speaking = false, level = 0f, thinking = false, working = null) else it }
+        _call.update { if (it?.id == id) it.copy(stage = CallStage.Ended, picture = null, error = error, speaking = false, level = 0f, thinking = false, working = null) else it }
         // Something went wrong: what the phone can do may have changed (live voice gone, signed out).
         if (error != null) refreshPhone()
         callSendGap?.cancel()
@@ -574,6 +577,7 @@ class WatchLink(
         _call.update {
             if (it?.id != now.id || !it.active) it
             else it.copy(
+                scope = update.scope ?: it.scope,
                 stage = if (update.phase == CallPhase.Live) CallStage.Live else it.stage,
                 liveSince = it.liveSince ?: SystemClock.elapsedRealtime().takeIf { update.phase == CallPhase.Live },
                 caption = update.caption ?: it.caption,
@@ -689,6 +693,14 @@ class WatchLink(
                     } else if (it.requestId == null || it.requestId == listRequest) _chats.value = it
                 }
                 WearPaths.CALL_UPDATE -> WearJson.decode<CallUpdate>(data)?.let(::onCallUpdate)
+                WearPaths.CALL_PICTURE -> if (data.size <= CallPicture.MAX_IMAGE_BYTES * 4 / 3 + 2_048) {
+                    WearJson.decode<CallPicture>(data)?.let { picture ->
+                        _call.update {
+                            if (it?.active == true && picture.canReceiveFor(it.id, it.scope, store.phoneScope?.gateway)
+                            ) it.copy(picture = picture) else it
+                        }
+                    }
+                }
                 WearPaths.CALL_SEND -> WearJson.decode<CallEvents>(data)?.let(::onCallSend)
                 // Not over a call already on: the question is asked there anyway, and it waits on the phone.
                 // On a call it doesn't ring over it: the phone, told nothing, rings on and shows its own call here.

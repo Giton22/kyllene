@@ -84,7 +84,7 @@ class InlineWidgetToolbarTest {
                     LocalOpenImage provides { opened = it },
                 ) {
                     Box(Modifier.size(700.dp, 400.dp).testTag("chat")) {
-                        ReplyMediaList(listOf(item), "reply")
+                        ReplyMediaList(listOf(item), messageKey = "reply")
                     }
                 }
             }
@@ -106,6 +106,9 @@ class InlineWidgetToolbarTest {
         image.performMouseInput { moveTo(center) }
         save.assertIsDisplayed()
         openInApp.assertIsDisplayed()
+        val imageBottom = image.fetchSemanticsNode().boundsInRoot.bottom
+        assertTrue(save.fetchSemanticsNode().boundsInRoot.top >= imageBottom)
+        assertTrue(openInApp.fetchSemanticsNode().boundsInRoot.top >= imageBottom)
         assertEquals(unhoveredBounds, image.fetchSemanticsNode().boundsInRoot)
         openInApp.performMouseInput { moveTo(center) }
         save.assertIsDisplayed()

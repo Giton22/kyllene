@@ -8,9 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -19,9 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import com.composeunstyled.theme.ColorScheme
@@ -49,38 +44,6 @@ class ImageViewerWindowControlsTest {
 
     @Test fun fileViewerWithLeftControls() = fileHeaderClears(128, 0)
     @Test fun fileViewerWithRightControls() = fileHeaderClears(0, 128)
-
-    @Test
-    fun controlsHideWhenIdleAndReturnWhenThePointerMoves() = runDesktopComposeUiTest(width = 900, height = 500) {
-        val bytes = ByteArrayOutputStream().also {
-            ImageIO.write(BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", it)
-        }.toByteArray()
-        setContent {
-            HermesTheme(ColorScheme.Dark) {
-                ImageViewer(ViewerImage("Picture.png", bytes = bytes), onDismiss = {})
-            }
-        }
-        val picture = onNodeWithContentDescription("Picture.png")
-        waitUntil { onAllNodes(hasContentDescription("Picture.png")).fetchSemanticsNodes().size == 1 }
-        val close = onNodeWithContentDescription("Close")
-        close.assertIsDisplayed()
-        mainClock.advanceTimeBy(3_000L)
-        close.assertDoesNotExist()
-        picture.performMouseInput { moveTo(center) }
-        close.assertIsDisplayed()
-        assertTrue(onNodeWithContentDescription("Open in app").fetchSemanticsNode().boundsInRoot.right <
-            picture.fetchSemanticsNode().boundsInRoot.center.x)
-        picture.performMouseInput { moveTo(center + Offset(30f, 0f)) }
-        mainClock.advanceTimeBy(1_500L)
-        close.assertIsDisplayed()
-        picture.performMouseInput { moveTo(center + Offset(60f, 0f)) }
-        mainClock.advanceTimeBy(1_500L)
-        close.assertIsDisplayed()
-        mainClock.advanceTimeBy(1_000L)
-        close.assertDoesNotExist()
-        picture.performKeyInput { pressKey(Key.Tab) }
-        close.assertIsDisplayed()
-    }
 
     /** The file viewer opens full screen too, its header in the title bar's row. */
     private fun fileHeaderClears(start: Int, end: Int) = runDesktopComposeUiTest(width = 1024, height = 240) {
@@ -133,11 +96,12 @@ class ImageViewerWindowControlsTest {
         val title = onNodeWithText(name).fetchSemanticsNode().boundsInRoot
         val save = onNodeWithContentDescription("Save").fetchSemanticsNode().boundsInRoot
         val open = onNodeWithContentDescription("Open in app").fetchSemanticsNode().boundsInRoot
-        assertTrue(close.left >= start, "Close $close overlaps the left $start pixels")
+        val image = onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot
+        assertTrue(close.top >= image.bottom && open.top >= image.bottom, "Actions must sit below the image")
+        assertTrue(close.left < 16 * zoom, "The bottom bar should start near the left edge")
         assertTrue(title.left >= close.right && title.right <= save.left, "Filename must fit between the actions")
-        assertTrue(open.right <= windowWidth - end, "Open $open overlaps the right $end pixels of $windowWidth")
+        assertTrue(open.right <= windowWidth, "Open $open extends past the right edge of $windowWidth")
         assertTrue(save.width > 0 && title.width > 0, "The toolbar must keep space for its actions and filename")
-        if (start + end == 0) assertTrue(close.left < 16 * zoom, "No native controls should mean no extra inset")
         onNodeWithContentDescription("Close").performMouseInput { click() }
         onNodeWithText(name).assertDoesNotExist()
     }
