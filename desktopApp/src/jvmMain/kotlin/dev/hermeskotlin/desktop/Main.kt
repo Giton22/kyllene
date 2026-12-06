@@ -144,6 +144,8 @@ fun main(args: Array<String>) {
     val restartWait = if (flatpak && args.contentEquals(arrayOf("--restart"))) 30_000L else 0L
     val quietLaunch = backgroundInvocation(args, flatpak)
     val instance = SingleInstance.claim(appDataDir, launchLink, restartWait, foreground = !quietLaunch) ?: exitProcess(if (restartWait > 0) 1 else 0)
+    // Before the first window (the unlock dialog can be one), and after the hand-off, as it starts AWT.
+    useX11WindowClass(x11WindowClass(System.getenv("FLATPAK_ID"), flatpak))
     // Asked after the hand-off: a launch that only reaches the running one needn't start AWT.
     val startupCapable = flatpak && java.awt.SystemTray.isSupported()
     // Linux's light or dark preference, which Compose reads only once there: this follows it as it changes. Asked

@@ -99,6 +99,8 @@
     <string name="chat_load_failed_named">%1$s ließ sich nicht laden</string>
     <string name="chat_picture_load_failed">Dieses Bild ließ sich nicht laden.</string>
     <string name="chat_picture_show_failed">Dieses Bild ließ sich nicht anzeigen.</string>
+    <string name="chat_picture_show_controls">Bildsteuerung anzeigen</string>
+    <string name="chat_picture_hide_controls">Bildsteuerung ausblenden</string>
     <string name="chat_link_open">Link öffnen</string>
     <string name="chat_link_copy">Link kopieren</string>
 
@@ -461,7 +463,6 @@
     <string name="chat_link_none">Keine Verbindung</string>
     <string name="chat_link_connecting_again">Keine Verbindung · verbindet erneut…</string>
     <string name="chat_link_signed_out">Abgemeldet · melde dich erneut an</string>
-    <string name="chat_link_waiting_network">Warte auf Netzwerk…</string>
     <string name="chat_link_reconnecting">Verbindet erneut…</string>
     <string name="chat_offline_title">%1$s nicht erreichbar</string>
     <string name="chat_offline_draft_kept">%1$s Dein Entwurf bleibt erhalten.</string>

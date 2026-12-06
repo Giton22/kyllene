@@ -7,10 +7,10 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@a2ui/lit": "0.16.0",
-    "@a2ui/web_core": "0.16.1"
+    "@a2ui/lit": "0.17.0",
+    "@a2ui/web_core": "0.17.0"
   },
   "devDependencies": {
-    "esbuild": "0.27.0"
+    "esbuild": "0.28.2"
   }
 }

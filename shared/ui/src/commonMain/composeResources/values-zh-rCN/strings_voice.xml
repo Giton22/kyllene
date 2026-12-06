@@ -71,6 +71,12 @@
     <string name="call_reason_approval">需要你的批准</string>
     <string name="call_reason_question">有个问题要问你</string>
     <string name="call_reason_agent">正在呼叫你</string>
+    <string name="call_audio_output">音频输出</string>
+    <string name="call_audio_earpiece">手机听筒</string>
+    <string name="call_audio_speaker">扬声器</string>
+    <string name="call_audio_bluetooth">蓝牙</string>
+    <string name="call_audio_headset">耳机</string>
+    <string name="call_audio_output_error">无法切换音频输出。</string>
     <string name="call_ended">通话已结束</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">正在聆听</string>

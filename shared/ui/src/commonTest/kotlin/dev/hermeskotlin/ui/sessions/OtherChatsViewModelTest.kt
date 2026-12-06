@@ -74,6 +74,13 @@ class OtherChatsViewModelTest {
     /** How often the chat list was read. */
     private var listReads = 0
 
+    private val titles = mutableMapOf<String, String>()
+    private val readAt = mutableMapOf<String, Double>()
+    private var transcript: String? = null
+    private var failedHistoryReads = 0
+    private val failedHistoryReadsByChat = mutableMapOf<String, Int>()
+    private var failedBotDetailsReads = 0
+
     /** A preview read waits on this, when set. */
     private var previewGate: CompletableDeferred<Unit>? = null
 
@@ -115,7 +122,7 @@ class OtherChatsViewModelTest {
                     listReads++
                     respond(
                         activity.entries.joinToString(",", """{"sessions":[""", """],"total":${activity.size}}""") { (id, at) ->
-                            """{"id":"$id","title":"${id.uppercase()}","last_active":$at}"""
+                            """{"id":"$id","title":"${titles[id] ?: id.uppercase()}","last_active":$at,"last_read_at":${readAt[id]}}"""
                         },
                         HttpStatusCode.OK, json,
                     )
@@ -124,8 +131,25 @@ class OtherChatsViewModelTest {
                     val id = path.removePrefix("/api/sessions/").removeSuffix("/messages")
                     previewReads += id to request.url.parameters["profile"]
                     previewGate?.await()
+                    val chatFailures = failedHistoryReadsByChat[id] ?: 0
+                    if (chatFailures > 0) {
+                        failedHistoryReadsByChat[id] = chatFailures - 1
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
+                    }
+                    if (failedHistoryReads > 0) {
+                        failedHistoryReads--
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
+                    }
                     val text = Json.encodeToString(kotlinx.serialization.json.JsonPrimitive(replies[id].orEmpty()))
-                    respond("""{"session_id":"$id","messages":[{"role":"user","content":"go"},{"role":"assistant","content":$text}]}""", HttpStatusCode.OK, json)
+                    val rows = transcript ?: """[{"role":"user","content":"go"},{"id":1,"role":"assistant","content":$text,"timestamp":${activity[id] ?: LOOKED + 100}}]"""
+                    respond("""{"session_id":"$id","messages":$rows}""", HttpStatusCode.OK, json)
+                }
+                path == "/api/sessions/bot-b" -> {
+                    if (failedBotDetailsReads > 0) {
+                        failedBotDetailsReads--
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, json)
+                    }
+                    respond("""{"last_read_at":${readAt["bot-b"]}}""", HttpStatusCode.OK, json)
                 }
                 path == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 else -> respond("""{"display_name":"Me"}""", HttpStatusCode.OK, json)
@@ -201,6 +225,286 @@ class OtherChatsViewModelTest {
     }
 
     @Test
+    fun aToolOnlyTurnDoesNotRepeatAnUnreadReply() = toolOnlyTurnDoesNotRepeatAReply(bot = false)
+
+    @Test
+    fun aToolOnlyBotTurnDoesNotRepeatAnUnreadReply() = toolOnlyTurnDoesNotRepeatAReply(bot = true)
+
+    private fun toolOnlyTurnDoesNotRepeatAReply(bot: Boolean) = runTest(dispatcher) {
+        val vm = watching()
+        fun changeActivity(at: Double, unread: Boolean = true) {
+            if (bot) vm.setBotChats(listOf(botRow(unread, at)))
+            else {
+                activity["b"] = at
+                sessions.refresh()
+            }
+            advanceTimeBy(QUIET)
+        }
+
+        val first = """{"id":1,"role":"assistant","content":"Ready","timestamp":1100}"""
+        val tools = """{"id":2,"role":"assistant","content":"","tool_calls":[{"id":"call","function":{"name":"read"}}],"timestamp":1110},
+            {"id":3,"role":"tool","content":"Only a tool result","timestamp":1110}"""
+        if (bot) {
+            changeActivity(500.0, unread = false)
+            // The roster arrives before its history has been checked for unread messages.
+            changeActivity(1100.0, unread = false)
+        }
+        transcript = "[$first]"
+        changeActivity(1100.0)
+        val banner = assertNotNull(vm.banner.value)
+        assertEquals("Ready", banner.preview)
+        vm.dismissBanner(banner)
+
+        transcript = "[$first,$tools]"
+        changeActivity(1110.0)
+        assertNull(vm.banner.value)
+
+        val second = """{"id":4,"role":"assistant","content":"Ready","timestamp":1120}"""
+        transcript = "[$first,$tools,$second]"
+        changeActivity(1120.0)
+        assertEquals("Ready", assertNotNull(vm.banner.value).preview)
+    }
+
+    @Test
+    fun aToolOnlyTurnDoesNotResurfaceAReplyReadOnAnotherClient() {
+        runTest(dispatcher) {
+            val vm = watching()
+            // Another client already read the reply by the time this one sees the tool-only activity.
+            readAt["b"] = 1100.0
+            activity["b"] = 1110.0
+            transcript = """[{"id":1,"role":"assistant","content":"Already read","timestamp":1100},
+                {"id":2,"role":"tool","content":"Only a tool result","timestamp":1110}]"""
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+        }
+    }
+
+    @Test
+    fun aHistoryFailureWaitsForConfirmationBeforeShowingTheBanner() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 1
+            replyIn("b")
+            assertNull(vm.banner.value)
+            advanceTimeBy(QUIET)
+            assertEquals("Done, all tests green.", vm.banner.value?.preview)
+            assertEquals(listOf<Pair<String, String?>>("b" to null, "b" to null), previewReads)
+        }
+    }
+
+    @Test
+    fun aReplyIsCheckedAgainAfterTheImmediateRetryFails() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 2
+            replyIn("b")
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+            advanceTimeBy(20_000)
+            assertEquals("Done, all tests green.", vm.banner.value?.preview)
+            assertEquals(3, previewReads.size)
+        }
+    }
+
+    @Test
+    fun aPersistentHistoryFailureStopsAfterTheRetryBudget() {
+        runTest(dispatcher) {
+            val vm = watching()
+            failedHistoryReads = 100
+            replyIn("b")
+            advanceTimeBy(60_000)
+            assertNull(vm.banner.value)
+            assertEquals(4, previewReads.size)
+        }
+    }
+
+    @Test
+    fun renamingABackgroundChatDoesNotDiscardItsPendingReply() {
+        runTest(dispatcher) {
+            val vm = watching()
+            previewGate = CompletableDeferred()
+            replyIn("b")
+            titles["b"] = "Renamed"
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            previewGate?.complete(Unit)
+            advanceTimeBy(QUIET)
+            assertEquals("Renamed", vm.banner.value?.title)
+        }
+    }
+
+    @Test
+    fun switchingBetweenOtherChatsKeepsTheBackgroundReplyCheck() {
+        runTest(dispatcher) {
+            val vm = watching()
+            previewGate = CompletableDeferred()
+            replyIn("b")
+            vm.setOpenChat(setOf("c"))
+            advanceTimeBy(QUIET)
+            previewGate?.complete(Unit)
+            advanceTimeBy(QUIET)
+            assertEquals("b", vm.banner.value?.chatId)
+        }
+    }
+
+    @Test
+    fun aBotActivityBumpDoesNotAnnounceAReplyBehindItsReadWatermark() {
+        runTest(dispatcher) {
+            val vm = watching()
+            vm.setBotChats(listOf(botRow(false, at = LOOKED)))
+            advanceTimeBy(QUIET)
+            transcript = """[{"id":1,"role":"assistant","content":"Already read","timestamp":1100},
+                {"id":2,"role":"tool","content":"Only a tool result","timestamp":1110}]"""
+            readAt["bot-b"] = 1100.0
+            failedBotDetailsReads = 1
+            vm.setBotChats(listOf(botRow(true, at = 1110.0)))
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+            advanceTimeBy(15_000)
+            assertNull(vm.banner.value)
+            assertEquals(2, previewReads.size)
+        }
+    }
+
+    @Test
+    fun aBotReplyCanBeConfirmedWithoutAnEarlierActivityTimestamp() {
+        runTest(dispatcher) {
+            val vm = watching()
+            val row = botRow(false)
+            vm.setBotChats(listOf(row.copy(chat = row.chat.copy(activityAt = null))))
+            advanceTimeBy(QUIET)
+            vm.setBotChats(listOf(botRow(true)))
+            advanceTimeBy(QUIET)
+            assertEquals("Walked the dog.", vm.banner.value?.preview)
+        }
+    }
+
+    @Test
+    fun aReplyInAChatAlreadyRunningWhenFirstWatchedStillShowsItsBanner() {
+        runTest(dispatcher) {
+            val socket = FakeSocket(mutableMapOf("b" to "working"))
+            activity["b"] = LOOKED + 5
+            val vm = watching(socket)
+            // The reply lands in the session list before ActiveSessions clears "working".
+            activity["b"] = LOOKED + 100
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            assertNull(vm.banner.value)
+            socket.live.remove("b")
+            advanceTimeBy(15_000)
+            val banner = assertNotNull(vm.banner.value)
+            assertEquals("b", banner.chatId)
+            assertEquals("Done, all tests green.", banner.preview)
+        }
+    }
+
+    @Test
+    fun aPendingChatThatStartsRunningDoesNotSpinReplyChecksAndRechecksWhenDone() {
+        runTest(dispatcher) {
+            val socket = FakeSocket()
+            val vm = watching(socket)
+            failedHistoryReadsByChat["b"] = 2
+            replyIn("b")
+            // Immediate retry fails, leaving "b" pending in backoff.
+            advanceTimeBy(1_000)
+            assertNull(vm.banner.value)
+            val readsBeforeRun = previewReads.size
+            // A new turn starts in "b" before the 10 s backoff elapses: no history reads while running.
+            socket.live["b"] = "working"
+            advanceTimeBy(30_000)
+            assertEquals(readsBeforeRun, previewReads.size)
+            // Turn finishes: "b" is checked and shows its banner.
+            activity["b"] = LOOKED + 120
+            replies["b"] = "Finished after run"
+            sessions.refresh()
+            socket.live.remove("b")
+            advanceTimeBy(15_000)
+            val banner = assertNotNull(vm.banner.value)
+            assertEquals("b", banner.chatId)
+            assertEquals("Finished after run", banner.preview)
+        }
+    }
+
+    @Test
+    fun aFreshBotChatKeepsItsNullBoundaryWhenRosterArrivesAheadOfUnreadCheck() {
+        runTest(dispatcher) {
+            val vm = watching()
+            val fresh = botRow(false)
+            vm.setBotChats(listOf(fresh.copy(chat = fresh.chat.copy(activityAt = null))))
+            advanceTimeBy(QUIET)
+            // Roster activity updates before BotsViewModel finishes checking history for unread state.
+            vm.setBotChats(listOf(botRow(false, at = LOOKED + 100)))
+            advanceTimeBy(QUIET)
+            vm.setBotChats(listOf(botRow(true, at = LOOKED + 100)))
+            advanceTimeBy(QUIET)
+            assertEquals("Walked the dog.", vm.banner.value?.preview)
+        }
+    }
+
+    @Test
+    fun aBackoffOnOneChatDoesNotDelayAnotherChatsReplyBanner() {
+        runTest(dispatcher) {
+            val vm = watching()
+            replies["c"] = "Reply in C"
+            failedHistoryReadsByChat["b"] = 2
+            replyIn("b")
+            // Immediate retry fails, putting "b" into the 10 s backoff.
+            advanceTimeBy(1_000)
+            assertNull(vm.banner.value)
+            // A reply in "c" arrives 1 s into "b"'s backoff and should show without waiting for "b".
+            replyIn("c")
+            val banner = assertNotNull(vm.banner.value)
+            assertEquals("c", banner.chatId)
+            assertEquals("Reply in C", banner.preview)
+        }
+    }
+
+    @Test
+    fun aMidFlightActivityChangeIsRecheckedImmediately() {
+        runTest(dispatcher) {
+            val vm = watching()
+            previewGate = CompletableDeferred()
+            replyIn("b")
+            // Activity advances while the first history check is in flight.
+            activity["b"] = LOOKED + 120
+            replies["b"] = "Updated reply"
+            sessions.refresh()
+            advanceTimeBy(QUIET)
+            val gate = previewGate
+            previewGate = null
+            gate?.complete(Unit)
+            // Should recheck right away without waiting the 10 s failure backoff.
+            advanceTimeBy(500)
+            assertEquals("Updated reply", vm.banner.value?.preview)
+        }
+    }
+
+    @Test
+    fun aToolCallRowWithImagesDoesNotShowAReplyBanner() {
+        runTest(dispatcher) {
+            val vm = watching()
+            transcript = """[{"id":1,"role":"assistant","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}],"tool_calls":[{"id":"call","function":{"name":"look"}}],"timestamp":1100}]"""
+            replyIn("b")
+            assertNull(vm.banner.value)
+        }
+    }
+
+    @Test
+    fun aFirstBotReplySlightlyEarlierThanActivityAtStillShowsItsBanner() {
+        runTest(dispatcher) {
+            val vm = watching()
+            val fresh = botRow(false)
+            vm.setBotChats(listOf(fresh.copy(chat = fresh.chat.copy(activityAt = null))))
+            advanceTimeBy(QUIET)
+            transcript = """[{"id":1,"role":"assistant","content":"Walked the dog.","timestamp":1100.1}]"""
+            vm.setBotChats(listOf(botRow(true, at = 1100.5)))
+            advanceTimeBy(QUIET)
+            assertEquals("Walked the dog.", vm.banner.value?.preview)
+        }
+    }
+
+    @Test
     fun whatWasAlreadyUnreadWhenTheChatCameOnScreenIsNoBanner() {
         runTest(dispatcher) {
             activity["b"] = LOOKED + 100
@@ -270,12 +574,12 @@ class OtherChatsViewModelTest {
     }
 
     @Test
-    fun aPreviewLandingAfterASwitchIsDropped() {
+    fun aReplyCheckLandingAfterASwitchIsDropped() {
         runTest(dispatcher) {
             val vm = watching()
             previewGate = CompletableDeferred()
             replyIn("b")
-            assertEquals(null, assertNotNull(vm.banner.value).preview)
+            assertNull(vm.banner.value)
             sessions.bind(gateway, profile = "work")
             previewGate?.complete(Unit)
             advanceTimeBy(SETTLED)
@@ -324,13 +628,14 @@ class OtherChatsViewModelTest {
             val banner = assertNotNull(vm.banner.value)
             assertEquals("b", banner.chatId)
             assertTrue(banner.waiting)
+            assertEquals(0, banner.more)
             assertEquals(SessionsBadge(waiting = 1, replies = 1), vm.badge.value)
             assertEquals("b", vm.nextChat()?.id)
         }
     }
 
-    private fun botRow(unread: Boolean) = OtherChatRow(
-        OtherChat("bot-b", "Rex", unread = unread, activityAt = LOOKED + 100, bot = "rex"),
+    private fun botRow(unread: Boolean, at: Double = if (unread) LOOKED + 100 else LOOKED) = OtherChatRow(
+        OtherChat("bot-b", "Rex", unread = unread, activityAt = at, bot = "rex"),
         ids = setOf("bot-a", "bot-b"),
     )
 
