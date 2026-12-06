@@ -57,7 +57,7 @@ class AndroidTalkButtonTest {
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.ACTION_DOWN, 0, eventTime = 900), press))
         assertTrue(voiceKeyEvent(key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.ACTION_UP, 0, eventTime = 910), press))
         assertEquals(
-            listOf(
+            listOf<List<Any>>(
                 listOf(true, 0, 100L, 3, false),
                 listOf(true, 1, 100L, 3, false),
                 listOf(false, 0, 100L, 3, false),
