@@ -89,4 +89,24 @@
     <string name="call_thinking">Thinking</string>
     <string name="call_working">Working: %1$s</string>
     <string name="call_speaking">Speaking</string>
+    <!-- Talk (Phone Live off) and the Phone Live switch. -->
+    <string name="voice_ready">Ready</string>
+    <string name="voice_talk">Talk</string>
+    <string name="voice_hint_ready">Tap the mic or press your earphones to talk</string>
+    <string name="voice_hint_tap_send">Tap send when you’re done</string>
+    <string name="voice_error_live_unavailable">Live voice isn't set up for this profile on your gateway. Turn Phone Live off to record requests instead.</string>
+    <string name="settings_phone_live">Phone Live</string>
+    <string name="settings_phone_live_detail">Off: a voice chat records one request until you send it. On: it starts a live call.</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Phone wake phrase</string>
+    <string name="settings_phone_wake_detail">Listens only for 5 seconds as a chat opens, with this phone's speech recognition. Never in the background or with the screen off. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_watch_wake">Watch wake phrase</string>
+    <string name="settings_watch_wake_detail">Listens only for 5 seconds as the watch screen turns on with the app open, with the watch's speech recognition. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_wake_phrases">Wake phrases</string>
+    <string name="settings_wake_phrases_detail">Separated by spaces; * matches inside a word. Left blank, neither the phone nor the watch listens, even with its switch on.</string>
+    <string name="settings_wake_save">Save phrases</string>
+    <string name="settings_wake_end">End after silence</string>
+    <string name="settings_wake_end_detail">Only for requests a wake phrase started.</string>
+    <string name="settings_wake_seconds">%1$s seconds</string>
+    <string name="settings_wake_state_no_microphone">Allow the microphone to turn on the phone wake phrase.</string>
 </resources>

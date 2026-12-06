@@ -1,0 +1,240 @@
+package dev.hermeskotlin.ui.settings
+
+import android.Manifest
+import android.content.ComponentName
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.designsystem.HermesTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * Settings › Voice › the wake phrase rows on the phone: right under Phone Live (left as it is), above Dictation. Both
+ * switches start off and the phrases start blank; only turning the phone's switch on asks for the microphone; what's
+ * typed is saved as [dev.hermeskotlin.wearlink.WakePhrases.normalize] keeps it, blank as none; the quiet spell is
+ * picked in half seconds. No gateway row: the app sends nothing anywhere. Both switches' words say, in every language,
+ * that without Android's on-device recognizer the device's recognition service is used, which may use the network.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WakePhraseSettingsTest {
+    private val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val rules: TestRule = RuleChain.outerRule(RegisterHostActivity()).around(composeRule)
+
+    private var settings by mutableStateOf(AppSettings())
+
+    private fun show(initial: AppSettings = AppSettings()) {
+        settings = initial
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                SettingsView(settings, GatewayInfo(), "https://fixture.example", { settings = it(settings) }, {}, {}, {})
+            }
+        }
+    }
+
+    private fun row(text: String): SemanticsNodeInteraction = composeRule.onNodeWithText(text).performScrollTo()
+
+    /** The phrases' text field: the editable one between "Wake phrases" and "End after silence". */
+    private fun phrasesField(): SemanticsNodeInteraction {
+        // Both labels on screen first, then every position read at that same scroll.
+        row(PHRASES)
+        row(END)
+        val title = composeRule.onNodeWithText(PHRASES).getUnclippedBoundsInRoot()
+        val end = composeRule.onNodeWithText(END).getUnclippedBoundsInRoot()
+        val fields = composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true).fetchSemanticsNodes()
+        val index = fields.indexOfFirst { node ->
+            val top = node.boundsInRoot.top / composeRule.density.density
+            top > title.top.value && top < end.top.value
+        }
+        assertTrue("no phrases field between \"$PHRASES\" and \"$END\"", index >= 0)
+        return composeRule.onAllNodes(hasSetTextAction(), useUnmergedTree = true)[index]
+    }
+
+    private fun SemanticsNodeInteraction.typed(): String =
+        fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+
+    @Test
+    fun theRowsSitUnderPhoneLiveAboveDictationAllOffAndBlank() {
+        show()
+        row("Phone Live").assertExists()
+        // Phone Live and its words are unchanged.
+        composeRule.onNodeWithText("Off: a voice chat records one request until you send it. On: it starts a live call.").assertExists()
+        row(PHONE).assertIsOff()
+        row(PHONE_DETAIL).assertExists()
+        row(WATCH).assertIsOff()
+        row(WATCH_DETAIL).assertExists()
+        row(PHRASES_DETAIL).assertExists()
+        row(END_DETAIL).assertExists()
+        row("2.0 seconds").assertExists()
+        assertEquals("", phrasesField().typed())
+
+        // Every position read at one scroll, so they compare.
+        fun at(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot()
+        val phoneLive = at("Phone Live")
+        val phone = at(PHONE)
+        val watch = at(WATCH)
+        val phrases = at(PHRASES)
+        val end = at(END)
+        val dictation = at("Dictation")
+        assertTrue("the phone wake phrase isn't under Phone Live", phone.top > phoneLive.bottom)
+        assertTrue("the rows aren't in order", phone.bottom <= watch.top && watch.bottom <= phrases.top && phrases.bottom <= end.top)
+        assertTrue("the rows aren't above Dictation", end.bottom < dictation.top)
+        // The optional gateway transcription isn't part of this change, so it has no row.
+        composeRule.onNodeWithText("Watch gateway transcription").assertDoesNotExist()
+        assertEquals(AppSettings(), settings)
+    }
+
+    @Test
+    fun bothSwitchesSayTheRecognitionServiceMayUseTheNetwork() {
+        show()
+        row(PHONE_DETAIL).assertExists()
+        row(WATCH_DETAIL).assertExists()
+        assertTrue(PHONE_DETAIL.endsWith(" $NETWORK") && WATCH_DETAIL.endsWith(" $NETWORK"))
+    }
+
+    @Test
+    fun everyLanguageSaysTheRecognitionServiceMayUseTheNetwork() {
+        val root = File("src/commonMain/composeResources")
+        assertTrue("no strings under ${root.absolutePath}", root.isDirectory)
+        assertEquals(NETWORK_BY_FOLDER.keys, root.listFiles { f -> f.isDirectory && f.name.startsWith("values") }.orEmpty().map { it.name }.toSet())
+        NETWORK_BY_FOLDER.forEach { (folder, network) ->
+            val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(root, "$folder/strings_voice.xml"))
+            val strings = doc.getElementsByTagName("string")
+            val text = (0 until strings.length).map { strings.item(it) as Element }.associate { it.getAttribute("name") to it.textContent }
+            listOf("settings_phone_wake_detail", "settings_watch_wake_detail").forEach { key ->
+                val detail = text.getValue(key)
+                assertTrue("$folder: $key doesn't end with \"$network\": \"$detail\"", detail.endsWith(network) && detail.length > network.length)
+            }
+        }
+    }
+
+    @Test
+    fun theWatchSwitchOnlyStoresTheChoiceAndAsksForNothing() {
+        show()
+        row(WATCH).performClick()
+        row(WATCH).assertIsOn()
+        assertTrue(settings.watchWake)
+        assertFalse(settings.phoneWake)
+        assertNull("the watch's switch asked for the phone's microphone", Shadows.shadowOf(composeRule.activity).lastRequestedPermission)
+        row(WATCH).performClick()
+        assertFalse(settings.watchWake)
+    }
+
+    @Test
+    fun thePhoneSwitchAsksForTheMicrophoneOnlyAsItsTurnedOnAndStaysOffWithout() {
+        show()
+        assertNull(Shadows.shadowOf(composeRule.activity).lastRequestedPermission)
+        row(PHONE).performClick()
+        val asked = Shadows.shadowOf(composeRule.activity).lastRequestedPermission
+        assertTrue("turning it on didn't ask for the microphone", asked?.requestedPermissions?.contains(Manifest.permission.RECORD_AUDIO) == true)
+        assertFalse("on without the microphone", settings.phoneWake)
+        row(PHONE).assertIsOff()
+
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        row(PHONE).performClick()
+        row(PHONE).assertIsOn()
+        assertTrue(settings.phoneWake)
+        row(PHONE).performClick()
+        row(PHONE).assertIsOff()
+        assertFalse(settings.phoneWake)
+    }
+
+    @Test
+    fun thePhrasesAreSavedAsKeptAndBlankSavesNone() {
+        show(AppSettings(wakePhrases = "nova"))
+        assertEquals("nova", phrasesField().typed())
+
+        phrasesField().performTextReplacement("  Nova   nova  hey*there ")
+        row(SAVE).performClick()
+        assertEquals("Nova hey*there", settings.wakePhrases)
+        assertEquals("Nova hey*there", phrasesField().typed())
+
+        phrasesField().performTextReplacement("   ")
+        row(SAVE).performClick()
+        assertEquals("", settings.wakePhrases)
+        // Nothing else changed with it.
+        assertFalse(settings.phoneWake)
+        assertFalse(settings.watchWake)
+    }
+
+    @Test
+    fun theQuietSpellIsPickedInHalfSecondsAndShownClamped() {
+        show(AppSettings(wakeEndSilenceMs = 2_300))
+        row("2.5 seconds").performClick()
+        composeRule.onNodeWithText("3.5 seconds").performScrollTo().performClick()
+        assertEquals(3_500, settings.wakeEndSilenceMs)
+        row("3.5 seconds").assertExists()
+    }
+
+    private class RegisterHostActivity : TestRule {
+        override fun apply(base: Statement, description: Description): Statement = object : Statement() {
+            override fun evaluate() {
+                val app = RuntimeEnvironment.getApplication()
+                Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(
+                    ComponentName(app.packageName, ComponentActivity::class.java.name),
+                )
+                base.evaluate()
+            }
+        }
+    }
+
+    private companion object {
+        const val PHONE = "Phone wake phrase"
+        const val NETWORK = "Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline."
+        const val PHONE_DETAIL = "Listens only for 5 seconds as a chat opens, with this phone's speech recognition. Never in the background or with the screen off. $NETWORK"
+        const val WATCH = "Watch wake phrase"
+        const val WATCH_DETAIL = "Listens only for 5 seconds as the watch screen turns on with the app open, with the watch's speech recognition. $NETWORK"
+        const val PHRASES = "Wake phrases"
+        const val PHRASES_DETAIL = "Separated by spaces; * matches inside a word. Left blank, neither the phone nor the watch listens, even with its switch on."
+        const val SAVE = "Save phrases"
+        const val END = "End after silence"
+        const val END_DETAIL = "Only for requests a wake phrase started."
+
+        /** The disclosure each language ends both switches' words with. */
+        val NETWORK_BY_FOLDER = mapOf(
+            "values" to NETWORK,
+            "values-de" to "Ohne den On-Device-Erkenner von Android wird der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.",
+            "values-es" to "Sin el reconocedor en el dispositivo de Android, se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.",
+            "values-fr" to "Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.",
+            "values-hu" to "Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.",
+            "values-pt-rBR" to "Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.",
+            "values-zh-rCN" to "没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。",
+        )
+    }
+}

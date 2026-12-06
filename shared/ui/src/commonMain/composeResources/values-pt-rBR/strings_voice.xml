@@ -83,4 +83,24 @@
     <string name="call_thinking">Pensando</string>
     <string name="call_working">Trabalhando: %1$s</string>
     <string name="call_speaking">Falando</string>
+    <!-- Talk (Phone Live off) and the Phone Live switch. -->
+    <string name="voice_ready">Pronto</string>
+    <string name="voice_talk">Falar</string>
+    <string name="voice_hint_ready">Toque no microfone ou aperte o botão dos fones para falar</string>
+    <string name="voice_hint_tap_send">Toque em Enviar quando terminar</string>
+    <string name="voice_error_live_unavailable">A voz ao vivo não está configurada para este perfil no seu gateway. Desative Telefone ao vivo para gravar pedidos.</string>
+    <string name="settings_phone_live">Telefone ao vivo</string>
+    <string name="settings_phone_live_detail">Desativado: uma conversa por voz grava um pedido até você enviá-lo. Ativado: inicia uma chamada ao vivo.</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Frase de ativação no celular</string>
+    <string name="settings_phone_wake_detail">Ouve só por 5 segundos quando uma conversa abre, com o reconhecimento de voz deste celular. Nunca em segundo plano nem com a tela desligada. Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
+    <string name="settings_watch_wake">Frase de ativação no relógio</string>
+    <string name="settings_watch_wake_detail">Ouve só por 5 segundos quando a tela do relógio acende com o app aberto, com o reconhecimento de voz do relógio. Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
+    <string name="settings_wake_phrases">Frases de ativação</string>
+    <string name="settings_wake_phrases_detail">Separadas por espaços; * corresponde a caracteres dentro de uma palavra. Em branco, nem o celular nem o relógio ouvem, mesmo com a chave ligada.</string>
+    <string name="settings_wake_save">Salvar frases</string>
+    <string name="settings_wake_end">Terminar após silêncio</string>
+    <string name="settings_wake_end_detail">Só para pedidos iniciados por uma frase de ativação.</string>
+    <string name="settings_wake_seconds">%1$s segundos</string>
+    <string name="settings_wake_state_no_microphone">Permita o microfone para ligar a frase de ativação do celular.</string>
 </resources>

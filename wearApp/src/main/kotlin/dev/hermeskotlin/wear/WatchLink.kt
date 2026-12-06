@@ -59,6 +59,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
+import dev.hermeskotlin.wearlink.WAKE_CLAIM_TIMEOUT_MS
+import dev.hermeskotlin.wearlink.WakeClaim
 
 /** One ask and where its turn stands: [asked] is what was typed or recognized here (null until the phone transcribes). */
 data class WatchTurn(val askId: String, val asked: String?, val update: ReplyUpdate) {
@@ -313,6 +315,27 @@ class WatchLink(
 
     /** The ask whose voice was stopped here: its clips still arriving are dropped. */
     @Volatile private var silenced: String? = null
+
+    /** The phone sent wake phrase settings, so it has a wake phrase of its own, and answers claims. */
+    @Volatile private var phoneWake = false
+    private var wakeClaim: Pair<String, CompletableDeferred<Boolean>>? = null
+
+    /**
+     * The watch heard its wake phrase; may it start? The phone answers for both devices, so one utterance starts
+     * once. No answer in time: an older phone (it never sent wake settings, so it has no wake phrase to clash with) lets
+     * it start; a newer one's silence doesn't, and nothing is asked again.
+     */
+    suspend fun claimWake(): Boolean = withContext(main) {
+        val id = "watch-" + UUID.randomUUID()
+        val answer = CompletableDeferred<Boolean>()
+        wakeClaim = id to answer
+        try {
+            if (send(WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(id))) != null) return@withContext false
+            withTimeoutOrNull(WAKE_CLAIM_TIMEOUT_MS) { answer.await() } ?: !phoneWake
+        } finally {
+            if (wakeClaim?.first == id) wakeClaim = null
+        }
+    }
 
     /** Sends what was said or typed; with [audio], the phone has the gateway transcribe it first. */
     fun ask(text: String?, audio: ByteArray? = null, audioType: String? = null) {
@@ -710,8 +733,17 @@ class WatchLink(
                     }
                 }
                 WearPaths.RING_END -> WearJson.decode<RingEnd>(data)?.let { rings.stop(it.requestId) }
+                WearPaths.WAKE_CLAIM -> WearJson.decode<WakeClaim>(data)?.let { claim ->
+                    wakeClaim?.takeIf { it.first == claim.id }?.second?.complete(claim.granted == true)
+                }
                 WearPaths.STATUS -> WearJson.decode<PhoneStatus>(data)?.let { status ->
                     if (status.accent?.let(store::setAccent) == true) TileService.getUpdater(context).requestUpdate(AskTileService::class.java)
+                    // The wake phrase settings, from any status that says them; one that doesn't leaves the watch's
+                    // as they are.
+                    status.wake?.let {
+                        phoneWake = true
+                        store.setWake(it)
+                    }
                     val pending = statusRequest
                     if (status.requestId != latestStatus && (status.profileSync || status.requestId != null)) return@let
                     if (pending == null && (!profileChecked || status.activeScope != store.phoneScope)) return@let

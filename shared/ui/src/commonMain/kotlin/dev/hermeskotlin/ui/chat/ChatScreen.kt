@@ -333,6 +333,7 @@ import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoicePanel
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.voice.VoiceScreen
+import dev.hermeskotlin.ui.voice.WakeTarget
 import dev.hermeskotlin.ui.voice.briefError
 import dev.hermeskotlin.core.voice.readAloudText
 import dev.hermeskotlin.core.voice.speakableText
@@ -531,6 +532,20 @@ fun ChatScreen(
             viewModel.toggleDictation()
         }
     }
+    // The wake phrase starts this chat's voice, when it can speak replies. It listens only with the microphone
+    // allowed already (checked just before this), so nothing is asked for here: no permission dialog from a wake phrase.
+    val wakeOwner = remember { Any() }
+    val startFromWake by rememberUpdatedState { endMs: Int ->
+        if (hasSpeechPlayback) viewModel.startVoiceChat(wakeEndMs = endMs)
+    }
+    DisposableEffect(viewModel) {
+        WakeTarget.bind(wakeOwner, viewModel.voice) { endMs -> startFromWake(endMs) }
+        onDispose { WakeTarget.unbind(wakeOwner) }
+    }
+    // Only a resumed chat takes the wake phrase.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { WakeTarget.resumed(wakeOwner, true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { WakeTarget.resumed(wakeOwner, false) }
+    DisposableEffect(Unit) { onDispose { WakeTarget.resumed(wakeOwner, false) } }
     // Turning the phone rebuilds the screen without leaving it: the voice the chat owns plays on through it.
     val changingConfigurations = rememberChangingConfigurations()
     // Dictation stops when the app leaves the screen; a voice chat goes on like a call (VoiceController.onBackground).
@@ -541,6 +556,8 @@ fun ChatScreen(
         viewModel.markLooked()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        // Back in sight: Talk may wait at Ready again.
+        viewModel.voice.onForeground()
         viewModel.onScreen(true)
         // The way back in sight is the only moment a chat that missed live events asks again: a socket that
         // never reported a drop leaves the connection Connected, so no attach catches up on its own.
@@ -1382,12 +1399,13 @@ internal fun ChatView(
                 onMinimize = { voiceFolded = true },
                 onSkip = actions::skipSpeech,
                 onMute = actions::toggleVoiceMute,
-                onEnd = actions::stopVoiceChat,
+                onEnd = actions::endVoiceChat,
                 onType = {
                     typeAfterVoice = true
                     actions.stopVoiceChat()
                 },
                 onSendNow = actions::sendVoiceNow,
+                onTalk = actions::talkVoice,
             )
         }
         // Files dragged over the chat: it says where they go before they're let go, as a desktop app does.
@@ -1570,9 +1588,10 @@ private fun ColumnScope.Dock(
                     state = voiceChat,
                     onSkip = actions::skipSpeech,
                     onMute = actions::toggleVoiceMute,
-                    onEnd = actions::stopVoiceChat,
+                    onEnd = actions::endVoiceChat,
                     onExpand = onExpandVoice,
                     onSendNow = actions::sendVoiceNow,
+                    onTalk = actions::talkVoice,
                 )
             }
         } else {

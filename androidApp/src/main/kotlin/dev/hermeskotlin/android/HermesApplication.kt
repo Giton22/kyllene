@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
 import dev.hermeskotlin.android.notify.AppVisibility
+import dev.hermeskotlin.android.wake.PhoneWakeController
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.android.notify.ChatNotifier
@@ -72,6 +73,8 @@ class HermesApplication : Application() {
         wear.start()
         // Wear OS watches (in `full`) and Pebbles ring along with the phone.
         koin.get<ChatNotifications>().alsoRings = ChatNotifications.AllRings(listOfNotNull(wear.ringer, koin.get<PebbleRinger>()))
+        // The phone's wake phrase; it listens only once turned on, in one short window as a chat comes on screen.
+        koin.get<PhoneWakeController>().start()
         koin.get<ChatNotifier>().start()
         koin.get<BotNotifier>().start()
         koin.get<RoomNotifier>().start()

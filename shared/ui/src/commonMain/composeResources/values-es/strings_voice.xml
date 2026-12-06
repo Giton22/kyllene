@@ -83,4 +83,24 @@
     <string name="call_thinking">Pensando</string>
     <string name="call_working">Trabajando: %1$s</string>
     <string name="call_speaking">Hablando</string>
+    <!-- Talk (Phone Live off) and the Phone Live switch. -->
+    <string name="voice_ready">Listo</string>
+    <string name="voice_talk">Hablar</string>
+    <string name="voice_hint_ready">Toca el micrófono o pulsa el botón de tus auriculares para hablar</string>
+    <string name="voice_hint_tap_send">Toca Enviar cuando termines</string>
+    <string name="voice_error_live_unavailable">La voz en directo no está configurada para este perfil en tu gateway. Desactiva Teléfono en directo para grabar solicitudes.</string>
+    <string name="settings_phone_live">Teléfono en directo</string>
+    <string name="settings_phone_live_detail">Desactivado: un chat de voz graba una solicitud hasta que la envíes. Activado: inicia una llamada en directo.</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Frase de activación en el teléfono</string>
+    <string name="settings_phone_wake_detail">Escucha solo 5 segundos al abrirse un chat, con el reconocimiento de voz de este teléfono. Nunca en segundo plano ni con la pantalla apagada. Sin el reconocedor en el dispositivo de Android, se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.</string>
+    <string name="settings_watch_wake">Frase de activación en el reloj</string>
+    <string name="settings_watch_wake_detail">Escucha solo 5 segundos al encenderse la pantalla del reloj con la app abierta, con el reconocimiento de voz del reloj. Sin el reconocedor en el dispositivo de Android, se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.</string>
+    <string name="settings_wake_phrases">Frases de activación</string>
+    <string name="settings_wake_phrases_detail">Separadas por espacios; * equivale a caracteres dentro de una palabra. Si lo dejas vacío, ni el teléfono ni el reloj escuchan, aunque su interruptor esté activado.</string>
+    <string name="settings_wake_save">Guardar frases</string>
+    <string name="settings_wake_end">Terminar tras silencio</string>
+    <string name="settings_wake_end_detail">Solo para solicitudes que inició una frase de activación.</string>
+    <string name="settings_wake_seconds">%1$s segundos</string>
+    <string name="settings_wake_state_no_microphone">Permite el micrófono para activar la frase de activación del teléfono.</string>
 </resources>

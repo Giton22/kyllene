@@ -314,4 +314,41 @@ class SettingsStoreTest {
         assertTrue(on.showsSidebarPage("Scheduled"))
         assertFalse(on.showsSidebarPage("Insights"))
     }
+
+    @Test
+    fun theWakePhraseSettingsStartOffAndBlankAndSurviveReloading() = runTest {
+        val fresh = AppSettings()
+        assertFalse(fresh.phoneWake)
+        assertFalse(fresh.watchWake)
+        assertEquals("", fresh.wakePhrases, "no wake phrase is built in")
+        assertEquals(2_000, fresh.wakeEndSilenceMs)
+
+        // Saved before these settings existed: they read as off and blank.
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"theme":"Dark","phoneLive":true}""")
+        val older = SettingsStore(disk, backgroundScope)
+        val restored = older.settings.filterNotNull().first()
+        assertTrue(restored.phoneLive)
+        assertFalse(restored.phoneWake)
+        assertFalse(restored.watchWake)
+        assertEquals("", restored.wakePhrases)
+        assertEquals(2_000, restored.wakeEndSilenceMs)
+
+        older.update { it.copy(phoneWake = true, watchWake = true, wakePhrases = "nova hey*there", wakeEndSilenceMs = 3_500) }
+        advanceUntilIdle()
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertTrue(reopened.phoneWake)
+        assertTrue(reopened.watchWake)
+        assertEquals("nova hey*there", reopened.wakePhrases)
+        assertEquals(3_500, reopened.wakeEndSilenceMs)
+        assertEquals(ThemeMode.Dark, reopened.theme)
+        assertTrue(reopened.phoneLive)
+
+        // Cleared, it stays cleared: blank isn't swapped for anything on the way back.
+        val again = SettingsStore(disk, backgroundScope)
+        again.settings.filterNotNull().first()
+        again.update { it.copy(wakePhrases = "") }
+        advanceUntilIdle()
+        assertEquals("", SettingsStore(disk, backgroundScope).settings.filterNotNull().first().wakePhrases)
+    }
 }
