@@ -140,7 +140,7 @@ fun fullMessageTime(epochSeconds: Double?, use24Hour: Boolean): String {
     return fill(words.full, words.weekdays[at.dayOfWeek - 1], date, clockTime(at, use24Hour, words))
 }
 
-private fun clockTime(at: LocalMoment, use24Hour: Boolean, words: TimeWords): String {
+internal fun clockTime(at: LocalMoment, use24Hour: Boolean, words: TimeWords): String {
     val minute = at.minute.toString().padStart(2, '0')
     if (use24Hour) return "${at.hour.toString().padStart(2, '0')}:$minute"
     val hour = (at.hour % 12).let { if (it == 0) 12 else it }

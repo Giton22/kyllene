@@ -297,6 +297,7 @@ import androidx.compose.runtime.SideEffect
 import dev.hermeskotlin.ui.components.ConnectionLine
 import dev.hermeskotlin.ui.components.EmptyState
 import dev.hermeskotlin.ui.components.ListSkeleton
+import dev.hermeskotlin.ui.backup.BackupOfferBanner
 import dev.hermeskotlin.ui.update.SupportBanner
 import dev.hermeskotlin.ui.update.UpdateBanner
 import kotlinx.coroutines.delay
@@ -972,6 +973,7 @@ fun SessionsSidebar(
                     )
                 }
                 if (isDesktop || mobileTab == MobileSidebarTab.Chats) {
+                    BackupOfferBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                 }

@@ -4881,36 +4881,6 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/jackson-bom/2.17.2/jackson-bom-2.17.2.pom",
-    "sha512": "f05a8b021a85f86e760ec291eacd3bc1b76dbc0aadeecaa32394c689a21660c26a0fb72eeaca3c982e04306e3b962aec0bcad3e282ab51b12ed7bd33030f3e10",
-    "dest": "offline-repository/com/fasterxml/jackson/jackson-bom/2.17.2",
-    "dest-filename": "jackson-bom-2.17.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/fasterxml/jackson/jackson-parent/2.17/jackson-parent-2.17.pom",
-    "sha512": "889bce47f091857fa87083867de570a4fb4e2f20e0a409aee77fa6ae962d15239287edcabed19488459cb5cedd7e3a5d817634085ead9b75e0cc367809d2e9f9",
-    "dest": "offline-repository/com/fasterxml/jackson/jackson-parent/2.17",
-    "dest-filename": "jackson-parent-2.17.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/fasterxml/oss-parent/58/oss-parent-58.pom",
-    "sha512": "8b56185b2d67a26d95e913a1a613083cd0499ea03b4036796542ea7a8beabb6f5182f83596856425deb6b16826bb3d1672b4d4204fb9f351c01e3ef8e5e9d39b",
-    "dest": "offline-repository/com/fasterxml/oss-parent/58",
-    "dest-filename": "oss-parent-58.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
     "url": "https://repo.maven.apache.org/maven2/com/github/davidmoten/sonatype-parent/0.1/sonatype-parent-0.1.pom",
     "sha512": "dbff0035c2f407ef42bb87b090776b6a9fbed54c2fea5fc202634c9fff8862f1d04b7877204f4421fb5f35812bcef2b1839d48fdf5d6ed303ca159a8bb3b3dca",
     "dest": "offline-repository/com/github/davidmoten/sonatype-parent/0.1",
@@ -4965,26 +4935,6 @@
     "sha512": "dcdd361915da18363deaaeec27c35312dc19f922df1fd3c11a93412cfa05141fe077846f7069c20c764b4cb1e5db30ddc38ca742f21de25a6f51aaeecf32c553",
     "dest": "offline-repository/com/github/hypfvieh/dbus-java-transport-junixsocket/5.2.2",
     "dest-filename": "dbus-java-transport-junixsocket-5.2.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/github/zafarkhaja/java-semver/0.10.2/java-semver-0.10.2.jar",
-    "sha512": "0094bc768dad12dc0a7722e4deaaed5521fb76a929828b79cee5fe8e6dbf3eb7a90073f42bec6e33f39698daf9dd27e8f7fa90a4deec91278b8d12fa3899bcce",
-    "dest": "offline-repository/com/github/zafarkhaja/java-semver/0.10.2",
-    "dest-filename": "java-semver-0.10.2.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/github/zafarkhaja/java-semver/0.10.2/java-semver-0.10.2.pom",
-    "sha512": "183ce72d3a100f65cf28ba62ea575bdce916289d4a685404b23e01df8c189b907fc51e6536407309cede1fbe8c7f2e9e8c9c9ec5534f4b05d8cd1dc0e9fae757",
-    "dest": "offline-repository/com/github/zafarkhaja/java-semver/0.10.2",
-    "dest-filename": "java-semver-0.10.2.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -5351,26 +5301,6 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.27.0/error_prone_annotations-2.27.0.jar",
-    "sha512": "479f3c5e25a7ccd90adf70a9b1a71bae18205681ce966618b2ba28aea1b10c087b10ca7172e7b34384901b5e8d2dd009f1cdcbcd2a01be55082d276245de0a35",
-    "dest": "offline-repository/com/google/errorprone/error_prone_annotations/2.27.0",
-    "dest-filename": "error_prone_annotations-2.27.0.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.27.0/error_prone_annotations-2.27.0.pom",
-    "sha512": "874edb27edf4ad32332f591bb594908afbd5fe01f420b91eb392e9577c4d0648fa7aedbb927a9349eefd483ee41688e0079c64ffada6187ce3627203b842c6d8",
-    "dest": "offline-repository/com/google/errorprone/error_prone_annotations/2.27.0",
-    "dest-filename": "error_prone_annotations-2.27.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
     "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.30.0/error_prone_annotations-2.30.0.jar",
     "sha512": "61956e255b8e26b574dd04a89c9e91652981d3121508fb1de39af155165892de694954aaced670b975a600edf19e0077eceae5d3e0a7cc4eef0cfe301521e201",
     "dest": "offline-repository/com/google/errorprone/error_prone_annotations/2.30.0",
@@ -5415,16 +5345,6 @@
     "sha512": "6030633f4d5aaebd3230b10542a6732db5c62a220b4191390d614784056a6f2f310caeacaa135cec3f6c74e3ea9466cddd4380658cc0d3f1ddf6fcedfedcf9e6",
     "dest": "offline-repository/com/google/errorprone/error_prone_parent/2.26.1",
     "dest-filename": "error_prone_parent-2.26.1.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_parent/2.27.0/error_prone_parent-2.27.0.pom",
-    "sha512": "7b96228ab69845b1bd9b5dc2bb61b7da2b76d157b6e2ce1b3b052c35cdbacce2acf21a09cd1cf24721ac3129519088d8ddd72b60caf082af48eac30c0ff53601",
-    "dest": "offline-repository/com/google/errorprone/error_prone_parent/2.27.0",
-    "dest-filename": "error_prone_parent-2.27.0.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -5725,96 +5645,6 @@
     "sha512": "0e38ec949810af17ed539dd65159cdf5d605e1b0491e95cd227585d77c0dceca4b41ee642345cdc7b004b4be08d26f15e9b91d0aaf12a654a341b835a9d8d002",
     "dest": "offline-repository/com/googlecode/juniversalchardet/juniversalchardet/1.0.3",
     "dest-filename": "juniversalchardet-1.0.3.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-base/7.8.0/proguard-base-7.8.0.jar",
-    "sha512": "801a499f702956121a6e4d0176c005b1f122bc61251883836e290c8ba11e41397252d15e1aab41d3c124d36673093b516d20e618cca5e5f521ac6376fad995ca",
-    "dest": "offline-repository/com/guardsquare/proguard-base/7.8.0",
-    "dest-filename": "proguard-base-7.8.0.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-base/7.8.0/proguard-base-7.8.0.module",
-    "sha512": "23f71aac278d40327670c4a5b8d6c4020f0a1a6eceb76de98418652e1f25963c9d78387be5dfea002b54fd31f7ec6b49ea563f58b4756d7b84e5c0f1e9ca9184",
-    "dest": "offline-repository/com/guardsquare/proguard-base/7.8.0",
-    "dest-filename": "proguard-base-7.8.0.module",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-base/7.8.0/proguard-base-7.8.0.pom",
-    "sha512": "92f92145a2cda83708b3edaea951f057d59856902fe2100c61d36975566e35245e7976e5b14ea420610345db319c0b41ea3489f7ff0790a2efbab9e0990490c7",
-    "dest": "offline-repository/com/guardsquare/proguard-base/7.8.0",
-    "dest-filename": "proguard-base-7.8.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-core/9.2.0/proguard-core-9.2.0.jar",
-    "sha512": "cdd8e87baee67079b9f21206a1fcac19056e1da17200cd514eb1c496ce83d61a58a228ae78bab812047896c6488d5f31f7de39e26eaa449a3e937cd6188bc9c9",
-    "dest": "offline-repository/com/guardsquare/proguard-core/9.2.0",
-    "dest-filename": "proguard-core-9.2.0.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-core/9.2.0/proguard-core-9.2.0.module",
-    "sha512": "1b1a5ecd521ff9f362296fe13a012bce83160c24f1abb37ca118cd0807d31c8f56935d2dfcf65170d0505079d5943cc727720548b3bafe09378b6d426b99cc3a",
-    "dest": "offline-repository/com/guardsquare/proguard-core/9.2.0",
-    "dest-filename": "proguard-core-9.2.0.module",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-core/9.2.0/proguard-core-9.2.0.pom",
-    "sha512": "eb5e08ae21c330d47dc9e4f0f9e843659e8a2a07bd74c115323910d76b337c20bad7ba2fafa36bb8e3732f6a4bdab57abf2a444308ff699234d7c88eb575d062",
-    "dest": "offline-repository/com/guardsquare/proguard-core/9.2.0",
-    "dest-filename": "proguard-core-9.2.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-gradle/7.8.0/proguard-gradle-7.8.0.jar",
-    "sha512": "7069f38b79692fac4aa1f45fa1dde6850a785ff797281f135944b3ad41038d5210301387396bb55dc87c286fb33a0ce0e123f736ce44dfb7057d9a8edc00a55e",
-    "dest": "offline-repository/com/guardsquare/proguard-gradle/7.8.0",
-    "dest-filename": "proguard-gradle-7.8.0.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-gradle/7.8.0/proguard-gradle-7.8.0.module",
-    "sha512": "6ff03b35290a6d9ccf2924c63cf825318560686f4e47ec0e240ed93797d9bf062f21b5473b330ad94720d6503930c4c1c6c1d7eb9c90706370fb5d8f3e1ef6ff",
-    "dest": "offline-repository/com/guardsquare/proguard-gradle/7.8.0",
-    "dest-filename": "proguard-gradle-7.8.0.module",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/com/guardsquare/proguard-gradle/7.8.0/proguard-gradle-7.8.0.pom",
-    "sha512": "17f30ccc69951d65fdecb06e885fb1e732e4a1e4676353cdbbc90efcde1217baff662a164b885adfa57f7a5ca703ec69c617199ab52f1acc75a7aba5f07a543d",
-    "dest": "offline-repository/com/guardsquare/proguard-gradle/7.8.0",
-    "dest-filename": "proguard-gradle-7.8.0.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -6641,40 +6471,40 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/0.20.0/webrtc-java-0.20.0-linux-x86_64.jar",
-    "sha512": "5073bda32e74b9e206cd727198f502b35af188c03620c461f69bb381e9182d9842732d4e320746dd264d4ff193a0a73c964f6219d1e37e20c7c8035253b18b88",
-    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/0.20.0",
-    "dest-filename": "webrtc-java-0.20.0-linux-x86_64.jar",
+    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/1.0.2/webrtc-java-1.0.2-linux-x86_64.jar",
+    "sha512": "74f0d6744f1081fcb76a837ab834d689d603c852980d6bc7a05c9bb24876617281e4d50e561212d5ecf1087ef2c8782196079835d267449de9d708ceb2876f2a",
+    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/1.0.2",
+    "dest-filename": "webrtc-java-1.0.2-linux-x86_64.jar",
     "only-arches": [
       "x86_64"
     ]
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/0.20.0/webrtc-java-0.20.0.jar",
-    "sha512": "8661326b322aa78b91c8a8ceb7e55dfce998b0ec89b3fcd1aa071bc4a935a8a9410d1e57eb0c9d03f0df249231469930197ced3fa0a3ef14b4d31aef2f502dae",
-    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/0.20.0",
-    "dest-filename": "webrtc-java-0.20.0.jar",
+    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/1.0.2/webrtc-java-1.0.2.jar",
+    "sha512": "c035420e01dda9d99f91f322d47d4a691fc2268781acc3edc38354822481f42d4041b07dd91b25131c7a98e07f65d7c2c8a5113506fb14ced541760e61f84ea0",
+    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/1.0.2",
+    "dest-filename": "webrtc-java-1.0.2.jar",
     "only-arches": [
       "x86_64"
     ]
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/0.20.0/webrtc-java-0.20.0.pom",
-    "sha512": "2f1a31f6df7ea682ce4aff570a838c340348356799a1985f34c0193817e792321014451b9b1e23bd97b0bc109fc9bdf14bfc6cd850e96be592234df5740098d7",
-    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/0.20.0",
-    "dest-filename": "webrtc-java-0.20.0.pom",
+    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java/1.0.2/webrtc-java-1.0.2.pom",
+    "sha512": "057f53308dc99cb924442daa7ea8115feb66f979b69865f9d3b980247e864eda34a494e24b296e0f005131b3fd9be0b5db72c3af4fb700efacedd6186934802d",
+    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java/1.0.2",
+    "dest-filename": "webrtc-java-1.0.2.pom",
     "only-arches": [
       "x86_64"
     ]
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java-parent/0.20.0/webrtc-java-parent-0.20.0.pom",
-    "sha512": "c61f0ff14a089c9bfbe569145742741a5f0f3eae72b634b53df55d2ca997dccd7149ed451ceda7004c8022a8daf5661a1c63506330c916b68646b1e429ba5379",
-    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java-parent/0.20.0",
-    "dest-filename": "webrtc-java-parent-0.20.0.pom",
+    "url": "https://repo.maven.apache.org/maven2/dev/onvoid/webrtc/webrtc-java-parent/1.0.2/webrtc-java-parent-1.0.2.pom",
+    "sha512": "e270439a21b8c848f245f7cd089f6c391c12133eb0c2a827e4af738d18ad9c74146648e116153be202ac4c33ff43299bf4993e57d020fa9c3cf97adcf0aa17ec",
+    "dest": "offline-repository/dev/onvoid/webrtc/webrtc-java-parent/1.0.2",
+    "dest-filename": "webrtc-java-parent-1.0.2.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -7961,26 +7791,6 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/jakarta/platform/jakarta.jakartaee-bom/9.1.0/jakarta.jakartaee-bom-9.1.0.pom",
-    "sha512": "7938ebe765028f8f231df08fa1e52550034d0b9278760c3b374b5ca21740fe90e2c8ff889c08a091575fe088d8f516d7510484359ea94c3e9ed23f5586567f5b",
-    "dest": "offline-repository/jakarta/platform/jakarta.jakartaee-bom/9.1.0",
-    "dest-filename": "jakarta.jakartaee-bom-9.1.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/jakarta/platform/jakartaee-api-parent/9.1.0/jakartaee-api-parent-9.1.0.pom",
-    "sha512": "358a9b92ae14c9c8b2480a1d90675efacc7a9abb3ebde5fa15f2a114d860b7be9842dd70798721383158d6633e75e3b5c37f9555a58be5b6e4ecdf57838cbd43",
-    "dest": "offline-repository/jakarta/platform/jakartaee-api-parent/9.1.0",
-    "dest-filename": "jakartaee-api-parent-9.1.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
     "url": "https://repo.maven.apache.org/maven2/jakarta/xml/bind/jakarta.xml.bind-api/2.3.2/jakarta.xml.bind-api-2.3.2.jar",
     "sha512": "5a9a94fc323aecc9c5b28e9ac688aac8d09725d4cae660a57f5698914db91e351283dfe4909a2cc6de803890ac2b3b9f06af9d071d465031e55326a1085a11db",
     "dest": "offline-repository/jakarta/xml/bind/jakarta.xml.bind-api/2.3.2",
@@ -8431,16 +8241,6 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/groovy/groovy-bom/4.0.22/groovy-bom-4.0.22.pom",
-    "sha512": "9b0213d96a2d5b13f21313cf7233131563832985ba99bc5b23eaa57562eb00ed5798c7b8ed0361d95e723605276a9e744e5b4d99c93eb5415559ca6240f054dd",
-    "dest": "offline-repository/org/apache/groovy/groovy-bom/4.0.22",
-    "dest-filename": "groovy-bom-4.0.22.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
     "url": "https://repo.maven.apache.org/maven2/org/apache/httpcomponents/httpclient/4.5.14/httpclient-4.5.14.jar",
     "sha512": "a084ef30fb0a2a25397d8fab439fe68f67e294bf53153e2e1355b8df92886d40fe6abe35dc84f014245f7158e92641bcbd98019b4fbbd9e5a0db495b160b4ced",
     "dest": "offline-repository/org/apache/httpcomponents/httpclient/4.5.14",
@@ -8545,76 +8345,6 @@
     "sha512": "4d020fc801b1ca440df4ebe044b0dffae5cea59e9c48205beeceb1931ea3682f11eb7fb36f054693cf9f32886da6b48b727265b60a0ffa49300b220325a09266",
     "dest": "offline-repository/org/apache/httpcomponents/httpmime/4.5.6",
     "dest-filename": "httpmime-4.5.6.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j/2.24.2/log4j-2.24.2.pom",
-    "sha512": "45f19c4d49bb2d97a25e03450be2d9d7989824fe29ee2ad1e5f2be50034abae6b0013e181f97ce443a2bb07e933e36a115f24c3df637d43b0ff30afc285c51d7",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j/2.24.2",
-    "dest-filename": "log4j-2.24.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-api/2.24.2/log4j-api-2.24.2.jar",
-    "sha512": "9665821c14c582dddd0ed181f8d49da3e25857eec11328e0d8978757f1cd2360ae60cf103a4b26b1ad5be47cf0857863a7a3c432a0f71f9eef14f64e8754f35c",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j-api/2.24.2",
-    "dest-filename": "log4j-api-2.24.2.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-api/2.24.2/log4j-api-2.24.2.pom",
-    "sha512": "e74ccf9239be37a42f400e3f7c350bcc41922c5ef4d348a1d546dbf04dc9f34dfa3070cce8c52a098a8423cd1684a58d96449fd9feaf5e472d6f35e7a2f97fcf",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j-api/2.24.2",
-    "dest-filename": "log4j-api-2.24.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-bom/2.24.2/log4j-bom-2.24.2.pom",
-    "sha512": "e99192b83dbbaf063588d46125c36e82543507ef53d6c2df432adf16d8f2e8a04bce786f8aeb3dd5bb08e1552771d2f373ccade7a0607a1291b47511636571ff",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j-bom/2.24.2",
-    "dest-filename": "log4j-bom-2.24.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.2/log4j-core-2.24.2.jar",
-    "sha512": "9a8ab3921a8285d500c3e6ce78254803cd785a18fb196951b2161a2a773043317e7c7a30fcf171948e861c952ff1d14a3baf66e1eba7f3393eb956f1069ac677",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j-core/2.24.2",
-    "dest-filename": "log4j-core-2.24.2.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/log4j-core/2.24.2/log4j-core-2.24.2.pom",
-    "sha512": "e77abb0f675fd1e1bc838ff084740690ebeb346fbd077ff75dcb0e85f010a539639f8288789e334a66d9e08dce26f34e4f3d67df3d0c31294051343b109cf6b7",
-    "dest": "offline-repository/org/apache/logging/log4j/log4j-core/2.24.2",
-    "dest-filename": "log4j-core-2.24.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/apache/logging/logging-parent/11.3.0/logging-parent-11.3.0.pom",
-    "sha512": "b04e926221d11008535d0fb3c30408ede1cb1f0e0841c2fca0a79081c1730f3c838c7ae824a635a4f07227ca9e7a4e565423399a2e86f22d78c356fab726af02",
-    "dest": "offline-repository/org/apache/logging/logging-parent/11.3.0",
-    "dest-filename": "logging-parent-11.3.0.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -8855,16 +8585,6 @@
     "sha512": "5fd90f300231200c1158602372fa9b6ae2cf2746200c7c98e7dcb8639ece995d44c54817cc44c5ad40c6b18e311bee771933550acbb55954fa25eaa9b3140dea",
     "dest": "offline-repository/org/eclipse/ee4j/project/1.0.5",
     "dest-filename": "project-1.0.5.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/eclipse/ee4j/project/1.0.7/project-1.0.7.pom",
-    "sha512": "b33f5cf3404c4f9f5cbb69a43dcde2d6f06d6cb3d00444dbce879a1bf14f0be4e3093f21be1aa85104cf45ae86ba69374949e35ed567f82f6ede5812140628de",
-    "dest": "offline-repository/org/eclipse/ee4j/project/1.0.7",
-    "dest-filename": "project-1.0.7.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -9515,36 +9235,6 @@
     "sha512": "ae58d75b40e44cb0d8e3bb701c7afefa8cbf96066ae52fc3d57c69b7a7e819fd9b3b01971376da6ea94ee010b9ee59ba05a331b93a65e94c047b095131efd6c0",
     "dest": "offline-repository/org/jetbrains/annotations/23.0.0",
     "dest-filename": "annotations-23.0.0.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/26.0.1/annotations-26.0.1.jar",
-    "sha512": "c7be38957318874b837d029dc7b2a1f8b009feaa5362a56cba4f4c8a7d502993b3c900ee338eb9c9ee9494d7fd946bd280403eee28b244d213edb0b145a9ebfd",
-    "dest": "offline-repository/org/jetbrains/annotations/26.0.1",
-    "dest-filename": "annotations-26.0.1.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/26.0.1/annotations-26.0.1.module",
-    "sha512": "b8a4fe90a50b442c7afa2a79f39daead9608abea9fd33f3838db2232df58a6c2907bee97c51c79b7de08878f71e61f9453c69134006263da50498b90867234be",
-    "dest": "offline-repository/org/jetbrains/annotations/26.0.1",
-    "dest-filename": "annotations-26.0.1.module",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/26.0.1/annotations-26.0.1.pom",
-    "sha512": "056a21eac9f2e61d49ddf9034f96f053f86605e75075e56a0ab4c389e8d10d983b01e2a8f4b61aa8e3b9e538dac1b1039ef4c1a1df112d2f86843c616e1e2f19",
-    "dest": "offline-repository/org/jetbrains/annotations/26.0.1",
-    "dest-filename": "annotations-26.0.1.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -13411,26 +13101,6 @@
   },
   {
     "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/json/json/20231013/json-20231013.jar",
-    "sha512": "a5cdd1ed984448d6538746429f2d1a0ec8f64f93af0e84870ce898a9f07a81d11bf27d2ee081471975772efc8a0d3d5e05541197a532066e9edb09ad032d31a3",
-    "dest": "offline-repository/org/json/json/20231013",
-    "dest-filename": "json-20231013.jar",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/json/json/20231013/json-20231013.pom",
-    "sha512": "ac5ca3626107bb4e5328934501b2b4a021560423f4d4296f4c1a2dce0cf1d74afae98ba8d2c5be47d07e7b12bc76d28d385178a30681198dd1743e240751384b",
-    "dest": "offline-repository/org/json/json/20231013",
-    "dest-filename": "json-20231013.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
     "url": "https://repo.maven.apache.org/maven2/org/jsoup/jsoup/1.23.2/jsoup-1.23.2.jar",
     "sha512": "b9d688df29faac621391d4f1a3391bbd756b74cdc3294ed15ae515eb9ae47eb81a8ec1ae3db4081c07a98129b03d3b24eba1dedce754328d8142c256a7ff0622",
     "dest": "offline-repository/org/jsoup/jsoup/1.23.2",
@@ -13485,16 +13155,6 @@
     "sha512": "5b36199c9a331c4d05ed78b8fe1f28c5d21e0d7a05bdca1d45f532a89eb7d67fd425da93e9405203a483354abc63718858f80c828e0c090316f70fd833ef904c",
     "dest": "offline-repository/org/junit/junit-bom/5.10.2",
     "dest-filename": "junit-bom-5.10.2.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/junit/junit-bom/5.10.3/junit-bom-5.10.3.pom",
-    "sha512": "51edc3d5a07b98c4ea60fd411db63e948f831e285d40e52b08387abf61d0b39ce90eb28209ef8825f55a3d2e29e501b168bdd0d322f50816bcf78e80862e219e",
-    "dest": "offline-repository/org/junit/junit-bom/5.10.3",
-    "dest-filename": "junit-bom-5.10.3.pom",
     "only-arches": [
       "x86_64"
     ]
@@ -13885,16 +13545,6 @@
     "sha512": "1c4f18cacd3a9f99a168bd20845d12d94824e66b5caebe57c164b6ac3dc89803508f60e35c4d1da81d3f3866c89ed407826f0d108f1e624c2d8a258e01e1064a",
     "dest": "offline-repository/org/sonatype/oss/oss-parent/9",
     "dest-filename": "oss-parent-9.pom",
-    "only-arches": [
-      "x86_64"
-    ]
-  },
-  {
-    "type": "file",
-    "url": "https://repo.maven.apache.org/maven2/org/springframework/spring-framework-bom/5.3.39/spring-framework-bom-5.3.39.pom",
-    "sha512": "3cdfeab209e770d9b555bb759c958f816a4313413f8deb4060954aa72a2170de5f2e90e6b076cd185e853cdc02f5bd7356720084c90a3cbe5847bd6d04e5017c",
-    "dest": "offline-repository/org/springframework/spring-framework-bom/5.3.39",
-    "dest-filename": "spring-framework-bom-5.3.39.pom",
     "only-arches": [
       "x86_64"
     ]

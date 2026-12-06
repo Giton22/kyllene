@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- French: Settings › Backup, as values/strings_backup.xml. -->
+<resources>
+    <string name="settings_section_backup">Sauvegarde</string>
+    <string name="backup_export_file">Exporter une sauvegarde…</string>
+    <string name="backup_export_file_detail">Enregistrez vos paramètres dans un fichier, pour un autre appareil ou une réinstallation.</string>
+    <string name="backup_import_file">Importer une sauvegarde…</string>
+    <string name="backup_import_file_detail">Restaurez les paramètres depuis un fichier de sauvegarde.</string>
+    <string name="backup_to_gateway">Sauvegarder sur le Gateway</string>
+    <string name="backup_to_gateway_detail">Gardez une sauvegarde de vos paramètres sur %1$s.</string>
+    <string name="backup_from_gateway">Restaurer depuis le Gateway…</string>
+    <string name="backup_from_gateway_detail">Choisissez l’une des sauvegardes conservées sur %1$s.</string>
+    <string name="backup_from_gateway_title">Restaurer depuis le Gateway</string>
+    <string name="backup_undo_last">Annuler la dernière restauration</string>
+    <string name="backup_undo_title">Annuler la dernière restauration ?</string>
+    <string name="backup_undo_detail">Vos paramètres, vos Gateways et le fond des conversations redeviennent comme avant.</string>
+    <string name="backup_save_dialog_title">Enregistrer la sauvegarde</string>
+    <string name="backup_open_dialog_title">Ouvrir une sauvegarde</string>
+    <string name="backup_export_title">Exporter une sauvegarde</string>
+    <string name="backup_export_what">Les connexions ne font jamais partie d’une sauvegarde : après une restauration, chaque Gateway vous demande de vous reconnecter.</string>
+    <string name="backup_to_gateway_what">La sauvegarde est conservée sur %1$s. Les connexions n’en font jamais partie : après une restauration, chaque Gateway vous demande de vous reconnecter.</string>
+    <string name="backup_section_settings_detail">Apparence, chat, voix et notifications.</string>
+    <string name="backup_section_gateways_detail">Leurs adresses et leurs noms, sans les connexions.</string>
+    <string name="backup_nothing_chosen">Choisissez au moins un élément à sauvegarder.</string>
+    <string name="backup_encrypt">Chiffrer avec une phrase secrète</string>
+    <string name="backup_encrypt_on_detail">Sans la phrase secrète, cette sauvegarde ne peut pas être ouverte. Kyllene ne peut pas la récupérer.</string>
+    <string name="backup_encrypt_off_detail">Le fichier n’est pas chiffré. Il ne contient aucune connexion, mais il contient les adresses de vos Gateways et votre instruction de départ.</string>
+    <string name="backup_encrypt_off_gateway">L’agent de ce Gateway peut le lire.</string>
+    <string name="backup_passphrase">Phrase secrète</string>
+    <string name="backup_passphrase_min">Au moins %1$d caractères.</string>
+    <string name="backup_passphrase_repeat">Répétez la phrase secrète</string>
+    <string name="backup_passphrase_mismatch">Les phrases secrètes ne correspondent pas.</string>
+    <string name="backup_save">Enregistrer…</string>
+    <string name="backup_back_up">Sauvegarder</string>
+    <string name="backup_saved">Sauvegarde enregistrée.</string>
+    <string name="backup_saved_gateway">Sauvegarde enregistrée sur %1$s.</string>
+    <string name="backup_restore_title">Restaurer une sauvegarde</string>
+    <string name="backup_reading">Lecture de la sauvegarde…</string>
+    <string name="backup_from">Provenance</string>
+    <string name="backup_made">Créée</string>
+    <string name="backup_encrypted_ask">Cette sauvegarde est chiffrée. Saisissez sa phrase secrète pour voir ce qu’elle contient.</string>
+    <string name="backup_wrong_passphrase">Phrase secrète incorrecte, ou fichier endommagé.</string>
+    <string name="backup_restore">Restaurer</string>
+    <string name="backup_restore_what">Rien ne change tant que vous ne choisissez pas Restaurer. Les Gateways sont ajoutés déconnectés.</string>
+    <string name="backup_section_unreadable">Illisible : reste tel quel ici.</string>
+    <string name="backup_settings_same">Vos paramètres sont déjà identiques.</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="one">%1$d paramètre diffère</item>
+        <item quantity="other">%1$d paramètres diffèrent</item>
+    </plurals>
+    <string name="backup_gateways_none_new">Aucun nouveau Gateway.</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="one">%1$d Gateway à ajouter</item>
+        <item quantity="other">%1$d Gateways à ajouter</item>
+    </plurals>
+    <string name="backup_wallpaper_same">Le même fond des conversations qu’ici.</string>
+    <string name="backup_wallpaper_differs">Remplace le fond des conversations.</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="one">Créée avec une version plus récente : %1$d paramètre ignoré.</item>
+        <item quantity="other">Créée avec une version plus récente : %1$d paramètres ignorés.</item>
+    </plurals>
+    <string name="backup_newer_sections">Créée avec une version plus récente : %1$s ignoré.</string>
+    <string name="backup_summary_title">Sauvegarde restaurée</string>
+    <string name="backup_undone">La restauration a été annulée. Tout est comme avant.</string>
+    <string name="backup_nothing_restored">Rien n’a été restauré.</string>
+    <string name="backup_settings_unchanged">Vos paramètres étaient déjà identiques.</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="one">%1$d paramètre restauré.</item>
+        <item quantity="other">%1$d paramètres restaurés.</item>
+    </plurals>
+    <string name="backup_gateways_none_added">Aucun Gateway ajouté.</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="one">%1$d Gateway ajouté, déconnecté.</item>
+        <item quantity="other">%1$d Gateways ajoutés, déconnectés.</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">Le fond des conversations était déjà le même.</string>
+    <string name="backup_wallpaper_restored">Fond des conversations restauré.</string>
+    <string name="backup_skipped">Laissé tel quel</string>
+    <string name="backup_skip_no_screen_lock">Le verrouillage de l’app n’a pas été activé : cet appareil n’a pas de verrouillage de l’écran.</string>
+    <string name="backup_skip_section">Impossible de restaurer : %1$s.</string>
+    <string name="backup_skip_unreadable">Impossible de lire « %1$s ».</string>
+    <string name="backup_notifications_off">Les notifications sont désactivées pour Kyllene.</string>
+    <string name="backup_notification_settings">Paramètres de notification</string>
+    <string name="backup_turn_back_on">À réactiver</string>
+    <string name="backup_turn_back_on_detail">Ils étaient activés dans la sauvegarde et doivent être configurés à nouveau sur cet appareil.</string>
+    <string name="backup_turn_back_on_later">Ils étaient activés dans la sauvegarde. Une fois connecté, activez-les dans les Paramètres.</string>
+    <string name="backup_gateway_loading">Recherche de sauvegardes…</string>
+    <string name="backup_gateway_empty">Aucune sauvegarde sur ce Gateway pour l’instant.</string>
+    <string name="backup_delete">Supprimer la sauvegarde</string>
+    <string name="backup_delete_title">Supprimer cette sauvegarde ?</string>
+    <string name="backup_delete_detail">La sauvegarde de %1$s, %2$s est supprimée du Gateway. C’est irréversible.</string>
+    <string name="backup_delete_detail_undated">La sauvegarde de %1$s est supprimée du Gateway. C’est irréversible.</string>
+    <string name="backup_actions_of">Actions pour la sauvegarde de %1$s</string>
+    <string name="backup_error_not_a_backup">Ce fichier n’est pas une sauvegarde Kyllene.</string>
+    <string name="backup_error_too_large">Ce fichier est trop volumineux pour être une sauvegarde.</string>
+    <string name="backup_error_newer">Créée avec une version plus récente de Kyllene. Mettez à jour pour la restaurer.</string>
+    <string name="backup_error_proxy">Les fichiers du Gateway sont inaccessibles. Vérifiez que le proxy transmet /api/files.</string>
+    <string name="backup_error_too_large_gateway">Le Gateway a refusé la sauvegarde : elle est trop volumineuse.</string>
+    <string name="backup_error_gateway">Impossible de joindre le Gateway.</string>
+    <string name="backup_error_gateway_said">Impossible d’accéder aux sauvegardes du Gateway : %1$s</string>
+    <string name="backup_error_read">Impossible de lire ce fichier.</string>
+    <string name="backup_error_write">Impossible d’enregistrer la sauvegarde à cet endroit.</string>
+    <string name="backup_error_unexpected">Un problème est survenu avec la sauvegarde.</string>
+    <string name="backup_offer">Une sauvegarde de %1$s, %2$s se trouve sur ce Gateway.</string>
+    <string name="backup_offer_undated">Une sauvegarde de %1$s se trouve sur ce Gateway.</string>
+    <string name="connect_import_backup">Importer une sauvegarde</string>
+</resources>

@@ -2,8 +2,8 @@ package dev.hermeskotlin.ui.chat
 
 import android.content.Context
 import androidx.a2ui.compose.runtime.A2uiMessageParser
+import androidx.a2ui.compose.runtime.A2uiMessageProcessor
 import androidx.a2ui.compose.ui.A2uiCatalog
-import androidx.a2ui.compose.ui.A2uiMessageProcessor
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.processor.A2uiMessageProcessor
 import androidx.a2ui.model.processor.processInput
@@ -271,7 +271,14 @@ private object DrawnScreens {
                 drawn.put(key, screen to new)?.second?.close()
             }
     }
+
+    fun clear() = synchronized(drawn) {
+        drawn.values.forEach { it.second.close() }
+        drawn.clear()
+    }
 }
+
+internal fun clearDrawnScreens() = DrawnScreens.clear()
 
 /**
  * Why [screen]'s messages aren't a screen Kyllene can draw, in words for the agent to fix them; null when they are.
