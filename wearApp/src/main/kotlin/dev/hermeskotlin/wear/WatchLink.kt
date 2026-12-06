@@ -1,5 +1,10 @@
 package dev.hermeskotlin.wear
 
+import kotlinx.coroutines.flow.first
+import dev.hermeskotlin.wearlink.WatchOutput
+import dev.hermeskotlin.wearlink.PhoneReplyStop
+import dev.hermeskotlin.wearlink.PhoneReplyStart
+import dev.hermeskotlin.wearlink.PhoneReplyAck
 import android.content.Context
 import android.os.SystemClock
 import androidx.wear.tiles.TileService
@@ -296,6 +301,7 @@ class WatchLink(
     }
 
     private fun resetProfile(next: WatchScope?) {
+        stopPhoneReply(tell = true)
         clearHistory()
         stop()
         endCall()
@@ -314,13 +320,117 @@ class WatchLink(
     /** The ask whose voice was stopped here: its clips still arriving are dropped. */
     @Volatile private var silenced: String? = null
 
+    /** The phone's reply being read here now ([WearPaths.PHONE_REPLY]); one at a time. */
+    @Volatile private var phoneReply: PhoneReplyStart? = null
+
+    /** What the phone was last told the watch can play through. */
+    @Volatile private var toldOutput: WatchOutput? = null
+
+    /** Watches the phone reply being read here, to tell the phone when it has played to its end. */
+    private var phoneReplyWatch: Job? = null
+
+    /** The watch's own inputs listening now (recognizer, microphone question, recording), each by its key. Main thread. */
+    private val inputs = mutableSetOf<Long>()
+    private var lastInput = 0L
+
+    /**
+     * The watch's own input starts listening: until [releaseInput] with the key returned, no phone reply is taken
+     * here, so none plays over the microphone. Main thread.
+     */
+    fun holdInput(): Long = (++lastInput).also { inputs += it }
+
+    /** That input is done listening; another's key still held keeps the watch busy. Main thread. */
+    fun releaseInput(key: Long) {
+        inputs -= key
+    }
+
+    init {
+        // Earbuds gone mid-reply silence it, here and on the phone making its clips; never on the watch's speaker.
+        speech.onOutputLost = ::quiet
+        // The phone is told what the watch can play its replies through, as that changes.
+        speech.onOutputsChanged = { reportOutput(force = false) }
+        scope.launch(main) {
+            store.speak.collect { on ->
+                // Replies no longer read aloud here: a phone reply being read stops, there and on the phone.
+                if (!on) stopPhoneReply(tell = true)
+                reportOutput(force = false)
+            }
+        }
+    }
+
+    /** Tells the phone what the watch can play through now: when it changed, or [force]d as the link starts. */
+    private fun reportOutput(force: Boolean) {
+        // Only to the phone the link was checked with: telling it is no reason to look for (or change) a phone.
+        if (!profileChecked) return
+        val now = WatchOutput(earphones = speech.earphones(), canPlay = store.speak.value && speech.canPlay())
+        if (!force && now == toldOutput) return
+        toldOutput = now
+        scope.launch { if (send(WearPaths.OUTPUT, WearJson.encode(now)) != null) toldOutput = null }
+    }
+
+    /**
+     * A phone reply to be read here; taken only when the watch is free for it ([acceptsPhoneReply]). A phone
+     * reply already being read isn't the watch being busy: the newer one replaces it. Taken, the phone is told
+     * ([PhoneReplyAck]) and only then sends its clips. Main thread.
+     */
+    private fun onPhoneReply(start: PhoneReplyStart) {
+        val replacing = phoneReply != null
+        val busy = _call.value?.active == true || _turn.value?.running == true || inputs.isNotEmpty() || (speech.speaking.value && !replacing)
+        if (!acceptsPhoneReply(start, store.phoneScope?.gateway, store.speak.value, busy, speech.earphones())) {
+            // Refused: the phone makes no more of it, and hears again what the watch can play through.
+            scope.launch { send(WearPaths.PHONE_REPLY_STOP, WearJson.encode(PhoneReplyStop(start.replyId))) }
+            reportOutput(force = true)
+            return
+        }
+        // The older one ends here; the phone already stopped it when it sent this one.
+        stopPhoneReply(tell = false)
+        phoneReply = start
+        val id = start.replyId
+        phoneReplyWatch = scope.launch(main) {
+            // Its first clip comes once the phone is told; if none does, it's given up on.
+            val started = withTimeoutOrNull(PHONE_REPLY_FIRST_CLIP_MS) { speech.speaking.first { it } }
+            if (phoneReply?.replyId != id) return@launch
+            if (started == null) return@launch stopPhoneReply(tell = true)
+            // Sounding until its last clip ends (or the next stops coming): played to its end.
+            speech.speaking.first { !it }
+            if (phoneReply?.replyId != id) return@launch
+            phoneReply = null
+            send(WearPaths.PHONE_REPLY_STOP, WearJson.encode(PhoneReplyStop(id, finished = true)))
+        }
+        scope.launch { send(WearPaths.PHONE_REPLY_ACK, WearJson.encode(PhoneReplyAck(id))) }
+    }
+
+    /** The phone reply read here stops; [tell] the phone too, so it makes no more of it. Main thread. */
+    private fun stopPhoneReply(tell: Boolean) {
+        val reply = phoneReply ?: return
+        phoneReply = null
+        phoneReplyWatch?.cancel()
+        phoneReplyWatch = null
+        speech.stop()
+        if (tell) scope.launch { send(WearPaths.PHONE_REPLY_STOP, WearJson.encode(PhoneReplyStop(reply.replyId))) }
+    }
+
+    /** The last ask, when it was made with earphones connected here. */
+    @Volatile private var askedWithEarphones: String? = null
+
+    /**
+     * A reply's voice that came here for the watch's earphones, which have gone since: it's silenced, here and on
+     * the phone, never played on the watch's speaker.
+     */
+    private fun earphonesGone(askId: String): Boolean =
+        replyNeedsEarphones(_turn.value, askId, askedWithEarphones) && !speech.earphones()
+
     /** Sends what was said or typed; with [audio], the phone has the gateway transcribe it first. */
     fun ask(text: String?, audio: ByteArray? = null, audioType: String? = null) {
+        // A new request here: a phone reply read here stops (the phone stops it too, on the ask).
+        phoneReply = null
         speech.stop()
         dismissCall()
         val id = UUID.randomUUID().toString()
         val chat = store.chat.value
-        val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope)
+        val earphones = speech.earphones()
+        askedWithEarphones = id.takeIf { earphones }
+        val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope, earphones = earphones)
         _turn.value = WatchTurn(id, text?.trim(), ReplyUpdate(id, if (audio != null) ReplyPhase.Transcribing else ReplyPhase.Sending, chatId = chat.id, title = chat.title))
         if (chat.botProfile != null && !botChats) return fail(id, say(R.string.wear_update_for_bots))
         val generation = _profileReset.value
@@ -357,9 +467,11 @@ class WatchLink(
 
     /**
      * Silences the reply: what plays stops, and clips still on their way are dropped. The phone is told while it
-     * may still be making them, so it stops (and lets its connection go).
+     * may still be making them, so it stops (and lets its connection go). A phone reply read here stops too, and the
+     * phone is told it was stopped, not played to its end, so it makes no more of it.
      */
     fun quiet() {
+        stopPhoneReply(tell = true)
         speech.stop()
         val now = _turn.value ?: return
         silenced = now.askId
@@ -601,6 +713,7 @@ class WatchLink(
     fun newChat() {
         clearHistory()
         cancelDefault()
+        stopPhoneReply(tell = true)
         speech.stop()
         // A call talks in its chat: another one hangs it up.
         endCall()
@@ -614,6 +727,7 @@ class WatchLink(
     fun pickChat(chat: WatchChat) {
         clearHistory()
         cancelDefault()
+        stopPhoneReply(tell = true)
         speech.stop()
         if (chat.id != store.chat.value.id || store.chat.value.botProfile != null || _chats.value?.scope != store.chat.value.scope) endCall()
         dismissCall()
@@ -626,6 +740,7 @@ class WatchLink(
     fun pickBot(bot: WatchBot) {
         clearHistory()
         cancelDefault()
+        stopPhoneReply(tell = true)
         speech.stop()
         if (bot.profile != store.chat.value.botProfile || _chats.value?.scope?.copy(profile = bot.profile) != store.chat.value.scope) endCall()
         dismissCall()
@@ -710,6 +825,8 @@ class WatchLink(
                     }
                 }
                 WearPaths.RING_END -> WearJson.decode<RingEnd>(data)?.let { rings.stop(it.requestId) }
+                WearPaths.PHONE_REPLY -> WearJson.decode<PhoneReplyStart>(data)?.let(::onPhoneReply)
+                WearPaths.PHONE_REPLY_STOP -> WearJson.decode<PhoneReplyStop>(data)?.let { if (it.replyId == phoneReply?.replyId) stopPhoneReply(tell = false) }
                 WearPaths.STATUS -> WearJson.decode<PhoneStatus>(data)?.let { status ->
                     if (status.accent?.let(store::setAccent) == true) TileService.getUpdater(context).requestUpdate(AskTileService::class.java)
                     val pending = statusRequest
@@ -720,6 +837,8 @@ class WatchLink(
                     if (valid && (store.phoneNode != phoneNode || store.phoneScope != status.activeScope)) resetProfile(status.activeScope)
                     else if (!valid && (store.phoneScope != null || store.chat.value.id != null || store.chat.value.botProfile != null || store.chat.value.scope != null || _chats.value != null)) resetProfile(null)
                     profileChecked = valid
+                    // The phone checked with now hears what the watch can play its replies through.
+                    if (valid) reportOutput(force = true)
                     botChats = status.botChats
                     historySupported = status.history
                     if (status.botProfile == store.chat.value.botProfile && (store.chat.value.scope == null || status.scope == store.chat.value.scope)) status.liveVoice?.let { _liveVoice.value = it }
@@ -745,10 +864,24 @@ class WatchLink(
     fun onSpeech(path: String, bytes: ByteArray, sourceNode: String? = null) {
         if (sourceNode != null && sourceNode != phoneNode) return
         val clip = WearPaths.parseSpeech(path) ?: return
+        // A clip of the phone's reply read here; any other phone reply's (an older one, or one never taken) is
+        // dropped. Its clips only come once the watch took it.
+        if (WearPaths.isPhoneReply(clip.askId)) {
+            scope.launch(main) {
+                val reply = phoneReply
+                if (reply?.replyId != clip.askId) return@launch
+                // Sent here for the watch's earphones, which have gone since: never on its speaker.
+                if (reply.earphonesOnly && !speech.earphones()) stopPhoneReply(tell = true)
+                else speech.clip(clip.askId, clip.index, clip.count, clip.mimeType, bytes)
+            }
+            return
+        }
         val now = _turn.value ?: return
         if (clip.askId != now.askId || clip.askId == silenced || !store.speak.value) return
         scope.launch(main) {
-            if ((sourceNode == null || sourceNode == phoneNode) && _turn.value?.askId == clip.askId && clip.askId != silenced) speech.clip(clip.askId, clip.index, clip.count, clip.mimeType, bytes)
+            if ((sourceNode == null || sourceNode == phoneNode) && _turn.value?.askId == clip.askId && clip.askId != silenced) {
+                if (earphonesGone(clip.askId)) quiet() else speech.clip(clip.askId, clip.index, clip.count, clip.mimeType, bytes)
+            }
         }
     }
 
@@ -773,7 +906,10 @@ class WatchLink(
                 TileService.getUpdater(context).requestUpdate(AskTileService::class.java)
             }
             if (update.speech == ReplySpeech.Unavailable && update.askId != silenced && store.speak.value && update.text.isNotBlank()) {
-                if (_turn.value?.askId == update.askId) speech.say(update.askId, spokenText(update.text))
+                if (_turn.value?.askId == update.askId) {
+                    // Sent here for the watch's earphones, gone since: silenced, never on its speaker.
+                    if (earphonesGone(update.askId)) scope.launch(main) { quiet() } else speech.say(update.askId, spokenText(update.text))
+                }
             }
         }
     }
@@ -848,6 +984,8 @@ class WatchLink(
         /** Kyllene on the phone didn't answer, for a screen to say. */
         val NO_HERALD = WatchLine.Res(R.string.wear_phone_no_app)
         private const val ANSWER_WITHIN_MS = 30_000L
+        /** How long a phone reply taken here waits for its first clip before it's given up on. */
+        private const val PHONE_REPLY_FIRST_CLIP_MS = 30_000L
         private const val CALL_POLL_MS = 100L
         private const val EVENT_GATHER_MS = 120L
 
@@ -879,3 +1017,21 @@ internal fun spokenText(markdown: String): String = markdown
     .replace(Regex("[*_~>#|]"), "")
     .replace(Regex("""\s+"""), " ")
     .trim()
+
+/**
+ * Whether the reply to [askId] may be voiced here only through the watch's earphones: the phone said so with the
+ * reply ([ReplyUpdate.earphonesOnly]); before that update arrives (its clips come another way), whether the watch asked
+ * with earphones on ([askedWithEarphones]), so a clip never goes to the speaker meanwhile.
+ */
+internal fun replyNeedsEarphones(turn: WatchTurn?, askId: String, askedWithEarphones: String?): Boolean {
+    if (turn == null || turn.askId != askId) return false
+    return if (turn.update.phase == ReplyPhase.Done) turn.update.earphonesOnly else askedWithEarphones == askId
+}
+
+/**
+ * Whether the watch reads the phone reply [start]: replies read aloud here ([speakOn]), nothing else of the
+ * watch's playing or recording ([busy]), the gateway the watch is paired through ([pairedGateway]; none known: not
+ * taken), and, sent here for the watch's earphones, only with them still connected.
+ */
+internal fun acceptsPhoneReply(start: PhoneReplyStart, pairedGateway: String?, speakOn: Boolean, busy: Boolean, earphones: Boolean): Boolean =
+    speakOn && !busy && pairedGateway != null && start.gateway == pairedGateway && (!start.earphonesOnly || earphones)

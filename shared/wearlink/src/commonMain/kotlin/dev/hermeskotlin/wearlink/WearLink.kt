@@ -21,6 +21,32 @@ object WearPaths {
     /** Watch → phone: a [WatchStop], to end the running turn. */
     const val STOP = "/herald/stop"
 
+    /**
+     * Watch → phone: what the watch can play a reply through ([WatchOutput]), told when it changes and when the
+     * link starts. An older watch never tells it; the phone then reads its own replies itself.
+     */
+    const val OUTPUT = "/herald/output"
+
+    /**
+     * Phone → watch: a reply to a request made on the phone is to be read on the watch ([PhoneReplyStart]); its
+     * clips follow on [speechPath] under its [PhoneReplyStart.replyId]. An older watch ignores it.
+     */
+    const val PHONE_REPLY = "/herald/phone-reply"
+
+    /**
+     * Either way: that phone reply is no longer read ([PhoneReplyStop]): stopped, replaced or refused, or (from
+     * the watch, [PhoneReplyStop.finished]) played to its end.
+     */
+    const val PHONE_REPLY_STOP = "/herald/phone-reply/stop"
+
+    /** Watch → phone: the watch took that phone reply ([PhoneReplyAck]); only then do its clips go. */
+    const val PHONE_REPLY_ACK = "/herald/phone-reply/ack"
+
+    /** A phone reply's id, which the phone makes; never an ask's. */
+    const val PHONE_REPLY_ID_PREFIX = "phone-"
+
+    fun isPhoneReply(id: String): Boolean = id.startsWith(PHONE_REPLY_ID_PREFIX)
+
     /** Watch → phone: an optional [ChatListRequest] for the recent chats. Phone → watch: a [ChatList]. */
     const val CHATS = "/herald/chats"
 
@@ -157,7 +183,35 @@ data class WatchAsk(
     /** A bot's permanent conversation, resolved by the phone rather than a possibly stale stored id. */
     val botProfile: String? = null,
     val scope: WatchScope? = null,
+    /**
+     * Whether earphones were connected to the watch when it asked, for the phone to pick which device reads the
+     * reply aloud. Null from an older watch: the phone then leaves the reply's voice on the watch.
+     */
+    val earphones: Boolean? = null,
 )
+
+/**
+ * What the watch could play a reply through now: [earphones] connected to it, and [canPlay] at all (anything
+ * audible, and replies read aloud on the watch).
+ */
+@Serializable
+data class WatchOutput(val earphones: Boolean, val canPlay: Boolean)
+
+/**
+ * The phone's reply [replyId], in [count] clips, is read on the watch. [earphonesOnly]: the watch was picked for
+ * its earphones, so it's read only through them. [gateway]: the phone's gateway it was asked in; the watch takes it only
+ * from the gateway it's paired with.
+ */
+@Serializable
+data class PhoneReplyStart(val replyId: String, val count: Int, val gateway: String, val earphonesOnly: Boolean = false)
+
+/** The phone reply [replyId] is no longer read; [finished]: the watch played it to its end. Left out when false. */
+@Serializable
+data class PhoneReplyStop(val replyId: String, val finished: Boolean = false)
+
+/** The watch took the phone reply [replyId] and waits for its clips. */
+@Serializable
+data class PhoneReplyAck(val replyId: String)
 
 /** What a [WearPaths.recordingPath] channel carries: the ask's length (4 bytes, big-endian), the ask, then the audio. */
 object RecordedAsk {
@@ -239,6 +293,11 @@ data class ReplyUpdate(
     /** How full the model's context window is, 0–100, once the gateway has said. */
     val contextPercent: Int? = null,
     val scope: WatchScope? = null,
+    /**
+     * The reply's voice came to the watch because only the watch had earphones: it plays only while the watch
+     * still does, never on its speaker. Left out when false, so either side may be older.
+     */
+    val earphonesOnly: Boolean = false,
 )
 
 /** One of the recent chats, for picking which one the watch talks in. [activityAt] is in epoch seconds. */

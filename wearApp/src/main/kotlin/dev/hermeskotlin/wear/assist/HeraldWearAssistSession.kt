@@ -156,22 +156,27 @@ class HeraldWearAssistSession(context: Context) :
             listening.value = Listening(error = NEEDS_MICROPHONE)
             return
         }
-        // Nothing of the last reply may play while the microphone is open.
+        // Nothing of the last reply may play while the microphone is open, nor a phone reply start until it's done.
+        val hold = app.link.holdInput()
         app.link.quiet()
         // The microphone opens only once the phone answers, so the panel doesn't say it hears before it does.
         listening.value = Listening(waiting = true)
         // A recording just cancelled may still be letting go of the microphone; its end must not reset this one.
         val previous = recording
         recording = work.launch {
-            previous?.join()
-            // As the talk screen does: the phone's profile first, and the ask only goes to the chat it was made in.
-            if (!app.link.synchronizeProfile()) {
-                listening.value = Listening(error = WatchLink.NO_HERALD)
-                return@launch
-            }
-            recordAsk(listening, app.link.profileReset.value, { app.link.profileReset.value }, recorder::record) { audio ->
-                showsLast.value = true
-                app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+            try {
+                previous?.join()
+                // As the talk screen does: the phone's profile first, and the ask only goes to the chat it was made in.
+                if (!app.link.synchronizeProfile()) {
+                    listening.value = Listening(error = WatchLink.NO_HERALD)
+                    return@launch
+                }
+                recordAsk(listening, app.link.profileReset.value, { app.link.profileReset.value }, recorder::record) { audio ->
+                    showsLast.value = true
+                    app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+                }
+            } finally {
+                app.link.releaseInput(hold)
             }
         }
     }

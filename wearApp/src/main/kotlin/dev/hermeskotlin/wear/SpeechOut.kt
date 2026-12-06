@@ -1,7 +1,11 @@
 package dev.hermeskotlin.wear
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -10,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +41,59 @@ class SpeechOut(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingSay: String? = null
+
+    /**
+     * The earbuds a reply was playing through are gone, mid-reply: the reply is silenced ([WatchLink.quiet]), never
+     * moved on to the watch's own speaker. Unset, it only stops.
+     */
+    var onOutputLost: (() -> Unit)? = null
+
+    /**
+     * Android's warning that audio is about to move to the watch's own speaker (earbuds disconnected), listened
+     * for only while a reply plays, as Android's guide on outputs advises
+     * (https://developer.android.com/media/platform/output#becoming-noisy).
+     */
+    private val becomingNoisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY || !_speaking.value) return
+            main.post { if (_speaking.value) onOutputLost?.invoke() ?: stop() }
+        }
+    }
+    private var listeningForUnplug = false
+
+    /** Told when an output comes or goes (earbuds, a headset), to tell the phone. */
+    var onOutputsChanged: (() -> Unit)? = null
+
+    init {
+        // Event-driven, not polled: Android calls it as audio devices connect and disconnect.
+        runCatching {
+            context.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(
+                object : AudioDeviceCallback() {
+                    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) { onOutputsChanged?.invoke() }
+                    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) { onOutputsChanged?.invoke() }
+                },
+                main,
+            )
+        }
+    }
+
+    /** Earphones or a headset are connected to the watch, to say so with an ask. */
+    fun earphones(): Boolean {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        val earphones = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) EARPHONES + AudioDeviceInfo.TYPE_BLE_HEADSET else EARPHONES
+        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in earphones }
+    }
+
+    private fun speakingNow(on: Boolean) {
+        _speaking.value = on
+        if (on == listeningForUnplug) return
+        listeningForUnplug = on
+        if (on) {
+            runCatching { ContextCompat.registerReceiver(context, becomingNoisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_EXPORTED) }
+        } else {
+            runCatching { context.unregisterReceiver(becomingNoisy) }
+        }
+    }
 
     /**
      * Whether anything would be heard: a speaker, or earbuds or a headset over Bluetooth. Many watches have
@@ -96,7 +154,7 @@ class SpeechOut(private val context: Context) {
         askId = null
         pendingSay = null
         tts?.stop()
-        _speaking.value = false
+        speakingNow(false)
     }
 
     fun release() {
@@ -114,7 +172,7 @@ class SpeechOut(private val context: Context) {
             if (next < count) main.postDelayed(giveUp, CLIP_WITHIN_MS)
             return
         }
-        _speaking.value = true
+        speakingNow(true)
         val media = MediaPlayer()
         player = media
         playing = file
@@ -126,7 +184,7 @@ class SpeechOut(private val context: Context) {
                 playing = null
             }
             next++
-            if (next >= count) _speaking.value = false else pump()
+            if (next >= count) speakingNow(false) else pump()
         }
         try {
             media.setAudioAttributes(
@@ -146,24 +204,28 @@ class SpeechOut(private val context: Context) {
     }
 
     private fun speakNow(engine: TextToSpeech, text: String) {
-        _speaking.value = true
+        speakingNow(true)
         engine.language = Locale.getDefault()
+        // The engine takes at most getMaxSpeechInputLength() at a time; the rest of a long reply waits in its queue.
+        val most = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(MAX_TTS_PIECE)
+        val pieces = text.chunked(most)
+        // The reply is read once its last piece is; one piece ending leaves the rest stoppable and earbud-guarded.
+        val lastPiece = "reply-${pieces.lastIndex}"
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
-                    _speaking.value = false
+                    if (utteranceId != lastPiece) return
+                    main.post { speakingNow(false) }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    _speaking.value = false
+                    main.post { speakingNow(false) }
                 }
             },
         )
-        // The engine takes at most getMaxSpeechInputLength() at a time; the rest of a long reply waits in its queue.
-        val most = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(MAX_TTS_PIECE)
-        text.chunked(most).forEachIndexed { i, piece ->
+        pieces.forEachIndexed { i, piece ->
             engine.speak(piece, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "reply-$i")
         }
     }
@@ -180,6 +242,14 @@ class SpeechOut(private val context: Context) {
 
         /** How long the next clip may take after the last one ended: the gateway makes one in a few seconds. */
         const val CLIP_WITHIN_MS = 20_000L
+        /** Outputs that are earphones or a headset, not a speaker. */
+        val EARPHONES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
         val AUDIBLE = setOf(
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
