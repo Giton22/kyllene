@@ -6,9 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -268,6 +270,104 @@ class AgentScreenSurfaceTest {
         assertEquals("confirm_click", (obj["event"] as? JsonPrimitive)?.contentOrNull)
         assertEquals("Ada", ((obj["data"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull)
         assertNull(shadowApp.nextStartedActivity, "openUrl invoked while quiet must not execute")
+
+        // Local openUrl also works again after toggling true -> false -> true.
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { shadowApp.peekNextStartedActivity() != null }
+        val opened = shadowApp.nextStartedActivity
+        assertNotNull(opened)
+        assertEquals(Intent.ACTION_VIEW, opened.action)
+        assertEquals("https://example.com/toggle", opened.dataString)
+    }
+
+    @Test
+    fun preservesSurfaceAndBlocksActionsAcrossLoadingToSuccess() {
+        val fullScreen = actionsAndUrlScreen(surfaceId = "loading-transition-surface", url = "https://example.com/loaded")
+        var screen by mutableStateOf(fullScreen.copy(messages = listOf(fullScreen.messages.first())))
+        var takesTaps by mutableStateOf(false)
+        var live by mutableStateOf(false)
+        val answers = CopyOnWriteArrayList<Pair<String, JsonElement>>()
+        val errors = CopyOnWriteArrayList<Pair<String, String>>()
+        val shadowApp = Shadows.shadowOf(RuntimeEnvironment.getApplication())
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-loading-transition",
+                    screen = screen,
+                    live = live,
+                    takesTaps = takesTaps,
+                    onAnswer = { id, payload -> answers += id to payload },
+                    onFail = { id, msg -> errors += id to msg },
+                )
+            }
+        }
+
+        // Wait until createSurface has mounted A2uiSurface in its Loading state (rootScope == null).
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Pause the Compose clock before updateComponents arrives so AnimatedContent stays mid-crossfade
+        // if A2uiSurface is preserved instead of unmounted/remounted when rootScope becomes non-null.
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnUiThread {
+                screen = fullScreen
+            }
+            val deadline = System.currentTimeMillis() + WAIT_MS
+            while (
+                System.currentTimeMillis() < deadline &&
+                composeRule.onAllNodes(hasText("Blocked action")).fetchSemanticsNodes().isEmpty()
+            ) {
+                composeRule.mainClock.advanceTimeByFrame()
+                Thread.sleep(10)
+            }
+            assertTrue(
+                composeRule.onAllNodes(hasText("Blocked action")).fetchSemanticsNodes().isNotEmpty(),
+                "expected surface content to render after updateComponents",
+            )
+            assertTrue(
+                composeRule.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+                    .fetchSemanticsNodes().isNotEmpty(),
+                "expected A2uiSurface AnimatedContent to stay mounted and crossfade from Loading instead of remounting",
+            )
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+
+        composeRule.waitForIdle()
+        assertTrue(errors.isEmpty(), "unexpected draw errors: $errors")
+
+        // After Loading -> Success, action interception must be active while takesTaps is false.
+        composeRule.onNode(hasText("Blocked action") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertTrue(answers.isEmpty(), "expected blocked action not to emit while quiet, got $answers")
+        assertNull(shadowApp.nextStartedActivity, "expected openUrl to stay blocked while quiet")
+
+        // Enabling taps lets subsequent events and openUrl through without replaying blocked clicks.
+        composeRule.runOnIdle {
+            live = true
+            takesTaps = true
+        }
+        composeRule.onNode(hasText("Allowed action") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { answers.isNotEmpty() }
+        val (surfaceId, payload) = answers.single()
+        assertEquals("loading-transition-surface", surfaceId)
+        assertEquals("allowed_click", ((payload as JsonObject)["event"] as? JsonPrimitive)?.contentOrNull)
+        assertNull(shadowApp.nextStartedActivity, "blocked openUrl must not fire after re-enabling taps")
+
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { shadowApp.peekNextStartedActivity() != null }
+        val opened = shadowApp.nextStartedActivity
+        assertNotNull(opened)
+        assertEquals(Intent.ACTION_VIEW, opened.action)
+        assertEquals("https://example.com/loaded", opened.dataString)
     }
 
     @Test

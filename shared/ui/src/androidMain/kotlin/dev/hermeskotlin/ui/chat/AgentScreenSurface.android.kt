@@ -10,6 +10,7 @@ import androidx.a2ui.compose.ui.A2uiCatalog
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.processor.A2uiActionInterceptor
 import androidx.a2ui.model.processor.A2uiMessageProcessor
+import androidx.a2ui.model.processor.A2uiSurfaceModel
 import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
@@ -37,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -192,14 +194,19 @@ internal actual fun AgentScreenSurface(
                     CompositionLocalProvider(LocalPlayerAreas provides players) {
                         surfaces.forEach { surface ->
                             key(surface.id) {
+                                val surfaceContent = remember {
+                                    movableContentOf<A2uiSurfaceModel> { model ->
+                                        A2uiSurface(surfaceModel = model)
+                                    }
+                                }
                                 AgentColor(accents[surface.id]?.takeIf { takesTaps }) {
                                     val rootScope = (rootStates[surface.id] as? A2uiComponentState.Success)?.component?.scope
                                     if (rootScope != null) {
                                         rootScope.ProvideActionInterceptor(onIntercept = blockWhenQuiet) {
-                                            A2uiSurface(surfaceModel = surface)
+                                            surfaceContent(surface)
                                         }
                                     } else {
-                                        A2uiSurface(surfaceModel = surface)
+                                        surfaceContent(surface)
                                     }
                                 }
                             }
