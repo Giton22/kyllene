@@ -7,6 +7,7 @@ import androidx.a2ui.compose.runtime.A2uiMessageProcessor
 import androidx.a2ui.compose.runtime.ProvideActionInterceptor
 import androidx.a2ui.compose.runtime.observeA2uiComponentState
 import androidx.a2ui.compose.ui.A2uiCatalog
+import androidx.a2ui.compose.ui.toJsonSchemaString
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
 import androidx.a2ui.model.processor.A2uiActionInterceptor
 import androidx.a2ui.model.processor.A2uiMessageProcessor
@@ -167,7 +168,11 @@ internal actual fun AgentScreenSurface(
     val scheme = materialColors().let { if (takesTaps) it else it.quieted() }
     MaterialTheme(colorScheme = scheme, shapes = materialShapes(), typography = materialType()) {
         // Material's text takes its color from a Surface around it; there's none here, so it's given the app's.
-        CompositionLocalProvider(LocalContentColor provides textColor) {
+        val allowsInput = LocalAgentScreenAllowsInput.current && takesTaps
+        CompositionLocalProvider(
+            LocalContentColor provides textColor,
+            LocalAgentScreenAllowsInput provides allowsInput,
+        ) {
             Box(modifier) {
                 // Taking no taps: pointer presses are held back before the screen sees them, so buttons don't ripple,
                 // a drag still scrolls the card and the chat, and a player still plays. TalkBack still reads it; any
@@ -248,7 +253,7 @@ private class DrawnScreen(context: Context, private val screen: AgentScreen) {
     @Volatile var onTap: ((A2uiClientEventMessage) -> Unit)? = null
 
     val processor: A2uiMessageProcessor = A2uiMessageProcessor(
-        catalogs = listOf(catalog(context)),
+        catalogs = listOf(kylleneA2uiCatalog(context)),
         interceptors = listOf(A2uiActionInterceptor { action -> action.takeIf { allowsActions } }),
     )
     private val parser = A2uiMessageParser()
@@ -352,7 +357,7 @@ private fun closedSurfaces(screen: AgentScreen): Set<String> = buildSet {
 private suspend fun drawsWithoutError(context: Context, screen: AgentScreen, shown: Set<String>): String? =
     coroutineScope {
         val parser = A2uiMessageParser()
-        val processor = A2uiMessageProcessor(catalogs = listOf(catalog(context.applicationContext)))
+        val processor = A2uiMessageProcessor(catalogs = listOf(kylleneA2uiCatalog(context.applicationContext)))
         val errors = MutableStateFlow<String?>(null)
         val listen = launch(start = CoroutineStart.UNDISPATCHED) {
             processor.outboundEvents.collect { if (it is A2uiClientErrorMessage) errors.compareAndSet(null, it.describe()) }
@@ -377,25 +382,43 @@ private fun AgentScreen.surfaceOf(error: A2uiClientErrorMessage): String =
 
 private fun A2uiClientErrorMessage.describe() = "$code: $message"
 
+private const val KYLLENE_A2UI_CATALOG_TITLE = "Kyllene Agent Screen Catalog"
+private const val KYLLENE_A2UI_CATALOG_DESCRIPTION =
+    "A2UI Basic Catalog v1 components with Kyllene custom CodeBlock, DiffCard, and QuickApproval components."
+
 /**
- * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt) and
- * its pictures, video and audio (AgentScreenMedia.kt).
+ * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt),
+ * its pictures, video and audio (AgentScreenMedia.kt), and custom Kyllene components (AgentScreenCustomCatalog.android.kt).
  */
-private fun catalog(context: Context): A2uiCatalog = materialA2uiBasicCatalogV1(
-    image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
-    video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
-    audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
-    functions = A2uiBasicCatalogV1.Functions(context),
-    row = ScreenRow,
-    list = ScreenList,
-    card = ScreenCard,
-    button = ScreenButton,
-    textField = ScreenTextField,
-)
+internal fun kylleneA2uiCatalog(context: Context): A2uiCatalog {
+    val basic = materialA2uiBasicCatalogV1(
+        image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
+        video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
+        audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
+        functions = A2uiBasicCatalogV1.Functions(context),
+        row = ScreenRow,
+        list = ScreenList,
+        card = ScreenCard,
+        button = ScreenButton,
+        textField = ScreenTextField,
+    )
+    return A2uiCatalog(
+        catalogId = basic.id,
+        components = basic.components + kylleneCustomA2uiComponents,
+        functions = basic.functions,
+        themeSchema = basic.themeSchema,
+        title = KYLLENE_A2UI_CATALOG_TITLE,
+        description = KYLLENE_A2UI_CATALOG_DESCRIPTION,
+    )
+}
+
+/** Exports Kyllene's registered A2UI catalog as a JSON Schema string for capability metadata and tests. */
+internal fun kylleneA2uiCatalogSchemaJson(context: Context): String =
+    kylleneA2uiCatalog(context).toJsonSchemaString()
 
 /** The app's colors in Material's roles, so the catalog's components look like the rest of the chat. */
 @Composable
-private fun materialColors(): ColorScheme {
+internal fun materialColors(): ColorScheme {
     val dark = Theme[colors][background].luminance() < 0.5f
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
@@ -432,7 +455,7 @@ private fun materialColors(): ColorScheme {
  * and the rest are no bigger than a heading, so a screen with three headings doesn't shout.
  */
 @Composable
-private fun materialType(): Typography {
+internal fun materialType(): Typography {
     val display = Theme[typography][display]
     val title = Theme[typography][title]
     val heading = Theme[typography][heading]
@@ -492,7 +515,7 @@ private fun AgentColor(color: Color?, content: @Composable () -> Unit) {
 
 /** The app's corner radii in Material's shape steps: fields, menus and cards round off like the rest of the chat. */
 @Composable
-private fun materialShapes(): Shapes = Shapes(
+internal fun materialShapes(): Shapes = Shapes(
     extraSmall = RoundedCornerShape(Theme[radii][radiusSmall]),
     small = RoundedCornerShape(Theme[radii][radiusSmall]),
     medium = RoundedCornerShape(Theme[radii][radiusMedium]),
