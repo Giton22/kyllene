@@ -16,6 +16,7 @@ import dev.hermeskotlin.ui.voice.WatchCalls
 import dev.hermeskotlin.wearlink.CallPicture
 import java.io.ByteArrayOutputStream
 import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
@@ -33,10 +34,12 @@ val wearModule = module {
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
     single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
-    single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail) }
+    // The watch's live calls are kept with the phone's (LiveTranscripts).
+    single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail, transcripts = get()) }
     single { WearRequests(get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.
-    viewModelOf(::PhoneCallModel)
+    // Spelled out, for the live transcripts it keeps.
+    viewModel { PhoneCallModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), liveTranscripts = get()) }
 }
 
 internal fun callThumbnail(bytes: ByteArray): ByteArray? {
