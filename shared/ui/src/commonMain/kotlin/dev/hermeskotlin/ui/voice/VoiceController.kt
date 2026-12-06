@@ -264,14 +264,17 @@ class VoiceController(
     }
 
     /**
-     * Starts manual Talk while Kyllene's UI is hidden: requires [keepAlive] admission up front, marks the turn as
-     * out of sight so it ends without keeping an idle microphone once the turn finishes, and fails closed on refusal.
+     * Starts manual Talk while Kyllene's UI is hidden: queues [keepAlive] admission synchronously, waits for the
+     * foreground service acknowledgement (bounded by [admissionTimeoutMs]), runs [prepareCapture] only after admission
+     * succeeds, and fails closed without opening the microphone on refusal, timeout, or failed verification.
      */
     fun startBackgroundTalk(
         session: ChatSession,
         gateway: GatewayUrl,
         profile: String?,
         pauseMs: Long = VoiceActivity().silenceMs,
+        admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
+        prepareCapture: suspend () -> Boolean = { true },
     ): Boolean = startChatInternal(
         session = session,
         gateway = gateway,
@@ -281,6 +284,8 @@ class VoiceController(
         ringback = false,
         mode = VoiceMode.Manual,
         requireKeepAlive = true,
+        admissionTimeoutMs = admissionTimeoutMs,
+        prepareCapture = prepareCapture,
     )
 
     private fun startChatInternal(
@@ -292,6 +297,8 @@ class VoiceController(
         ringback: Boolean,
         mode: VoiceMode,
         requireKeepAlive: Boolean,
+        admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
+        prepareCapture: suspend () -> Boolean = { true },
     ): Boolean {
         if (chatJob?.isActive == true) return false
         cancelDictation()
@@ -307,6 +314,7 @@ class VoiceController(
         echoHolds = 0
         away = requireKeepAlive
         if (requireKeepAlive) outOfSight = true
+        val admitted = if (requireKeepAlive) CompletableDeferred<Boolean>() else null
         var windingDown = emptyList<Job>()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var ringing: Job? = null
@@ -314,6 +322,10 @@ class VoiceController(
                 // Inside the try, so an End while it waits still puts the panel back. One that hasn't ended by then
                 // is stuck, and no later chat waits on it again.
                 if (withTimeoutOrNull(WIND_DOWN_MS) { windingDown.joinAll() } == null) VoiceChats.forget(windingDown)
+                if (admitted != null) {
+                    val admittedOk = withTimeoutOrNull(admissionTimeoutMs) { admitted.await() } == true
+                    if (!admittedOk || !prepareCapture()) return@launch
+                }
                 ringing = if (ringback) launch {
                     try {
                         while (isActive) {
@@ -371,16 +383,33 @@ class VoiceController(
         }
         windingDown = VoiceChats.endOthers(this, job)
         // Held now, on the tap: Android only lets the microphone go to the background from the foreground.
-        held = keepAlive?.hold(
-            onEnd = ::stopChat,
-            onLost = {
-                held = false
-                // Refused after the app already went away: it can't listen from there.
-                if (away) stopChat()
-            },
-        ) == true
+        held = if (admitted != null) {
+            keepAlive?.holdWithAdmission(
+                onEnd = ::stopChat,
+                onLost = {
+                    if (chatJob === job) held = false
+                    admitted.complete(false)
+                    if (away && chatJob === job) stopChat()
+                },
+                onAdmitted = {
+                    if (chatJob === job && !job.isCancelled && !job.isCompleted) {
+                        admitted.complete(true)
+                    }
+                },
+            ) == true
+        } else {
+            keepAlive?.hold(
+                onEnd = ::stopChat,
+                onLost = {
+                    held = false
+                    // Refused after the app already went away: it can't listen from there.
+                    if (away) stopChat()
+                },
+            ) == true
+        }
         if (requireKeepAlive && !held) {
             chatJob = null
+            admitted?.cancel()
             VoiceChats.ended(job)
             _chat.value = VoiceChatState()
             job.cancel()
@@ -388,6 +417,7 @@ class VoiceController(
         }
         // After the hold, so a chat that can't start (its screen closing) still lets it go.
         job.invokeOnCompletion {
+            admitted?.cancel()
             VoiceChats.ended(job)
             if (chatJob === job || chatJob == null) held = false
             // The call service is one for all: up while a chat is on, here or on another screen, and let go once none
@@ -1599,6 +1629,8 @@ class VoiceController(
          * microphone lets go within a frame of the cancel, so what's still slow then is a socket closing.
          */
         const val WIND_DOWN_MS = 2_000L
+        /** Bounded wait for the platform foreground service to acknowledge foreground admission on background Talk. */
+        const val BACKGROUND_ADMISSION_TIMEOUT_MS = 5_000L
         /** Holds nobody talked through before the rest of a reply plays without listening over it. */
         const val MAX_ECHO_HOLDS = 2
         /** Times a question is asked before it's left for the screen. */

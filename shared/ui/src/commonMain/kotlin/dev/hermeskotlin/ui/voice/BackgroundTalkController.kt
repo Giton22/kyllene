@@ -85,6 +85,7 @@ class BackgroundTalkController(
     private var watchJobs: List<Job> = emptyList()
     private var verifiedAuth: Pair<Long, GatewayUrl>? = null
     private var activeTarget: VerifiedTalkTarget? = null
+    private var turnGeneration = 0L
     private var focusHeld = false
 
     private val _active = MutableStateFlow(false)
@@ -184,44 +185,44 @@ class BackgroundTalkController(
         if (prefs.phoneLive) return false
         if (!audioGate.hasMicrophonePermission() || audioGate.competingAudioActive()) return false
         val target = verifiedTarget() ?: return false
-        if (!audioGate.acquireFocus(onFocusLost = ::onFocusLost)) return false
+        releaseFocusIfHeld()
         if (connection.state.value is ConnectionState.Reconnecting) connection.retry()
+        val generation = ++turnGeneration
         activeTarget = target
-        focusHeld = true
         val started = voice.startBackgroundTalk(
             session = target.session,
             gateway = target.gateway,
             profile = target.profile,
             pauseMs = prefs.voicePause.millis,
+            prepareCapture = {
+                prepareAdmittedCapture(target, generation)
+            },
         )
         if (!started) {
-            activeTarget = null
-            releaseFocusIfHeld()
+            if (turnGeneration == generation) {
+                activeTarget = null
+            }
             onStateChanged?.invoke()
             return false
         }
         _active.value = true
         VoiceButton.rememberActed(downTime, device)
         onStateChanged?.invoke()
-        // Re-verify stored auth right after admission so a revoked session cannot keep recording.
-        scope.launch {
-            if (!isAuthorized(target.gateway) && activeTarget === target) {
-                verifiedAuth = null
-                stopHiddenTalk()
-            }
-        }
         return true
     }
 
     /** Explicit End (e.g., MediaSession stop or notification action): discards an in-flight Talk turn cleanly. */
     fun end() {
         val active = activeManualTalk()
-        if (active != null) {
+        if (active === voice && voice.chat.value.phase == VoicePhase.Connecting) {
+            stopHiddenTalk()
+        } else if (active != null) {
             active.end()
         } else if (voice.chat.value.phase != VoicePhase.Off) {
             stopHiddenTalk()
         }
         if (voice.chat.value.phase == VoicePhase.Off) {
+            turnGeneration++
             activeTarget = null
             releaseFocusIfHeld()
             _active.value = false
@@ -256,6 +257,48 @@ class BackgroundTalkController(
         return candidate.takeIf { verifiedAuth == (it.ownerVersion to it.gateway) }
     }
 
+    /**
+     * Runs only after the microphone foreground service has positively acknowledged foreground admission.
+     * Re-validates generation, scope, fresh authorization, permissions, and competing audio before requesting
+     * transient audio focus and allowing microphone capture.
+     */
+    private suspend fun prepareAdmittedCapture(target: VerifiedTalkTarget, generation: Long): Boolean {
+        if (turnGeneration != generation || activeTarget !== target) return false
+        if (!isTurnStillEligible(target)) return false
+        if (!audioGate.hasMicrophonePermission() || audioGate.competingAudioActive()) return false
+        val authorizedNow = isAuthorized(target.gateway)
+        if (!authorizedNow) {
+            verifiedAuth = null
+            return false
+        }
+        if (turnGeneration != generation || activeTarget !== target || !isTurnStillEligible(target)) return false
+        if (!audioGate.hasMicrophonePermission() || audioGate.competingAudioActive()) return false
+        val focused = audioGate.acquireFocus(onFocusLost = {
+            if (turnGeneration == generation) {
+                onFocusLost()
+            }
+        })
+        if (!focused) return false
+        focusHeld = true
+        return true
+    }
+
+    private fun isTurnStillEligible(target: VerifiedTalkTarget): Boolean =
+        host.session.value === target.session &&
+            host.ownerVersion.value == target.ownerVersion &&
+            target.session.state.value.storedSessionId == target.storedSessionId &&
+            gateways.list.value.current?.gatewayUrl == target.gateway &&
+            connection.state.value !is ConnectionState.SessionExpired &&
+            connection.state.value !is ConnectionState.Failed &&
+            (connection.state.value as? ConnectionState.Connected)?.let { it.gateway == target.gateway } != false &&
+            settings.settings.value?.phoneLive == false &&
+            !isWatchCallActive() &&
+            !isReadAloudActive() &&
+            !VoiceChats.reading &&
+            !isDictationActive() &&
+            !VoiceChats.dictating &&
+            isProfileAllowed(target.session)
+
     private suspend fun reconcile() {
         val ownRunning = voice.chat.value.phase != VoicePhase.Off
         if (!ownRunning) {
@@ -264,17 +307,7 @@ class BackgroundTalkController(
             _active.value = false
         } else {
             val runningTarget = activeTarget
-            val stillValid = runningTarget != null &&
-                host.session.value === runningTarget.session &&
-                host.ownerVersion.value == runningTarget.ownerVersion &&
-                gateways.list.value.current?.gatewayUrl == runningTarget.gateway &&
-                connection.state.value !is ConnectionState.SessionExpired &&
-                connection.state.value !is ConnectionState.Failed &&
-                settings.settings.value?.phoneLive != true &&
-                !isWatchCallActive() &&
-                !isReadAloudActive() &&
-                !VoiceChats.reading &&
-                isProfileAllowed(runningTarget.session)
+            val stillValid = runningTarget != null && isTurnStillEligible(runningTarget)
             if (!stillValid) {
                 stopHiddenTalk()
             }
@@ -303,6 +336,7 @@ class BackgroundTalkController(
     }
 
     private fun stopHiddenTalk() {
+        turnGeneration++
         activeTarget = null
         releaseFocusIfHeld()
         _active.value = false

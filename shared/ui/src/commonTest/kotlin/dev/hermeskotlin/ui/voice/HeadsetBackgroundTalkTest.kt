@@ -563,10 +563,14 @@ class HeadsetBackgroundTalkTest {
         assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_500L, device = 2))
         h.audioGate.competingAudio = false
 
-        // Refused audio focus fails closed without opening the microphone.
+        // Refused audio focus after admission fails closed without opening the microphone or keeping the FGS held.
         h.audioGate.grantsFocus = false
-        assertFalse(h.controller.onPress(down = true, repeat = 0, downTime = 6_600L, device = 2))
+        assertTrue(h.controller.onPress(down = true, repeat = 0, downTime = 6_600L, device = 2))
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, h.voice.chat.value.phase)
         assertEquals(0, h.recorder.recordings)
+        assertFalse(h.keeper.holding)
+        assertFalse(h.audioGate.focusHeld)
         h.audioGate.grantsFocus = true
 
         // Permanent focus loss mid-turn stops hidden Talk cleanly and allows a later legitimate press.
@@ -657,6 +661,7 @@ class HeadsetBackgroundTalkTest {
         scoped.controller.stop()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun delayedForegroundServiceAdmissionBlocksFocusAndRecordUntilAdmittedAndFailsClosedOnDenialOrEnd() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -679,9 +684,60 @@ class HeadsetBackgroundTalkTest {
         settings.update { it.copy(phoneLive = false) }
         val transcribes = mutableListOf<String>()
         val recorder = QuietManualRecorder()
-        // Models Android's real hold(): queues service start synchronously, while foreground admission happens later.
-        val keeper = FakeKeepAlive(grants = true)
+
+        // Models Android's real asynchronous FGS admission with generation tracking.
         var serviceAdmitted = false
+        val keeper = object : VoiceKeepAlive {
+            var holding = false
+            var holds = 0
+            var generation = 0L
+            private var pendingGen = 0L
+            private var onEnd: (() -> Unit)? = null
+            private var onLost: (() -> Unit)? = null
+            private var onAdmitted: (() -> Unit)? = null
+
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean =
+                holdWithAdmission(onEnd, onLost) {}
+
+            override fun holdWithAdmission(onEnd: () -> Unit, onLost: () -> Unit, onAdmitted: () -> Unit): Boolean {
+                holds++
+                pendingGen = ++generation
+                this.onEnd = onEnd
+                this.onLost = onLost
+                this.onAdmitted = onAdmitted
+                holding = true
+                return true
+            }
+
+            override fun release() {
+                generation++
+                holding = false
+                serviceAdmitted = false
+                onEnd = null
+                onLost = null
+                onAdmitted = null
+            }
+
+            fun admit(gen: Long = pendingGen) {
+                if (!holding || gen != generation) return
+                serviceAdmitted = true
+                val cb = onAdmitted
+                onAdmitted = null
+                cb?.invoke()
+            }
+
+            fun deny(gen: Long = pendingGen) {
+                if (gen != generation) return
+                val cb = onLost
+                generation++
+                holding = false
+                serviceAdmitted = false
+                onEnd = null
+                onLost = null
+                onAdmitted = null
+                cb?.invoke()
+            }
+        }
         val audioGate = object : BackgroundTalkAudioGate {
             var focusAcquires = 0
             var focusHeld = false
@@ -689,7 +745,6 @@ class HeadsetBackgroundTalkTest {
             override fun competingAudioActive(): Boolean = false
             override fun acquireFocus(onFocusLost: () -> Unit): Boolean {
                 focusAcquires++
-                // Android 15+ denies background audio focus until the foreground service is actually running.
                 if (!serviceAdmitted) return false
                 focusHeld = true
                 return true
@@ -706,6 +761,7 @@ class HeadsetBackgroundTalkTest {
             appScope = backgroundScope,
             keepAlive = keeper,
         )
+        var authorized = true
         val controller = BackgroundTalkController(
             host = host,
             gateways = gateways,
@@ -714,42 +770,89 @@ class HeadsetBackgroundTalkTest {
             voice = voice,
             audioGate = audioGate,
             scope = backgroundScope,
-            isAuthorized = { true },
+            isAuthorized = { authorized },
         )
         host.open(gateway, "session-eligible", "Eligible chat", profile = null)
         controller.start()
         testScheduler.runCurrent()
 
-        // Press must synchronously queue foreground service start without requesting focus or recording yet.
-        val accepted = controller.onPress(down = true, repeat = 0, downTime = 8_000L, device = 8)
+        // Press synchronously queues FGS start without requesting focus or opening the microphone yet.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_000L, device = 8))
         testScheduler.runCurrent()
-        assertTrue(accepted, "Hidden press must synchronously request foreground service admission")
-        assertEquals(1, keeper.holds, "Foreground service start must be queued before focus or microphone capture")
-        assertEquals(0, audioGate.focusAcquires, "Must not request audio focus before foreground service admission succeeds")
+        assertEquals(1, keeper.holds)
+        assertEquals(VoicePhase.Connecting, voice.chat.value.phase)
+        assertEquals(0, audioGate.focusAcquires)
         assertFalse(audioGate.focusHeld)
-        assertEquals(0, recorder.recordings, "Must not open microphone before foreground service admission succeeds")
+        assertEquals(0, recorder.recordings)
         assertEquals(0, transcribes.size)
 
-        // Denial before admission fails closed with zero focus, recording, or submission.
-        keeper.onLost?.invoke()
+        // Second press while still starting is consumed deterministically without submitting empty once admitted.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_100L, device = 8))
+        assertTrue(controller.onPress(down = false, repeat = 0, downTime = 8_100L, device = 8))
+        assertEquals(0, audioGate.focusAcquires)
+        assertEquals(0, recorder.recordings)
+
+        // Positive FGS admission now acquires focus and starts recording.
+        keeper.admit()
+        assertEquals(1, recorder.started.receive())
+        assertEquals(1, audioGate.focusAcquires)
+        assertTrue(audioGate.focusHeld)
+        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
+        assertEquals(0, recorder.finishes)
+
+        // Distinct press while listening submits once and releases focus and service hold.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_200L, device = 8))
+        voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        assertEquals(1, recorder.finishes)
+        assertEquals(1, transcribes.size)
+        assertFalse(keeper.holding)
+        assertFalse(audioGate.focusHeld)
+
+        // Denial while pending plus a late admission attempt leaves focus/record/submit unchanged.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_300L, device = 8))
+        val deniedGen = keeper.generation
+        testScheduler.runCurrent()
+        keeper.deny(deniedGen)
+        keeper.admit(deniedGen)
         testScheduler.runCurrent()
         assertEquals(VoicePhase.Off, voice.chat.value.phase)
-        assertEquals(0, audioGate.focusAcquires)
-        assertEquals(0, recorder.recordings)
-        assertEquals(0, transcribes.size)
+        assertEquals(1, audioGate.focusAcquires)
+        assertEquals(1, recorder.recordings)
 
-        // Explicit End while admission is pending also fails closed with zero focus, recording, or submission.
-        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_500L, device = 8))
+        // Explicit End while pending plus a late admission attempt leaves focus/record/submit unchanged.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_400L, device = 8))
+        val endedGen = keeper.generation
         testScheduler.runCurrent()
-        assertEquals(2, keeper.holds)
-        assertEquals(0, audioGate.focusAcquires)
-        assertEquals(0, recorder.recordings)
         controller.end()
+        keeper.admit(endedGen)
         testScheduler.runCurrent()
         assertEquals(VoicePhase.Off, voice.chat.value.phase)
-        assertEquals(0, audioGate.focusAcquires)
-        assertEquals(0, recorder.recordings)
-        assertEquals(0, transcribes.size)
+        assertEquals(1, audioGate.focusAcquires)
+        assertEquals(1, recorder.recordings)
+
+        // Revoked auth detected on fresh post-admission check aborts without focus/record and releases the FGS.
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_500L, device = 8))
+        val revokedGen = keeper.generation
+        testScheduler.runCurrent()
+        authorized = false
+        keeper.admit(revokedGen)
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, voice.chat.value.phase)
+        assertFalse(keeper.holding)
+        assertEquals(1, audioGate.focusAcquires)
+        assertEquals(1, recorder.recordings)
+
+        // Stalled service admission times out cleanly and releases the pending hold.
+        authorized = true
+        controller.refreshAuthorization()
+        assertTrue(controller.onPress(down = true, repeat = 0, downTime = 8_600L, device = 8))
+        testScheduler.advanceTimeBy(6_000L)
+        testScheduler.runCurrent()
+        assertEquals(VoicePhase.Off, voice.chat.value.phase)
+        assertFalse(keeper.holding)
+        assertEquals(1, audioGate.focusAcquires)
+        assertEquals(1, recorder.recordings)
         controller.stop()
     }
 }

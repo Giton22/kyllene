@@ -292,11 +292,14 @@ class HeadsetBackgroundTalkAndroidTest {
         val session = env.mediaSession.mediaSession
         assertNotNull(session)
         assertTrue(session.isActive)
+        val standbyState = session.controller.playbackState ?: env.mediaSession.playbackState
+        assertNotNull(standbyState, "Standby Talk MediaSession must publish a PlaybackState")
         assertEquals(
             PlaybackState.STATE_STOPPED,
-            session.controller.playbackState?.state,
+            standbyState.state,
             "Standby Talk MediaSession must not claim STATE_PLAYING",
         )
+        assertEquals(0f, standbyState.playbackSpeed)
 
         // Untrusted third-party controller must be rejected even with a valid ACTION_MEDIA_BUTTON key event.
         env.mediaSession.callerInfoProvider = { 10_999 to "com.untrusted.forger" }
@@ -326,10 +329,13 @@ class HeadsetBackgroundTalkAndroidTest {
 
         assertTrue(firstDown)
         assertTrue(firstUp)
+        assertTrue(voiceKeeper.holding)
+        val serviceIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(VoiceCallService::class.java.name, serviceIntent?.component?.className)
+        val serviceController = Robolectric.buildService(VoiceCallService::class.java, serviceIntent).create().startCommand(0, 1)
+        testScheduler.runCurrent()
         assertEquals(1, env.recorder.started.receive())
         assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
-        assertTrue(voiceKeeper.holding)
-        assertEquals(VoiceCallService::class.java.name, Shadows.shadowOf(app).nextStartedService?.component?.className)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
 
         val secondDown = env.mediaSession.callback.onMediaButtonEvent(
@@ -347,6 +353,7 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(1, env.transcribes.size)
         assertFalse(voiceKeeper.holding)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
+        serviceController.destroy()
     }
 
     @Test
@@ -361,9 +368,13 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, env.recorder.recordings)
         assertFalse(voiceKeeper.holding)
 
-        // Authentic system-routed ACTION_MEDIA_BUTTON with KEYCODE_HEADSETHOOK starts and finishes Talk.
+        // Authentic system-routed ACTION_MEDIA_BUTTON with KEYCODE_HEADSETHOOK queues VoiceCallService and records once admitted.
         receiver.onReceive(app, mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, 13_000L, 14, keyCode = KeyEvent.KEYCODE_HEADSETHOOK)))
         receiver.onReceive(app, mediaButtonIntent(keyEvent(KeyEvent.ACTION_UP, 13_000L, 14, keyCode = KeyEvent.KEYCODE_HEADSETHOOK)))
+        val serviceIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(VoiceCallService::class.java.name, serviceIntent?.component?.className)
+        val serviceController = Robolectric.buildService(VoiceCallService::class.java, serviceIntent).create().startCommand(0, 1)
+        testScheduler.runCurrent()
         assertEquals(1, env.recorder.started.receive())
         assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
@@ -376,11 +387,13 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(1, env.recorder.cancelled)
         assertEquals(0, env.transcribes.size)
         assertFalse(voiceKeeper.holding)
+        serviceController.destroy()
     }
 
     @Test
     fun competingAudioReadAloudAndOsFgsRefusalKeepPrecedenceAndFailClosed() = runTest {
         val env = createAndroidEnv()
+        env.mediaSession.callerInfoProvider = { Process.BLUETOOTH_UID to "com.android.bluetooth" }
         val audioManager = app.getSystemService(AudioManager::class.java)
 
         // Active music playback keeps precedence over starting hidden Talk.
@@ -570,14 +583,29 @@ class HeadsetBackgroundTalkAndroidTest {
         assertTrue(firstDown, "Trusted media-button press must queue foreground service start synchronously")
         assertTrue(firstUp)
         assertTrue(voiceKeeper.holding)
-        assertEquals(VoiceCallService::class.java.name, Shadows.shadowOf(app).nextStartedService?.component?.className)
+        val serviceIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(VoiceCallService::class.java.name, serviceIntent?.component?.className)
         assertEquals(0, gate.focusAcquires, "Must not request audio focus before VoiceCallService enters foreground")
         assertFalse(gate.focusHeld)
         assertEquals(0, env.recorder.recordings, "Must not open microphone before VoiceCallService enters foreground")
         assertEquals(0, env.transcribes.size)
 
+        // A second press while still pending admission is consumed without submitting an empty recording once admitted.
+        assertTrue(
+            env.mediaSession.callback.onMediaButtonEvent(
+                mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 25_500L, deviceId = 18)),
+            ),
+        )
+        assertTrue(
+            env.mediaSession.callback.onMediaButtonEvent(
+                mediaButtonIntent(keyEvent(KeyEvent.ACTION_UP, downTime = 25_500L, deviceId = 18)),
+            ),
+        )
+        assertEquals(0, gate.focusAcquires)
+        assertEquals(0, env.recorder.recordings)
+
         // Now run the real VoiceCallService.onStartCommand so ServiceCompat.startForeground actually succeeds.
-        val serviceController = Robolectric.buildService(VoiceCallService::class.java).create()
+        val serviceController = Robolectric.buildService(VoiceCallService::class.java, serviceIntent).create()
         currentService = serviceController.get()
         serviceController.startCommand(0, 1)
         testScheduler.runCurrent()
@@ -589,6 +617,7 @@ class HeadsetBackgroundTalkAndroidTest {
         assertTrue(gate.focusHeld)
         assertEquals(1, env.recorder.started.receive())
         assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
+        assertEquals(0, env.recorder.finishes)
         assertNull(Shadows.shadowOf(app).nextStartedActivity)
 
         // Second distinct press submits the quiet valid recording once and releases focus and service hold.
@@ -630,6 +659,8 @@ class HeadsetBackgroundTalkAndroidTest {
             ),
         )
         testScheduler.runCurrent()
+        val deniedIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(VoiceCallService::class.java.name, deniedIntent?.component?.className)
         assertTrue(voiceKeeper.holding)
         assertEquals(0, gate.focusAcquires)
         assertEquals(0, env.recorder.recordings)
@@ -643,7 +674,7 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, env.recorder.recordings)
         assertEquals(0, env.transcribes.size)
 
-        val lateDenied = Robolectric.buildService(VoiceCallService::class.java).create()
+        val lateDenied = Robolectric.buildService(VoiceCallService::class.java, deniedIntent).create()
         currentService = lateDenied.get()
         lateDenied.startCommand(0, 1)
         testScheduler.runCurrent()
@@ -661,6 +692,8 @@ class HeadsetBackgroundTalkAndroidTest {
             ),
         )
         testScheduler.runCurrent()
+        val endedIntent = Shadows.shadowOf(app).nextStartedService
+        assertEquals(VoiceCallService::class.java.name, endedIntent?.component?.className)
         assertTrue(voiceKeeper.holding)
         assertEquals(0, gate.focusAcquires)
         assertEquals(0, env.recorder.recordings)
@@ -670,7 +703,7 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(VoicePhase.Off, env.voice.chat.value.phase)
         assertFalse(voiceKeeper.holding)
 
-        val lateEnded = Robolectric.buildService(VoiceCallService::class.java).create()
+        val lateEnded = Robolectric.buildService(VoiceCallService::class.java, endedIntent).create()
         currentService = lateEnded.get()
         lateEnded.startCommand(0, 2)
         testScheduler.runCurrent()
@@ -679,6 +712,43 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, env.recorder.recordings)
         assertEquals(0, env.transcribes.size)
         lateEnded.destroy()
+        currentService = null
+
+        // Case 3: A stale start intent from an ended turn must not admit a newer pending turn.
+        assertTrue(
+            env.mediaSession.callback.onMediaButtonEvent(
+                mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 29_000L, deviceId = 19)),
+            ),
+        )
+        val staleIntent = Shadows.shadowOf(app).nextStartedService
+        env.mediaSession.callback.onStop()
+        testScheduler.runCurrent()
+
+        assertTrue(
+            env.mediaSession.callback.onMediaButtonEvent(
+                mediaButtonIntent(keyEvent(KeyEvent.ACTION_DOWN, downTime = 29_500L, deviceId = 19)),
+            ),
+        )
+        val freshIntent = Shadows.shadowOf(app).nextStartedService
+        testScheduler.runCurrent()
+
+        val serviceController = Robolectric.buildService(VoiceCallService::class.java, staleIntent).create()
+        currentService = serviceController.get()
+        serviceController.startCommand(0, 3)
+        testScheduler.runCurrent()
+        assertEquals(0, gate.focusAcquires, "Stale generation start must not admit the newer turn")
+        assertEquals(0, env.recorder.recordings)
+
+        // Now deliver the fresh generation intent: the newer turn admits cleanly.
+        serviceController.get().onStartCommand(freshIntent, 0, 4)
+        testScheduler.runCurrent()
+        assertEquals(1, gate.focusAcquires)
+        assertEquals(1, env.recorder.started.receive())
+        assertEquals(VoicePhase.Listening, env.voice.chat.value.phase)
+        env.mediaSession.callback.onStop()
+        env.voice.chat.first { it.phase == VoicePhase.Off }
+        testScheduler.runCurrent()
+        serviceController.destroy()
     }
 
     @Test
@@ -727,10 +797,18 @@ class HeadsetBackgroundTalkAndroidTest {
         assertEquals(0, env.recorder.recordings)
         assertFalse(voiceKeeper.holding)
 
-        // Trusted system/Bluetooth/own UIDs and the private non-exported system receiver remain accepted.
+        // Trusted system/Bluetooth/own UIDs, platform-certified controllers, and private receiver remain accepted.
         assertTrue(TalkMediaSession.isTrustedCaller(Process.SYSTEM_UID, "android", Process.myUid()))
         assertTrue(TalkMediaSession.isTrustedCaller(Process.BLUETOOTH_UID, "com.android.bluetooth", Process.myUid()))
         assertTrue(TalkMediaSession.isTrustedCaller(Process.myUid(), app.packageName, Process.myUid()))
+        assertTrue(
+            TalkMediaSession.isTrustedCaller(
+                uid = 10_500,
+                packageName = "com.android.systemui",
+                ownUid = Process.myUid(),
+                isPlatformSigned = { uid, pkg -> uid == 10_500 && pkg == "com.android.systemui" },
+            ),
+        )
 
         env.mediaSession.callerInfoProvider = { Process.SYSTEM_UID to "android" }
         assertTrue(

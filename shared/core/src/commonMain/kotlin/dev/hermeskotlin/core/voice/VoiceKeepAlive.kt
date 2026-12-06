@@ -12,5 +12,15 @@ interface VoiceKeepAlive {
      */
     fun hold(onEnd: () -> Unit, onLost: () -> Unit = {}): Boolean
 
+    /**
+     * Holds the voice chat up and invokes [onAdmitted] once the platform foreground service has actually entered
+     * foreground mode. Defaults to immediate admission for implementations without asynchronous service startup.
+     */
+    fun holdWithAdmission(
+        onEnd: () -> Unit,
+        onLost: () -> Unit = {},
+        onAdmitted: () -> Unit = {},
+    ): Boolean = hold(onEnd, onLost).also { queued -> if (queued) onAdmitted() }
+
     fun release()
 }

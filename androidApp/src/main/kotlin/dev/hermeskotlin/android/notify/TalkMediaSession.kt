@@ -95,7 +95,9 @@ class AndroidTalkAudioGate(
  *
  * Uses honest non-playing standby state ([PlaybackState.STATE_STOPPED], zero silent audio) so competing media players
  * keep Android's media-button priority, registers a private non-exported [TalkMediaButtonReceiver] for system routing,
- * and rejects untrusted third-party [MediaSession] controllers.
+ * and fails closed on absent, invalid, or untrusted [MediaSession] controllers. On API 26–27 where
+ * `MediaSession.getCurrentControllerInfo()` does not exist, direct `MediaSession.Callback` calls fail closed and
+ * system media-button routing relies on the private non-exported [TalkMediaButtonReceiver].
  */
 class TalkMediaSession(
     private val context: Context,
@@ -104,6 +106,8 @@ class TalkMediaSession(
     private val main = Handler(Looper.getMainLooper())
     private var started = false
     internal var mediaSession: MediaSession? = null
+        private set
+    internal var playbackState: PlaybackState? = null
         private set
 
     /** Returns `(uid, packageName)` for the active [MediaSession] IPC caller on API 28+, or null if unavailable. */
@@ -136,6 +140,7 @@ class TalkMediaSession(
         mediaSession?.isActive = false
         mediaSession?.release()
         mediaSession = null
+        playbackState = null
     }
 
     fun sync() {
@@ -147,13 +152,17 @@ class TalkMediaSession(
         val active = controller.sessionShouldBeActive
         if (!active) {
             mediaSession?.let { session ->
-                session.setPlaybackState(standbyState())
+                val state = standbyState()
+                playbackState = state
+                session.setPlaybackState(state)
                 session.isActive = false
             }
             return
         }
         val session = ensureSession()
-        session.setPlaybackState(standbyState())
+        val state = standbyState()
+        playbackState = state
+        session.setPlaybackState(state)
         session.isActive = true
     }
 
@@ -174,7 +183,9 @@ class TalkMediaSession(
         return MediaSession(context, SESSION_TAG).also { session ->
             session.setCallback(callback)
             bindPrivateMediaButtonReceiver(session)
-            session.setPlaybackState(standbyState())
+            val state = standbyState()
+            playbackState = state
+            session.setPlaybackState(state)
             mediaSession = session
         }
     }
@@ -196,8 +207,21 @@ class TalkMediaSession(
     }
 
     private fun isCurrentCallerTrusted(): Boolean {
-        val caller = callerInfoProvider() ?: return true
-        return isTrustedCaller(caller.first, caller.second, Process.myUid())
+        val caller = callerInfoProvider() ?: return false
+        return isTrustedCaller(
+            uid = caller.first,
+            packageName = caller.second,
+            ownUid = Process.myUid(),
+            isPlatformSigned = ::isPlatformSignedUid,
+        )
+    }
+
+    private fun isPlatformSignedUid(uid: Int, packageName: String): Boolean {
+        if (uid < 0 || packageName.isBlank()) return false
+        val pm = context.packageManager
+        val packages = pm.getPackagesForUid(uid) ?: return false
+        if (packageName !in packages) return false
+        return pm.checkSignatures("android", packageName) == PackageManager.SIGNATURE_MATCH
     }
 
     private fun readCurrentControllerInfo(): Pair<Int, String>? {
@@ -235,14 +259,21 @@ class TalkMediaSession(
         }
 
         /**
-         * Allows only system, Bluetooth, SystemUI, or Kyllene's own process to drive Talk's [MediaSession].
-         * Rejects untrusted third-party app controllers (including any foreign UID spoofing our package or `android`).
+         * Allows only Kyllene's own UID, stable Android system/Bluetooth UIDs (`SYSTEM_UID`, `BLUETOOTH_UID`, `0`),
+         * or a verified platform-signed SystemUI/Bluetooth controller. Rejects unknown/negative UIDs and any ordinary
+         * third-party app UID regardless of claimed `com.android.*` package name.
          */
-        internal fun isTrustedCaller(uid: Int, packageName: String, ownUid: Int): Boolean = when {
-            uid == ownUid -> true
-            uid == Process.SYSTEM_UID || uid == Process.BLUETOOTH_UID || uid == 0 -> true
-            packageName == "com.android.systemui" || packageName == "com.android.bluetooth" -> true
-            else -> false
+        internal fun isTrustedCaller(
+            uid: Int,
+            packageName: String,
+            ownUid: Int,
+            isPlatformSigned: (Int, String) -> Boolean = { _, _ -> false },
+        ): Boolean {
+            if (uid < 0) return false
+            if (uid == ownUid) return true
+            if (uid == Process.SYSTEM_UID || uid == Process.BLUETOOTH_UID || uid == 0) return true
+            return (packageName == "com.android.systemui" || packageName == "com.android.bluetooth") &&
+                isPlatformSigned(uid, packageName)
         }
     }
 }
