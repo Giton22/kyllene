@@ -6,7 +6,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationChannelCompat
@@ -87,11 +86,7 @@ class WatchWakeService : Service() {
             .build()
 
     private fun promoteToForeground(notification: Notification) {
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        } else {
-            0
-        }
+        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         val override = foregroundAdmitter
         if (override != null) {
             override(this, NOTIFICATION_ID, notification, type)

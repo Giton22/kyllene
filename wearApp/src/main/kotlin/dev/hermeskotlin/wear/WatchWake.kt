@@ -24,6 +24,7 @@ import dev.hermeskotlin.wearlink.WakeRecognizer
 import dev.hermeskotlin.wearlink.WakeWindowEnd
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -74,7 +75,7 @@ class WatchBackgroundCommandOwner(
      * Dispatches one background wake command on [scope]. Returns true if a verified Live call or ask was started.
      */
     suspend fun dispatch(scope: CoroutineScope, endMs: Int): Boolean {
-        if (!passesSyncGates()) return false
+        if (unsentJob != null || _capturing.value || !passesSyncGates()) return false
         val genBefore = profileReset()
         if (!synchronizeProfile()) return false
         if (profileReset() != genBefore) return false
@@ -84,7 +85,9 @@ class WatchBackgroundCommandOwner(
         if (!hasVerifiedTarget || choice.scope == null || choice.scope != phoneScope) return false
         if (!passesSyncGates()) return false
         awaitWakeReleased()
-        if (!passesSyncGates() || profileReset() != genBefore || store.phoneScope != phoneScope || store.chat.value != choice) {
+        if (unsentJob != null || _capturing.value || !passesSyncGates() || profileReset() != genBefore ||
+            store.phoneScope != phoneScope || store.chat.value != choice
+        ) {
             return false
         }
         if (liveVoice() && store.live.value) {
@@ -92,14 +95,16 @@ class WatchBackgroundCommandOwner(
             return true
         }
         quiet()
-        val job = scope.launch {
-            _capturing.value = true
+        fun stillOwnsCapture(job: Job?): Boolean = job != null && unsentJob === job && passesSyncGates() &&
+            profileReset() == genBefore && store.phoneScope == phoneScope && store.chat.value == choice
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext[Job]
             try {
+                if (!stillOwnsCapture(owner)) return@launch
+                _capturing.value = true
                 val audio = recordAudio(endMs.toLong())
                 if (audio == null || audio.isEmpty()) return@launch
-                if (!passesSyncGates() || profileReset() != genBefore || store.phoneScope != phoneScope || store.chat.value != choice) {
-                    return@launch
-                }
+                if (!stillOwnsCapture(owner)) return@launch
                 submitAsk(audio)
             } catch (e: CancellationException) {
                 throw e
@@ -107,10 +112,14 @@ class WatchBackgroundCommandOwner(
                 // Recorder unavailable or revoked mid-capture: stay silent, never invent or open UI.
             } finally {
                 _capturing.value = false
-                if (unsentJob === coroutineContext[Job]) unsentJob = null
+                if (unsentJob === owner) unsentJob = null
             }
         }
         unsentJob = job
+        if (!job.start()) {
+            if (unsentJob === job) unsentJob = null
+            return false
+        }
         return true
     }
 
@@ -124,7 +133,7 @@ class WatchBackgroundCommandOwner(
     }
 
     private fun passesSyncGates(): Boolean =
-        canRecord() && !deviceLocked() && standbyArmed() && !callActive() && !busy() && unsentJob?.isActive != true
+        canRecord() && !deviceLocked() && standbyArmed() && !callActive() && !busy()
 }
 
 /**

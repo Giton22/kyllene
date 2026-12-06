@@ -92,17 +92,15 @@ class PhoneWakeService : Service() {
     }
 
     private fun resolveKeeper(): PhoneWakeStandbyKeeper? =
-        testKeeper ?: GlobalContext.getOrNull()?.getOrNull()
+        GlobalContext.getOrNull()?.getOrNull()
 
     private fun resolveNotifications(): ChatNotifications? =
-        testNotifications ?: GlobalContext.getOrNull()?.getOrNull()
+        GlobalContext.getOrNull()?.getOrNull()
 
     companion object {
         const val ACTION_STOP = "dev.hermeskotlin.wake.STOP"
         private const val TAG = "PhoneWakeService"
 
-        internal var testKeeper: PhoneWakeStandbyKeeper? = null
-        internal var testNotifications: ChatNotifications? = null
         internal var foregroundAdmitter: ((Service, Int, Notification, Int) -> Unit)? = null
     }
 }
