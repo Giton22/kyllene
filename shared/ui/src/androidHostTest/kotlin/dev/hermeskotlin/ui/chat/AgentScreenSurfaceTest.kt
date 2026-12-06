@@ -1,16 +1,19 @@
 package dev.hermeskotlin.ui.chat
 
 import android.content.ComponentName
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.AgentScreen
@@ -134,6 +137,137 @@ class AgentScreenSurfaceTest {
         assertEquals("quiet-surface", surfaceId)
         val obj = payload as JsonObject
         assertEquals("allowed_click", (obj["event"] as? JsonPrimitive)?.contentOrNull)
+    }
+
+    @Test
+    fun blocksSemanticsActionsAndOpenUrlWhenTakesTapsIsFalse() {
+        val screen = actionsAndUrlScreen(surfaceId = "quiet-semantics-surface", url = "https://example.com/quiet")
+        var takesTaps by mutableStateOf(false)
+        var live by mutableStateOf(false)
+        val answers = CopyOnWriteArrayList<Pair<String, JsonElement>>()
+        val errors = CopyOnWriteArrayList<Pair<String, String>>()
+        val shadowApp = Shadows.shadowOf(RuntimeEnvironment.getApplication())
+        // Drain any prior activities before asserting.
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-quiet-semantics",
+                    screen = screen,
+                    live = live,
+                    takesTaps = takesTaps,
+                    onAnswer = { id, payload -> answers += id to payload },
+                    onFail = { id, msg -> errors += id to msg },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("Blocked action")).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasText("Open link")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(errors.isEmpty(), "unexpected draw errors: $errors")
+
+        // Invoke both pointer clicks and TalkBack/semantics OnClick while takesTaps is false.
+        composeRule.onNode(hasText("Blocked action") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Blocked action") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performClick()
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        assertTrue(answers.isEmpty(), "expected no outbound answers while takesTaps is false, got $answers")
+        assertNull(shadowApp.nextStartedActivity, "expected openUrl to be blocked while takesTaps is false")
+
+        // Flip to interactive on the same surface and fire an allowed event to flush the actor queue.
+        composeRule.runOnIdle {
+            live = true
+            takesTaps = true
+        }
+        composeRule.onNode(hasText("Allowed action") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { answers.isNotEmpty() }
+
+        val (surfaceId, payload) = answers.single()
+        assertEquals("quiet-semantics-surface", surfaceId)
+        val obj = payload as JsonObject
+        assertEquals("allowed_click", (obj["event"] as? JsonPrimitive)?.contentOrNull)
+        assertNull(shadowApp.nextStartedActivity, "blocked openUrl must not fire after re-enabling taps")
+
+        // Local openUrl works normally once takesTaps is true.
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { shadowApp.peekNextStartedActivity() != null }
+        val opened = shadowApp.nextStartedActivity
+        assertNotNull(opened)
+        assertEquals(Intent.ACTION_VIEW, opened.action)
+        assertEquals("https://example.com/quiet", opened.dataString)
+    }
+
+    @Test
+    fun togglingTakesTapsUpdatesInterceptionWithoutLosingSurfaceState() {
+        val screen = formAndUrlScreen(surfaceId = "toggle-surface", url = "https://example.com/toggle")
+        var takesTaps by mutableStateOf(true)
+        var live by mutableStateOf(true)
+        val answers = CopyOnWriteArrayList<Pair<String, JsonElement>>()
+        val errors = CopyOnWriteArrayList<Pair<String, String>>()
+        val shadowApp = Shadows.shadowOf(RuntimeEnvironment.getApplication())
+        while (shadowApp.nextStartedActivity != null) {
+            // drain
+        }
+
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                AgentScreenSurface(
+                    key = "a2ui-toggle-taps",
+                    screen = screen,
+                    live = live,
+                    takesTaps = takesTaps,
+                    onAnswer = { id, payload -> answers += id to payload },
+                    onFail = { id, msg -> errors += id to msg },
+                )
+            }
+        }
+
+        composeRule.waitUntil(WAIT_MS) {
+            composeRule.onAllNodes(hasText("Submit")).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasText("Open link")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(errors.isEmpty(), "unexpected draw errors: $errors")
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("Ada")
+        composeRule.onNode(hasText("Submit") and hasClickAction()).performClick()
+        composeRule.waitUntil(WAIT_MS) { answers.isNotEmpty() }
+        val firstPayload = answers.single().second as JsonObject
+        assertEquals("Ada", ((firstPayload["data"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull)
+        answers.clear()
+
+        // Move the card into quiet/history mode without changing key or screen.
+        composeRule.runOnIdle {
+            live = false
+            takesTaps = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText("Ada")).assertIsDisplayed()
+
+        composeRule.onNode(hasText("Submit") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("Open link") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        // Re-enable taps and fire a distinct action to flush the actor queue and verify state persisted.
+        composeRule.runOnIdle {
+            live = true
+            takesTaps = true
+        }
+        composeRule.onNode(hasText("Confirm") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(WAIT_MS) { answers.isNotEmpty() }
+
+        val (surfaceId, payload) = answers.single()
+        assertEquals("toggle-surface", surfaceId)
+        val obj = payload as JsonObject
+        assertEquals("confirm_click", (obj["event"] as? JsonPrimitive)?.contentOrNull)
+        assertEquals("Ada", ((obj["data"] as? JsonObject)?.get("name") as? JsonPrimitive)?.contentOrNull)
+        assertNull(shadowApp.nextStartedActivity, "openUrl invoked while quiet must not execute")
     }
 
     @Test
@@ -360,6 +494,110 @@ class AgentScreenSurfaceTest {
                     "action": {"event": {"name": "allowed_click", "context": {}}}
                   },
                   {"id": "allowed_label", "component": "Text", "text": "Allowed action"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        ),
+        surfaceIds = setOf(surfaceId),
+        wait = true,
+    )
+
+    private fun actionsAndUrlScreen(surfaceId: String, url: String): AgentScreen = AgentScreen(
+        messages = listOf(
+            """
+            {
+              "version": "v0.9",
+              "createSurface": {
+                "surfaceId": "$surfaceId",
+                "catalogId": "$BASIC_CATALOG_ID"
+              }
+            }
+            """.trimIndent(),
+            """
+            {
+              "version": "v0.9",
+              "updateComponents": {
+                "surfaceId": "$surfaceId",
+                "components": [
+                  {"id": "root", "component": "Column", "children": ["blocked_button", "url_button", "allowed_button"]},
+                  {
+                    "id": "blocked_button",
+                    "component": "Button",
+                    "child": "blocked_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "blocked_click", "context": {}}}
+                  },
+                  {"id": "blocked_label", "component": "Text", "text": "Blocked action"},
+                  {
+                    "id": "url_button",
+                    "component": "Button",
+                    "child": "url_label",
+                    "variant": "default",
+                    "action": {"functionCall": {"call": "openUrl", "args": {"url": "$url"}}}
+                  },
+                  {"id": "url_label", "component": "Text", "text": "Open link"},
+                  {
+                    "id": "allowed_button",
+                    "component": "Button",
+                    "child": "allowed_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "allowed_click", "context": {}}}
+                  },
+                  {"id": "allowed_label", "component": "Text", "text": "Allowed action"}
+                ]
+              }
+            }
+            """.trimIndent(),
+        ),
+        surfaceIds = setOf(surfaceId),
+        wait = true,
+    )
+
+    private fun formAndUrlScreen(surfaceId: String, url: String): AgentScreen = AgentScreen(
+        messages = listOf(
+            """
+            {
+              "version": "v0.9",
+              "createSurface": {
+                "surfaceId": "$surfaceId",
+                "catalogId": "$BASIC_CATALOG_ID",
+                "sendDataModel": true
+              }
+            }
+            """.trimIndent(),
+            """
+            {
+              "version": "v0.9",
+              "updateComponents": {
+                "surfaceId": "$surfaceId",
+                "components": [
+                  {"id": "root", "component": "Column", "children": ["name_field", "submit_button", "url_button", "confirm_button"]},
+                  {"id": "name_field", "component": "TextField", "label": "Name", "value": {"path": "/name"}, "variant": "shortText"},
+                  {
+                    "id": "submit_button",
+                    "component": "Button",
+                    "child": "submit_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "form_submitted", "context": {"name": {"path": "/name"}}}}
+                  },
+                  {"id": "submit_label", "component": "Text", "text": "Submit"},
+                  {
+                    "id": "url_button",
+                    "component": "Button",
+                    "child": "url_label",
+                    "variant": "default",
+                    "action": {"functionCall": {"call": "openUrl", "args": {"url": "$url"}}}
+                  },
+                  {"id": "url_label", "component": "Text", "text": "Open link"},
+                  {
+                    "id": "confirm_button",
+                    "component": "Button",
+                    "child": "confirm_label",
+                    "variant": "primary",
+                    "action": {"event": {"name": "confirm_click", "context": {}}}
+                  },
+                  {"id": "confirm_label", "component": "Text", "text": "Confirm"}
                 ]
               }
             }
