@@ -91,4 +91,16 @@
     <string name="voice_error_live_unavailable">La voix en direct n'est pas configurée pour ce profil sur votre passerelle. Désactivez Téléphone en direct pour enregistrer des demandes.</string>
     <string name="settings_phone_live">Téléphone en direct</string>
     <string name="settings_phone_live_detail">Désactivé : un chat vocal enregistre une demande jusqu'à ce que vous l'envoyiez. Activé : il lance un appel en direct.</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Phrase d'activation sur le téléphone</string>
+    <string name="settings_phone_wake_detail">Écoute seulement 5 secondes à l'ouverture d'un chat, avec la reconnaissance vocale de ce téléphone. Jamais en arrière-plan ni écran éteint. Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_watch_wake">Phrase d'activation sur la montre</string>
+    <string name="settings_watch_wake_detail">Écoute seulement 5 secondes quand l'écran de la montre s'allume avec l'app ouverte, avec la reconnaissance vocale de la montre. Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_wake_phrases">Phrases d'activation</string>
+    <string name="settings_wake_phrases_detail">Séparées par des espaces ; * remplace des caractères dans un mot. Vide, ni le téléphone ni la montre n'écoutent, même interrupteur activé.</string>
+    <string name="settings_wake_save">Enregistrer les phrases</string>
+    <string name="settings_wake_end">Fin après un silence</string>
+    <string name="settings_wake_end_detail">Seulement pour les demandes lancées par une phrase d'activation.</string>
+    <string name="settings_wake_seconds">%1$s secondes</string>
+    <string name="settings_wake_state_no_microphone">Autorisez le micro pour activer la phrase d'activation du téléphone.</string>
 </resources>

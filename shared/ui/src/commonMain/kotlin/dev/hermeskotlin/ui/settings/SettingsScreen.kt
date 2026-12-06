@@ -805,6 +805,9 @@ internal fun SettingsView(
                             onCheckedChange = { on -> onUpdate { it.copy(phoneLive = on) } },
                         )
                         Divider()
+                        // The phone's and the watch's wake phrase.
+                        WakePhraseSettings(settings, onUpdate)
+                        Divider()
                     }
                     SwitchRow(
                         title = stringResource(Res.string.settings_dictation),
@@ -1435,7 +1438,7 @@ private fun CallTargetRow(target: CallTarget, faces: BotFaces, onClick: () -> Un
 
 /** A label with its control underneath, for controls too wide to sit at the end of a row. */
 @Composable
-private fun Field(title: String, detail: String? = null, control: @Composable () -> Unit) {
+internal fun Field(title: String, detail: String? = null, control: @Composable () -> Unit) {
     if (!settingShown(title, detail)) return
     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

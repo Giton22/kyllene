@@ -112,6 +112,9 @@ class MainActivity : ComponentActivity() {
                 listening.value = Listening()
             }
         }
+        // The wake phrase starts here while the app shows, and doesn't listen over the app's own recording.
+        app.wake.inApp = wakeStart
+        lifecycleScope.launch { listening.collect { app.wake.appRecording.value = it.recording } }
         // A call keeps the screen on: with it off, the activity stops, and the call with it.
         lifecycleScope.launch {
             app.link.call.collect { call ->
@@ -132,6 +135,43 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.callDisplay.refresh()
+        app.wake.appShown()
+    }
+
+    override fun onDestroy() {
+        if (app.wake.inApp === wakeStart) app.wake.inApp = null
+        app.wake.appRecording.value = false
+        super.onDestroy()
+    }
+
+    /**
+     * The wake phrase was heard with the app showing, and its recognizer has let go of the microphone (allowed
+     * already: it only listens then, so nothing is asked here). As the mic: a live call with Talk live on and the
+     * gateway live, else one recorded request that ends on the wake setting's quiet spell ([endMs]).
+     */
+    private val wakeStart: (Int) -> Unit = { endMs -> wake(endMs) }
+
+    private fun wake(endMs: Int) {
+        if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        defaultCallJob?.cancel()
+        permissionDefault = null
+        callPermissionPending = false
+        callGeneration = null
+        defaultCallJob = lifecycleScope.launch {
+            if (!ready()) return@launch
+            inputGeneration = app.link.profileReset.value
+            if (app.link.liveVoice.value && app.store.live.value) {
+                app.link.dismissCall()
+                listening.value = Listening()
+                app.wake.released()
+                app.link.startCall()
+            } else {
+                // Nothing of the last reply may play while it records.
+                app.link.quiet()
+                record(endMs.toLong())
+            }
+        }
     }
 
     private val notificationsAllowed = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -170,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        app.wake.appHidden()
         // Out of sight, a recording or a call would go on hearing the room.
         recordingJob?.cancel()
         if (!isChangingConfigurations) {
@@ -220,6 +261,8 @@ class MainActivity : ComponentActivity() {
         defaultCallJob = lifecycleScope.launch {
             if (!ready()) return@launch
             inputGeneration = app.link.profileReset.value
+            // A wake phrase window's recognizer lets go of the microphone first.
+            app.wake.released()
             if (!(app.link.liveVoice.value && app.store.live.value)) return@launch listen()
             app.link.dismissCall()
             listening.value = Listening()
@@ -272,13 +315,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("MissingPermission") // listen() checks it first.
-    private fun record() {
+    /** [silenceMs]: a wake-started request's quiet spell; null keeps the ask's own. */
+    @Suppress("MissingPermission") // listen() and wake() check it first.
+    private fun record(silenceMs: Long? = null) {
         if (recordingJob?.isActive == true) return
         val generation = app.link.profileReset.value
         listening.value = Listening(recording = true)
         recordingJob = lifecycleScope.launch {
-            recordAsk(listening, generation, { app.link.profileReset.value }, recorder::record) { audio ->
+            // A wake phrase window's recognizer lets go of the microphone first.
+            app.wake.released()
+            val take: suspend ((Float) -> Unit) -> ByteArray? =
+                if (silenceMs == null) recorder::record else { onLevel -> recorder.record(onLevel, silenceMs) }
+            recordAsk(listening, generation, { app.link.profileReset.value }, take) { audio ->
                 app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
             }
         }

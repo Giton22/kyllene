@@ -823,7 +823,8 @@ class ChatViewModel(
         if (draft.start == DraftStart.Typing) viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
     }
 
-    fun startVoiceChat(ringback: Boolean = false) {
+    /** [wakeEndMs]: the wake phrase started it, and its first recording ends on that quiet spell. */
+    fun startVoiceChat(ringback: Boolean = false, wakeEndMs: Int? = null) {
         val chat = session.value ?: return
         val target = target ?: return
         val now = settings.settings.value ?: AppSettings()
@@ -836,6 +837,7 @@ class ChatViewModel(
             now.voicePause.millis,
             ringback = ringback,
             mode = if (isDesktop || ringback) VoiceMode.Stock else phoneVoiceMode(now.phoneLive),
+            wakeEndMs = wakeEndMs,
         )
     }
 

@@ -1,6 +1,8 @@
 package dev.hermeskotlin.ui.voice
 
 import kotlinx.coroutines.flow.combine
+import dev.hermeskotlin.wearlink.WAKE_IDLE_MS
+import dev.hermeskotlin.wearlink.WakeEndSilence
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
@@ -182,6 +184,35 @@ class VoiceController(
             stopReading()
         }
         scope.coroutineContext[Job]?.invokeOnCompletion { quiet() }
+        // Whether this controller has the microphone or the speaker, for the wake phrase, which listens only while
+        // every voice on the phone is idle (Talk at Ready counts as idle).
+        scope.launch {
+            combine(_chat, _reading, _dictation) { chat, reading, dictation ->
+                chat.phase !in IDLE_PHASES || reading.key != null || dictation.active
+            }.collect { VoiceMedia.report(this@VoiceController, it) }
+        }
+        VoiceMedia.probe(this) { _chat.value.phase !in IDLE_PHASES || _reading.value.key != null || _dictation.value.active }
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            VoiceMedia.report(this@VoiceController, false)
+            VoiceMedia.probe(this@VoiceController, null)
+        }
+    }
+
+    /** The next recording ends on this quiet spell: it was started by the wake phrase. Once; null: none waiting. */
+    private var wakeEndMs: Long? = null
+
+    /**
+     * Talk is Ready and the wake phrase was heard: the next request is recorded, and a quiet spell of [endMs] ends
+     * it (nothing said within [WAKE_IDLE_MS], nothing is sent). Only when the press is taken: false, and nothing armed,
+     * otherwise, so a later Mic press is never cut short by it.
+     */
+    fun wakeTalk(endMs: Int): Boolean {
+        val presses = talkPresses
+        if (_chat.value.phase != VoicePhase.Ready || chatJob?.isActive != true || presses == null) return false
+        wakeEndMs = WakeEndSilence.clamp(endMs).toLong()
+        if (presses.trySend(Unit).isSuccess) return true
+        wakeEndMs = null
+        return false
     }
     private var speechJob: Job? = null
     /** The gateway whose speech socket couldn't open in this chat; its replies are read out once they're done. */
@@ -259,8 +290,14 @@ class VoiceController(
         ringback: Boolean = false,
         /** Talk or a live call for a chat started on the phone; the chat's own voice otherwise. */
         mode: VoiceMode = VoiceMode.Stock,
+        /**
+         * This chat was started by the wake phrase: its first recording ends on this quiet spell. Null: as ever.
+         * Every start sets it, so none is left over from before.
+         */
+        wakeEndMs: Int? = null,
     ) {
         if (chatJob?.isActive == true) return
+        this.wakeEndMs = wakeEndMs?.let { WakeEndSilence.clamp(it).toLong() }
         cancelDictation()
         // The voice chat has the speaker now.
         stopReading()
@@ -518,6 +555,8 @@ class VoiceController(
     /** Talk is Ready: record the next request (the Mic button, or the earphones). */
     fun talk() {
         if (_chat.value.phase == VoicePhase.Ready && chatJob?.isActive == true) {
+            // A press by hand records as Talk does, whatever a wake phrase asked for before.
+            wakeEndMs = null
             talkPresses?.trySend(Unit)
         }
     }
@@ -541,6 +580,10 @@ class VoiceController(
      */
     private suspend fun startLive(session: ChatSession, gateway: GatewayUrl, profile: String?, opener: CallReason?, onConnectionResult: suspend () -> Unit): Boolean {
         val calls = liveCalls ?: return false
+        // A live call has no recording for a wake phrase's quiet spell to end, and the wake phrase's recognizer
+        // lets go of the microphone before the call opens it.
+        wakeEndMs = null
+        VoiceMedia.wakeReleased()
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
         val call = calls.create() ?: return false
@@ -581,6 +624,7 @@ class VoiceController(
     }
 
     fun stopChat() {
+        wakeEndMs = null
         stoppedByUser = true
         chatJob?.cancel()
         chatJob = null
@@ -996,14 +1040,21 @@ class VoiceController(
             // Talk records only on a press.
             awaitTalk()
             if (!allowed()) return Heard.Broken
+            // A request the wake phrase started ends on its own quiet spell; then the chat is Ready as ever.
+            val wakeOrTalk = wakeEndMs?.let { end ->
+                wakeEndMs = null
+                VoiceActivity(speechLevel = activity.speechLevel, silenceMs = end, idleMs = WAKE_IDLE_MS, maxMs = Long.MAX_VALUE)
+            } ?: activity
             _chat.update { it.copy(phase = VoicePhase.Listening, level = 0f, hearing = false) }
             // Muted: the microphone stays shut until it's unmuted, between turns and for a question asked aloud alike.
             _chat.first { !it.muted }
             val recording = try {
                 unlessMuted({ null }) {
                     if (!allowed()) return@unlessMuted null
+                    // The wake phrase's recognizer lets go of the microphone first.
+                    VoiceMedia.wakeReleased()
                     recorder.record(
-                        activity,
+                        wakeOrTalk,
                         onLevel = { level ->
                             // Send asked for before the recorder started, which forgets it then.
                             if (talkSend) recorder.finish()

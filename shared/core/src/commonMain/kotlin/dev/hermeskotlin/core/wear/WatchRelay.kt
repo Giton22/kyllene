@@ -21,6 +21,11 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
+import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.wearlink.WakeClaim
+import dev.hermeskotlin.wearlink.WakeClaims
+import dev.hermeskotlin.wearlink.WakeEndSilence
+import dev.hermeskotlin.wearlink.WatchWakeSettings
 import dev.hermeskotlin.wearlink.DefaultCallTarget
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.voice.AudioApi
@@ -299,7 +304,23 @@ class WatchRelay(
         return PhoneStatus(signedIn, signedIn && reachable, failed = signedIn && state is ConnectionState.Failed,
             liveVoice = live, botChats = true, history = true, botProfile = botProfile, defaultCalls = true, profileSync = true,
             activeScope = gateway?.let { WatchScope(it.value, profiles.get(it)) },
-            scope = gateway?.let { WatchScope(it.value, profile) }) to gateway
+            scope = gateway?.let { WatchScope(it.value, profile) },
+            // The watch's wake phrase settings; not loaded yet, nothing is said, and the watch keeps its own.
+            wake = settings.settings.value?.let(::watchWakeSettings)) to gateway
+    }
+
+    /** One wake phrase start per utterance, the phone's own and the watch's ([WakeClaims]). */
+    val wakeClaims = WakeClaims(monotonicMillis())
+
+    /** Answers the watch [node]'s [claim] to start on its wake phrase. */
+    fun wakeClaim(node: String, claim: WakeClaim) {
+        val granted = wakeClaims.claim(claim.id)
+        scope.launch { outbox.sendSafely(node, WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(claim.id, granted))) }
+    }
+
+    /** Tells the watch [node] how the phone stands unasked, for its wake phrase settings changed here. */
+    fun wakeSettings(node: String) {
+        scope.launch { outbox.sendSafely(node, WearPaths.STATUS, WearJson.encode(currentStatus(null, null).first)) }
     }
 
     /** Whether [gateway]'s live voice was asked lately: the watch asks how the phone stands often, the gateway every few minutes. */
@@ -843,4 +864,17 @@ private inline fun safely(block: () -> Boolean): Boolean = try {
     throw e
 } catch (_: Exception) {
     false
+}
+
+/** The watch's wake phrase settings, from the phone's. */
+fun watchWakeSettings(s: AppSettings): WatchWakeSettings = WatchWakeSettings(
+    enabled = s.watchWake,
+    phrases = s.wakePhrases,
+    endSilenceMs = WakeEndSilence.clamp(s.wakeEndSilenceMs),
+)
+
+/** A monotonic clock in milliseconds from now. */
+internal fun monotonicMillis(): () -> Long {
+    val origin = kotlin.time.TimeSource.Monotonic.markNow()
+    return { origin.elapsedNow().inWholeMilliseconds }
 }

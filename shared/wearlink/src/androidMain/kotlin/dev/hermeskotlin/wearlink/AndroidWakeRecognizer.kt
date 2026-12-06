@@ -1,0 +1,139 @@
+package dev.hermeskotlin.wearlink
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognitionService
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+
+/**
+ * One session of the device's own [SpeechRecognizer] for [WakeLoop], on the main thread as it must be.
+ *
+ * The on-device recognizer where Android says it has one (Android 12 and later,
+ * [SpeechRecognizer.isOnDeviceRecognitionAvailable]); only that one is known to stay on the device. Otherwise the
+ * device's installed recognition service, asked to prefer offline: that is a request, and where the service sends the
+ * audio is up to it. Never this app's own assistant stub (Android can pick it as the default, but it recognizes
+ * nothing). Partial results are asked for, so a phrase is caught as it's said; [korean] asks for Korean. A
+ * session cancelled or replaced passes nothing on afterwards, and always lets go of the microphone.
+ */
+class AndroidWakeRecognizer(
+    private val context: Context,
+    /** Whether Android has an on-device recognizer here; the platform's answer unless a test says otherwise. */
+    private val onDeviceAvailable: (Context) -> Boolean = ::platformOnDevice,
+    private val korean: () -> Boolean,
+) : WakeRecognizer {
+
+    /** Whether this device can run it at all; null if it can, else why not. */
+    fun unavailable(): String? = if (!onDevice() && component() == null) NO_RECOGNIZER else null
+
+    private fun onDevice(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && onDeviceAvailable(context)
+
+    override suspend fun session(onReady: () -> Unit, onText: (String) -> Unit): WakeSessionEnd = withContext(Dispatchers.Main) {
+        val local = onDevice()
+        val selected = if (local) null else component() ?: return@withContext WakeSessionEnd.Unavailable(NO_RECOGNIZER)
+        val recognizer = try {
+            if (local && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            // The exact component found, never null (which would ask Android to choose its default again).
+            else SpeechRecognizer.createSpeechRecognizer(context, checkNotNull(selected))
+        } catch (e: RuntimeException) {
+            return@withContext WakeSessionEnd.Unavailable(e.message ?: NO_RECOGNIZER)
+        }
+        try {
+            suspendCancellableCoroutine<WakeSessionEnd> { continuation ->
+                // This session's: once it's over, whatever the recognizer still says goes nowhere.
+                var over = false
+                fun finish(end: WakeSessionEnd) {
+                    if (over) return
+                    over = true
+                    if (continuation.isActive) continuation.resume(end)
+                }
+                fun texts(bundle: Bundle?) {
+                    if (over) return
+                    bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.forEach(onText)
+                }
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { if (!over) onReady() }
+                    override fun onBeginningOfSpeech() = Unit
+                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onBufferReceived(buffer: ByteArray?) = Unit
+                    override fun onEndOfSpeech() = Unit
+                    override fun onPartialResults(partialResults: Bundle?) = texts(partialResults)
+                    override fun onEvent(eventType: Int, params: Bundle?) = Unit
+                    override fun onResults(results: Bundle?) {
+                        texts(results)
+                        finish(WakeSessionEnd.Quiet)
+                    }
+                    override fun onError(error: Int) = finish(
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> WakeSessionEnd.Quiet
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> WakeSessionEnd.Unavailable(NO_PERMISSION)
+                            ERROR_LANGUAGE_NOT_SUPPORTED, ERROR_LANGUAGE_UNAVAILABLE -> WakeSessionEnd.Unavailable(NO_LANGUAGE)
+                            else -> WakeSessionEnd.Failed(error)
+                        },
+                    )
+                })
+                continuation.invokeOnCancellation { over = true }
+                recognizer.startListening(intent())
+            }
+        } finally {
+            // Always let go of the microphone, before anything the wake phrase starts takes it: cancelled, replaced or done.
+            runCatching { recognizer.cancel() }
+            recognizer.destroy()
+        }
+    }
+
+    private fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .apply { if (korean()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, KOREAN) }
+
+    /** The configured or another installed recognizer, never this app's own. */
+    private fun component(): ComponentName? {
+        val own = context.packageName
+        fun eligible(candidate: ComponentName): Boolean = candidate.packageName != own && candidate !in WATCH_ASSISTANT_STUBS
+        // The system's choice is kept under a key the SDK doesn't list: a platform that won't let it be read just means
+        // the installed services are looked at instead.
+        val chosen = runCatching { Settings.Secure.getString(context.contentResolver, VOICE_RECOGNITION_SERVICE) }.getOrNull()
+            ?.let(ComponentName::unflattenFromString)?.takeIf(::eligible)
+        if (chosen != null) return chosen
+        return context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+            .filter(::eligible)
+            .sortedByDescending { it.packageName == GOOGLE }
+            .firstOrNull()
+    }
+
+    companion object {
+        /** Android 12 and later: whether an on-device recognizer is available here. */
+        fun platformOnDevice(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+
+        const val NO_RECOGNIZER = "no_recognizer"
+        const val NO_PERMISSION = "no_microphone_permission"
+        const val NO_LANGUAGE = "language_not_supported"
+        private const val KOREAN = "ko-KR"
+        private const val VOICE_RECOGNITION_SERVICE = "voice_recognition_service"
+        private const val GOOGLE = "com.google.android.googlequicksearchbox"
+        // The watch app's assistant declares a non-recognizing service under the phone's package id.
+        private const val WATCH_ASSISTANT_STUB = "dev.hermeskotlin.wear.assist.HeraldWearRecognitionService"
+        private val WATCH_ASSISTANT_STUBS = setOf(
+            ComponentName("dev.herald.android", WATCH_ASSISTANT_STUB),
+            ComponentName("dev.herald.android.dev", WATCH_ASSISTANT_STUB),
+        )
+        // SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED and _UNAVAILABLE, API 31; the same numbers before.
+        private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
+        private const val ERROR_LANGUAGE_UNAVAILABLE = 13
+    }
+}

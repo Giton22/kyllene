@@ -18,6 +18,8 @@ class HeraldWatch : Application() {
     override fun onCreate() {
         super.onCreate()
         callDisplay.refresh()
+        // The wake phrase; it listens only once the phone turns it on, in one window as the screen comes on.
+        wake.start()
     }
 
     /** A new language: the call channel takes its name, as the watch's notification settings list it. */
@@ -29,6 +31,7 @@ class HeraldWatch : Application() {
     val speech by lazy { SpeechOut(this) }
     val rings by lazy { WatchRings(this) }
     val link by lazy { WatchLink(this, store, speech, scope, rings) }
+    val wake by lazy { WatchWake(this, this) }
 
     /** Known to Herald alone: a call started by an intent ([MainActivity.answerCallIntent]) carries it, since any app can start that screen. */
     val callToken: String = UUID.randomUUID().toString()

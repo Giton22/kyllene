@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.settings
 
+import dev.hermeskotlin.wearlink.WakeEndSilence
+
 import dev.hermeskotlin.core.bots.SidebarMode
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
@@ -112,6 +114,17 @@ data class AppSettings(
      * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
      */
     val phoneLive: Boolean = false,
+    /**
+     * The phone's and the watch's wake phrase, each off until turned on. Heard in the device's one short window
+     * while the app is on screen, a phrase starts a live call (that device's Live on) or one request; it's never the
+     * request itself.
+     */
+    val phoneWake: Boolean = false,
+    val watchWake: Boolean = false,
+    /** The phrases, space-separated, as saved ([WakePhrases.normalize]); empty is none, and neither device listens. Both devices. */
+    val wakePhrases: String = "",
+    /** A quiet spell this long ends a request a wake phrase started (0.5–10 s); Talk's own recordings aren't affected. */
+    val wakeEndSilenceMs: Int = WakeEndSilence.DEFAULT_MS,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

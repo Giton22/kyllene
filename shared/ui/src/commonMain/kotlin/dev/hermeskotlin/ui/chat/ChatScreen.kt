@@ -333,6 +333,7 @@ import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoicePanel
 import dev.hermeskotlin.ui.voice.VoicePhase
 import dev.hermeskotlin.ui.voice.VoiceScreen
+import dev.hermeskotlin.ui.voice.WakeTarget
 import dev.hermeskotlin.ui.voice.briefError
 import dev.hermeskotlin.core.voice.readAloudText
 import dev.hermeskotlin.core.voice.speakableText
@@ -531,6 +532,20 @@ fun ChatScreen(
             viewModel.toggleDictation()
         }
     }
+    // The wake phrase starts this chat's voice, when it can speak replies. It listens only with the microphone
+    // allowed already (checked just before this), so nothing is asked for here: no permission dialog from a wake phrase.
+    val wakeOwner = remember { Any() }
+    val startFromWake by rememberUpdatedState { endMs: Int ->
+        if (hasSpeechPlayback) viewModel.startVoiceChat(wakeEndMs = endMs)
+    }
+    DisposableEffect(viewModel) {
+        WakeTarget.bind(wakeOwner, viewModel.voice) { endMs -> startFromWake(endMs) }
+        onDispose { WakeTarget.unbind(wakeOwner) }
+    }
+    // Only a resumed chat takes the wake phrase.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { WakeTarget.resumed(wakeOwner, true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { WakeTarget.resumed(wakeOwner, false) }
+    DisposableEffect(Unit) { onDispose { WakeTarget.resumed(wakeOwner, false) } }
     // Turning the phone rebuilds the screen without leaving it: the voice the chat owns plays on through it.
     val changingConfigurations = rememberChangingConfigurations()
     // Dictation stops when the app leaves the screen; a voice chat goes on like a call (VoiceController.onBackground).

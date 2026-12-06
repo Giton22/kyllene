@@ -91,4 +91,16 @@
     <string name="voice_error_live_unavailable">Az élő hang nincs beállítva ehhez a profilhoz az átjáródon. Kapcsold ki a Telefonos élő módot, hogy kéréseket rögzíts helyette.</string>
     <string name="settings_phone_live">Telefonos élő mód</string>
     <string name="settings_phone_live_detail">Ki: a hangcsevegés egy kérést rögzít, amíg el nem küldöd. Be: élő hívást indít.</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Ébresztőkifejezés a telefonon</string>
+    <string name="settings_phone_wake_detail">Csak 5 másodpercig figyel, amikor egy csevegés megnyílik, a telefon beszédfelismerésével. Soha nem a háttérben vagy kikapcsolt képernyővel. Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
+    <string name="settings_watch_wake">Ébresztőkifejezés az órán</string>
+    <string name="settings_watch_wake_detail">Csak 5 másodpercig figyel, amikor az óra képernyője bekapcsol nyitott alkalmazással, az óra beszédfelismerésével. Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
+    <string name="settings_wake_phrases">Ébresztőkifejezések</string>
+    <string name="settings_wake_phrases_detail">Szóközzel elválasztva; a * egy szón belüli karaktereket helyettesít. Üresen sem a telefon, sem az óra nem figyel, akkor sem, ha a kapcsolója be van kapcsolva.</string>
+    <string name="settings_wake_save">Kifejezések mentése</string>
+    <string name="settings_wake_end">Vége csend után</string>
+    <string name="settings_wake_end_detail">Csak ébresztőkifejezéssel indított kérésekhez.</string>
+    <string name="settings_wake_seconds">%1$s másodperc</string>
+    <string name="settings_wake_state_no_microphone">Engedélyezd a mikrofont a telefon ébresztőkifejezésének bekapcsolásához.</string>
 </resources>
