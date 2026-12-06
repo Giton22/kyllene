@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -209,6 +210,7 @@ internal fun ReplyImage(
     val canAllowWeb = consentHost != null
     val canOpen = !canAllowWeb && selected?.painter != null
     val canRetry = !canAllowWeb && selected?.loadFailed == true
+    val readyImageBytes = selected?.takeUnless { it.loading }?.data?.bytes
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
@@ -222,6 +224,8 @@ internal fun ReplyImage(
                 .fillMaxWidth()
                 .then(gallerySize)
                 .handCursor(canAllowWeb || canOpen || canRetry)
+                // A file that cannot be displayed can still be saved from the keyboard.
+                .then(if (isDesktop && !canOpen && readyImageBytes != null) Modifier.focusable() else Modifier)
                 .clickable(enabled = canAllowWeb || canOpen || canRetry) {
                     when {
                         canAllowWeb -> onAllowWebImage()
@@ -270,9 +274,8 @@ internal fun ReplyImage(
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
             ReplyFile(
                 item,
-                download = selected?.data?.bytes?.let { loaded -> suspend { FileDownload.Ready(loaded) } },
                 insidePreview = true,
-                showName = false,
+                imageBytes = readyImageBytes,
                 visible = !isDesktop || hovered || focused,
             )
         } else {
@@ -354,7 +357,7 @@ internal fun ReplyFile(
     item: ReplyMedia,
     download: (suspend () -> FileDownload)? = null,
     insidePreview: Boolean = false,
-    showName: Boolean = true,
+    imageBytes: ByteArray? = null,
     visible: Boolean = true,
 ) {
     val load = LocalMediaLoader.current
@@ -363,20 +366,25 @@ internal fun ReplyFile(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    val imageActions = insidePreview && item.isImage
+    val enabled = !imageActions || imageBytes != null
 
-    fun withBytes(action: suspend (ByteArray) -> Unit) {
-        if (busy) return
+    fun withBytes(action: suspend (ByteArray, String) -> Unit) {
+        if (busy || !enabled) return
         busy = true
         scope.launch {
             try {
-                if (download != null) {
-                    when (val result = download()) {
-                        is FileDownload.Ready -> action(result.bytes)
+                when {
+                    imageActions -> imageBytes?.let { action(it, item.name.withImageExtension(it)) }
+                    download != null -> when (val result = download()) {
+                        is FileDownload.Ready -> action(result.bytes, item.name)
                         is FileDownload.Failed -> notify(fileProblemWords(result.problem))
                     }
-                } else {
-                    val bytes = load(item.source)
-                    if (bytes == null) notify(getString(Res.string.chat_get_failed_named, item.name)) else action(bytes)
+                    else -> {
+                        val bytes = load(item.source)
+                        if (bytes == null) notify(getString(Res.string.chat_get_failed_named, item.name))
+                        else action(bytes, item.name)
+                    }
                 }
             } finally {
                 busy = false
@@ -404,7 +412,7 @@ internal fun ReplyFile(
         if (!insidePreview) {
             UnstyledIcon(Lucide.File, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(22.dp))
         }
-        if (!showName) {
+        if (imageActions) {
             Spacer(Modifier.weight(1f))
         } else Column(Modifier.weight(1f)) {
             Text(item.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -416,8 +424,14 @@ internal fun ReplyFile(
             val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
             Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
-            IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), onClick = { withBytes { notify(actions.save(it, item.name)) } })
-            IconButton(shareIcon, contentDescription = shareNamed(item.name), onClick = { withBytes { actions.shareFailure(it, item.name)?.let(notify) } })
+            IconButton(
+                Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
+                onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)) } },
+            )
+            IconButton(
+                shareIcon, contentDescription = shareNamed(item.name), enabled = enabled,
+                onClick = { withBytes { bytes, name -> actions.shareFailure(bytes, name)?.let(notify) } },
+            )
         }
     }
 }

@@ -1,9 +1,13 @@
 package dev.hermeskotlin.ui.chat
 
+import kotlin.math.abs
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
 import dev.hermeskotlin.core.media.GatewayFile
-import kotlin.math.abs
 
 /** Connection Allowlists, including WebRTC blocking, shipped in Chromium WebView 152. */
 internal fun supportsWidgetIsolation(version: String?): Boolean =
@@ -61,7 +65,7 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "function scan(){picks=[];var m=main(),all=document.querySelectorAll('body *');" +
     "for(var i=0;i<all.length&&picks.length<20;i++)if(all[i]!==m&&keeps(all[i]))picks.push(all[i])}" +
     "function height(){var b=document.body,d=document.documentElement;if(!b)return innerHeight;" +
-    "return Math.min(99999,Math.max(1,b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0))}" +
+    "return Math.min(99999,Math.max(b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0)||innerHeight)}" +
     "function report(){var m=main(),r=[];for(var i=0;i<picks.length;i++){var b=picks[i].getBoundingClientRect();" +
     "if(b.width>0&&b.height>0&&b.bottom>0&&b.top<innerHeight&&b.right>0&&b.left<innerWidth)" +
     "r.push([b.left,b.top,b.width,b.height].map(Math.round).join(','))}" +
@@ -106,20 +110,33 @@ internal fun widgetReport(title: String?): WidgetReport? {
     return WidgetReport('t' in ends, 'b' in ends, keeps, heights?.get(0), heights?.get(1))
 }
 
-/** Height-only viewport changes must not keep inflating a widget whose page follows that viewport. */
-internal class WidgetHeightTracker {
+/** Avoid feeding viewport-dependent layout back into the native frame. */
+internal class WidgetHeightTracker(private val clock: TimeSource = TimeSource.Monotonic) {
     private var lastContent = 0
     private var lastViewport = 0
+    private var lastResize: TimeMark? = null
+    private val recentHeights = ArrayDeque<Int>()
 
     fun measuredHeight(report: WidgetReport): Int? {
         val content = report.contentHeight ?: return null
         val viewport = report.viewportHeight ?: return null
-        val followsViewport = lastViewport != 0 && viewport != lastViewport &&
-            abs((content - lastContent) - (viewport - lastViewport)) <= 1
+        val viewportDelta = viewport - lastViewport
+        val contentDelta = content - lastContent
+        val followsViewport = lastViewport != 0 && viewportDelta != 0 &&
+            (contentDelta > 0 && viewportDelta > 0 || contentDelta < 0 && viewportDelta < 0)
         val unchanged = content == lastContent && viewport == lastViewport
         lastContent = content
         lastViewport = viewport
-        return content.takeUnless { unchanged || followsViewport || it == viewport }
+        if (unchanged || followsViewport || content == viewport) return null
+
+        // A widget can update after its resize event. Keep the larger height
+        // when rapid corrections revisit a smaller one, then allow later edits to shrink it.
+        if (lastResize?.elapsedNow()?.let { it >= 2.seconds } != false) recentHeights.clear()
+        if (content < viewport && content in recentHeights) return null
+        recentHeights.addLast(viewport)
+        if (recentHeights.size > 4) recentHeights.removeFirst()
+        lastResize = clock.markNow()
+        return content
     }
 }
 

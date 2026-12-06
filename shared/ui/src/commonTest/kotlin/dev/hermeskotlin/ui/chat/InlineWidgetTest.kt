@@ -1,5 +1,8 @@
 package dev.hermeskotlin.ui.chat
 
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+
 import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
@@ -126,6 +129,35 @@ class InlineWidgetTest {
         assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 340, viewportHeight = 310)))
         assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 340, viewportHeight = 310)))
         assertEquals(490, sizing.measuredHeight(WidgetReport(contentHeight = 490, viewportHeight = 310)))
+    }
+
+    @Test
+    fun responsiveWidgetHeightDoesNotBounceAcrossItsOwnViewportBreakpoint() {
+        val sizing = WidgetHeightTracker()
+        assertEquals(200, sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 280)))
+        assertEquals(400, sizing.measuredHeight(WidgetReport(contentHeight = 400, viewportHeight = 200)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 400)))
+    }
+
+    @Test
+    fun delayedViewportFeedbackSettlesButLaterEditsCanStillResizeTheWidget() {
+        val clock = TestTimeSource()
+        val sizing = WidgetHeightTracker(clock)
+        assertEquals(200, sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 280)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 200)))
+        assertEquals(430, sizing.measuredHeight(WidgetReport(contentHeight = 430, viewportHeight = 200)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 430, viewportHeight = 430)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 430)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 430, viewportHeight = 430)))
+        clock += 3.seconds
+        assertEquals(200, sizing.measuredHeight(WidgetReport(contentHeight = 200, viewportHeight = 430)))
+    }
+
+    @Test
+    fun viewportRelativeContentDoesNotKeepExpandingItsFrame() {
+        val sizing = WidgetHeightTracker()
+        assertEquals(336, sizing.measuredHeight(WidgetReport(contentHeight = 336, viewportHeight = 280)))
+        assertNull(sizing.measuredHeight(WidgetReport(contentHeight = 403, viewportHeight = 336)))
     }
 
     @Test
