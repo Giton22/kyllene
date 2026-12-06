@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.a2ui.A2uiSurface
 import androidx.compose.material3.a2ui.catalog.MaterialA2uiBasicCatalogV1Defaults
 import androidx.compose.material3.a2ui.catalog.materialA2uiBasicCatalogV1
@@ -24,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
@@ -34,11 +37,21 @@ import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.background
+import dev.hermeskotlin.designsystem.body
+import dev.hermeskotlin.designsystem.bodySmall
+import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.danger
+import dev.hermeskotlin.designsystem.dangerSoft
+import dev.hermeskotlin.designsystem.display
+import dev.hermeskotlin.designsystem.heading
+import dev.hermeskotlin.designsystem.label
 import dev.hermeskotlin.designsystem.onAccent
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
+import dev.hermeskotlin.designsystem.radiusMedium
+import dev.hermeskotlin.designsystem.radiusSmall
+import dev.hermeskotlin.designsystem.radiusXLarge
 import dev.hermeskotlin.designsystem.stroke
 import dev.hermeskotlin.designsystem.strokeStrong
 import dev.hermeskotlin.designsystem.surface
@@ -46,6 +59,8 @@ import dev.hermeskotlin.designsystem.surface2
 import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.text
 import dev.hermeskotlin.designsystem.textSecondary
+import dev.hermeskotlin.designsystem.title
+import dev.hermeskotlin.designsystem.typography
 
 private const val BASIC_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
 
@@ -123,20 +138,71 @@ internal class AgentScreenPreviewSamples : A2uiPreviewParameterProvider(
 )
 
 @Composable
+private fun previewMaterialColors(dark: Boolean) = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+    primary = Theme[colors][accent],
+    onPrimary = Theme[colors][onAccent],
+    primaryContainer = Theme[colors][accentSoft],
+    onPrimaryContainer = Theme[colors][accentText],
+    secondary = Theme[colors][accent],
+    onSecondary = Theme[colors][onAccent],
+    secondaryContainer = Theme[colors][accentSoft],
+    onSecondaryContainer = Theme[colors][accentText],
+    background = Theme[colors][surface],
+    onBackground = Theme[colors][text],
+    surface = Theme[colors][surface],
+    onSurface = Theme[colors][text],
+    surfaceVariant = Theme[colors][surface2],
+    onSurfaceVariant = Theme[colors][textSecondary],
+    surfaceContainerLowest = Theme[colors][surface],
+    surfaceContainerLow = Theme[colors][surface2],
+    surfaceContainer = Theme[colors][surface2],
+    surfaceContainerHigh = Theme[colors][surface3],
+    surfaceContainerHighest = Theme[colors][surface3],
+    outline = Theme[colors][strokeStrong],
+    outlineVariant = Theme[colors][stroke],
+    error = Theme[colors][danger],
+    errorContainer = Theme[colors][dangerSoft],
+    onErrorContainer = Theme[colors][danger],
+)
+
+@Composable
+private fun previewMaterialType(): Typography {
+    val display = Theme[typography][display]
+    val title = Theme[typography][title]
+    val heading = Theme[typography][heading]
+    val body = Theme[typography][body]
+    val small = Theme[typography][bodySmall]
+    val label = Theme[typography][label]
+    val caption = Theme[typography][caption]
+    val strong = body.copy(fontWeight = FontWeight.SemiBold)
+    return Typography(
+        displayLarge = display, displayMedium = display, displaySmall = display,
+        headlineLarge = title, headlineMedium = heading, headlineSmall = heading,
+        titleLarge = heading, titleMedium = strong, titleSmall = label,
+        bodyLarge = body, bodyMedium = body, bodySmall = small,
+        labelLarge = label, labelMedium = label, labelSmall = caption,
+    )
+}
+
+@Composable
+private fun previewMaterialShapes(): Shapes = Shapes(
+    extraSmall = RoundedCornerShape(Theme[radii][radiusSmall]),
+    small = RoundedCornerShape(Theme[radii][radiusSmall]),
+    medium = RoundedCornerShape(Theme[radii][radiusMedium]),
+    large = RoundedCornerShape(Theme[radii][radiusLarge]),
+    extraLarge = RoundedCornerShape(Theme[radii][radiusXLarge]),
+)
+
+@Composable
 private fun PreviewAgentScreenFrame(dark: Boolean, quiet: Boolean = false, content: @Composable () -> Unit) {
     HermesTheme(if (dark) ColorScheme.Dark else ColorScheme.Light) {
-        val base = if (dark) darkColorScheme() else lightColorScheme()
-        val mapped = base.copy(
-            primary = Theme[colors][accent], onPrimary = Theme[colors][onAccent],
-            primaryContainer = Theme[colors][accentSoft], onPrimaryContainer = Theme[colors][accentText],
-            background = Theme[colors][surface], onBackground = Theme[colors][text],
-            surface = Theme[colors][surface], onSurface = Theme[colors][text],
-            surfaceVariant = Theme[colors][surface2], onSurfaceVariant = Theme[colors][textSecondary],
-            surfaceContainerHigh = Theme[colors][surface3], surfaceContainerHighest = Theme[colors][surface3],
-            outline = Theme[colors][strokeStrong], outlineVariant = Theme[colors][stroke], error = Theme[colors][danger],
-        )
+        val mapped = previewMaterialColors(dark)
         val cardShape = RoundedCornerShape(Theme[radii][radiusLarge])
-        MaterialTheme(colorScheme = if (quiet) mapped.quieted() else mapped) {
+        MaterialTheme(
+            colorScheme = if (quiet) mapped.quieted() else mapped,
+            shapes = previewMaterialShapes(),
+            typography = previewMaterialType(),
+        ) {
             CompositionLocalProvider(
                 LocalContentColor provides Theme[colors][text],
                 LocalAgentScreenLoadsRemoteImages provides false,
