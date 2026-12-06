@@ -191,7 +191,7 @@
     <string name="chat_checkpoint">Checkpoint</string>
     <string name="chat_checkpoints_unchanged">Der Ordner ist wie bei diesem Checkpoint.</string>
 
-    <string name="chat_processes_title">Hintergrundprozesse</string>
+    <string name="chat_processes_title">Subagenten und Prozesse</string>
     <string name="chat_processes_subtitle">Vom Agenten in diesem Chat gestartet</string>
     <string name="chat_processes_none_running">Keiner läuft</string>
     <plurals name="chat_processes_running">

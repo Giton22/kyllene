@@ -211,7 +211,7 @@
     <string name="chat_checkpoints_unchanged">The folder is the same as at this checkpoint.</string>
 
     <!-- Background processes -->
-    <string name="chat_processes_title">Background processes</string>
+    <string name="chat_processes_title">Subagents &amp; Processes</string>
     <string name="chat_processes_subtitle">Started by the agent in this chat</string>
     <string name="chat_processes_none_running">None running</string>
     <plurals name="chat_processes_running">
