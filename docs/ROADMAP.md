@@ -94,6 +94,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Connect to `/api/ws` with subprotocols `hermes-gateway-v1` and `hermes-gateway-ticket.<t>`
 - [x] Newline-delimited JSON-RPC 2.0: requests, responses, notifications
 - [x] Wait for `gateway.ready`, then send `client.capabilities {server_requests: true}`
+- [x] Name the app to the gateway: `client.capabilities` and `session.create` carry `client {name, version?, kind?}` (`kyllene`, `mobile` on Android / `desktop` on the JVM app), the label the gateway shows for the session and reads in plugins and the prompt's identity trailer
 - [x] Handle server→client requests (`srq-<n>`) and answer them with the matching id (approval, clarify, sudo, secret, `vault.unlock_prompt`, `vault.code`, `vault.save_login`)
 - [x] Methods the app can't show (`preview.*`, `terminal.read`, `window.read`, `tour`) get the `4404` decline when the gateway counts declines (`client.capabilities` → `declines_not_shown`), so Desktop can still answer them and the agent stops waiting once every client declined; never `-32601`, which would settle them for Desktop too
 - [x] `gateway.ping` keepalive every 15 s, 45 s inbound deadline
