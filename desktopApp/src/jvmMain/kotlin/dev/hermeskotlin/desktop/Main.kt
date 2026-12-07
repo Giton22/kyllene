@@ -498,6 +498,7 @@ fun main(args: Array<String>) {
         ) {
             dialogOwner = window
             frame = window
+            KeepX11CanvasAligned(window)
             LaunchedEffect(windowRaise) {
                 if (windowRaise != 0) {
                     val current = launcherRaiseGuard
