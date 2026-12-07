@@ -113,4 +113,31 @@ class NoticesTest {
             afterOther.messages.filterIsInstance<ChatMessage.Notice>().map { it.text },
         )
     }
+
+    @Test
+    fun emptyTurnCompletionCoalescesAdjacentIdenticalNotices() {
+        val refresh = event("notice", """{"message":"Capabilities updated."}""")
+        val streaming = ChatState()
+            .reduce(refresh)
+            .reduce(event("message.start"))
+            .reduce(refresh)
+        assertEquals(2, streaming.messages.filterIsInstance<ChatMessage.Notice>().size)
+
+        val done = streaming.reduce(event("message.complete", """{"text":"","status":"interrupted"}"""))
+        assertEquals(
+            listOf("Capabilities updated."),
+            done.messages.filterIsInstance<ChatMessage.Notice>().map { it.text },
+        )
+
+        val stored = listOf(
+            ChatMessage.Notice("row-1", "Background task finished.", stored = true),
+            ChatMessage.Notice("row-2", "Background task finished.", stored = true),
+            ChatMessage.Notice("notice-0", "Background task finished."),
+            ChatMessage.Notice("notice-1", "Background task finished."),
+        )
+        assertEquals(
+            listOf("row-1", "row-2", "notice-0"),
+            stored.coalescingLiveNotices().map { it.key },
+        )
+    }
 }

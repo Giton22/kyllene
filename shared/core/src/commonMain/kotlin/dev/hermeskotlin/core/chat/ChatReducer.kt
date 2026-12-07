@@ -343,13 +343,14 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
     )
     // A turn that ended with nothing to show (e.g. interrupted at once) leaves no bubble, unless it failed or warns.
     val empty = reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty() && reply.error == null && warning == null
+    val removedEmpty = index < messages.size && empty && outcome != TurnOutcome.Error
     val updated = messages.toMutableList().apply {
         when {
             index == size -> if (!empty) add(reply)
-            empty && outcome != TurnOutcome.Error -> removeAt(index)
+            removedEmpty -> removeAt(index)
             else -> set(index, reply)
         }
-    }
+    }.let { if (removedEmpty) it.coalescingLiveNotices() else it }
     return endTurn(updated, finalUsage).copy(keySeq = keySeq + 1)
 }
 
