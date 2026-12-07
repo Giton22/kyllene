@@ -101,8 +101,11 @@ private fun realignChildren(container: Container, offsetX: Int, offsetY: Int) {
         if (heavyweight && child.isDisplayable && (offsetX != 0 || offsetY != 0)) {
             val x = child.x
             val y = child.y
-            child.setLocation(x + 1, y)
-            child.setLocation(x, y)
+            try {
+                child.setLocation(x + 1, y)
+            } finally {
+                child.setLocation(x, y)
+            }
         }
         if (child is Container) {
             if (heavyweight) realignChildren(child, offsetX = 0, offsetY = 0)

@@ -39,6 +39,7 @@ class LinuxCanvasAlignmentTest {
         val moves = mutableListOf<Point>()
         val onEdt = mutableListOf<Boolean>()
         var recordMoves = false
+        var failOnFirstMove = false
         override fun isLightweight(): Boolean = lightweight
         override fun isDisplayable(): Boolean = fakeDisplayable
         override fun setLocation(x: Int, y: Int) {
@@ -47,6 +48,10 @@ class LinuxCanvasAlignmentTest {
                 onEdt += SwingUtilities.isEventDispatchThread()
             }
             super.setLocation(x, y)
+            if (failOnFirstMove) {
+                failOnFirstMove = false
+                throw IllegalStateException("simulated peer reshape failure")
+            }
         }
     }
 
@@ -211,6 +216,61 @@ class LinuxCanvasAlignmentTest {
             root.notifyGraphicsConfiguration("screen-0", "screen-1")
             flushEdt()
             assertTrue(canvas.moves.isEmpty())
+        } finally {
+            remove()
+        }
+    }
+
+    @Test fun restoresCanvasLocationIfNudgeThrows() {
+        val (root, canvas) = simpleWindow()
+        canvas.failOnFirstMove = true
+
+        val failure = runCatching { realignOffsetHeavyweightChildren(root) }.exceptionOrNull()
+
+        assertTrue(failure is IllegalStateException)
+        assertEquals(listOf(Point(1, 0), Point(0, 0)), canvas.moves)
+        assertEquals(Point(0, 0), canvas.location)
+    }
+
+    @Test fun skipsQueuedRealignmentIfDisposedBeforeEdtRuns() {
+        val (root, canvas) = simpleWindow()
+        val remove = installX11CanvasAlignment(root, osName = "Linux", toolkitClassName = X11_TOOLKIT)
+        SwingUtilities.invokeAndWait {
+            root.notifyGraphicsConfiguration("screen-0", "screen-1")
+            remove()
+        }
+        flushEdt()
+        assertTrue(canvas.moves.isEmpty())
+    }
+
+    @Test fun skipsUndisplayableWindowWithoutArmingPendingRealignment() {
+        val (root, canvas) = simpleWindow(showing = false)
+        root.fakeDisplayable = false
+        val remove = installX11CanvasAlignment(root, osName = "Linux", toolkitClassName = X11_TOOLKIT)
+        try {
+            root.notifyGraphicsConfiguration("screen-0", "screen-1")
+            flushEdt()
+            assertTrue(canvas.moves.isEmpty())
+
+            SwingUtilities.invokeAndWait {
+                root.fakeDisplayable = true
+                root.fakeShowing = true
+                root.dispatchEvent(ComponentEvent(root, ComponentEvent.COMPONENT_SHOWN))
+            }
+            flushEdt()
+            assertTrue(canvas.moves.isEmpty())
+        } finally {
+            remove()
+        }
+    }
+
+    @Test fun realignsWhenInitialGraphicsConfigurationChangesFromNull() {
+        val (root, canvas) = simpleWindow()
+        val remove = installX11CanvasAlignment(root, osName = "Linux", toolkitClassName = X11_TOOLKIT)
+        try {
+            root.notifyGraphicsConfiguration(null, "screen-1")
+            flushEdt()
+            assertEquals(listOf(Point(1, 0), Point(0, 0)), canvas.moves)
         } finally {
             remove()
         }
