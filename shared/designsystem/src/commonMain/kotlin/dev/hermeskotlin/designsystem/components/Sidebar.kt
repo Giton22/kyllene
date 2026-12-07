@@ -64,9 +64,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Open/closed state of a [SidebarLayout]. The drawer (phones) and the docked panel (wide screens) keep
- * separate memories: the drawer starts closed and the docked panel starts at its saved choice, so switching between
- * them, e.g. on rotation, never leaves a drawer covering the chat.
+ * Open/closed state of a [SidebarLayout]. The drawer starts closed and keeps its own state when the layout
+ * changes. The docked panel starts at its saved choice. [toggle] records that choice while docked,
+ * and [open] lets search or navigation reveal the panel for the current session.
  */
 @Stable
 class SidebarState internal constructor(
