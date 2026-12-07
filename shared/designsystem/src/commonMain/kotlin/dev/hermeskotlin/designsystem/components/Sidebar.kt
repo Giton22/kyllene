@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,11 +65,14 @@ import kotlin.math.roundToInt
 
 /**
  * Open/closed state of a [SidebarLayout]. The drawer (phones) and the docked panel (wide screens) keep
- * separate memories: the drawer starts closed and the docked panel starts out, so switching between
+ * separate memories: the drawer starts closed and the docked panel starts at its saved choice, so switching between
  * them, e.g. on rotation, never leaves a drawer covering the chat.
  */
 @Stable
-class SidebarState internal constructor() {
+class SidebarState internal constructor(
+    initialDockedOpen: Boolean = true,
+    private val onDockedToggle: (Boolean) -> Unit = {},
+) {
 
     // 0 = closed, 1 = open. Drags write it synchronously, so a late drag delta can never cancel the
     // settle animation that starts when the finger lifts and strand the drawer half open.
@@ -76,7 +80,7 @@ class SidebarState internal constructor() {
     private val motion = MutatorMutex()
 
     private var drawerOpen by mutableStateOf(false)
-    private var dockedOpen by mutableStateOf(true)
+    private var dockedOpen by mutableStateOf(initialDockedOpen)
 
     /** True when the layout is wide enough to dock the sidebar beside the content instead of over it. */
     var docked by mutableStateOf(false)
@@ -92,7 +96,11 @@ class SidebarState internal constructor() {
 
     suspend fun close() = settle(false)
 
-    suspend fun toggle() = settle(!isOpen)
+    suspend fun toggle() {
+        val open = !isOpen
+        if (docked) onDockedToggle(open)
+        settle(open)
+    }
 
     internal suspend fun settle(open: Boolean) {
         if (docked) dockedOpen = open else drawerOpen = open
@@ -115,7 +123,13 @@ class SidebarState internal constructor() {
 }
 
 @Composable
-fun rememberSidebarState(): SidebarState = remember { SidebarState() }
+fun rememberSidebarState(
+    initialDockedOpen: Boolean = true,
+    onDockedToggle: (Boolean) -> Unit = {},
+): SidebarState {
+    val onToggle by rememberUpdatedState(onDockedToggle)
+    return remember { SidebarState(initialDockedOpen) { onToggle(it) } }
+}
 
 /**
  * A left sidebar next to the main [content]. Where there is room it is docked beside the content and collapses to
