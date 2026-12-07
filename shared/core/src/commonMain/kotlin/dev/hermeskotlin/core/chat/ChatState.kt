@@ -95,6 +95,9 @@ internal class UnsettledPrompt(
     val steer: Boolean = false,
 )
 
+internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
+    this is ChatMessage.Notice && !stored && this.text == text
+
 sealed interface ChatMessage {
     val key: String
 

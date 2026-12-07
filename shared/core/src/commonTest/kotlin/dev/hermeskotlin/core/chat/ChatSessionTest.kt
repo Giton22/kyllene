@@ -656,6 +656,29 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aHistoryReloadCoalescesIdenticalNoticesGroupedAfterSavedReplies() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        val refresh = event("notice", "rt1", """{"message":"Capabilities updated."}""")
+        transport.push(refresh)
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"An image delivery"}"""))
+        transport.push(refresh)
+        testScheduler.runCurrent()
+        assertEquals(2, chat.state.value.messages.filterIsInstance<ChatMessage.Notice>().size)
+
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"assistant","content":"An image delivery"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"An image delivery","status":"complete"}"""))
+        testScheduler.runCurrent()
+
+        assertEquals(
+            listOf("hello", "Hi! What next?\n\nAn image delivery", "Capabilities updated."),
+            chat.state.value.messages.map { it.textOf() },
+        )
+    }
+
+    @Test
     fun aChatOpenedWhileItsSessionRunsElsewhereShowsAndStreamsThatTurn() = runTest {
         // A smoke of the feature's premise: opening the chat mid-turn streams the turn in. The attach here is
         // the connection's own resume (the pre-existing path); the live list's attach is covered by the

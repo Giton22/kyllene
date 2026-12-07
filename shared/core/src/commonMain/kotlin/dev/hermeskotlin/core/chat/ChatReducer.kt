@@ -139,6 +139,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             })
         }
         "notice" -> payload.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
+            if (messages.lastOrNull().isLiveNotice(text)) return this
             copy(messages = messages + ChatMessage.Notice("notice-$keySeq", text), keySeq = keySeq + 1)
         } ?: this
         // A queued admission cancelled before it ran (`prompt.replace_queued`, `prompt.cancel`) settles with a completion

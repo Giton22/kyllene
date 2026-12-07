@@ -98,4 +98,19 @@ class NoticesTest {
         assertFalse(state.hasConversation)
         assertTrue(ChatState().reduce(event("notice", """{"message":"  "}""")).messages.isEmpty())
     }
+
+    @Test
+    fun consecutiveIdenticalNoticesShareOneLine() {
+        val refreshText = "Capabilities updated — this bot's tools and prompt were refreshed."
+        val refresh = event("notice", """{"message":"$refreshText"}""")
+        val other = event("notice", """{"message":"Another update."}""")
+        val refreshed = ChatState().reduce(refresh)
+
+        assertEquals(refreshed, refreshed.reduce(refresh).reduce(refresh))
+        val afterOther = refreshed.reduce(other).reduce(refresh)
+        assertEquals(
+            listOf(refreshText, "Another update.", refreshText),
+            afterOther.messages.filterIsInstance<ChatMessage.Notice>().map { it.text },
+        )
+    }
 }

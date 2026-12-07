@@ -3563,8 +3563,12 @@ class ChatSession(
                 else storedPrompts.any { it.contains(message.text) }
             }
         }
+        // Moving live rows after the saved transcript can bring identical notices together.
+        val liveRows = unsettled.filterIndexed { index, message ->
+            message !is ChatMessage.Notice || message.stored || !unsettled.getOrNull(index - 1).isLiveNotice(message.text)
+        }
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
-        val messages = (stored + unsettled).withSavedStepsFolded()
+        val messages = (stored + liveRows).withSavedStepsFolded()
         // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
         val (refinedStart, refinedSource) = if (savedCopyAt == null) {
             refineTurnStartFromMessages(state, messages)
