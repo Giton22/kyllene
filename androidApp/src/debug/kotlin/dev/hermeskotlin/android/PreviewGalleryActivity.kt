@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import dev.hermeskotlin.ui.preview.HeraldPreview
 import dev.hermeskotlin.ui.preview.PreviewScene
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Debug builds only: shows one sample screen full-screen, for the README screenshots.
@@ -23,6 +25,15 @@ class PreviewGalleryActivity : ComponentActivity() {
         val scene = PreviewScene.entries.firstOrNull { it.name == intent.getStringExtra("scene") } ?: PreviewScene.Reply
         val accent = intent.getStringExtra("accent")
         val glow = intent.getBooleanExtra("glow", true)
-        setContent { if (accent != null) HeraldPreview(scene, dark, accent, glow) else HeraldPreview(scene, dark, glow = glow) }
+        setContent {
+            if (accent != null) HeraldPreview(scene, dark, accent, glow, galleryMediaLoader = ::loadGalleryPicture)
+            else HeraldPreview(scene, dark, glow = glow, galleryMediaLoader = ::loadGalleryPicture)
+        }
+    }
+
+    private suspend fun loadGalleryPicture(source: String): ByteArray? = when (val name = source.removePrefix("/preview/")) {
+        "alpine-lake.jpg", "red-rocks.jpg", "tidal-coast.jpg" ->
+            withContext(Dispatchers.IO) { assets.open("gallery/$name").use { it.readBytes() } }
+        else -> null
     }
 }

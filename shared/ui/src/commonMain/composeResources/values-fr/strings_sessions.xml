@@ -156,6 +156,10 @@
     <string name="sessions_new_project">Nouveau projet</string>
     <string name="sessions_project_options">Options de %1$s</string>
     <string name="sessions_choose_project">Choisir un projet</string>
+    <string name="sessions_move_to_project">Déplacer vers un projet</string>
+    <string name="sessions_move_running">Cette conversation est en cours. Déplacez-la quand elle sera terminée.</string>
+    <string name="sessions_move_failed">La conversation n’a pas pu être déplacée.</string>
+    <string name="sessions_move_no_targets">Aucun autre projet n’a de dossier.</string>
     <string name="sessions_delete_project">Supprimer le projet</string>
     <string name="sessions_save_as_project">Enregistrer comme projet</string>
     <string name="sessions_choose_folder">Choisir un dossier</string>

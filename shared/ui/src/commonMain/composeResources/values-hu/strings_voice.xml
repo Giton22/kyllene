@@ -71,6 +71,12 @@
     <string name="call_reason_approval">Jóváhagyásodra vár</string>
     <string name="call_reason_question">Kérdése van hozzád</string>
     <string name="call_reason_agent">Hív téged</string>
+    <string name="call_audio_output">Hangkimenet</string>
+    <string name="call_audio_earpiece">Telefon beszédhangszórója</string>
+    <string name="call_audio_speaker">Kihangosító</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Fejhallgató</string>
+    <string name="call_audio_output_error">Nem sikerült átváltani a hangkimenetet.</string>
     <string name="call_ended">A hívás véget ért</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Figyel</string>

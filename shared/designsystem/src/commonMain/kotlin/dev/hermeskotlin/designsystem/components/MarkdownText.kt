@@ -199,6 +199,8 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean
         ),
         dividerColor = Theme[colors][stroke],
         tableBackground = Theme[colors][surface],
+        highlightText = bodyStyle.color,
+        highlightBackground = highlightColor(),
     )
     val markdownTypography = DefaultMarkdownTypography(
         h1 = Theme[typography][title].copy(color = Theme[colors][textColor]),

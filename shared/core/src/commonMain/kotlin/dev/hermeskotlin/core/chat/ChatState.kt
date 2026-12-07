@@ -95,6 +95,25 @@ internal class UnsettledPrompt(
     val steer: Boolean = false,
 )
 
+internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
+    this is ChatMessage.Notice && !stored && this.text == text
+
+/** Collapses runs of identical live notices, keeping the first of each run and every stored row. */
+internal fun List<ChatMessage>.coalescingLiveNotices(): List<ChatMessage> {
+    var hasDuplicate = false
+    for (i in 1 until size) {
+        val message = this[i]
+        if (message is ChatMessage.Notice && !message.stored && this[i - 1].isLiveNotice(message.text)) {
+            hasDuplicate = true
+            break
+        }
+    }
+    if (!hasDuplicate) return this
+    return filterIndexed { index, message ->
+        message !is ChatMessage.Notice || message.stored || !getOrNull(index - 1).isLiveNotice(message.text)
+    }
+}
+
 sealed interface ChatMessage {
     val key: String
 

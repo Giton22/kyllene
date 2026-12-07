@@ -52,6 +52,7 @@ kotlin {
             // Screens the agent draws in the chat (experiment), themed through Material's roles.
             implementation(libs.a2ui.compose.runtime)
             implementation(libs.a2ui.compose.ui)
+            implementation(libs.a2ui.compose.ui.tooling.preview)
             implementation(libs.a2ui.material3)
             implementation(libs.androidx.material3)
             implementation(libs.coil.compose)
@@ -84,6 +85,7 @@ kotlin {
             implementation(libs.junit4)
             implementation(libs.robolectric)
             implementation(libs.compose.ui.test.junit4)
+            implementation(libs.a2ui.compose.ui.testing)
         }
     }
 }

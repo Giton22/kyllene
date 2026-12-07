@@ -99,6 +99,8 @@
     <string name="chat_load_failed_named">Não foi possível carregar %1$s</string>
     <string name="chat_picture_load_failed">Não foi possível carregar esta imagem.</string>
     <string name="chat_picture_show_failed">Não foi possível mostrar esta imagem.</string>
+    <string name="chat_picture_show_controls">Mostrar controles da imagem</string>
+    <string name="chat_picture_hide_controls">Ocultar controles da imagem</string>
     <string name="chat_link_open">Abrir link</string>
     <string name="chat_link_copy">Copiar link</string>
 
@@ -466,7 +468,6 @@
     <string name="chat_link_none">Sem conexão</string>
     <string name="chat_link_connecting_again">Sem conexão · reconectando…</string>
     <string name="chat_link_signed_out">Sessão encerrada · entre de novo</string>
-    <string name="chat_link_waiting_network">Aguardando a rede…</string>
     <string name="chat_link_reconnecting">Reconectando…</string>
     <string name="chat_offline_title">Não foi possível acessar %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Seu rascunho está guardado.</string>

@@ -9,19 +9,27 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.MaterialTheme
 import kotlin.math.PI
@@ -68,7 +76,7 @@ fun orbTint(mood: OrbMood, accent: Color = HeraldBlue): Color = when (mood) {
  * (0–1, null: not known yet), amber then red as it nears the end, when it's time for a new chat.
  */
 @Composable
-fun HeraldOrb(mood: OrbMood, level: Float, modifier: Modifier = Modifier, context: Float? = null) {
+fun HeraldOrb(mood: OrbMood, level: Float, modifier: Modifier = Modifier, context: Float? = null, picture: ImageBitmap? = null) {
     val fill by animateFloatAsState(context?.coerceIn(0f, 1f) ?: 0f, tween(600), label = "context")
     val accentText = MaterialTheme.colorScheme.primary
     val tint by animateColorAsState(orbTint(mood, MaterialTheme.colorScheme.primaryContainer), label = "tint")
@@ -86,7 +94,7 @@ fun HeraldOrb(mood: OrbMood, level: Float, modifier: Modifier = Modifier, contex
         label = "level",
     )
     val circling = mood == OrbMood.Working || mood == OrbMood.Waiting
-    Canvas(modifier) {
+    Box(modifier.drawBehind {
         val outer = size.minDimension / 2f
         val wave = sin(time * 2f * PI.toFloat())
         val soft = tint.copy(alpha = 0.16f)
@@ -103,7 +111,7 @@ fun HeraldOrb(mood: OrbMood, level: Float, modifier: Modifier = Modifier, contex
         val bar = core * 0.12f
         val gap = core * 0.12f
         val unit = core / 40f
-        BAR_HEIGHTS.forEachIndexed { i, full ->
+        if (picture == null) BAR_HEIGHTS.forEachIndexed { i, full ->
             val scale = when (mood) {
                 OrbMood.Speaking -> 0.45f + 0.55f * ((sin((time * 2f + i * 0.21f) * 2f * PI.toFloat()) + 1f) / 2f)
                 OrbMood.Listening -> 0.3f + 0.7f * voice
@@ -138,6 +146,10 @@ fun HeraldOrb(mood: OrbMood, level: Float, modifier: Modifier = Modifier, contex
                     style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
+        }
+    }, contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, contentDescription = null, modifier = Modifier.fillMaxSize(0.6f).clip(CircleShape), contentScale = ContentScale.Crop)
         }
     }
 }
