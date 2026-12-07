@@ -156,6 +156,10 @@
     <string name="sessions_new_project">Új projekt</string>
     <string name="sessions_project_options">%1$s beállításai</string>
     <string name="sessions_choose_project">Projekt választása</string>
+    <string name="sessions_move_to_project">Áthelyezés másik projektbe</string>
+    <string name="sessions_move_running">Ez a csevegés éppen fut. Helyezd át, ha befejeződött.</string>
+    <string name="sessions_move_failed">A csevegést nem sikerült áthelyezni.</string>
+    <string name="sessions_move_no_targets">Egyetlen másik projektnek sincs mappája.</string>
     <string name="sessions_delete_project">Projekt törlése</string>
     <string name="sessions_save_as_project">Mentés projektként</string>
     <string name="sessions_choose_folder">Mappa választása</string>

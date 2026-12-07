@@ -29,6 +29,31 @@ class ReplyMediaTest {
     }
 
     @Test
+    fun imagesKeepDeliveryOrderAcrossMarkdownAndMediaTokens() {
+        val (_, media) = extractReplyMedia(
+            "`MEDIA:/tmp/mountains.jpg`\nMEDIA:/tmp/coast.png\n" +
+                "::preview{file=\"/tmp/chart.html\"}\n![Mountains](/tmp/mountains.jpg)\nMEDIA:/tmp/coast.png",
+        )
+        assertEquals(listOf("coast.png", "mountains.jpg"), media.filter { it.isImage }.map { it.name })
+        assertEquals("chart.html", media.single { it.preview }.name)
+    }
+
+    @Test
+    fun aMediaImageImmediatelyBeforeMarkdownStillComesFirst() {
+        val (_, media) = extractReplyMedia("MEDIA:/tmp/first.jpg.![Second](/tmp/second.jpg)")
+        assertEquals(listOf("first.jpg", "second.jpg"), media.map { it.name })
+    }
+
+    @Test
+    fun anImagePreviewDirectiveKeepsItsPositionAfterMarkdownIsRemoved() {
+        val (_, media) = extractReplyMedia(
+            "![First](/x.png) ::preview{file=\"/y.png\"}\nMEDIA:/z.png\n![Second](/y.png)",
+        )
+        assertEquals(listOf("x.png", "y.png", "z.png"), media.map { it.name })
+        assertTrue(media[1].isImage && media[1].preview)
+    }
+
+    @Test
     fun remoteAndInlineImagesAreKeptAsSources() {
         val (_, media) = extractReplyMedia("""![chart](https://example.com/c.png "Chart") ![](data:image/png;base64,AAAA)""")
         assertEquals(listOf("https://example.com/c.png", "data:image/png;base64,AAAA"), media.map { it.source })

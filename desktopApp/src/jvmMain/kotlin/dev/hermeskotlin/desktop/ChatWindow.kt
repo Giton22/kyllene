@@ -107,6 +107,7 @@ fun ChatWindow(
             }
         },
     ) {
+        KeepX11CanvasAligned(window)
         // The window's own view models, gone with it.
         val owner = remember {
             object : ViewModelStoreOwner {

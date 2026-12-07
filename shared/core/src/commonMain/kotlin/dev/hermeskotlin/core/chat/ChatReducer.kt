@@ -139,6 +139,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             })
         }
         "notice" -> payload.string("message")?.trim()?.takeIf { it.isNotEmpty() }?.let { text ->
+            if (messages.lastOrNull().isLiveNotice(text)) return this
             copy(messages = messages + ChatMessage.Notice("notice-$keySeq", text), keySeq = keySeq + 1)
         } ?: this
         // A queued admission cancelled before it ran (`prompt.replace_queued`, `prompt.cancel`) settles with a completion
@@ -342,13 +343,14 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
     )
     // A turn that ended with nothing to show (e.g. interrupted at once) leaves no bubble, unless it failed or warns.
     val empty = reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty() && reply.error == null && warning == null
+    val removedEmpty = index < messages.size && empty && outcome != TurnOutcome.Error
     val updated = messages.toMutableList().apply {
         when {
             index == size -> if (!empty) add(reply)
-            empty && outcome != TurnOutcome.Error -> removeAt(index)
+            removedEmpty -> removeAt(index)
             else -> set(index, reply)
         }
-    }
+    }.let { if (removedEmpty) it.coalescingLiveNotices() else it }
     return endTurn(updated, finalUsage).copy(keySeq = keySeq + 1)
 }
 

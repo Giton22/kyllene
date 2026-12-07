@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -575,7 +576,7 @@ class ChatSession(
                         error = if (refused != null) null else error,
                         refused = refused,
                         // The caller gets the text back to resend; a dead bubble would only duplicate it.
-                        messages = state.messages.filterNot { it.key == key },
+                        messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                     )
                 }
                 SendOutcome.NotSent
@@ -612,7 +613,7 @@ class ChatSession(
                 _state.update { state ->
                     state.copy(
                         error = "Hermes didn't get your message. It's back in the composer.",
-                        messages = state.messages.filterNot { it.key == key },
+                        messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                     )
                 }
             }
@@ -700,7 +701,7 @@ class ChatSession(
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
         if (message.check == null || message.check == SendCheck.Checking) return null
         unsettled.remove(key)
-        _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }) }
+        _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices()) }
         return message.text
     }
 
@@ -822,7 +823,7 @@ class ChatSession(
             if (cut) return keepPromptAfterCut(newKey, trimmed, e)
             if (submitted && e !is RpcException) {
                 // No answer: the cut may have happened. The transcript shows which, and its last prompt says whether this went.
-                _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == newKey }) }
+                _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == newKey }.coalescingLiveNotices()) }
                 loadHistory()
                 // The session authority's prompt never went: its cut got no answer.
                 val arrived = !client.sessionAuthority && _state.value.historyRead &&
@@ -1819,7 +1820,7 @@ class ChatSession(
                         dismissed -> null
                         else -> it.copy(taskId = taskId)
                     }
-                })
+                }.coalescingLiveNotices())
             }
             if (taskId != null && !dismissed && command == "/bg") scope.launch { followBackgroundTask(taskId) }
         } catch (e: CancellationException) {
@@ -2257,7 +2258,9 @@ class ChatSession(
         )
     }
 
-    private fun removeMessage(key: String) = _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }) }
+    private fun removeMessage(key: String) = _state.update { state ->
+        state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices())
+    }
 
     /**
      * Slips [text] into the running turn with `session.steer`: the agent reads it after its current tool
@@ -2527,7 +2530,7 @@ class ChatSession(
         _state.update { state ->
             val (queued, kept) = state.messages.partition { it is ChatMessage.User && it.queued }
             dropped = queued.map { (it as ChatMessage.User).text }
-            state.copy(messages = kept)
+            state.copy(messages = kept.coalescingLiveNotices())
         }
         return dropped
     }
@@ -2724,6 +2727,13 @@ class ChatSession(
         if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client, reuse = true) }
     }
 
+    /** Retries a failed attach on the current socket and reports whether it attached. */
+    internal suspend fun retryAttach(): Boolean {
+        val client = connectedClient() ?: return false
+        if (isAttachedTo(client)) return true
+        return scope.async { runCatchingAttach(client, reuse = true) == AttachOutcome.Attached }.await()
+    }
+
     fun dismissError() = _state.update { it.copy(error = null, refused = null) }
 
     /** Hides a gateway notice on this phone (its ×). The gateway isn't told. */
@@ -2735,7 +2745,8 @@ class ChatSession(
             .firstOrNull { it.rowIdentity === card.rowIdentity && it.canDismiss } ?: return@update state
         val taskId = current.taskId
         state.copy(
-            messages = state.messages.filterNot { it === current || (taskId != null && it is ChatMessage.Command && it.taskId == taskId) },
+            messages = state.messages.filterNot { it === current || (taskId != null && it is ChatMessage.Command && it.taskId == taskId) }
+                .coalescingLiveNotices(),
             dismissedSideTaskIds = if (taskId == null) state.dismissedSideTaskIds else state.dismissedSideTaskIds + taskId,
         )
     }
@@ -2797,7 +2808,7 @@ class ChatSession(
     private suspend fun followConnection() {
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
-            if (connectionState !is ConnectionState.Connected) {
+            if (connectionState !is ConnectionState.Connected || connectionState.gateway != gateway) {
                 connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
                 return@collectLatest
@@ -3563,8 +3574,10 @@ class ChatSession(
                 else storedPrompts.any { it.contains(message.text) }
             }
         }
+        // Moving live rows after the saved transcript can bring identical notices together.
+        val liveRows = unsettled.coalescingLiveNotices()
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
-        val messages = (stored + unsettled).withSavedStepsFolded()
+        val messages = (stored + liveRows).withSavedStepsFolded()
         // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
         val (refinedStart, refinedSource) = if (savedCopyAt == null) {
             refineTurnStartFromMessages(state, messages)
@@ -4106,7 +4119,8 @@ class ChatSession(
         runtimeId
     }
 
-    private fun connectedClient(): JsonRpcClient? = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun connectedClient(): JsonRpcClient? =
+        (connection.state.value as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
 
     private companion object {
         const val LIVE_ATTACH_RETRIES = 2
@@ -4511,7 +4525,7 @@ internal fun ChatState.withoutStaleReply(): ChatState {
     if (messages.none { it is ChatMessage.Assistant && it.streaming }) return this
     return copy(
         messages = if (historyRead) {
-            messages.filterNot { it is ChatMessage.Assistant && it.streaming }
+            messages.filterNot { it is ChatMessage.Assistant && it.streaming }.coalescingLiveNotices()
         } else {
             messages.map { if (it is ChatMessage.Assistant && it.streaming) it.copy(streaming = false) else it }
         },
@@ -4534,7 +4548,7 @@ internal fun ChatState.sealReplyBefore(key: String, sameResponse: Boolean = true
     if (prompt < 0 || open !in 0 until prompt) return this
     val reply = messages[open] as ChatMessage.Assistant
     if (reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty()) {
-        return copy(messages = messages.toMutableList().apply { removeAt(open) })
+        return copy(messages = messages.toMutableList().apply { removeAt(open) }.coalescingLiveNotices())
     }
     return copy(
         messages = messages.toMutableList().apply { set(open, reply.copy(streaming = false)) },

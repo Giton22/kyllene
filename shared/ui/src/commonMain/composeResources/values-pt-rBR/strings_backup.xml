@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Portuguese (Brazil): Settings › Backup, as values/strings_backup.xml. -->
+<resources>
+    <string name="settings_section_backup">Backup</string>
+    <string name="backup_export_file">Exportar backup…</string>
+    <string name="backup_export_file_detail">Salve suas configurações em um arquivo, para outro dispositivo ou uma reinstalação.</string>
+    <string name="backup_import_file">Importar backup…</string>
+    <string name="backup_import_file_detail">Restaure as configurações a partir de um arquivo de backup.</string>
+    <string name="backup_to_gateway">Fazer backup no Gateway</string>
+    <string name="backup_to_gateway_detail">Guarde um backup das suas configurações em %1$s.</string>
+    <string name="backup_from_gateway">Restaurar do Gateway…</string>
+    <string name="backup_from_gateway_detail">Escolha um dos backups guardados em %1$s.</string>
+    <string name="backup_from_gateway_title">Restaurar do Gateway</string>
+    <string name="backup_undo_last">Desfazer a última restauração</string>
+    <string name="backup_undo_title">Desfazer a última restauração?</string>
+    <string name="backup_undo_detail">Suas configurações, seus Gateways e o fundo da conversa voltam a ser como eram antes.</string>
+    <string name="backup_save_dialog_title">Salvar backup</string>
+    <string name="backup_open_dialog_title">Abrir backup</string>
+    <string name="backup_export_title">Exportar backup</string>
+    <string name="backup_export_what">Os logins nunca fazem parte de um backup: depois de restaurar, cada Gateway pede que você entre de novo.</string>
+    <string name="backup_to_gateway_what">O backup fica guardado em %1$s. Os logins nunca fazem parte dele: depois de restaurar, cada Gateway pede que você entre de novo.</string>
+    <string name="backup_section_settings_detail">Aparência, conversa, voz e notificações.</string>
+    <string name="backup_section_gateways_detail">Os endereços e os nomes deles, sem logins.</string>
+    <string name="backup_nothing_chosen">Escolha pelo menos uma coisa para o backup.</string>
+    <string name="backup_encrypt">Criptografar com uma frase secreta</string>
+    <string name="backup_encrypt_on_detail">Sem a frase secreta, este backup não pode ser aberto. O Kyllene não consegue recuperá-la.</string>
+    <string name="backup_encrypt_off_detail">O arquivo não está criptografado. Ele não tem logins, mas tem os endereços dos seus Gateways e a sua instrução inicial.</string>
+    <string name="backup_encrypt_off_gateway">O agente neste Gateway consegue lê-lo.</string>
+    <string name="backup_passphrase">Frase secreta</string>
+    <string name="backup_passphrase_min">Pelo menos %1$d caracteres.</string>
+    <string name="backup_passphrase_repeat">Repita a frase secreta</string>
+    <string name="backup_passphrase_mismatch">As frases secretas não coincidem.</string>
+    <string name="backup_save">Salvar…</string>
+    <string name="backup_back_up">Fazer backup</string>
+    <string name="backup_saved">Backup salvo.</string>
+    <string name="backup_saved_gateway">Backup salvo em %1$s.</string>
+    <string name="backup_restore_title">Restaurar backup</string>
+    <string name="backup_reading">Lendo o backup…</string>
+    <string name="backup_from">De</string>
+    <string name="backup_made">Criado</string>
+    <string name="backup_encrypted_ask">Este backup está criptografado. Digite a frase secreta dele para ver o que ele contém.</string>
+    <string name="backup_wrong_passphrase">Frase secreta errada, ou o arquivo está danificado.</string>
+    <string name="backup_restore">Restaurar</string>
+    <string name="backup_restore_what">Nada muda até você escolher Restaurar. Os Gateways são adicionados sem login.</string>
+    <string name="backup_section_unreadable">Não pode ser lido, então fica como está aqui.</string>
+    <string name="backup_settings_same">Suas configurações já são iguais.</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="one">%1$d configuração diferente</item>
+        <item quantity="other">%1$d configurações diferentes</item>
+    </plurals>
+    <string name="backup_gateways_none_new">Nenhum Gateway novo.</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="one">%1$d Gateway a adicionar</item>
+        <item quantity="other">%1$d Gateways a adicionar</item>
+    </plurals>
+    <string name="backup_wallpaper_same">O mesmo fundo da conversa daqui.</string>
+    <string name="backup_wallpaper_differs">Substitui o fundo da conversa.</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="one">Criado com uma versão mais nova: %1$d configuração ignorada.</item>
+        <item quantity="other">Criado com uma versão mais nova: %1$d configurações ignoradas.</item>
+    </plurals>
+    <string name="backup_newer_sections">Criado com uma versão mais nova: %1$s foi ignorado.</string>
+    <string name="backup_summary_title">Backup restaurado</string>
+    <string name="backup_undone">A restauração foi desfeita. Tudo está como antes.</string>
+    <string name="backup_nothing_restored">Nada foi restaurado.</string>
+    <string name="backup_settings_unchanged">Suas configurações já eram iguais.</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="one">%1$d configuração restaurada.</item>
+        <item quantity="other">%1$d configurações restauradas.</item>
+    </plurals>
+    <string name="backup_gateways_none_added">Nenhum Gateway adicionado.</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="one">%1$d Gateway adicionado, sem login.</item>
+        <item quantity="other">%1$d Gateways adicionados, sem login.</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">O fundo da conversa já era o mesmo.</string>
+    <string name="backup_wallpaper_restored">Fundo da conversa restaurado.</string>
+    <string name="backup_skipped">Ficou como estava</string>
+    <string name="backup_skip_no_screen_lock">O bloqueio do app não foi ativado: este dispositivo não tem bloqueio de tela.</string>
+    <string name="backup_skip_section">Não foi possível restaurar: %1$s.</string>
+    <string name="backup_skip_unreadable">Não foi possível ler “%1$s”.</string>
+    <string name="backup_notifications_off">As notificações do Kyllene estão desativadas.</string>
+    <string name="backup_notification_settings">Configurações de notificação</string>
+    <string name="backup_turn_back_on">Ative de novo</string>
+    <string name="backup_turn_back_on_detail">Estavam ativados no backup e precisam ser configurados de novo neste dispositivo.</string>
+    <string name="backup_turn_back_on_later">Estavam ativados no backup. Depois de entrar, ative-os nas Configurações.</string>
+    <string name="backup_gateway_loading">Procurando backups…</string>
+    <string name="backup_gateway_empty">Ainda não há backups neste Gateway.</string>
+    <string name="backup_delete">Excluir backup</string>
+    <string name="backup_delete_title">Excluir este backup?</string>
+    <string name="backup_delete_detail">O backup de %1$s, %2$s é removido do Gateway. Isso não pode ser desfeito.</string>
+    <string name="backup_delete_detail_undated">O backup de %1$s é removido do Gateway. Isso não pode ser desfeito.</string>
+    <string name="backup_actions_of">Ações para o backup de %1$s</string>
+    <string name="backup_error_not_a_backup">Esse arquivo não é um backup do Kyllene.</string>
+    <string name="backup_error_too_large">Esse arquivo é grande demais para ser um backup.</string>
+    <string name="backup_error_newer">Criado com uma versão mais nova do Kyllene. Atualize para restaurá-lo.</string>
+    <string name="backup_error_proxy">Não foi possível chegar aos arquivos do Gateway. Verifique se o proxy encaminha /api/files.</string>
+    <string name="backup_error_too_large_gateway">O Gateway recusou o backup: ele é grande demais.</string>
+    <string name="backup_error_gateway">Não foi possível conectar ao Gateway.</string>
+    <string name="backup_error_gateway_said">Não foi possível acessar os backups do Gateway: %1$s</string>
+    <string name="backup_error_read">Não foi possível ler esse arquivo.</string>
+    <string name="backup_error_write">Não foi possível salvar o backup ali.</string>
+    <string name="backup_error_unexpected">Algo deu errado com o backup.</string>
+    <string name="backup_offer">Há um backup de %1$s, %2$s neste Gateway.</string>
+    <string name="backup_offer_undated">Há um backup de %1$s neste Gateway.</string>
+    <string name="connect_import_backup">Importar um backup</string>
+</resources>
