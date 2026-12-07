@@ -15,6 +15,7 @@ import dev.hermeskotlin.ui.sessions.SkillsHubViewModel
 import dev.hermeskotlin.ui.sessions.ConfigViewModel
 import dev.hermeskotlin.ui.plugins.PluginsViewModel
 import dev.hermeskotlin.ui.sessions.InsightsViewModel
+import dev.hermeskotlin.ui.sessions.ProjectFilesViewModel
 import dev.hermeskotlin.ui.inbox.InboxViewModel
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.inbox.NoInboxNotices
@@ -49,6 +50,7 @@ val uiModule = module {
     viewModelOf(::ConfigViewModel)
     viewModelOf(::PluginsViewModel)
     viewModelOf(::InsightsViewModel)
+    viewModelOf(::ProjectFilesViewModel)
     // Spelled out: past 22 parameters viewModelOf has no overload, and the last two are optional.
     viewModel {
         ChatViewModel(

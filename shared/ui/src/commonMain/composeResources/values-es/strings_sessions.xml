@@ -183,6 +183,11 @@
     <string name="sessions_not_connected">Sin conexión.</string>
     <string name="sessions_cant_make_folders">Esta versión no puede crear carpetas.</string>
     <string name="sessions_project_change_failed">No se pudo cambiar el proyecto.</string>
+    <string name="sessions_files">Archivos</string>
+    <string name="sessions_files_failed">No se pudo leer esta carpeta</string>
+    <string name="sessions_files_empty">Esta carpeta está vacía</string>
+    <string name="sessions_files_empty_detail">Los archivos que el agente escriba aquí aparecen en esta lista.</string>
+    <string name="sessions_files_more">Faltan algunas entradas: esta carpeta es demasiado grande para el listado de archivos del gateway.</string>
 
     <!-- Account and profiles -->
     <string name="sessions_signed_in">Sesión iniciada</string>

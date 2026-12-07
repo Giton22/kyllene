@@ -176,6 +176,11 @@
     <string name="sessions_not_connected">未连接。</string>
     <string name="sessions_cant_make_folders">此版本无法创建文件夹。</string>
     <string name="sessions_project_change_failed">无法更改项目。</string>
+    <string name="sessions_files">文件</string>
+    <string name="sessions_files_failed">无法读取此文件夹</string>
+    <string name="sessions_files_empty">此文件夹为空</string>
+    <string name="sessions_files_empty_detail">智能体在此写入的文件会显示在此列表中。</string>
+    <string name="sessions_files_more">部分条目未列出：此文件夹过大，超出网关的文件列表范围。</string>
 
     <!-- Account and profiles -->
     <string name="sessions_signed_in">已登录</string>

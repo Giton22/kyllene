@@ -187,6 +187,13 @@
     <string name="sessions_cant_make_folders">This build can’t make folders.</string>
     <string name="sessions_project_change_failed">Couldn’t change the project.</string>
 
+    <!-- A project's files: its folder on the gateway, browsed -->
+    <string name="sessions_files">Files</string>
+    <string name="sessions_files_failed">Couldn’t read this folder</string>
+    <string name="sessions_files_empty">This folder is empty</string>
+    <string name="sessions_files_empty_detail">Files the agent writes here show up in this list.</string>
+    <string name="sessions_files_more">Some entries aren’t listed: this folder is too big for the gateway’s file listing.</string>
+
     <!-- Account and profiles -->
     <string name="sessions_signed_in">Signed in</string>
     <string name="sessions_profile_named">Profile: %1$s</string>

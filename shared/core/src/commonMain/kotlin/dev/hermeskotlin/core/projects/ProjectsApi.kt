@@ -84,6 +84,12 @@ private fun sameProjectPath(a: String, b: String): Boolean {
 data class PathEntry(val name: String, val dir: Boolean)
 
 /**
+ * One folder's files and folders on the gateway, folders first. [more] when a folder holds so much that even
+ * asking a page per first letter ran past `complete.path`'s cap, so some entries may be missing.
+ */
+data class FolderContents(val entries: List<PathEntry> = emptyList(), val more: Boolean = false)
+
+/**
  * The gateway's projects (`projects.*`, tui_gateway/methods_config.py and methods_projects.py), per profile.
  * Chats belong to a project by their working folder (`cwd`, `git_repo_root`); there is no event for a change,
  * so callers ask again when the list refreshes.
@@ -298,6 +304,53 @@ class ProjectsApi(private val connection: GatewayConnection) {
     }
 
     /**
+     * A folder on the gateway as a file browser: every file and folder in [dir] (an absolute path, or `~/…`).
+     * `complete.path` lists at most [FOLDER_PAGE] entries, dot-files first, so a full page is asked again once
+     * per first character, a few at a time, and the pages put together. [FolderContents.more] says a page still
+     * filled up that way, so some entries may be missing.
+     */
+    suspend fun browse(profile: String?, dir: String): FolderContents {
+        val folder = dir.trimEnd('/').ifEmpty { "/" }
+        val first = browsePage(profile, folder + "/")
+        if (!first.more) return first
+        val gate = Semaphore(FOLDER_ASKS_AT_ONCE)
+        val pages = coroutineScope {
+            (BROWSE_STARTS).map { c ->
+                async {
+                    gate.withPermit {
+                        // One letter's page failing leaves the rest to show.
+                        try {
+                            browsePage(profile, folder + "/" + c)
+                        } catch (e: RpcException) {
+                            FolderContents()
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        // Names starting with anything else (`@`, a space) weren't asked for; the summary says so.
+        val merged = (first.entries + pages.flatMap { it.entries })
+            .distinctBy { it.name }
+            .sortedWith(compareBy<PathEntry> { !it.dir }.thenBy { it.name.lowercase() })
+        return FolderContents(merged, more = true)
+    }
+
+    private suspend fun browsePage(profile: String?, word: String): FolderContents {
+        val reply = client().request(
+            "complete.path",
+            buildJsonObject {
+                profile?.let { put("profile", it) }
+                // A trailing slash asks for the folder itself, every entry in it.
+                put("word", word)
+            },
+        ) as? JsonObject
+        val items = reply?.get("items")
+        val entries = parsePaths(items)
+        val count = (items as? JsonArray)?.size ?: 0
+        return FolderContents(entries, more = count >= FOLDER_PAGE)
+    }
+
+    /**
      * `complete.path` for an `@file:` or `@folder:` reference being typed: the entries of the folder [word] is in
      * (relative to where the gateway's agent works, or `~/`, or absolute) whose names start with its last part.
      * An empty [word] asks for `./`: the gateway lists nothing for an empty one.
@@ -325,6 +378,9 @@ class ProjectsApi(private val connection: GatewayConnection) {
 
         /** What a folder name usually starts with; the gateway matches without case, so lowercase is enough. */
         private const val NAME_STARTS = "abcdefghijklmnopqrstuvwxyz0123456789_-"
+
+        /** The same for a folder's files, dot-files included: a browser shows `.gitignore` as well as `README.md`. */
+        private val BROWSE_STARTS = NAME_STARTS + "."
 
         /** How many of those pages are asked for together; each is a directory read (a shell on a remote backend). */
         private const val FOLDER_ASKS_AT_ONCE = 4

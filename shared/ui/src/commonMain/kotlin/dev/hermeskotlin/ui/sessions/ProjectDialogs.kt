@@ -65,8 +65,9 @@ import org.jetbrains.compose.resources.stringResource
 internal data class ProjectDraft(val name: String = "", val folder: String = "")
 
 /**
- * A project's actions: one the user made can be renamed or deleted; a folder the gateway only grouped chats by
- * can be saved as a project, which keeps it (and its name) even when its chats go.
+ * A project's actions: its folder's files, for any project that has one; one the user made can be renamed or
+ * deleted; a folder the gateway only grouped chats by can be saved as a project, which keeps it (and its name)
+ * even when its chats go.
  */
 @Composable
 internal fun ProjectActionsSheet(
@@ -75,6 +76,10 @@ internal fun ProjectActionsSheet(
     onRename: (Project) -> Unit,
     onDelete: (Project) -> Unit,
     onSave: (Project) -> Unit,
+    /** Looks at the project's folder on the gateway; null leaves the action out. */
+    onOpenFiles: ((Project) -> Unit)? = null,
+    /** Whether the gateway keeps projects, so an auto grouping can be saved; false hides that action. */
+    canSave: Boolean = true,
     /** The options button it opened from, on the desktop; null opens it at the pointer. */
     anchor: Rect? = null,
 ) {
@@ -84,10 +89,13 @@ internal fun ProjectActionsSheet(
     ActionSheet(visible = project != null, onDismiss = onDismiss, anchor = anchor) {
         SheetHeader(p.label, subtitle = p.path)
         val act = { action: (Project) -> Unit -> { onDismiss(); action(p) } }
+        if (p.path != null && onOpenFiles != null) {
+            SheetAction(stringResource(Res.string.sessions_files), Lucide.FolderOpen, act(onOpenFiles))
+        }
         if (p.isUserMade) {
             SheetAction(stringResource(Res.string.sessions_rename), Lucide.Pencil, act(onRename))
             SheetAction(stringResource(Res.string.sessions_delete_project), Lucide.Trash2, act(onDelete), destructive = true)
-        } else if (p.path != null) {
+        } else if (p.path != null && canSave) {
             SheetAction(stringResource(Res.string.sessions_save_as_project), Lucide.FolderPlus, act(onSave))
         }
     }
