@@ -5,6 +5,8 @@ import dev.hermeskotlin.designsystem.components.handCursor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.EllipsisVertical
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Network
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Server
@@ -97,7 +100,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The saved gateways, primary first, the one in use checked. Tapping one switches to it (its sign-in when it
- * holds no session); each row's menu makes it primary, renames or removes it.
+ * holds no session); each row's menu makes it primary, renames it, saves it as the same machine as another (the app
+ * moves between those when one stops answering) or removes it.
  */
 @Composable
 fun GatewaysSheet(
@@ -112,8 +116,11 @@ fun GatewaysSheet(
     onRename: (SavedGateway, String) -> Unit,
     onRemove: (SavedGateway) -> Unit,
     onSetClientCert: (SavedGateway, String?) -> Unit,
+    /** Saves the first as the same machine as the second; null takes it out of its group. */
+    onSetSameMachine: (SavedGateway, SavedGateway?) -> Unit,
 ) {
     var renameTarget by remember { mutableStateOf<SavedGateway?>(null) }
+    var machineTarget by remember { mutableStateOf<SavedGateway?>(null) }
     var removeTarget by remember { mutableStateOf<SavedGateway?>(null) }
     var certTarget by remember { mutableStateOf<SavedGateway?>(null) }
     val list = choices.list
@@ -137,11 +144,14 @@ fun GatewaysSheet(
                     showPrimary = list.gateways.size > 1,
                     active = gateway.url == activeUrl,
                     signedIn = gateway.url in choices.signedIn,
+                    sameMachine = list.sameMachine(gateway.url).map { it.label },
                     onClick = { onDismiss(); onSwitch(gateway) },
                     onSetPrimary = { onSetPrimary(gateway) },
                     onRename = { renameTarget = gateway },
                     onRemove = { removeTarget = gateway },
                     onClientCert = { certTarget = gateway },
+                    // With nothing else saved, there's no other address to pick.
+                    onSameMachine = { machineTarget = gateway }.takeIf { list.gateways.size > 1 },
                 )
             }
         }
@@ -152,6 +162,13 @@ fun GatewaysSheet(
     RenameGatewayDialog(renameTarget, onDismiss = { renameTarget = null }, onRename = onRename)
     RemoveGatewayDialog(removeTarget, onDismiss = { removeTarget = null }, onRemove = { onDismiss(); onRemove(it) })
     ClientCertDialog(certTarget, onDismiss = { certTarget = null }, onSet = { gateway, alias -> certTarget = null; onSetClientCert(gateway, alias) })
+    SameMachineDialog(
+        machineTarget,
+        others = machineTarget?.let { target -> list.ordered.filter { it.url != target.url } }.orEmpty(),
+        partners = machineTarget?.let { target -> list.sameMachine(target.url).mapTo(mutableSetOf()) { it.url } }.orEmpty(),
+        onDismiss = { machineTarget = null },
+        onPick = { gateway, other -> machineTarget = null; onSetSameMachine(gateway, other) },
+    )
 }
 
 @Composable
@@ -161,11 +178,14 @@ private fun GatewayRow(
     showPrimary: Boolean,
     active: Boolean,
     signedIn: Boolean,
+    /** What the other addresses for the same machine are called; empty when it's in no group. */
+    sameMachine: List<String>,
     onClick: () -> Unit,
     onSetPrimary: () -> Unit,
     onRename: () -> Unit,
     onRemove: () -> Unit,
     onClientCert: () -> Unit,
+    onSameMachine: (() -> Unit)?,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     // The same choices as the ⋮ menu, at the pointer from a right-click on the desktop.
@@ -173,10 +193,12 @@ private fun GatewayRow(
     val makePrimary = stringResource(Res.string.gateways_make_primary)
     val rename = stringResource(Res.string.gateways_rename)
     val remove = stringResource(Res.string.common_remove)
+    val sameMachineAs = stringResource(Res.string.gateways_same_machine)
     RowContextMenu(contextOpen, onDismiss = { contextOpen = false }) {
         listOfNotNull(
             RowMenuItem(makePrimary, Lucide.Star, run = onSetPrimary).takeIf { !primary },
             RowMenuItem(rename, Lucide.Pencil, run = onRename),
+            onSameMachine?.let { RowMenuItem(sameMachineAs, Lucide.Network, run = it) },
             RowMenuItem(remove, Lucide.Trash2, destructive = true, run = onRemove),
         )
     }
@@ -255,6 +277,15 @@ private fun GatewayRow(
                     }
                 }
             }
+            if (sameMachine.isNotEmpty()) {
+                Text(
+                    stringResource(Res.string.gateways_same_machine_as, sameMachine.joinToString(", ")),
+                    style = Theme[typography][bodySmall].copy(fontSize = 12.sp),
+                    color = Theme[colors][textTertiary],
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         // The row says it's the one in use as selected; the check stays silent.
         if (active) UnstyledIcon(Lucide.Check, contentDescription = null, tint = Theme[colors][accentText], modifier = Modifier.size(20.dp))
@@ -266,6 +297,7 @@ private fun GatewayRow(
             items = {
                 if (!primary) MenuAction(makePrimary, Lucide.Star, onClick = { menuOpen = false; onSetPrimary() })
                 MenuAction(rename, Lucide.Pencil, onClick = { menuOpen = false; onRename() })
+                onSameMachine?.let { MenuAction(sameMachineAs, Lucide.Network, onClick = { menuOpen = false; it() }) }
                 if (clientCertificatesAvailable() && (!isDesktop || gateway.url.startsWith("https://"))) MenuAction(stringResource(Res.string.gateways_client_cert), Lucide.ShieldCheck, onClick = { menuOpen = false; onClientCert() })
                 MenuAction(remove, Lucide.Trash2, onClick = { menuOpen = false; onRemove() })
             },
@@ -323,6 +355,72 @@ private fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, o
             Button(stringResource(Res.string.common_remove), onClick = { onDismiss(); onRemove(g) }, variant = ButtonVariant.Danger, size = ButtonSize.Small)
         },
     )
+}
+
+/**
+ * Which saved gateway [gateway] is the same machine as, from the [others] saved, or none; [partners] are the ones it
+ * is already grouped with, ticked. The app moves between them when the one in use stops answering.
+ */
+@Composable
+internal fun SameMachineDialog(
+    gateway: SavedGateway?,
+    others: List<SavedGateway>,
+    partners: Set<String>,
+    onDismiss: () -> Unit,
+    onPick: (SavedGateway, SavedGateway?) -> Unit,
+) {
+    // Kept while the dialog fades out, so it doesn't empty first.
+    var shown by remember { mutableStateOf(gateway) }
+    var shownOthers by remember { mutableStateOf(others) }
+    var shownPartners by remember { mutableStateOf(partners) }
+    if (gateway != null) {
+        shown = gateway
+        shownOthers = others
+        shownPartners = partners
+    }
+    val g = shown ?: return
+    Dialog(
+        visible = gateway != null,
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.gateways_same_machine),
+        message = stringResource(Res.string.gateways_same_machine_detail, g.label),
+        actions = {
+            Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+        },
+    ) {
+        // Scrolls in a short landscape window without pushing the Cancel button out of sight.
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 240.dp).verticalScrollWithBar()) {
+            MachineOption(stringResource(Res.string.gateways_same_machine_none), selected = shownPartners.isEmpty()) { onPick(g, null) }
+            shownOthers.forEach { other ->
+                MachineOption(other.label, selected = other.url in shownPartners) { onPick(g, other) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MachineOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (isDesktop) 36.dp else 48.dp)
+            .clip(RoundedCornerShape(Theme[radii][radiusLarge]))
+            .handCursor()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = if (isDesktop) 7.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = Theme[typography][body],
+            color = Theme[colors][if (selected) accentText else text],
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) UnstyledIcon(Lucide.Check, contentDescription = null, tint = Theme[colors][accentText], modifier = Modifier.size(16.dp))
+    }
 }
 
 /**

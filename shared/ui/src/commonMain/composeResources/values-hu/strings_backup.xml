@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hungarian: Settings › Backup, as values/strings_backup.xml. -->
+<resources>
+    <string name="settings_section_backup">Biztonsági mentés</string>
+    <string name="backup_export_file">Mentés exportálása…</string>
+    <string name="backup_export_file_detail">Mentsd fájlba a beállításaidat másik eszközhöz vagy újratelepítéshez.</string>
+    <string name="backup_import_file">Mentés importálása…</string>
+    <string name="backup_import_file_detail">Állítsd vissza a beállításokat egy mentésfájlból.</string>
+    <string name="backup_to_gateway">Mentés a Gateway-re</string>
+    <string name="backup_to_gateway_detail">Tarts mentést a beállításaidról itt: %1$s.</string>
+    <string name="backup_from_gateway">Visszaállítás a Gateway-ről…</string>
+    <string name="backup_from_gateway_detail">Válassz az itt tárolt mentések közül: %1$s.</string>
+    <string name="backup_from_gateway_title">Visszaállítás a Gateway-ről</string>
+    <string name="backup_undo_last">Utolsó visszaállítás visszavonása</string>
+    <string name="backup_undo_title">Visszavonod az utolsó visszaállítást?</string>
+    <string name="backup_undo_detail">A beállításaid, a Gateway-eid és a csevegés háttere újra olyan lesz, mint előtte.</string>
+    <string name="backup_save_dialog_title">Mentés elmentése</string>
+    <string name="backup_open_dialog_title">Mentés megnyitása</string>
+    <string name="backup_export_title">Mentés exportálása</string>
+    <string name="backup_export_what">A bejelentkezések soha nem részei a mentésnek: visszaállítás után minden Gateway újra bejelentkezést kér.</string>
+    <string name="backup_to_gateway_what">A mentés itt tárolódik: %1$s. A bejelentkezések soha nem részei: visszaállítás után minden Gateway újra bejelentkezést kér.</string>
+    <string name="backup_section_settings_detail">Megjelenés, csevegés, hang és értesítések.</string>
+    <string name="backup_section_gateways_detail">A címük és a nevük, bejelentkezések nélkül.</string>
+    <string name="backup_nothing_chosen">Válassz legalább egy dolgot, amit mentenél.</string>
+    <string name="backup_encrypt">Titkosítás jelmondattal</string>
+    <string name="backup_encrypt_on_detail">A jelmondat nélkül ez a mentés nem nyitható meg. A Kyllene nem tudja visszaszerezni.</string>
+    <string name="backup_encrypt_off_detail">A fájl nincs titkosítva. Bejelentkezést nem tartalmaz, de a Gateway-eid címét és a kezdő utasításodat igen.</string>
+    <string name="backup_encrypt_off_gateway">A Gateway-en futó ügynök el tudja olvasni.</string>
+    <string name="backup_passphrase">Jelmondat</string>
+    <string name="backup_passphrase_min">Legalább %1$d karakter.</string>
+    <string name="backup_passphrase_repeat">Jelmondat újra</string>
+    <string name="backup_passphrase_mismatch">A jelmondatok nem egyeznek.</string>
+    <string name="backup_save">Mentés…</string>
+    <string name="backup_back_up">Mentés készítése</string>
+    <string name="backup_saved">A mentés elkészült.</string>
+    <string name="backup_saved_gateway">A mentés elkészült itt: %1$s.</string>
+    <string name="backup_restore_title">Mentés visszaállítása</string>
+    <string name="backup_reading">A mentés beolvasása…</string>
+    <string name="backup_from">Forrás</string>
+    <string name="backup_made">Készült</string>
+    <string name="backup_encrypted_ask">Ez a mentés titkosított. Add meg a jelmondatát, hogy lásd, mi van benne.</string>
+    <string name="backup_wrong_passphrase">Hibás a jelmondat, vagy sérült a fájl.</string>
+    <string name="backup_restore">Visszaállítás</string>
+    <string name="backup_restore_what">Semmi sem változik, amíg a Visszaállítást nem választod. A Gateway-ek kijelentkezve kerülnek be.</string>
+    <string name="backup_section_unreadable">Nem olvasható, ezért itt marad, ahogy van.</string>
+    <string name="backup_settings_same">A beállításaid már egyeznek.</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="one">%1$d beállítás tér el</item>
+        <item quantity="other">%1$d beállítás tér el</item>
+    </plurals>
+    <string name="backup_gateways_none_new">Nincs új Gateway.</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="one">%1$d új Gateway</item>
+        <item quantity="other">%1$d új Gateway</item>
+    </plurals>
+    <string name="backup_wallpaper_same">Ugyanaz a csevegésháttér, mint itt.</string>
+    <string name="backup_wallpaper_differs">Lecseréli a csevegés hátterét.</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="one">Újabb verzióval készült: %1$d beállítás kimaradt.</item>
+        <item quantity="other">Újabb verzióval készült: %1$d beállítás kimaradt.</item>
+    </plurals>
+    <string name="backup_newer_sections">Újabb verzióval készült: kimaradt: %1$s.</string>
+    <string name="backup_summary_title">Mentés visszaállítva</string>
+    <string name="backup_undone">A visszaállítás visszavonva. Minden olyan, mint előtte.</string>
+    <string name="backup_nothing_restored">Semmi sem lett visszaállítva.</string>
+    <string name="backup_settings_unchanged">A beállításaid már egyeztek.</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="one">%1$d beállítás visszaállítva.</item>
+        <item quantity="other">%1$d beállítás visszaállítva.</item>
+    </plurals>
+    <string name="backup_gateways_none_added">Nem került be új Gateway.</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="one">%1$d Gateway hozzáadva, kijelentkezve.</item>
+        <item quantity="other">%1$d Gateway hozzáadva, kijelentkezve.</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">A csevegés háttere már ugyanez volt.</string>
+    <string name="backup_wallpaper_restored">A csevegés háttere visszaállítva.</string>
+    <string name="backup_skipped">Változatlanul maradt</string>
+    <string name="backup_skip_no_screen_lock">Az alkalmazászár nem lett bekapcsolva: ezen az eszközön nincs képernyőzár.</string>
+    <string name="backup_skip_section">Nem sikerült visszaállítani: %1$s.</string>
+    <string name="backup_skip_unreadable">Nem sikerült beolvasni: „%1$s”.</string>
+    <string name="backup_notifications_off">A Kyllene értesítései ki vannak kapcsolva.</string>
+    <string name="backup_notification_settings">Értesítési beállítások</string>
+    <string name="backup_turn_back_on">Kapcsold be újra</string>
+    <string name="backup_turn_back_on_detail">A mentésben be voltak kapcsolva, ezen az eszközön újra be kell állítani őket.</string>
+    <string name="backup_turn_back_on_later">A mentésben be voltak kapcsolva. Bejelentkezés után kapcsold be őket a Beállításokban.</string>
+    <string name="backup_gateway_loading">Mentések keresése…</string>
+    <string name="backup_gateway_empty">Ezen a Gateway-en még nincs mentés.</string>
+    <string name="backup_delete">Mentés törlése</string>
+    <string name="backup_delete_title">Törlöd ezt a mentést?</string>
+    <string name="backup_delete_detail">A(z) %1$s eszköz %2$s napi mentése törlődik a Gateway-ről. Ez nem vonható vissza.</string>
+    <string name="backup_delete_detail_undated">A(z) %1$s eszköz mentése törlődik a Gateway-ről. Ez nem vonható vissza.</string>
+    <string name="backup_actions_of">Műveletek a(z) %1$s eszköz mentésével</string>
+    <string name="backup_error_not_a_backup">Ez a fájl nem Kyllene-mentés.</string>
+    <string name="backup_error_too_large">Ez a fájl túl nagy ahhoz, hogy mentés legyen.</string>
+    <string name="backup_error_newer">A Kyllene újabb verziójával készült. Frissíts a visszaállításához.</string>
+    <string name="backup_error_proxy">A Gateway fájljai nem érhetők el. Ellenőrizd, hogy a proxy továbbítja-e a /api/files útvonalat.</string>
+    <string name="backup_error_too_large_gateway">A Gateway elutasította a mentést: túl nagy.</string>
+    <string name="backup_error_gateway">A Gateway nem érhető el.</string>
+    <string name="backup_error_gateway_said">Nem sikerült elérni a Gateway mentéseit: %1$s</string>
+    <string name="backup_error_read">Nem sikerült beolvasni a fájlt.</string>
+    <string name="backup_error_write">Nem sikerült oda elmenteni a mentést.</string>
+    <string name="backup_error_unexpected">Valami hiba történt a mentéssel.</string>
+    <string name="backup_offer">Ezen a Gateway-en van egy mentés innen: %1$s, %2$s.</string>
+    <string name="backup_offer_undated">Ezen a Gateway-en van egy mentés innen: %1$s.</string>
+    <string name="connect_import_backup">Mentés importálása</string>
+</resources>

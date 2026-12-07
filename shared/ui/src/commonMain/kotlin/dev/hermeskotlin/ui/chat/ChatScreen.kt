@@ -229,6 +229,11 @@ import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.WifiOff
 import com.composables.icons.lucide.History
 import dev.hermeskotlin.ui.components.savedCopyLabel
+import dev.hermeskotlin.ui.components.failureWords
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.ui.inbox.Words as SaidWords
+import dev.hermeskotlin.ui.inbox.text as wordsText
+import dev.hermeskotlin.ui.inbox.words
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.layout.widthIn
@@ -458,6 +463,13 @@ fun ChatScreen(
     val picker = viewModel.picker.collectAsStateWithLifecycle().value
     val connection = viewModel.connectionState.collectAsStateWithLifecycle().value
     val connected = connection is ConnectionState.Connected
+    // Why the last attempt failed, said again while the next one is under way rather than flicking to "Reconnecting…".
+    var lastFailure by remember(target.gateway.url) { mutableStateOf<GatewayFailure?>(null) }
+    when (connection) {
+        is ConnectionState.Reconnecting -> lastFailure = connection.failure
+        is ConnectionState.Connecting -> Unit
+        else -> lastFailure = null
+    }
     val attachments = viewModel.attachments.collectAsStateWithLifecycle().value
     val attachmentError = viewModel.attachmentError.collectAsStateWithLifecycle().value?.text()
     var modelsOpen by remember { mutableStateOf(false) }
@@ -646,7 +658,7 @@ fun ChatScreen(
         picker = picker,
         connected = connected,
         connectionLabel = connectionLabel(connection),
-        linkStatus = linkStatus(connection)?.let { stringResource(it) },
+        linkStatus = linkStatus(connection, target.gateway.gatewayUrl.host, lastFailure)?.wordsText(),
         onRetryConnection = viewModel::retryConnection,
         attachments = attachments,
         attachmentError = attachmentError,
@@ -2699,17 +2711,15 @@ internal fun connectionLabelKey(state: ConnectionState): StringResource = when (
 }
 
 /**
- * What the chat says while the link is being made again: waiting for the network when the gateway can't be reached
- * at all, else reconnecting. Null when it's up, or down for good (the title says so then).
+ * What the chat says while the link is being made again: why it failed, naming [host] ([failureWords]), else
+ * reconnecting. A retry under way says why the one before it failed ([lastFailure]). Null when it's up, or down for
+ * good (the title says so then).
  */
-internal fun linkStatus(state: ConnectionState): StringResource? = when (state) {
-    is ConnectionState.Reconnecting -> if (state.reason.startsWith(UNREACHABLE)) Res.string.chat_link_waiting_network else Res.string.chat_link_reconnecting
-    is ConnectionState.Connecting -> if (state.attempt > 1) Res.string.chat_link_reconnecting else null
+internal fun linkStatus(state: ConnectionState, host: String, lastFailure: GatewayFailure? = null): SaidWords? = when (state) {
+    is ConnectionState.Reconnecting -> failureWords(state.failure, host) ?: words(Res.string.chat_link_reconnecting)
+    is ConnectionState.Connecting -> if (state.attempt > 1) lastFailure?.let { failureWords(it, host) } ?: words(Res.string.chat_link_reconnecting) else null
     is ConnectionState.Connected, ConnectionState.Idle, ConnectionState.SessionExpired, is ConnectionState.Failed -> null
 }
-
-/** GatewayConnection's reason when the ticket request never reached the gateway (no network, or it's down). */
-private const val UNREACHABLE = "Can't reach gateway"
 
 /** The banner over the chat while the gateway can't be reached: where, what's being done about it, and Retry now. */
 @Composable
@@ -3214,6 +3224,9 @@ internal fun AssistantReply(
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
     val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
+    val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
+    val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
+    val imageState = remember(message.key) { ReplyImageGalleryState() }
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3263,7 +3276,7 @@ internal fun AssistantReply(
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
         if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
-        if (generated.isNotEmpty()) ReplyMediaList(remember(generated) { generated.map { it.asMedia() } })
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         message.tools.filter { it.name == "delegate_task" }.forEach { DelegationCard(it) }
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3294,7 +3307,7 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media)
+        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState)
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
