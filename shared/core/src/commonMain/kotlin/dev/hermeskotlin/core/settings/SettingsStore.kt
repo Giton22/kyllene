@@ -259,6 +259,7 @@ data class AppSettings(
     /** Desktop: the sidebar's width in dp, as its edge was last dragged to. */
     @DeviceLocal
     val sidebarWidth: Int = 304,
+    @DeviceLocal
     val detailRailWidth: Int? = null,
 )
 
