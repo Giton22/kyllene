@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,6 +127,7 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.LocalAppSettings
+import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.arrowFocus
 import dev.hermeskotlin.ui.isDesktop
 import org.koin.compose.koinInject
@@ -215,9 +217,11 @@ internal fun ModelSheet(
     }
 
     val quick = quickPicker && !modelOnly
-    var choosingModel by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) { if (visible) choosingModel = false }
     if (quick) {
+        // Keep the outgoing page during the close animation, and open directly to effort.
+        val lastPage = remember { booleanArrayOf(false) }
+        var choosingModel by remember(visible) { mutableStateOf(!visible && lastPage[0]) }
+        SideEffect { lastPage[0] = choosingModel }
         BottomSheet(
             visible = visible, onDismiss = onDismiss, anchor = anchorRect,
             onEscape = if (choosingModel) ({ choosingModel = false }) else null,
@@ -225,6 +229,7 @@ internal fun ModelSheet(
             popoverPage = choosingModel,
         ) {
             if (choosingModel) {
+                if (!isDesktop) PlatformBackHandler(enabled = visible) { choosingModel = false }
                 val models: @Composable ColumnScope.() -> Unit = {
                     QuickModelList(
                         picker, selection, query, note, onBack = { choosingModel = false }, onRefresh = onRefresh,

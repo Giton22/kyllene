@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -22,6 +26,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -40,6 +45,7 @@ import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.LocalAppSettings
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopModelPickerTest {
@@ -82,13 +88,45 @@ class DesktopModelPickerTest {
     }
 
     @Test
+    fun effortReturnsToTheChatValueWhenAChangeIsRejected() = runComposeUiTest {
+        val model = ModelOption("test-model", "test", reasoning = true)
+        val selected = mutableListOf<ReasoningEffort>()
+        val effort = mutableStateOf(ReasoningEffort.Medium)
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                QuickEffortPanel(
+                    ChatState(reasoningEffort = effort.value.wire),
+                    ModelSelection(model.id, model.provider, model), "Test",
+                    onSelect = { selected += it }, onFast = {}, onOpenModels = {},
+                )
+            }
+        }
+        val slider = onNodeWithContentDescription("Reasoning effort")
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(4f) }
+        runOnIdle { assertEquals(listOf(ReasoningEffort.XHigh), selected) }
+        slider.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Medium"))
+
+        runOnIdle { effort.value = ReasoningEffort.Off }
+        slider.performTouchInput {
+            val fallback = Offset(width / 3f, center.y)
+            down(fallback)
+            moveTo(Offset(width * 2f / 3f, center.y))
+            moveTo(fallback)
+            up()
+        }
+        runOnIdle { assertEquals(listOf(ReasoningEffort.XHigh, ReasoningEffort.Medium), selected) }
+    }
+
+    @Test
     fun effortOpensFirstAndModelListKeepsFavoritesAcrossProviders() = runComposeUiTest {
         val primary = ModelOption("gpt-6.2-sol", "openai", reasoning = true)
         val favorite = ModelOption("gpt-fixture-local", "local")
         val other = ModelOption("fixture-third-model", "anthropic")
+        val weak = ModelOption("agent-summit", "openai")
+        val strong = ModelOption("summit-edge", "local")
         val catalog = ModelCatalog(listOf(
-            ModelProvider("openai", "OpenAI", listOf(primary)),
-            ModelProvider("local", "Local", listOf(favorite, primary.copy(provider = "local"))),
+            ModelProvider("openai", "OpenAI", listOf(primary, weak)),
+            ModelProvider("local", "Local", listOf(favorite, primary.copy(provider = "local"), strong)),
             ModelProvider("anthropic", "Anthropic", listOf(other)),
         ), primary.id, primary.provider)
         val effort = mutableStateOf(ReasoningEffort.Medium)
@@ -131,6 +169,13 @@ class DesktopModelPickerTest {
 
         search.performTextReplacement("local")
         onAllNodesWithText("OpenAI").assertCountEquals(0)
+        search.performTextReplacement("summit")
+        val strongRow = onNodeWithText(displayModelName(strong.id)).fetchSemanticsNode()
+        val weakRow = onNodeWithText(displayModelName(weak.id)).fetchSemanticsNode()
+        assertTrue(strongRow.boundsInRoot.top < weakRow.boundsInRoot.top)
+        search.performKeyInput { pressKey(Key.Enter) }
+        runOnIdle { assertEquals(listOf(other, favorite, strong), picked) }
+
         search.performKeyInput { pressKey(Key.Escape) }
         onNodeWithContentDescription("Reasoning effort").assertIsDisplayed()
     }

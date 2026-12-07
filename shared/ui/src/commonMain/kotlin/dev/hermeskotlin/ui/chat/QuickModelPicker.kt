@@ -79,6 +79,7 @@ import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
+import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.IconButton
@@ -149,7 +150,8 @@ private fun EffortSlider(
         onValueChange = { value = it },
         onValueChangeFinished = {
             val picked = value.roundToInt().coerceIn(0, choices.lastIndex)
-            if (picked != index) onSelect(choices[picked])
+            value = index.toFloat()
+            if (choices[picked] != selected) onSelect(choices[picked])
         },
         valueRange = 0f..choices.lastIndex.toFloat(),
         steps = choices.size - 2,
@@ -239,9 +241,12 @@ internal fun ColumnScope.QuickModelList(
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(Theme[colors][stroke]))
     }
-    val status = if (picker.saving) stringResource(Res.string.chat_model_saving) else picker.saveError ?: note
-    status?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        style = Theme[typography][caption], color = Theme[colors][textSecondary]) }
+    val saveError = picker.saveError.takeUnless { picker.saving }
+    val status = if (picker.saving) stringResource(Res.string.chat_model_saving) else saveError ?: note
+    status?.let {
+        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = Theme[typography][caption],
+            color = Theme[colors][if (saveError == null) textSecondary else danger])
+    }
     val catalog = picker.catalog
     if (catalog == null) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -258,26 +263,26 @@ internal fun ColumnScope.QuickModelList(
     val names = remember(catalog) { catalog.providers.associate { it.slug to displayProviderName(it.slug, it.name) } }
     val allRows = remember(catalog) { catalog.providers.associate { it.slug to catalog.pickerModels(it.slug) } }
     val repeatedNames = remember(allRows) {
-        allRows.values.flatten().groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
+        allRows.mapValues { (_, rows) -> rows.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
     }
     val matches = remember(needle, catalog) {
-        if (needle.isEmpty()) emptyList() else catalog.pickerSections(needle, PickerScope.All, separateProviders = true)
-            .flatMap { it.models }.flatMap { it.variants }
+        if (needle.isEmpty()) emptyList()
+        else catalog.pickerSections(needle, PickerScope.All, separateProviders = true).flatMap { it.models }
     }
-    val favoriteRows = remember(catalog, stars, needle, matches) {
-        val candidates = if (needle.isEmpty()) catalog.providers.flatMap { it.models } else matches
-        val byKey = candidates.associateBy { it.starKey }
-        stars.distinct().mapNotNull(byKey::get).map { PickerModel(displayModelName(it.id), listOf(it)) }
+    val favoriteRows = remember(allRows, stars, needle, matches) {
+        if (needle.isNotEmpty()) {
+            matches.filter { it.variants.single().starKey in stars }
+        } else {
+            val byKey = allRows.values.flatten().associateBy { it.variants.single().starKey }
+            stars.distinct().mapNotNull(byKey::get)
+        }
     }
-    val matchingKeys = remember(matches) { matches.map { it.starKey }.toSet() }
-    val providerRows = remember(allRows, needle, matchingKeys) {
-        if (needle.isEmpty()) allRows
-        else allRows.mapValues { (_, rows) -> rows.filter { it.variants.single().starKey in matchingKeys } }
+    val providerRows = remember(allRows, needle, matches) {
+        if (needle.isEmpty()) allRows else matches.groupBy { it.variants.single().provider }
     }
-    val firstSearchResult = if (needle.isEmpty()) null else (
-        favoriteRows.firstOrNull() ?: providerRows.values.firstNotNullOfOrNull { it.firstOrNull() }
-    )?.variants?.single()
-    val searchSpansProviders = remember(matches) { matches.map { it.provider }.distinct().size > 1 }
+    val firstSearchResult = if (needle.isEmpty()) null
+        else (favoriteRows.firstOrNull() ?: matches.firstOrNull())?.variants?.single()
+    val searchSpansProviders = needle.isNotEmpty() && providerRows.size > 1
     var expanded by remember(catalog.providers.map { it.slug }) {
         mutableStateOf(setOfNotNull(selection.provider ?: catalog.providers.firstOrNull()?.slug))
     }
@@ -301,7 +306,8 @@ internal fun ColumnScope.QuickModelList(
 
     val rowContent: @Composable (PickerModel, Boolean) -> Unit = { row, showProvider ->
         val option = row.variants.single()
-        ModelRow(row, selection, option.starKey in stars, names.takeIf { showProvider }, showId = row.name in repeatedNames,
+        ModelRow(row, selection, option.starKey in stars, names.takeIf { showProvider },
+            showId = row.name in repeatedNames[option.provider].orEmpty(),
             onClick = { onPick(option) }, onPickVariant = onPick,
             onToggleStar = { onSettings { it.copy(starredModels = it.starredModels.toggleStar(row, option)) } }, compact = true)
     }
@@ -313,18 +319,17 @@ internal fun ColumnScope.QuickModelList(
                 items(favoriteRows, key = { "favorite-${it.variants.single().starKey}" }) { rowContent(it, true) }
             }
             item("providers") { ModelPickerSectionLabel(stringResource(Res.string.chat_quick_model_providers)) }
-            for (provider in catalog.providers) {
-                val models = providerRows[provider.slug].orEmpty()
+            for ((provider, models) in providerRows) {
                 if (models.isEmpty()) continue
-                val open = needle.isNotEmpty() || provider.slug in expanded
-                item("provider-${provider.slug}") {
+                val open = needle.isNotEmpty() || provider in expanded
+                item("provider-$provider") {
                     if (needle.isNotEmpty()) {
-                        ModelPickerSectionLabel(names.getValue(provider.slug))
+                        ModelPickerSectionLabel(names.getValue(provider))
                     } else {
                         Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
                             PickerNavigationRow(
-                                names.getValue(provider.slug), expanded = open, onClick = {
-                                    expanded = if (provider.slug in expanded) expanded - provider.slug else expanded + provider.slug
+                                names.getValue(provider), expanded = open, onClick = {
+                                    expanded = if (provider in expanded) expanded - provider else expanded + provider
                                 },
                             )
                         }

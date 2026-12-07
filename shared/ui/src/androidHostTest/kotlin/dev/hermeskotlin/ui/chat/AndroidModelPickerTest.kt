@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
@@ -39,6 +40,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w360dp-h640dp-xhdpi")
@@ -95,6 +97,23 @@ class AndroidModelPickerTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("shared-openai")
         compose.onNodeWithText("Shared OpenAI").assertIsDisplayed()
         compose.onNodeWithText("OpenAI", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun backFromTheModelListReturnsToEffortBeforeClosingTheSheet() {
+        openModels(listOf(current), emptyList())
+        fun pressBack() {
+            compose.runOnUiThread {
+                (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            }
+            compose.waitForIdle()
+        }
+
+        pressBack()
+        compose.onNodeWithContentDescription("Reasoning effort").assertIsDisplayed()
+        compose.onNodeWithText("Models").assertDoesNotExist()
+        pressBack()
+        compose.onNodeWithContentDescription("Reasoning effort").assertDoesNotExist()
     }
 
     @Test
