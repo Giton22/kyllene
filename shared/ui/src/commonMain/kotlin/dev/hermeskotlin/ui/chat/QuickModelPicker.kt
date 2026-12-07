@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -260,7 +261,7 @@ internal fun ColumnScope.QuickModelList(
         allRows.values.flatten().groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys
     }
     val matches = remember(needle, catalog) {
-        if (needle.isEmpty()) emptyList() else catalog.pickerSections(needle, PickerScope.All, emptyList(), emptyList(), null)
+        if (needle.isEmpty()) emptyList() else catalog.pickerSections(needle, PickerScope.All, separateProviders = true)
             .flatMap { it.models }.flatMap { it.variants }
     }
     val favoriteRows = remember(catalog, stars, needle, matches) {
@@ -269,6 +270,13 @@ internal fun ColumnScope.QuickModelList(
         stars.distinct().mapNotNull(byKey::get).map { PickerModel(displayModelName(it.id), listOf(it)) }
     }
     val matchingKeys = remember(matches) { matches.map { it.starKey }.toSet() }
+    val providerRows = remember(allRows, needle, matchingKeys) {
+        if (needle.isEmpty()) allRows
+        else allRows.mapValues { (_, rows) -> rows.filter { it.variants.single().starKey in matchingKeys } }
+    }
+    val firstSearchResult = if (needle.isEmpty()) null else (
+        favoriteRows.firstOrNull() ?: providerRows.values.firstNotNullOfOrNull { it.firstOrNull() }
+    )?.variants?.single()
     val searchSpansProviders = remember(matches) { matches.map { it.provider }.distinct().size > 1 }
     var expanded by remember(catalog.providers.map { it.slug }) {
         mutableStateOf(setOfNotNull(selection.provider ?: catalog.providers.firstOrNull()?.slug))
@@ -284,8 +292,8 @@ internal fun ColumnScope.QuickModelList(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).onPreviewKeyEvent {
             if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
             if (it.key == Key.DirectionDown) return@onPreviewKeyEvent focusManager.moveFocus(FocusDirection.Down)
-            if ((it.key == Key.Enter || it.key == Key.NumPadEnter) && matches.isNotEmpty()) {
-                onPick(matches.first())
+            if ((it.key == Key.Enter || it.key == Key.NumPadEnter) && firstSearchResult != null) {
+                onPick(firstSearchResult)
                 true
             } else false
         },
@@ -306,9 +314,7 @@ internal fun ColumnScope.QuickModelList(
             }
             item("providers") { ModelPickerSectionLabel(stringResource(Res.string.chat_quick_model_providers)) }
             for (provider in catalog.providers) {
-                val models = allRows[provider.slug].orEmpty().filter {
-                    needle.isEmpty() || it.variants.single().starKey in matchingKeys
-                }
+                val models = providerRows[provider.slug].orEmpty()
                 if (models.isEmpty()) continue
                 val open = needle.isNotEmpty() || provider.slug in expanded
                 item("provider-${provider.slug}") {
@@ -342,15 +348,21 @@ internal fun ColumnScope.QuickModelList(
 @Composable
 private fun PickerNavigationRow(text: String, detail: String? = null, expanded: Boolean? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    val expansion = expanded?.let { stringResource(if (it) Res.string.app_expanded else Res.string.app_collapsed) }
     Row(
         Modifier.fillMaxWidth().heightIn(min = if (isDesktop) 36.dp else 48.dp).clip(shape).background(Theme[colors][surface2])
             .border(1.dp, Theme[colors][strokeStrong], shape).handCursor()
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { expansion?.let { stateDescription = it } }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, Modifier.weight(1f), style = Theme[typography][body], color = Theme[colors][textColor],
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        detail?.let { Text(it, style = Theme[typography][caption], color = Theme[colors][textSecondary], maxLines = 1) }
+        detail?.let {
+            Text(it, Modifier.widthIn(max = 112.dp), style = Theme[typography][caption],
+                color = Theme[colors][textSecondary], maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         UnstyledIcon(if (expanded == true) Lucide.ChevronDown else Lucide.ChevronRight,
             contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(16.dp))
     }

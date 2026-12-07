@@ -8,13 +8,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -76,11 +84,11 @@ class DesktopModelPickerTest {
     @Test
     fun effortOpensFirstAndModelListKeepsFavoritesAcrossProviders() = runComposeUiTest {
         val primary = ModelOption("gpt-6.2-sol", "openai", reasoning = true)
-        val favorite = ModelOption("qwen3.8-flash", "local")
+        val favorite = ModelOption("gpt-fixture-local", "local")
         val other = ModelOption("fixture-third-model", "anthropic")
         val catalog = ModelCatalog(listOf(
             ModelProvider("openai", "OpenAI", listOf(primary)),
-            ModelProvider("local", "Local", listOf(favorite)),
+            ModelProvider("local", "Local", listOf(favorite, primary.copy(provider = "local"))),
             ModelProvider("anthropic", "Anthropic", listOf(other)),
         ), primary.id, primary.provider)
         val effort = mutableStateOf(ReasoningEffort.Medium)
@@ -112,6 +120,18 @@ class DesktopModelPickerTest {
         onNodeWithContentDescription("Star ${displayModelName(other.id)}").performClick()
         runOnIdle { assertEquals(listOf(favorite.starKey, other.starKey), settings.value.starredModels) }
         onNodeWithContentDescription("Back").performClick()
+        onNodeWithContentDescription("Reasoning effort").assertIsDisplayed()
+
+        onNodeWithText(displayModelName(primary.id)).performClick()
+        val search = onNode(hasSetTextAction())
+        search.performTextInput("gpt")
+        onAllNodesWithText(displayModelName(favorite.id))[0].assertIsDisplayed()
+        search.performKeyInput { pressKey(Key.Enter) }
+        runOnIdle { assertEquals(listOf(other, favorite), picked) }
+
+        search.performTextReplacement("local")
+        onAllNodesWithText("OpenAI").assertCountEquals(0)
+        search.performKeyInput { pressKey(Key.Escape) }
         onNodeWithContentDescription("Reasoning effort").assertIsDisplayed()
     }
 }
