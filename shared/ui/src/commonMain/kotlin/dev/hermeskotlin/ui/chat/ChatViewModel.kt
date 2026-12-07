@@ -69,6 +69,7 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
+import dev.hermeskotlin.core.voice.LiveTranscripts
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
@@ -257,6 +258,8 @@ class ChatViewModel(
     nextPromptApi: NextPromptApi? = null,
     /** Keeps Read aloud going with the screen off; without it, leaving the app stops the reading. */
     readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /** Live call transcripts kept on the phone; none where the platform keeps none. */
+    liveTranscripts: LiveTranscripts? = null,
 ) : ViewModel(), ChatActions {
 
     /** Dictation, voice chat and Read aloud for the open chat. */
@@ -267,6 +270,7 @@ class ChatViewModel(
         liveCalls = liveCalls,
         readAloudVoices = readAloudVoices ?: InMemoryReadAloudVoices(),
         readAloudKeepAlive = readAloudKeepAlive,
+        liveTranscripts = liveTranscripts,
     )
 
     /** The profile's pet and its gallery. */

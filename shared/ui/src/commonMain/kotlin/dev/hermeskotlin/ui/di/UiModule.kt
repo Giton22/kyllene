@@ -62,6 +62,7 @@ val uiModule = module {
             deviceLock = getOrNull() ?: DeviceLock.None,
             nextPromptApi = get(),
             readAloudKeepAlive = getOrNull(),
+            liveTranscripts = getOrNull(),
         )
     }
     // A chat in a window of its own (the desktop's Open in new window), with the host it's handed: the app's one
@@ -77,6 +78,7 @@ val uiModule = module {
             deviceLock = getOrNull() ?: DeviceLock.None,
             nextPromptApi = get(),
             readAloudKeepAlive = getOrNull(),
+            liveTranscripts = getOrNull(),
         )
     }
     viewModelOf(::SettingsViewModel)
