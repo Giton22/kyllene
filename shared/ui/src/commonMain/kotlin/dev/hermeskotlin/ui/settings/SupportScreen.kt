@@ -71,10 +71,11 @@ internal object Credits {
         "StavenCross", "AlexGreenUK", "StefanoHernandez", "Rockey011", "faultoverload", "jcrabapple",
         "asmodaydoescoding", "goetterbote2342", "oriolj", "0rcasec", "guberm", "matanrom", "jaffer1979", "vdexter221",
         "smhc", "maxdewald", "kiwipaulrob", "humbledude", "crabiosa", "ZeroOttantotto", "subhashhhhhh", "rusty4444",
-        "lamahuissn-web", "danno131313", "Aquillum", "palominoz",
+        "lamahuissn-web", "danno131313", "Aquillum", "palominoz", "igitur", "soymarketing", "WasserEsser",
+        "Junsung-Lee-coder",
     )
 
-    val supporters = listOf("dimitar-gif")
+    val supporters = listOf("dimitar-gif", "Lili0114")
 
     fun profile(login: String) = "https://github.com/$login"
 }
