@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- German: Settings › Backup, as values/strings_backup.xml. -->
+<resources>
+    <string name="settings_section_backup">Sicherung</string>
+    <string name="backup_export_file">Sicherung exportieren…</string>
+    <string name="backup_export_file_detail">Speichere deine Einstellungen in einer Datei, für ein anderes Gerät oder eine Neuinstallation.</string>
+    <string name="backup_import_file">Sicherung importieren…</string>
+    <string name="backup_import_file_detail">Stelle Einstellungen aus einer Sicherungsdatei wieder her.</string>
+    <string name="backup_to_gateway">Auf dem Gateway sichern</string>
+    <string name="backup_to_gateway_detail">Bewahre eine Sicherung deiner Einstellungen auf %1$s auf.</string>
+    <string name="backup_from_gateway">Vom Gateway wiederherstellen…</string>
+    <string name="backup_from_gateway_detail">Wähle eine der Sicherungen auf %1$s.</string>
+    <string name="backup_from_gateway_title">Vom Gateway wiederherstellen</string>
+    <string name="backup_undo_last">Letzte Wiederherstellung rückgängig machen</string>
+    <string name="backup_undo_title">Letzte Wiederherstellung rückgängig machen?</string>
+    <string name="backup_undo_detail">Deine Einstellungen, Gateways und der Chat-Hintergrund werden wieder so, wie sie davor waren.</string>
+    <string name="backup_save_dialog_title">Sicherung speichern</string>
+    <string name="backup_open_dialog_title">Sicherung öffnen</string>
+    <string name="backup_export_title">Sicherung exportieren</string>
+    <string name="backup_export_what">Anmeldungen sind nie Teil einer Sicherung: Nach dem Wiederherstellen meldest du dich bei jedem Gateway neu an.</string>
+    <string name="backup_to_gateway_what">Die Sicherung liegt auf %1$s. Anmeldungen sind nie Teil davon: Nach dem Wiederherstellen meldest du dich bei jedem Gateway neu an.</string>
+    <string name="backup_section_settings_detail">Darstellung, Chat, Sprache und Benachrichtigungen.</string>
+    <string name="backup_section_gateways_detail">Ihre Adressen und Namen, ohne Anmeldungen.</string>
+    <string name="backup_nothing_chosen">Wähle mindestens eine Sache zum Sichern.</string>
+    <string name="backup_encrypt">Mit einer Passphrase verschlüsseln</string>
+    <string name="backup_encrypt_on_detail">Ohne die Passphrase lässt sich diese Sicherung nicht öffnen. Kyllene kann sie nicht wiederbeschaffen.</string>
+    <string name="backup_encrypt_off_detail">Die Datei ist nicht verschlüsselt. Sie enthält keine Anmeldungen, aber deine Gateway-Adressen und deine Startanweisung.</string>
+    <string name="backup_encrypt_off_gateway">Der Agent auf diesem Gateway kann sie lesen.</string>
+    <string name="backup_passphrase">Passphrase</string>
+    <string name="backup_passphrase_min">Mindestens %1$d Zeichen.</string>
+    <string name="backup_passphrase_repeat">Passphrase wiederholen</string>
+    <string name="backup_passphrase_mismatch">Die Passphrasen stimmen nicht überein.</string>
+    <string name="backup_save">Speichern…</string>
+    <string name="backup_back_up">Sichern</string>
+    <string name="backup_saved">Sicherung gespeichert.</string>
+    <string name="backup_saved_gateway">Sicherung auf %1$s gespeichert.</string>
+    <string name="backup_restore_title">Sicherung wiederherstellen</string>
+    <string name="backup_reading">Sicherung wird gelesen…</string>
+    <string name="backup_from">Von</string>
+    <string name="backup_made">Erstellt</string>
+    <string name="backup_encrypted_ask">Diese Sicherung ist verschlüsselt. Gib ihre Passphrase ein, um zu sehen, was sie enthält.</string>
+    <string name="backup_wrong_passphrase">Falsche Passphrase, oder die Datei ist beschädigt.</string>
+    <string name="backup_restore">Wiederherstellen</string>
+    <string name="backup_restore_what">Nichts ändert sich, bis du „Wiederherstellen“ wählst. Gateways werden abgemeldet hinzugefügt.</string>
+    <string name="backup_section_unreadable">Lässt sich nicht lesen und bleibt hier, wie es ist.</string>
+    <string name="backup_settings_same">Deine Einstellungen stimmen bereits überein.</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="one">%1$d Einstellung weicht ab</item>
+        <item quantity="other">%1$d Einstellungen weichen ab</item>
+    </plurals>
+    <string name="backup_gateways_none_new">Keine neuen Gateways.</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="one">%1$d Gateway wird hinzugefügt</item>
+        <item quantity="other">%1$d Gateways werden hinzugefügt</item>
+    </plurals>
+    <string name="backup_wallpaper_same">Derselbe Chat-Hintergrund wie hier.</string>
+    <string name="backup_wallpaper_differs">Ersetzt den Chat-Hintergrund.</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="one">Mit einer neueren Version erstellt: %1$d Einstellung übersprungen.</item>
+        <item quantity="other">Mit einer neueren Version erstellt: %1$d Einstellungen übersprungen.</item>
+    </plurals>
+    <string name="backup_newer_sections">Mit einer neueren Version erstellt: %1$s übersprungen.</string>
+    <string name="backup_summary_title">Sicherung wiederhergestellt</string>
+    <string name="backup_undone">Die Wiederherstellung wurde rückgängig gemacht. Alles ist wieder wie zuvor.</string>
+    <string name="backup_nothing_restored">Nichts wurde wiederhergestellt.</string>
+    <string name="backup_settings_unchanged">Deine Einstellungen stimmten bereits überein.</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="one">%1$d Einstellung wiederhergestellt.</item>
+        <item quantity="other">%1$d Einstellungen wiederhergestellt.</item>
+    </plurals>
+    <string name="backup_gateways_none_added">Keine Gateways hinzugefügt.</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="one">%1$d Gateway hinzugefügt, abgemeldet.</item>
+        <item quantity="other">%1$d Gateways hinzugefügt, abgemeldet.</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">Der Chat-Hintergrund war bereits derselbe.</string>
+    <string name="backup_wallpaper_restored">Chat-Hintergrund wiederhergestellt.</string>
+    <string name="backup_skipped">Unverändert gelassen</string>
+    <string name="backup_skip_no_screen_lock">Die App-Sperre wurde nicht eingeschaltet: Dieses Gerät hat keine Bildschirmsperre.</string>
+    <string name="backup_skip_section">Nicht wiederhergestellt: %1$s.</string>
+    <string name="backup_skip_unreadable">„%1$s“ konnte nicht gelesen werden.</string>
+    <string name="backup_notifications_off">Benachrichtigungen sind für Kyllene aus.</string>
+    <string name="backup_notification_settings">Benachrichtigungs-Einstellungen</string>
+    <string name="backup_turn_back_on">Wieder einschalten</string>
+    <string name="backup_turn_back_on_detail">Sie waren in der Sicherung an und müssen auf diesem Gerät neu eingerichtet werden.</string>
+    <string name="backup_turn_back_on_later">Sie waren in der Sicherung an. Schalte sie nach der Anmeldung in den Einstellungen ein.</string>
+    <string name="backup_gateway_loading">Suche nach Sicherungen…</string>
+    <string name="backup_gateway_empty">Auf diesem Gateway gibt es noch keine Sicherungen.</string>
+    <string name="backup_delete">Sicherung löschen</string>
+    <string name="backup_delete_title">Diese Sicherung löschen?</string>
+    <string name="backup_delete_detail">Die Sicherung von %1$s, %2$s wird vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</string>
+    <string name="backup_delete_detail_undated">Die Sicherung von %1$s wird vom Gateway entfernt. Das lässt sich nicht rückgängig machen.</string>
+    <string name="backup_actions_of">Aktionen für die Sicherung von %1$s</string>
+    <string name="backup_error_not_a_backup">Diese Datei ist keine Kyllene-Sicherung.</string>
+    <string name="backup_error_too_large">Diese Datei ist zu groß für eine Sicherung.</string>
+    <string name="backup_error_newer">Mit einer neueren Version von Kyllene erstellt. Aktualisiere, um sie wiederherzustellen.</string>
+    <string name="backup_error_proxy">Die Dateien des Gateways sind nicht erreichbar. Prüfe, ob der Proxy /api/files weiterleitet.</string>
+    <string name="backup_error_too_large_gateway">Das Gateway hat die Sicherung abgelehnt: Sie ist zu groß.</string>
+    <string name="backup_error_gateway">Das Gateway war nicht erreichbar.</string>
+    <string name="backup_error_gateway_said">Die Sicherungen auf dem Gateway waren nicht erreichbar: %1$s</string>
+    <string name="backup_error_read">Diese Datei konnte nicht gelesen werden.</string>
+    <string name="backup_error_write">Die Sicherung konnte dort nicht gespeichert werden.</string>
+    <string name="backup_error_unexpected">Bei der Sicherung ist etwas schiefgegangen.</string>
+    <string name="backup_offer">Auf diesem Gateway liegt eine Sicherung von %1$s, %2$s.</string>
+    <string name="backup_offer_undated">Auf diesem Gateway liegt eine Sicherung von %1$s.</string>
+    <string name="connect_import_backup">Sicherung importieren</string>
+</resources>

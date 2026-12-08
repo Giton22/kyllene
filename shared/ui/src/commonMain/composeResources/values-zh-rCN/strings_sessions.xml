@@ -118,7 +118,7 @@
     <string name="sessions_make_thread">设为话题</string>
     <string name="sessions_start_fresh">重新开始</string>
     <string name="sessions_usage_and_cost">用量和费用</string>
-    <string name="sessions_background_processes">后台进程</string>
+    <string name="sessions_background_processes">子智能体和进程</string>
     <string name="sessions_checkpoints">检查点</string>
     <string name="sessions_goal_and_loops">目标和循环</string>
     <string name="sessions_export_markdown">导出为 Markdown</string>

@@ -477,8 +477,11 @@ class WatchLink(
         resolvedDefault = null
     }
 
-    fun startCall(defaultRequestId: String? = null) {
-        startCall(defaultRequestId, null)
+    private var pendingScopedRing: String? = null
+    private var pendingScopedCall: String? = null
+
+    fun startCall(defaultRequestId: String? = null, ring: WatchRing? = null) {
+        startCall(defaultRequestId, ring, null)
     }
 
     private var wakeCallId: String? = null
@@ -490,11 +493,15 @@ class WatchLink(
         unsentWakeCall?.let { finishCall(it, null) }
     }
 
-    internal fun startWakeCall(current: () -> Boolean): Boolean = startCall(null, current)
+    internal fun startWakeCall(current: () -> Boolean): Boolean = startCall(null, null, current)
 
-    private fun startCall(defaultRequestId: String?, wakeAuthority: (() -> Boolean)?): Boolean {
-        if (_call.value?.active == true) return false
-        val chat = store.chat.value
+    private fun startCall(defaultRequestId: String?, ring: WatchRing?, wakeAuthority: (() -> Boolean)?): Boolean {
+        if (ring != null && pendingScopedRing != ring.requestId) return false
+        if (_call.value?.active == true) {
+            ring?.let { cancelScopedPickup(it.requestId) }
+            return false
+        }
+        val chat = if (ring == null) store.chat.value else WatchChatChoice(ring.chatId, ring.title, scope = ring.scope)
         val node = phoneNode
         if (wakeAuthority != null && (node == null || !wakeAuthority() || !verifiedWakeTarget(chat) ||
                 wakeTurnBusy() || speech.speaking.value)) return false
@@ -509,6 +516,7 @@ class WatchLink(
         callSends = InOrder { batch -> watchCall?.let { call -> batch.events.forEach(call::send) } }
         _turn.value = null
         _call.value = WatchCallState(id, CallStage.Starting)
+        if (ring != null) pendingScopedCall = id
         if (defaultRequestId != null && resolvedDefault != defaultRequestId) {
             finishCall(id, say(R.string.wear_default_call_target_changed))
             return false
@@ -525,17 +533,33 @@ class WatchLink(
             if (wakeAuthority == null && !synchronizeProfile()) return@launch finishCall(id, notConnected)
             if (!current()) return@launch finishCall(id, null)
             if (chat.scope != null && !profileSync) return@launch finishCall(id, say(R.string.wear_update_for_profiles))
+            if (ring != null) {
+                if (chat.scope?.gateway != store.phoneScope?.gateway) return@launch finishCall(id, say(R.string.wear_call_start_failed))
+                store.setChat(chat.id, chat.title, scope = chat.scope)
+                matchHistorySelection()
+            }
             val ringing = launch { ringCall(defaultRequestId) { playCallRingback(context) } }
             val call = WatchCall(context)
             watchCall = call
             try {
                 val offer = call.offer()
                 if (!current()) return@launch finishCall(id, null)
-                send(if (defaultRequestId != null) WearPaths.DEFAULT_CALL_START else if (chat.botProfile == null) WearPaths.CALL_START else WearPaths.BOT_CALL_START,
-                    WearJson.encode(CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope, backgroundWake = wakeAuthority != null)),
+                val path = when {
+                    ring != null -> WearPaths.SCOPED_CALL_START
+                    defaultRequestId != null -> WearPaths.DEFAULT_CALL_START
+                    chat.botProfile != null -> WearPaths.BOT_CALL_START
+                    else -> WearPaths.CALL_START
+                }
+                val start = CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope, ring?.requestId, backgroundWake = wakeAuthority != null)
+                send(
+                    path, WearJson.encode(start),
                     current = ::current,
                     committing = { if (unsentWakeCall == id) unsentWakeCall = null },
                 )?.let { return@launch finishCall(id, it) }
+                if (pendingScopedCall == id) {
+                    pendingScopedRing = null
+                    pendingScopedCall = null
+                }
                 _call.update { if (it?.id == id && it.stage == CallStage.Starting) it.copy(stage = CallStage.Connecting) else it }
                 launch {
                     delay(ANSWER_WITHIN_MS)
@@ -584,22 +608,42 @@ class WatchLink(
      */
     fun answerRing(requestId: String): WatchRing? {
         val ring = rings.stop(requestId) ?: return null
-        store.setChat(ring.chatId, ring.title, scope = store.phoneScope?.let { WatchScope(it.gateway) })
-        matchHistorySelection()
-        scope.launch {
-            // Again if it didn't go: else the phone rings on through the call.
+        if (ring.scope != null) {
+            pendingScopedRing?.let(::cancelScopedPickup)
+            pendingScopedRing = requestId
+            reportRingEnd(RingEnd(requestId, answered = true, claiming = true)) { pendingScopedRing == requestId }
+        } else {
+            store.setChat(ring.chatId, ring.title, scope = store.phoneScope?.let { WatchScope(it.gateway) })
+            matchHistorySelection()
+            reportRingEnd(RingEnd(requestId, answered = true))
+        }
+        return ring
+    }
+
+    /** Setup stopped before an offer went out: release the reservation even though the watch is silent. */
+    fun cancelScopedPickup(requestId: String) {
+        if (pendingScopedRing != requestId) return
+        pendingScopedRing = null
+        pendingScopedCall = null
+        reportRingEnd(RingEnd(requestId))
+    }
+
+    private fun reportRingEnd(end: RingEnd, current: () -> Boolean = { true }) {
+        val message = WearJson.encode(end)
+        scope.launch(main) {
+            // Retry a failed delivery while the same pickup is current.
             repeat(ANSWER_TRIES) {
-                if (send(WearPaths.RING_END, WearJson.encode(RingEnd(requestId, answered = true))) != null) return@launch
+                if (!current() || send(WearPaths.RING_END, message, current) == null) return@launch
                 delay(ANSWER_AGAIN_MS)
             }
         }
-        return ring
     }
 
     /** Declines the ring for [requestId]: it stops here and on the phone, where the question waits as a notification. */
     fun declineRing(requestId: String) {
         rings.stop(requestId)
-        scope.launch { send(WearPaths.RING_END, WearJson.encode(RingEnd(requestId))) }
+        if (pendingScopedRing == requestId) cancelScopedPickup(requestId)
+        else scope.launch { send(WearPaths.RING_END, WearJson.encode(RingEnd(requestId))) }
     }
 
     internal fun endForegroundCall() {
@@ -645,6 +689,7 @@ class WatchLink(
     private fun finishCall(id: String, error: String?) {
         // Once: a call already over keeps how it ended, not what failed in it after.
         if (_call.value?.let { it.id == id && it.active } != true) return
+        if (pendingScopedCall == id) pendingScopedRing?.let(::cancelScopedPickup)
         watchCall?.close()
         watchCall = null
         if (unsentWakeCall == id) unsentWakeCall = null
@@ -818,7 +863,8 @@ class WatchLink(
                 WearPaths.CALL_SEND -> WearJson.decode<CallEvents>(data)?.let(::onCallSend)
                 // Not over a call already on: the question is asked there anyway, and it waits on the phone.
                 // On a call it doesn't ring over it: the phone, told nothing, rings on and shows its own call here.
-                WearPaths.RING -> WearJson.decode<WatchRing>(data)?.let {
+                WearPaths.RING, WearPaths.SCOPED_RING -> WearJson.decode<WatchRing>(data)?.let {
+                    if ((path == WearPaths.SCOPED_RING) != (it.scope != null)) return@let
                     if (_call.value?.active != true && rings.ring(it)) {
                         scope.launch { send(WearPaths.RING_ON, WearJson.encode(RingOn(it.requestId))) }
                     }

@@ -1,6 +1,14 @@
 package dev.hermeskotlin.core.di
 
 import dev.hermeskotlin.core.auth.LoopbackHttpReceiver
+import dev.hermeskotlin.core.backup.AesGcmBackupCipher
+import dev.hermeskotlin.core.backup.BackupCipher
+import dev.hermeskotlin.core.backup.BackupDevice
+import dev.hermeskotlin.core.backup.BackupDeviceChecks
+import dev.hermeskotlin.core.backup.backupFileStamp
+import dev.hermeskotlin.core.backup.desktopHostName
+import dev.hermeskotlin.core.backup.desktopPlatform
+import dev.hermeskotlin.core.settings.BlobFile
 import dev.hermeskotlin.core.auth.LoopbackReceiver
 import dev.hermeskotlin.core.cache.KeystoreSealer
 import dev.hermeskotlin.core.cache.Sealer
@@ -30,6 +38,7 @@ import dev.hermeskotlin.core.voice.nativeDesktopAudio
 import dev.hermeskotlin.core.network.DeviceNetwork
 import dev.hermeskotlin.core.network.JvmDeviceNetwork
 import org.koin.core.module.Module
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.io.File
 
@@ -57,4 +66,21 @@ actual val platformModule: Module = module {
     } }
     single { offlineDatabase(appDataDir) }
     single<Sealer> { KeystoreSealer(get()) }
+    single<BackupCipher> { AesGcmBackupCipher() }
+    single {
+        BackupDevice(
+            platform = desktopPlatform(),
+            appVersion = System.getProperty("herald.version") ?: "unknown",
+            name = ::desktopHostName,
+            fileStamp = ::backupFileStamp,
+        )
+    }
+    single<BackupDeviceChecks> {
+        object : BackupDeviceChecks {
+            // As Settings has it: the desktop app has no App lock, so a restore never turns it on here.
+            override fun hasScreenLock() = false
+            override fun notificationsAllowed() = true
+        }
+    }
+    single<BlobFile>(named(UNDO_WALLPAPER_FILE)) { FileBlobFile(File(appDataDir, "wallpaper-undo.jpg")) }
 }

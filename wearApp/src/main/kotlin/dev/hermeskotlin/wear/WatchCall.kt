@@ -189,7 +189,7 @@ class WatchCall(context: Context) {
     }
 
     // Under the lock: the channel is freed in native code once closed, and using it then crashes.
-    private fun flush() = synchronized(lock) {
+    private fun flush(): Unit = synchronized(lock) {
         val channel = channel ?: return
         if (closed || channel.state() != DataChannel.State.OPEN) return
         while (true) {
@@ -223,7 +223,7 @@ class WatchCall(context: Context) {
     }
 
     /** Hangs up and frees the microphone, the speaker and the network. Safe to call more than once, from any thread. */
-    fun close() = synchronized(lock) {
+    fun close(): Unit = synchronized(lock) {
         if (closed) return
         closed = true
         waiting.clear()

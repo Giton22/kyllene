@@ -128,7 +128,7 @@
     <string name="sessions_make_thread">Make thread</string>
     <string name="sessions_start_fresh">Start fresh</string>
     <string name="sessions_usage_and_cost">Usage and cost</string>
-    <string name="sessions_background_processes">Background processes</string>
+    <string name="sessions_background_processes">Subagents &amp; Processes</string>
     <string name="sessions_checkpoints">Checkpoints</string>
     <string name="sessions_goal_and_loops">Goal and loops</string>
     <string name="sessions_export_markdown">Export as Markdown</string>
