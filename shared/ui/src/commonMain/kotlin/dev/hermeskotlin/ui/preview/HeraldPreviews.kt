@@ -29,6 +29,7 @@ import dev.hermeskotlin.ui.connect.ConnectionChecklist
 import dev.hermeskotlin.ui.signin.SignInMethods
 import dev.hermeskotlin.ui.signin.SignInUiState
 import dev.hermeskotlin.ui.signin.SignInView
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.gateway.GatewayStatus
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.ProbeResult
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +50,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.hermeskotlin.ui.chat.AttachSheet
 import dev.hermeskotlin.ui.chat.rememberAttachmentPicker
+import dev.hermeskotlin.ui.chat.ImageViewer
+import dev.hermeskotlin.ui.chat.LocalMediaLoader
+import dev.hermeskotlin.ui.chat.ViewerImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import dev.hermeskotlin.designsystem.components.Toast
@@ -116,8 +121,28 @@ import dev.hermeskotlin.ui.sessions.ProjectActionsSheet
 import dev.hermeskotlin.ui.sessions.NewProjectDialog
 import dev.hermeskotlin.ui.settings.AppIconScreen
 import dev.hermeskotlin.ui.settings.ConnectedDevicesView
+import dev.hermeskotlin.ui.settings.VaultForm
+import dev.hermeskotlin.ui.settings.VaultUiState
+import dev.hermeskotlin.ui.settings.VaultView
+import dev.hermeskotlin.core.vault.LoginIdentifier
 import dev.hermeskotlin.ui.settings.CreditsView
 import dev.hermeskotlin.ui.settings.ConnectionCheckSheet
+import dev.hermeskotlin.core.backup.BackupHeader
+import dev.hermeskotlin.core.backup.BackupPreview
+import dev.hermeskotlin.core.backup.GatewayBackupEntry
+import dev.hermeskotlin.core.backup.GatewaysSection
+import dev.hermeskotlin.core.backup.RestoreSummary
+import dev.hermeskotlin.core.backup.SectionPreview
+import dev.hermeskotlin.core.backup.SettingsSection
+import dev.hermeskotlin.core.backup.SkipReason
+import dev.hermeskotlin.core.backup.SkippedItem
+import dev.hermeskotlin.core.backup.TurnBackOn
+import dev.hermeskotlin.core.backup.WallpaperSection
+import dev.hermeskotlin.ui.backup.BackupFields
+import dev.hermeskotlin.ui.backup.BackupPageActions
+import dev.hermeskotlin.ui.backup.BackupPageView
+import dev.hermeskotlin.ui.backup.BackupStep
+import dev.hermeskotlin.ui.backup.BackupTarget
 import dev.hermeskotlin.ui.settings.GatewayInfo
 import dev.hermeskotlin.ui.settings.SettingsView
 import dev.hermeskotlin.ui.settings.StartInstructionView
@@ -151,6 +176,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
     Approval("An approval"),
@@ -181,7 +207,13 @@ enum class PreviewScene(val label: String) {
     AppIcons("The app icons"),
     Credits("Contributors and supporters"),
     StartInstruction("The starting instruction for new chats"),
+    BackupExport("Exporting a backup: what to include, and its passphrase"),
+    BackupPreview("A backup about to be restored: where it's from and what it changes"),
+    BackupSummary("A restore's summary: applied, skipped, and what to turn back on"),
+    BackupGatewayList("The backups kept on the gateway"),
     ConnectedDevices("Connected devices: the Pebble and its prompts"),
+    Vault("Saved logins in the gateway's vault"),
+    VaultAdd("Adding a login to the vault"),
     SidebarPages("The sidebar's page buttons, a few hidden"),
     Gateways("Saved gateways"),
     Journey("What the agent has learned"),
@@ -231,6 +263,7 @@ enum class PreviewScene(val label: String) {
     Models("Your starred and recent models in the model picker"),
     ModelsAll("Every model, one row per model, in the model picker"),
     ModelSearch("A search in the model picker"),
+    QuickModel("Reasoning effort and model selection from the composer"),
     Offline("A chat that can't reach the gateway"),
     EmptyPage("A page with nothing on it yet"),
     LoadError("A page that couldn't load"),
@@ -246,7 +279,13 @@ enum class PreviewScene(val label: String) {
  * [accent] is an [AccentPalette] name; [glow] is the Glow setting.
  */
 @Composable
-fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DEFAULT_ACCENT, glow: Boolean = true) {
+fun HeraldPreview(
+    scene: PreviewScene,
+    dark: Boolean = true,
+    accent: String = DEFAULT_ACCENT,
+    glow: Boolean = true,
+    galleryMediaLoader: suspend (String) -> ByteArray? = { null },
+) {
     val palette = AccentPalette.named(accent)
     hermesTheme(palette)(if (dark) ColorScheme.Dark else ColorScheme.Light) {
         CompositionLocalProvider(
@@ -256,6 +295,11 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.ImageGallery -> SampleChat(
+                    ChatSamples.imageGallery,
+                    previewImageViewer = true,
+                    mediaLoader = galleryMediaLoader,
+                )
                 PreviewScene.AgentReactions -> SampleChat(ChatSamples.agentReactions)
                 PreviewScene.Tables -> SampleChat(ChatSamples.tables)
                 PreviewScene.Notices -> SampleChat(ChatSamples.notices)
@@ -267,7 +311,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 PreviewScene.VaultCode -> SampleChat(ChatSamples.vaultCode)
                 PreviewScene.VaultSaveLogin -> SampleChat(ChatSamples.vaultSaveLogin)
                 PreviewScene.Undelivered -> SampleChat(ChatSamples.undelivered)
-                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents)
+                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents, loadSubagentTranscript = { id, _ -> ChatSamples.subagentTranscript(id) })
                 PreviewScene.AgentScreen -> CompositionLocalProvider(
                     LocalAgentScreens provides AgentScreenContext(
                         live = listOf(AgentScreens.Live(null, setOf(ChatSamples.SCREEN_SURFACE))),
@@ -289,7 +333,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -299,7 +342,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -310,7 +352,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -322,7 +363,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -333,7 +373,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         projects = ChatSamples.projects,
                         profiles = ChatSamples.profiles,
@@ -346,7 +385,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     SessionsSidebarSample(
                         ChatSamples.threadSessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.threadStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -356,7 +394,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 PreviewScene.Bots -> OpenSidebar {
                     BotsSidebarSample(
                         BotSamples.roster,
-                        userLabel = ChatSamples.USER,
                         nowSeconds = BotSamples.now,
                         needsYou = BotSamples.needsYou,
                         rooms = BotSamples.rooms,
@@ -373,7 +410,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         SessionsSidebarSample(
                             ChatSamples.sessions().filterNot { it.id == "s3" },
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                         )
@@ -391,7 +427,6 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -572,7 +607,7 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                 )
                 PreviewScene.NewRoom -> Box(Modifier.fillMaxSize()) {
                     OpenSidebar {
-                        BotsSidebarSample(BotSamples.roster, userLabel = ChatSamples.USER, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
+                        BotsSidebarSample(BotSamples.roster, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
                     }
                     CreateRoomDialog(visible = true, bots = BotSamples.roster.bots, busy = null, onDismiss = {}, onCreate = { _, _ -> })
                 }
@@ -674,20 +709,21 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     load = { FileLoad.Failed("") },
                     download = { FileDownload.Ready(FileSamples.pdf) },
                 )
-                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch -> Box(Modifier.fillMaxSize()) {
+                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch, PreviewScene.QuickModel -> Box(Modifier.fillMaxSize()) {
                     SampleChat(ChatSamples.reply)
                     val settings = AppSettings(showPet = false, glow = glow, starredModels = PageSamples.starredModels, recentModels = PageSamples.recentModels)
                     CompositionLocalProvider(LocalAppSettings provides settings) {
                         ModelSheet(
                             visible = true,
                             onDismiss = {},
-                            state = ChatState(),
+                            state = if (scene == PreviewScene.QuickModel) ChatState(reasoningEffort = "medium", fast = true) else ChatState(),
                             picker = ModelPickerState(catalog = PageSamples.modelCatalog),
                             onRefresh = {},
                             onSelectModel = {},
                             onSelectEffort = {},
                             onFast = {},
                             onSettings = {},
+                            quickPicker = scene == PreviewScene.QuickModel,
                             initialQuery = if (scene == PreviewScene.ModelSearch) "open" else "",
                             initialScope = PickerScope.All.takeIf { scene == PreviewScene.ModelsAll },
                         )
@@ -717,9 +753,54 @@ fun HeraldPreview(scene: PreviewScene, dark: Boolean = true, accent: String = DE
                     onChange = {},
                     onBack = {},
                 )
+                PreviewScene.BackupExport -> BackupPageView(
+                    step = BackupStep.Export(
+                        target = BackupTarget.File,
+                        sections = listOf(SettingsSection.ID, GatewaysSection.ID, WallpaperSection.ID),
+                        include = setOf(SettingsSection.ID, GatewaysSection.ID),
+                    ),
+                    fields = remember { BackupFields(passphrase = TextFieldState("correct horse"), confirm = TextFieldState("correct hors")) },
+                    actions = BackupPageActions(),
+                )
+                PreviewScene.BackupPreview -> BackupPageView(
+                    step = BackupStep.Preview(BackupSamples.preview, chosen = setOf(SettingsSection.ID, GatewaysSection.ID)),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(),
+                )
+                PreviewScene.BackupSummary -> BackupPageView(
+                    step = BackupStep.Summary(BackupSamples.summary),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(onTurnBackOn = {}),
+                    canUndo = true,
+                    notificationsAllowed = false,
+                    turnedOn = setOf(TurnBackOn.LiveUpdates),
+                )
+                PreviewScene.BackupGatewayList -> BackupPageView(
+                    step = BackupStep.Gateway(BackupSamples.entries),
+                    fields = BackupFields(),
+                    actions = BackupPageActions(),
+                )
                 PreviewScene.ConnectedDevices -> ConnectedDevicesView(
                     settings = AppSettings(theme = if (dark) ThemeMode.Dark else ThemeMode.Light, glow = glow, pebbleAnswers = true),
                     onUpdate = {},
+                    onBack = {},
+                )
+                PreviewScene.Vault -> VaultView(
+                    state = VaultUiState(logins = PageSamples.vaultLogins, removing = setOf("v3")),
+                    form = remember { VaultForm() },
+                    scope = "homelab · work",
+                    onBack = {},
+                )
+                PreviewScene.VaultAdd -> VaultView(
+                    state = VaultUiState(logins = PageSamples.vaultLogins, adding = true, identifierType = LoginIdentifier.Username),
+                    form = remember {
+                        VaultForm().apply {
+                            site.setTextAndPlaceCursorAtEnd("forum.example.org/login")
+                            identifier.setTextAndPlaceCursorAtEnd("sam_r")
+                            password.setTextAndPlaceCursorAtEnd("correct horse")
+                        }
+                    },
+                    scope = "homelab · work",
                     onBack = {},
                 )
                 PreviewScene.SidebarPages -> SidebarPagesView(
@@ -838,8 +919,12 @@ private fun SampleChat(
     /** An empty new chat's projects and profiles to pick from on its greeting. */
     places: GreetingPlaces? = null,
     cwd: String? = null,
+    mediaLoader: suspend (String) -> ByteArray? = { null },
+    previewImageViewer: Boolean = false,
     onAttach: () -> Unit = {},
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
 ) {
+    val viewer = remember { mutableStateOf<ViewerImage?>(null) }
     ChatView(
         title = state.title ?: "New chat",
         state = state,
@@ -857,7 +942,7 @@ private fun SampleChat(
         sprite = null,
         placeholder = placeholder,
         notice = null,
-        actions = remember(composerText) { PreviewChatActions(composerText) },
+        actions = remember(composerText, mediaLoader) { PreviewChatActions(composerText, mediaLoader) },
         onOpenSidebar = {},
         onNewChat = {},
         onOpenMenu = {},
@@ -866,12 +951,18 @@ private fun SampleChat(
         onDictate = {},
         onVoiceChat = {},
         onOpenPets = {},
-        onViewImage = {},
+        onViewImage = { if (previewImageViewer) viewer.value = it },
         onNotice = {},
         place = "homelab",
         places = places,
         cwd = cwd,
+        loadSubagentTranscript = loadSubagentTranscript,
     )
+    viewer.value?.let { image ->
+        CompositionLocalProvider(LocalMediaLoader provides mediaLoader) {
+            ImageViewer(image) { viewer.value = null }
+        }
+    }
 }
 
 /** Made-up projects and profiles for the new chat's greeting. */
@@ -977,9 +1068,67 @@ private fun SettingsPreview() = HeraldPreview(PreviewScene.Settings)
 @Composable
 private fun StartInstructionPreview() = HeraldPreview(PreviewScene.StartInstruction)
 
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupExportPreview() = HeraldPreview(PreviewScene.BackupExport)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupPreviewPreview() = HeraldPreview(PreviewScene.BackupPreview)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupSummaryPreview() = HeraldPreview(PreviewScene.BackupSummary, dark = false)
+
+@Preview(widthDp = 360, heightDp = 780)
+@Composable
+private fun BackupGatewayListPreview() = HeraldPreview(PreviewScene.BackupGatewayList)
+
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun ConnectedDevicesPreview() = HeraldPreview(PreviewScene.ConnectedDevices)
+
+/** Made-up backups for the previews: a phone's, restored onto this device. */
+private object BackupSamples {
+    private val header = BackupHeader(
+        appVersion = "1.42.0",
+        platform = "android",
+        device = "pixel-8",
+        installId = "sample",
+        createdAt = "2026-12-03T10:15:00Z",
+    )
+
+    val preview = BackupPreview(
+        header = header,
+        sections = linkedMapOf(
+            SettingsSection.ID to SectionPreview(changes = 12, unknownKeys = listOf("futureToggle", "futureMode")),
+            GatewaysSection.ID to SectionPreview(changes = 2, added = listOf("gateway.test", "studio.gateway.test:9119")),
+            WallpaperSection.ID to SectionPreview(changes = 1),
+        ),
+    )
+
+    val summary = RestoreSummary(
+        applied = linkedMapOf(SettingsSection.ID to 12, GatewaysSection.ID to 2, WallpaperSection.ID to 1),
+        skipped = listOf(SkippedItem(SettingsSection.ID, "appLock", SkipReason.NoScreenLock)),
+        turnBackOn = listOf(TurnBackOn.PhoneTools, TurnBackOn.PushAnywhere, TurnBackOn.LiveUpdates),
+        notificationPermissionWanted = true,
+        unknownKeys = listOf("futureToggle", "futureMode"),
+    )
+
+    val entries = listOf(
+        GatewayBackupEntry("kyllene-backup-pixel-8-2026-12-03-1015.json", "/home/agent/.kyllene-backups/kyllene-backup-pixel-8-2026-12-03-1015.json", size = 18_432, mtime = 1_796_292_900.0),
+        GatewayBackupEntry("kyllene-backup-studio-laptop-2026-11-28-2140.json", "/home/agent/.kyllene-backups/kyllene-backup-studio-laptop-2026-11-28-2140.json", size = 1_482_752, mtime = 1_795_902_000.0),
+        GatewayBackupEntry("kyllene-backup-pixel-8-2026-11-02-0805.json", "/home/agent/.kyllene-backups/kyllene-backup-pixel-8-2026-11-02-0805.json", size = 17_920, mtime = 1_793_606_700.0),
+    )
+}
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun VaultPreview() = HeraldPreview(PreviewScene.Vault)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun VaultAddPreview() = HeraldPreview(PreviewScene.VaultAdd)
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable

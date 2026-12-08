@@ -7,6 +7,7 @@ import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.SessionWatcher
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.phone.PhoneTool
 import dev.hermeskotlin.core.phone.PhoneToolException
 import dev.hermeskotlin.core.phone.WatchedPlace
@@ -14,6 +15,8 @@ import dev.hermeskotlin.core.phone.forQuestion
 import dev.hermeskotlin.core.phone.hidden
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
+import dev.hermeskotlin.wearlink.WatchScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -31,6 +34,7 @@ class ChatTargets(
     private val watcher: SessionWatcher,
     private val gateways: GatewayRepository,
     private val profiles: ProfileStore,
+    private val profilesApi: ProfilesApi,
 ) {
     /** The gateway Kyllene is signed in to now. */
     suspend fun gateway(): String? = gateways.current()?.gatewayUrl?.value
@@ -39,13 +43,38 @@ class ChatTargets(
     suspend fun of(id: String): ChatTarget? {
         if (id.isBlank()) return null
         val gateway = gateways.current()?.gatewayUrl ?: return null
-        host.session.value?.let { open ->
-            val state = open.state.value
-            val stored = state.storedSessionId
-            if (stored != null && (stored == id || state.runtimeSessionId == id)) return ChatTarget(gateway.value, open.profile, stored, state.title)
-        }
+        openTarget(id, gateway)?.let { return it }
         val watched = watcher.chats.value.values.firstOrNull { it.storedId == id || it.runtimeId == id } ?: return null
         return ChatTarget(gateway.value, profiles.get(gateway), watched.storedId, watched.title)
+    }
+
+    /** Resolve a call's runtime id only within its proven gateway and, when supplied, its profile. */
+    internal suspend fun forCall(id: String, owner: WatchScope?): ChatTarget? {
+        if (id.isBlank()) return null
+        val gateway = gateways.current()?.gatewayUrl ?: return null
+        if (owner != null && owner.gateway != gateway.value) return null
+        val open = openTarget(id, gateway)
+        val watched = watcher.findForCall(gateway, id)
+        val watchedTarget = watched?.let { ChatTarget(gateway.value, it.profile, it.storedId, it.title) }
+        val expected = owner?.profile ?: return open ?: watchedTarget
+        open?.takeIf { it.profile == expected }?.let { return it }
+        watchedTarget?.takeIf { it.profile == expected }?.let { return it }
+
+        // A null open profile means launch scope, which may be a named profile. An unscoped legacy
+        // watcher row has no equivalent guarantee about ownership.
+        val launchTarget = open?.takeIf { it.profile == null }
+            ?: watchedTarget?.takeIf { watched.launchScope }
+            ?: return null
+        val launch = withTimeoutOrNull(1_000) { profilesApi.launchProfile(gateway) }
+        // Hermes also returns "custom" when it cannot name the dashboard's profile.
+        return launchTarget.takeIf { launch != "custom" && launch == expected }
+    }
+
+    private fun openTarget(id: String, gateway: GatewayUrl): ChatTarget? {
+        val open = host.session.value?.takeIf { it.gateway == gateway } ?: return null
+        val state = open.state.value
+        val stored = state.storedSessionId?.takeIf { it == id || state.runtimeSessionId == id } ?: return null
+        return ChatTarget(gateway.value, open.profile, stored, state.title)
     }
 }
 

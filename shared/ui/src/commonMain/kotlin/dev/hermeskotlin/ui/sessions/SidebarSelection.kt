@@ -44,16 +44,6 @@ internal data class SelectionState(
 internal fun bulkPinTarget(selected: List<SessionSummary>): Boolean =
     selected.any { !it.pinned }
 
-/**
- * Whether the All / Running / Needs you filter chips should show above the recent chats: hidden
- * when nothing is running or waiting and the user hasn't narrowed the list.
- */
-internal fun shouldShowAttentionFilters(
-    selected: AttentionFilter,
-    running: Int,
-    needsAttention: Int,
-): Boolean = selected != AttentionFilter.All || running > 0 || needsAttention > 0
-
 /** Chronological section for unpinned recent chats on the phone sidebar. */
 internal enum class SessionDateBucket(val label: StringResource) {
     Today(Res.string.sessions_group_today),

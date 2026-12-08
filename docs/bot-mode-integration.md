@@ -84,7 +84,7 @@ on top of profiles:
 The pattern is **bots as contacts**: Telegram's chat list, plus Character.AI's one thread per persona, plus Slack's
 Activity tab for what needs you, plus Android's conversation notifications and shortcuts.
 
-- **Chats | Bots at the top of the sidebar**, remembered per gateway. *(Done.)*
+- **Chats | Bots in the bottom dock**, remembered per gateway. *(Done.)*
 - **Roster row:**
   - face; name, with `@handle` only when two bots share a name;
   - preview from the Bot Chat (else the last session) with Markdown stripped; a bot-to-bot preview without its

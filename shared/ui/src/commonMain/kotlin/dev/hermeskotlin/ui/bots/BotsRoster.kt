@@ -9,16 +9,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,16 +28,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +49,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.CalendarClock
@@ -77,7 +75,6 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.BotTrouble
-import dev.hermeskotlin.core.bots.lastActivity
 import dev.hermeskotlin.core.bots.rosterPreview
 import dev.hermeskotlin.core.bots.showsPicture
 import dev.hermeskotlin.core.chat.Waiting
@@ -103,8 +100,6 @@ import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.eyebrow
-import dev.hermeskotlin.designsystem.inverse
-import dev.hermeskotlin.designsystem.onInverse
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
 import dev.hermeskotlin.designsystem.radiusMedium
@@ -116,7 +111,6 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.designsystem.warning
-import dev.hermeskotlin.designsystem.warningSoft
 import dev.hermeskotlin.ui.components.relativeTime
 import dev.hermeskotlin.ui.rooms.RoomAsk
 import dev.hermeskotlin.ui.rooms.RoomAskDialogs
@@ -170,7 +164,7 @@ interface BotActions {
 
 /**
  * The Bots side of the sidebar: what needs the user first, as cards, then a card per bot with its face,
- * name and what it's up to, two to a row, then the rooms. Tapping a bot opens its one permanent chat;
+ * name and what it's up to, then the rooms. Tapping a bot opens its one permanent chat;
  * a long press offers the rest.
  */
 @Composable
@@ -224,7 +218,6 @@ fun BotsRoster(
     // A room's members are drawn with the same faces as their bots' cards.
     val roomFaces = remember(state.all, avatars) { BotFaces(state.all, avatars) }
     val desktopRooms = state.desktopRooms
-    val fontScale = LocalDensity.current.fontScale
     val card: @Composable (Bot, Boolean, Modifier) -> Unit = { bot, hidden, modifier ->
         val chat = bot.canonicalSession
         val selected = selectedId != null && chat != null && (selectedId == chat.id || selectedId == chat.openId)
@@ -247,20 +240,10 @@ fun BotsRoster(
             modifier = modifier,
         )
     }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Two cards to a row, unless a large font or a narrow pane leaves them too little room.
-        val columns = if (fontScale > 1.3f || maxWidth < 300.dp) 1 else 2
-        // A grid's rows: the bots in [columns], each row keyed by its first bot.
-        fun LazyListScope.grid(bots: List<Bot>, prefix: String, hidden: Boolean) {
-            items(bots.chunked(columns), key = { "$prefix:${it.first().name}" }) { row ->
-                Row(
-                    Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Keyed by bot, so a card's open menu stays with its bot when the row reshuffles.
-                    row.forEach { key(it.name) { card(it, hidden, Modifier.weight(1f).fillMaxHeight()) } }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                }
+    Box(Modifier.fillMaxSize()) {
+        fun LazyListScope.botRows(bots: List<Bot>, prefix: String, hidden: Boolean) {
+            items(bots, key = { "$prefix:${it.name}" }) { bot ->
+                card(bot, hidden, Modifier.fillMaxWidth().padding(bottom = 3.dp))
             }
         }
         val list = rememberLazyListState()
@@ -303,7 +286,7 @@ fun BotsRoster(
                     ListNotice(stringResource(Res.string.bots_all_hidden), action = stringResource(Res.string.bots_show_hidden)) { hiddenOpen = true }
                 }
             }
-            grid(state.bots, "bots", hidden = false)
+            botRows(state.bots, "bots", hidden = false)
             if (state.hidden.isNotEmpty()) {
                 item(key = "hidden-label") {
                     Row(
@@ -328,7 +311,7 @@ fun BotsRoster(
                         Text(stringResource(Res.string.bots_hidden_count, state.hidden.size), style = Theme[typography][caption], color = Theme[colors][textTertiary])
                     }
                 }
-                if (hiddenOpen) grid(state.hidden, "hidden", hidden = true)
+                if (hiddenOpen) botRows(state.hidden, "hidden", hidden = true)
             }
             // Hosted rooms when the gateway runs them, and Desktop's own read-only copies beside them.
             if (roomsAvailable || desktopRooms.isNotEmpty()) {
@@ -412,13 +395,10 @@ private fun DeleteBotDialog(bot: Bot?, onDismiss: () -> Unit, onConfirm: (Bot) -
     )
 }
 
-/** How a bot stands, for its card's dot and second line. */
+/** How a bot stands, for its row's indicator and second line. */
 private enum class BotTone { Active, Attention, Idle }
 
-/**
- * One bot as a ringed card: its face with a dot for how it stands (the accent while it works, the warning
- * when it needs something), its name, and one line of what it's up to or said last.
- */
+/** A bot's face, name, status and latest activity in one compact row. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BotCard(
@@ -455,11 +435,10 @@ private fun BotCard(
     val (line, italic) = when {
         // Held up on the user beats everything: nothing moves until they answer.
         waiting != null -> waiting.label to false
-        thinking -> stringResource(Res.string.bots_thinking) to false
-        working -> stringResource(Res.string.bots_working) to false
-        // What's wrong outranks the last line: a phone has no hover to say it.
         trouble != null -> trouble.problem.hint to false
         failingRoutine != null -> stringResource(Res.string.bots_routine_failed, failingRoutine.displayName) to false
+        thinking -> stringResource(Res.string.bots_thinking) to false
+        working -> stringResource(Res.string.bots_working) to false
         preview?.fromBot != null -> "${preview.fromBot}: ${preview.text}" to true
         preview != null -> preview.text to false
         else -> (bot.description?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.bots_say_hello)) to false
@@ -499,14 +478,22 @@ private fun BotCard(
     ) {
         // A desktop's way to the same actions: a right-click, with the menu at the pointer.
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }, items = menuItems)
-        Column(
+        val warningColor = Theme[colors][warning]
+        Row(
             Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = MinTouchTarget)
                 .clip(shape)
-                .background(if (selected) Theme[colors][accentSoft] else Theme[colors][surface])
+                .background(if (selected) Theme[colors][accentSoft] else Color.Transparent)
+                .drawBehind {
+                    if (selected && tone == BotTone.Attention) {
+                        val edge = 3.dp.toPx()
+                        val start = if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - edge
+                        drawRect(warningColor, topLeft = Offset(start, 0f), size = Size(edge, size.height))
+                    }
+                }
                 // Lit as under the pointer while its right-click menu is open, so it's clear which bot that is.
                 .then(if (contextMenuOpen) Modifier.background(Theme[colors][text].copy(alpha = 0.08f)) else Modifier)
-                .border(1.dp, if (selected) Theme[colors][accentText].copy(alpha = 0.5f) else Theme[colors][stroke], shape)
                 .handCursor()
                 .combinedClickable(
                     onClick = { actions.open(bot) },
@@ -522,18 +509,12 @@ private fun BotCard(
                 .then(if (isDesktop) Modifier.onSecondaryPress { contextMenuOpen = true } else Modifier)
                 .semantics { this.selected = selected }
                 .alpha(if (hidden) 0.6f else 1f)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                BotAvatar(bot, picture, size = 44.dp)
-                Spacer(Modifier.weight(1f))
-                when {
-                    opening -> Spinner(Modifier.size(14.dp))
-                    else -> StatusDot(tone, unread)
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BotAvatar(bot, picture, size = 32.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (pinned) UnstyledIcon(Lucide.Pin, contentDescription = stringResource(Res.string.bots_pinned), tint = Theme[colors][textTertiary], modifier = Modifier.size(12.dp))
                     Text(
@@ -544,9 +525,6 @@ private fun BotCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (trouble != null || failingRoutine != null) {
-                        UnstyledIcon(Lucide.TriangleAlert, contentDescription = stringResource(Res.string.bots_needs_attention), tint = Theme[colors][warning], modifier = Modifier.size(13.dp))
-                    }
                 }
                 if (showHandle) {
                     Text("@${bot.name}", style = Theme[typography][code].copy(fontSize = 11.5.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -555,34 +533,39 @@ private fun BotCard(
                     line,
                     style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp, lineHeight = 17.sp, fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal),
                     color = when (tone) {
-                        BotTone.Attention -> Theme[colors][warning]
+                        BotTone.Attention -> Theme[colors][textSecondary]
                         BotTone.Active -> Theme[colors][accentText]
                         BotTone.Idle -> Theme[colors][textTertiary]
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                bot.lastActivity()?.let { relativeTime(it) }?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = Theme[typography][code].copy(fontSize = 11.sp), color = Theme[colors][textMuted], maxLines = 1)
-                }
             }
+            if (opening) Spinner(Modifier.size(14.dp)) else BotStatus(tone, unread)
         }
     }
 }
 
-/**
- * How a bot stands, as a dot: the accent, ringed, while it works; the warning, ringed, when it needs
- * something; the accent alone for lines the user hasn't read; else a faint dot. The card says it in words.
- */
+/** A warning when the bot needs help, or a dot for its activity and unread state. */
 @Composable
-private fun StatusDot(tone: BotTone, unread: Boolean) {
+private fun BotStatus(tone: BotTone, unread: Boolean) {
+    val unreadLabel = stringResource(Res.string.bots_unread)
+    if (tone == BotTone.Attention) {
+        Box(Modifier.semantics { if (unread) contentDescription = unreadLabel }) {
+            UnstyledIcon(
+                Lucide.TriangleAlert,
+                contentDescription = stringResource(Res.string.bots_needs_attention),
+                tint = Theme[colors][warning],
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        return
+    }
     val (dot, ring) = when {
-        tone == BotTone.Attention -> Theme[colors][warning] to Theme[colors][warningSoft]
         tone == BotTone.Active -> Theme[colors][accent] to Theme[colors][accentSoft]
         unread -> Theme[colors][accent] to Color.Transparent
         else -> Theme[colors][textMuted].copy(alpha = 0.5f) to Color.Transparent
     }
-    val unreadLabel = stringResource(Res.string.bots_unread)
     Box(
         Modifier
             .size(14.dp)
@@ -594,17 +577,15 @@ private fun StatusDot(tone: BotTone, unread: Boolean) {
     }
 }
 
-/** One bot needing the user, as a warning card: its face, what it needs, and a pill saying what tapping does. */
+/** A shortcut to the bot's chat or to the routine that needs attention. */
 @Composable
 private fun NeedsYouCard(item: NeedsYou, picture: ByteArray?, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(Theme[radii][radiusLarge])
-    val answer = item is NeedsYou.Answer
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = MinTouchTarget)
             .clip(shape)
-            .background(Theme[colors][warningSoft])
             .handCursor()
             .clickable(
                 onClickLabel = stringResource(
@@ -613,33 +594,30 @@ private fun NeedsYouCard(item: NeedsYou, picture: ByteArray?, onClick: () -> Uni
                 ),
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BotAvatar(item.bot, picture, size = 36.dp)
+        Box {
+            BotAvatar(item.bot, picture, size = 30.dp)
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(14.dp).background(Theme[colors][surface], CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(Lucide.TriangleAlert, contentDescription = null, tint = Theme[colors][warning], modifier = Modifier.size(11.dp))
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 stringResource(Res.string.bots_needs_you, item.bot.label),
-                style = Theme[typography][body].copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
+                style = Theme[typography][body].copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 color = Theme[colors][text],
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(item.reason.text(), style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][textSecondary], maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        // Not a button of its own: the whole card is the one target, and this says where it goes. A large
-        // font leaves it out, so the words keep the room.
-        if (LocalDensity.current.fontScale <= 1.3f) Text(
-            stringResource(if (answer) Res.string.bots_review else Res.string.bots_open),
-            style = Theme[typography][caption].copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-            color = Theme[colors][onInverse],
-            maxLines = 1,
-            modifier = Modifier
-                .background(Theme[colors][inverse], CircleShape)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-                .clearAndSetSemantics {},
-        )
+        UnstyledIcon(Lucide.ChevronRight, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp))
     }
 }
 
