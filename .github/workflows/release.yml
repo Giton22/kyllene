@@ -37,14 +37,14 @@ jobs:
           fi
 
       # JetBrains Runtime, as everywhere else: Gradle's daemon asks for it (gradle/gradle-daemon-jvm.properties).
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: jetbrains
           java-version: "25"
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
@@ -181,7 +181,7 @@ jobs:
       # JetBrains Runtime, which the installer bundles: Kyllene's own title bar needs its window decorations API, and
       # widgets and plugin pages its Chromium (JCEF). Another JDK gives the OS's title bar and opens those in the
       # browser. The SDK build has jpackage.
-      - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: jetbrains
           java-version: "25"
@@ -189,7 +189,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
@@ -288,7 +288,7 @@ jobs:
             done
           )
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-installer-${{ runner.os }}
           path: dist/*
@@ -445,7 +445,7 @@ jobs:
       - name: Repository update qualification
         run: timeout 1200 sh packaging/flatpak/tests/repo_smoke.sh --bundle build/kyllene.flatpak build/flatpak-repo app.kyllene.Kyllene stable
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qualified-flatpak
           path: build/kyllene.flatpak

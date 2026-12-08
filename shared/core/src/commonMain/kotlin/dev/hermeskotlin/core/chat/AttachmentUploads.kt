@@ -34,8 +34,11 @@ import kotlin.time.Clock
 /** A file put on the gateway for an attachment: attach it by [path], then remove [folder]. */
 data class StagedUpload(val path: String, val folder: String)
 
-/** An upload that failed; [message] says why, for the user. */
-class AttachmentUploadException(message: String) : Exception(message)
+/**
+ * An upload that failed; [message] says why, for the user. [notForwarded]: the gateway's files answered with something
+ * that isn't JSON, so a proxy in front of it doesn't forward `/api/files`.
+ */
+class AttachmentUploadException(message: String, val notForwarded: Boolean = false) : Exception(message)
 
 @Serializable
 private data class FilesListing(val path: String = "")
@@ -124,8 +127,11 @@ class AttachmentUploads(private val client: HttpClient, private val clock: Clock
         }
     }
 
-    /** The managed files' default folder, asked once per gateway. */
-    private suspend fun home(gateway: GatewayUrl): String {
+    /**
+     * The managed files' default folder, asked once per gateway. Throws [AttachmentUploadException] when the
+     * gateway can't say; backups on the gateway go under it too.
+     */
+    internal suspend fun home(gateway: GatewayUrl): String {
         val key = gateway.toString()
         lock.withLock { homes[key] }?.let { return it }
         val home = when (val result = apiCall { client.get(gateway.resolve("api/files")) }) {
@@ -135,7 +141,7 @@ class AttachmentUploads(private val client: HttpClient, private val clock: Clock
                 throw e
             } catch (_: Exception) {
                 // Not JSON: something in front of the gateway answered with a page of its own.
-                throw AttachmentUploadException("Couldn't read the gateway's files. Check that the proxy forwards /api/files.")
+                throw AttachmentUploadException("Couldn't read the gateway's files. Check that the proxy forwards /api/files.", notForwarded = true)
             }.takeIf { it.isNotBlank() }
             is ApiResult.Failed -> throw AttachmentUploadException("Couldn't reach the gateway's files: ${result.message}")
             else -> throw AttachmentUploadException("Couldn't reach the gateway's files. ${result.errorMessage}")

@@ -4,9 +4,10 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.NativeSession
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
-import dev.hermeskotlin.core.chat.ChatHost
-import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
+import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.Attachment
+import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
@@ -29,6 +30,7 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -43,6 +45,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 class WatchBotsTest {
     private val roster = """{"profiles":[{"name":"assistant","display_name":"Assistant","canonical_session":{"id":"root","resolved_id":"tip"}},{"name":"hidden","ui_meta":{"hermes-bots":{"hidden":true}}}]}"""
@@ -75,7 +78,9 @@ class WatchBotsTest {
                     transcribedProfile = request.url.parameters["profile"]
                     json("""{"transcript":"hello"}""")
                 } else if (request.url.encodedPath == "/api/sessions") json("""{"sessions":[{"id":"ordinary","title":"Plans"}]}""")
-                else json("""{"session_id":"tip","messages":[]}""")
+                else if (request.url.encodedPath.endsWith("/timeline")) {
+                    json("""{"session_id":"tip","profile":"assistant","entries":[]}""")
+                } else json("""{"session_id":"tip","messages":[]}""")
             }
             answer = { call -> when (call.method) {
                 "profiles.list" -> profiles
@@ -333,6 +338,90 @@ class WatchBotsTest {
         val regular = s.gateway.sent("session.resume").last()
         assertEquals("ordinary", regular.param("session_id"))
         assertEquals(null, regular.param("profile"))
+    }
+
+    @Test
+    fun incomingCallResumesTheCallersContinuationEvenWithAnotherProfileSelected() = runTest {
+        val store = InMemoryKeyValueStore()
+        ProfileStore(store).set(FakeGateway.URL, "work")
+        val s = setup(store = store)
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+
+        val call = assertIs<CallChat.Ready>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertEquals("assistant", call.profile)
+        val resumed = s.gateway.sent("session.resume").single()
+        assertEquals("assistant", resumed.param("profile"))
+        assertEquals("tip", resumed.param("session_id"))
+        assertTrue(s.gateway.sent("session.create").isEmpty())
+    }
+
+    @Test
+    fun anIncomingCallWithAnUnverifiedOwnerNeverResumesTheSuppliedId() = runTest {
+        val s = setup()
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        for ((body, status) in listOf(
+            """{"detail":"Session not found"}""" to HttpStatusCode.NotFound,
+            """{"session_id":"tip"}""" to HttpStatusCode.OK,
+            """{"session_id":"tip","profile":"work"}""" to HttpStatusCode.OK,
+        )) {
+            s.gateway.http = { json(body, status) }
+            assertIs<CallChat.Failed>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        }
+        assertTrue(s.gateway.sent("session.resume").isEmpty())
+    }
+
+    @Test
+    fun anIncomingCallFailureDoesNotCloseTheWatchSessionItReused() = runTest {
+        val s = setup()
+        s.gateway.answer = { call -> if (call.method == "session.resume") null else "{}" }
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val open = assertIs<CallChat.Ready>(s.relay.chatForCall("tip", scope = owner)).session
+
+        assertIs<CallChat.Failed>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertSame(open, s.relay.session.value)
+    }
+
+    @Test
+    fun aReusedSessionInFailedAttachmentRetriesOnIncomingCall() = runTest {
+        val s = setup()
+        val original = s.gateway.answer
+        var failResume = true
+        s.gateway.answer = { call ->
+            if (call.method == "session.resume" && failResume) call.error(500, "temporary") else original(call)
+        }
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val open = assertIs<CallChat.Ready>(s.relay.chatForCall("tip", scope = owner)).session
+        until { open.state.value.attachment is Attachment.Failed }
+
+        failResume = false
+        val call = assertIs<CallChat.Ready>(s.relay.chatForCall("root", scope = owner, incoming = true))
+        assertSame(open, call.session)
+        assertIs<Attachment.Attached>(call.session.state.value.attachment)
+    }
+
+    @Test
+    fun aSlowIncomingLookupDoesNotBlockAnotherCallFromResolving() = runTest {
+        val s = setup()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val http = s.gateway.http
+        s.gateway.http = { request ->
+            if (request.url.encodedPath.endsWith("/timeline")) {
+                entered.complete(Unit)
+                release.await()
+            }
+            http(request)
+        }
+
+        val owner = WatchScope(FakeGateway.URL.value, "assistant")
+        val incoming = async { s.relay.chatForCall("root", scope = owner, incoming = true) }
+        entered.await()
+        try {
+            assertIs<CallChat.Ready>(withTimeout(1_000) { s.relay.chatForCall("ordinary") })
+        } finally {
+            release.complete(Unit)
+        }
+        assertIs<CallChat.Ready>(incoming.await())
     }
 
     @Test
