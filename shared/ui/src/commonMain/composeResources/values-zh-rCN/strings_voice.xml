@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">对话已更改。请在手表上重新选择。</string>
     <string name="watch_call_unreachable">Kyllene 现在无法连接到你的网关。</string>
     <string name="watch_call_bot_unavailable">这个机器人已不可用。请选择其他对话。</string>
+    <string name="incoming_call_chat_unavailable">无法打开此通话的对话。</string>
     <string name="watch_call_bot_chat_failed">无法打开这个机器人的对话。</string>
     <string name="watch_call_target_invalid">默认通话目标无效。请在手机上重新选择。</string>
     <string name="watch_call_target_bot_gone">那个机器人已不存在。请在手机上选择其他目标。</string>
@@ -71,6 +72,12 @@
     <string name="call_reason_approval">需要你的批准</string>
     <string name="call_reason_question">有个问题要问你</string>
     <string name="call_reason_agent">正在呼叫你</string>
+    <string name="call_audio_output">音频输出</string>
+    <string name="call_audio_earpiece">手机听筒</string>
+    <string name="call_audio_speaker">扬声器</string>
+    <string name="call_audio_bluetooth">蓝牙</string>
+    <string name="call_audio_headset">耳机</string>
+    <string name="call_audio_output_error">无法切换音频输出。</string>
     <string name="call_ended">通话已结束</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">正在聆听</string>

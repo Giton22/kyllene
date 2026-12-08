@@ -110,6 +110,8 @@
     <string name="chat_load_failed_named">Couldn’t load %1$s</string>
     <string name="chat_picture_load_failed">Couldn’t load this picture.</string>
     <string name="chat_picture_show_failed">Couldn’t show this picture.</string>
+    <string name="chat_picture_show_controls">Show image controls</string>
+    <string name="chat_picture_hide_controls">Hide image controls</string>
     <string name="chat_link_open">Open link</string>
     <string name="chat_link_copy">Copy link</string>
 
@@ -504,7 +506,6 @@
     <string name="chat_link_none">No connection</string>
     <string name="chat_link_connecting_again">No connection · connecting again…</string>
     <string name="chat_link_signed_out">Signed out · sign in again</string>
-    <string name="chat_link_waiting_network">Waiting for network…</string>
     <string name="chat_link_reconnecting">Reconnecting…</string>
     <string name="chat_offline_title">Can’t reach %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Your draft is kept.</string>

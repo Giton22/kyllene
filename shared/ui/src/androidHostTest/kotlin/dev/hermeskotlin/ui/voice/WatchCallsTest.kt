@@ -1,0 +1,286 @@
+package dev.hermeskotlin.ui.voice
+
+import android.app.Application
+import dev.hermeskotlin.core.auth.AuthApi
+import dev.hermeskotlin.core.auth.NativeSession
+import dev.hermeskotlin.core.auth.NativeTokens
+import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.bots.BotChats
+import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
+import dev.hermeskotlin.core.rpc.RpcTransport
+import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.wear.WatchOutbox
+import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.wearlink.CallEnd
+import dev.hermeskotlin.wearlink.CallPhase
+import dev.hermeskotlin.wearlink.CallPicture
+import dev.hermeskotlin.wearlink.CallStart
+import dev.hermeskotlin.wearlink.CallUpdate
+import dev.hermeskotlin.wearlink.WatchScope
+import dev.hermeskotlin.wearlink.WearJson
+import dev.hermeskotlin.wearlink.WearPaths
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalAtomicApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class WatchCallsTest {
+
+    private val gatewayUrl = GatewayUrl.parse("https://hermes.example.ts.net")
+    private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+    private val rosterJson =
+        """{"profiles":[{"name":"assistant","display_name":"Assistant","has_avatar":true,"canonical_session":{"id":"root","resolved_id":"tip"}}]}"""
+
+    private class RecordingOutbox(
+        private val onSend: suspend (String, ByteArray) -> Unit = { _, _ -> },
+    ) : WatchOutbox {
+        private val sent = AtomicReference(emptyList<Pair<String, ByteArray>>())
+
+        val messages: List<Pair<String, ByteArray>> get() = sent.load()
+
+        override suspend fun send(node: String, path: String, data: ByteArray): Boolean {
+            onSend(path, data)
+            while (true) {
+                val now = sent.load()
+                if (sent.compareAndSet(now, now + (path to data))) return true
+            }
+        }
+
+        override suspend fun stream(node: String, path: String, data: ByteArray): Boolean = true
+
+        fun callUpdates(): List<CallUpdate> = messages
+            .filter { it.first == WearPaths.CALL_UPDATE }
+            .mapNotNull { WearJson.decode<CallUpdate>(it.second) }
+
+        fun callPictures(): List<CallPicture> = messages
+            .filter { it.first == WearPaths.CALL_PICTURE }
+            .mapNotNull { WearJson.decode<CallPicture>(it.second) }
+    }
+
+    private class FakeSocket(
+        private val scope: CoroutineScope,
+        private val answer: suspend (String) -> String,
+    ) : RpcTransport {
+        private val inbound = Channel<String>(Channel.UNLIMITED).apply {
+            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
+        }
+
+        override val incoming: Flow<String> = inbound.receiveAsFlow()
+
+        override suspend fun send(text: String) {
+            val message = Json.parseToJsonElement(text).jsonObject
+            val id = message["id"] ?: return
+            val method = message["method"]?.jsonPrimitive?.content ?: return
+            scope.launch {
+                val reply = answer(method)
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"result":$reply}""")
+            }
+        }
+
+        override suspend fun close(code: Short, reason: String) {
+            inbound.close()
+        }
+    }
+
+    private data class Harness(
+        val calls: WatchCalls,
+        val outbox: RecordingOutbox,
+        val connection: GatewayConnection,
+        val bg: CoroutineScope,
+    ) {
+        fun close() {
+            connection.stop()
+            bg.cancel()
+        }
+    }
+
+    private suspend fun harness(
+        outbox: RecordingOutbox = RecordingOutbox(),
+        thumbnail: (ByteArray) -> ByteArray? = { byteArrayOf(7, 8, 9) },
+        onAvatar: suspend () -> String = { """{"found":true,"data":"AQID"}""" },
+    ): Harness {
+        val bg = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val store = InMemoryKeyValueStore()
+        val cookies = PersistentCookiesStorage(store)
+        val tokens = NativeTokens(store).apply {
+            set(gatewayUrl, NativeSession("test-access", "test-refresh"))
+        }
+        val gateways = GatewayRepository(store).apply { save(SavedGateway(gatewayUrl.value)) }
+        val client = createHttpClient(
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, jsonHeaders)
+                    "/api/audio/voice-live/status" -> respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, jsonHeaders)
+                    "/api/audio/voice-live/session" -> respond("""{"transport":{"sdp":"v=0"}}""", HttpStatusCode.OK, jsonHeaders)
+                    "/api/sessions/tip" -> respond("""{"session_id":"tip","messages":[]}""", HttpStatusCode.OK, jsonHeaders)
+                    else -> respond("{}", HttpStatusCode.OK, jsonHeaders)
+                }
+            },
+            cookies,
+        )
+        val auth = AuthApi(client, cookies, tokens)
+        val socket = FakeSocket(bg) { method ->
+            when (method) {
+                "profiles.list" -> rosterJson
+                "profiles.get_asset" -> onAvatar()
+                "session.resume" -> """{"session_id":"runtime","running":false}"""
+                else -> "{}"
+            }
+        }
+        val connection = GatewayConnection(auth, openSocket = { _, _ -> socket }, scope = bg)
+        connection.start(gatewayUrl)
+        withTimeout(5_000) { connection.state.first { it is ConnectionState.Connected } }
+        val sessions = SessionsApi(client)
+        val audio = AudioApi(client)
+        val bots = BotsApi(connection)
+        val relay = WatchRelay(
+            gateways,
+            auth,
+            ProfileStore(store),
+            connection,
+            sessions,
+            audio,
+            ChatHost(connection, sessions, bg),
+            bg,
+            outbox,
+            bots,
+            BotChats(bots),
+            SettingsStore(store, bg),
+            ProfilesApi(client),
+        )
+        val calls = WatchCalls(relay, audio, outbox, bg, thumbnail = thumbnail)
+        return Harness(calls, outbox, connection, bg)
+    }
+
+    private suspend fun waitUntil(condition: () -> Boolean) {
+        withTimeout(5_000) {
+            while (!condition()) delay(10)
+        }
+    }
+
+    @Test
+    fun callPictureIsSentOnceWithEarlyScopeAndMatchingCallId() = runBlocking {
+        val seenRaw = AtomicReference<ByteArray?>(null)
+        val h = harness(thumbnail = { raw ->
+            seenRaw.store(raw)
+            byteArrayOf(7, 8, 9)
+        })
+        val expectedScope = WatchScope(gatewayUrl.value, "assistant")
+        try {
+            h.calls.start("watch", CallStart("call-1", null, "offer", botProfile = "assistant"))
+            waitUntil {
+                h.outbox.callUpdates().any { it.phase == CallPhase.Live } &&
+                    h.outbox.callPictures().isNotEmpty()
+            }
+
+            val updates = h.outbox.callUpdates()
+            assertTrue(updates.any { it.phase == CallPhase.Connecting && it.scope == expectedScope })
+            val live = assertNotNull(updates.firstOrNull { it.phase == CallPhase.Live })
+            assertEquals(expectedScope, live.scope)
+
+            val pictures = h.outbox.callPictures()
+            assertEquals(1, pictures.size)
+            val picture = pictures.single()
+            assertEquals("call-1", picture.callId)
+            assertEquals(expectedScope, picture.scope)
+            assertContentEquals(byteArrayOf(1, 2, 3), seenRaw.load())
+            assertContentEquals(byteArrayOf(7, 8, 9), picture.bytesFor("call-1", expectedScope))
+        } finally {
+            h.calls.end(CallEnd("call-1"))
+            h.close()
+        }
+    }
+
+    @Test
+    fun hangingUpBeforeArtworkFinishesSkipsCallPicture() = runBlocking {
+        val avatarRequested = CompletableDeferred<Unit>()
+        val releaseAvatar = CompletableDeferred<Unit>()
+        val h = harness(onAvatar = {
+            avatarRequested.complete(Unit)
+            releaseAvatar.await()
+            """{"found":true,"data":"AQID"}"""
+        })
+        try {
+            h.calls.start("watch", CallStart("call-2", null, "offer", botProfile = "assistant"))
+            waitUntil {
+                h.outbox.callUpdates().any { it.phase == CallPhase.Live } && avatarRequested.isCompleted
+            }
+
+            h.calls.end(CallEnd("call-2"))
+            delay(100)
+            releaseAvatar.complete(Unit)
+            delay(100)
+
+            assertEquals(emptyList(), h.outbox.callPictures())
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun slowEarlyScopeUpdateDoesNotBlockLiveAndKeepsScope() = runBlocking {
+        val expectedScope = WatchScope(gatewayUrl.value, "assistant")
+        val outbox = RecordingOutbox { path, data ->
+            if (path == WearPaths.CALL_UPDATE) {
+                val update = WearJson.decode<CallUpdate>(data)
+                if (update?.phase == CallPhase.Connecting && update.scope != null) {
+                    awaitCancellation()
+                }
+            }
+        }
+        val h = harness(outbox = outbox)
+        try {
+            h.calls.start("watch", CallStart("call-3", null, "offer", botProfile = "assistant"))
+            waitUntil { h.outbox.callUpdates().any { it.phase == CallPhase.Live } }
+
+            val live = assertNotNull(h.outbox.callUpdates().firstOrNull { it.phase == CallPhase.Live })
+            assertEquals(expectedScope, live.scope)
+        } finally {
+            h.calls.end(CallEnd("call-3"))
+            h.close()
+        }
+    }
+}

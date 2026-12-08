@@ -3,6 +3,7 @@ package dev.hermeskotlin.wearlink
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.io.encoding.Base64
 
 /**
  * The Data Layer paths Herald's phone and watch apps talk on. The watch asks and the phone answers: the phone
@@ -41,6 +42,8 @@ object WearPaths {
     const val CALL_DISPLAY = "/herald/call/display"
     /** A [CallStart] carrying a validated default request ID; older phones ignore this path. */
     const val DEFAULT_CALL_START = "/herald/call/default/start"
+    /** The offer for a still-active scoped ring; only phones that understand the ring may accept it. */
+    const val SCOPED_CALL_START = "/herald/call/scoped/start"
     /** Watch → phone: a [CallStart], the watch's WebRTC offer for a selected conversation. */
     const val CALL_START = "/herald/call/start"
     const val BOT_CALL_START = "/herald/bot/call/start"
@@ -54,11 +57,17 @@ object WearPaths {
     /** Phone → watch: a [CallUpdate], again each time the call moves on. */
     const val CALL_UPDATE = "/herald/call/update"
 
+    /** Phone → watch: an optional bounded [CallPicture] for the active call. */
+    const val CALL_PICTURE = "/herald/call/picture"
+
     /** Watch → phone: a [CallEnd], hung up on the watch. */
     const val CALL_END = "/herald/call/end"
 
     /** Phone → watch: a [WatchRing], Hermes calling for an answer. */
     const val RING = "/herald/ring"
+
+    /** Older watches ignore scoped rings and receive the phone notification instead. */
+    const val SCOPED_RING = "/herald/ring/scoped"
 
     /**
      * Phone → watch: a [RingEnd], the ring is over (answered or declined on the phone, rung out, or answered
@@ -309,7 +318,15 @@ data class PhoneStatus(
 
 /** Starts call [id] in [chatId] (null: a new chat), with the watch's WebRTC [offerSdp]. */
 @Serializable
-data class CallStart(val id: String, val chatId: String?, val offerSdp: String, val botProfile: String? = null, val defaultRequestId: String? = null, val scope: WatchScope? = null)
+data class CallStart(
+    val id: String,
+    val chatId: String?,
+    val offerSdp: String,
+    val botProfile: String? = null,
+    val defaultRequestId: String? = null,
+    val scope: WatchScope? = null,
+    val ringRequestId: String? = null,
+)
 
 /** Event-channel messages of call [callId], in order; [seq] counts each side's batches, so a late one is told apart. */
 @Serializable
@@ -353,6 +370,27 @@ data class CallUpdate(
     val scope: WatchScope? = null,
 )
 
+/** Display-only artwork, carried outside the SDP and caption messages. */
+@Serializable
+data class CallPicture(val callId: String, val scope: WatchScope, val image: String) {
+    /** May arrive before the call update. [bytesFor] still requires the confirmed scope before display. */
+    fun canReceiveFor(id: String, owner: WatchScope?, phoneGateway: String?): Boolean =
+        callId == id && (owner == null || scope == owner) && (phoneGateway == null || scope.gateway == phoneGateway)
+
+    fun bytesFor(id: String, owner: WatchScope): ByteArray? {
+        if (callId != id || scope != owner || image.length !in 4..(MAX_IMAGE_BYTES * 4 / 3)) return null
+        return runCatching { Base64.decode(image) }.getOrNull()?.takeIf { it.size in 1..MAX_IMAGE_BYTES }
+    }
+
+    companion object {
+        const val MAX_IMAGE_BYTES = 48 * 1024
+        const val MAX_EDGE = 160
+
+        fun fromBytes(id: String, scope: WatchScope, image: ByteArray): CallPicture? =
+            image.takeIf { it.size in 1..MAX_IMAGE_BYTES }?.let { CallPicture(id, scope, Base64.encode(it)) }
+    }
+}
+
 /**
  * Hermes calling for an answer: approval or question [requestId] waits in chat [chatId] ([title]). Answering on the
  * watch starts a live call there, which asks it aloud. It never carries the question itself, only that there is one.
@@ -365,11 +403,12 @@ data class WatchRing(
     val title: String,
     val approval: Boolean = false,
     val agent: Boolean = false,
+    val scope: WatchScope? = null,
 )
 
-/** The ring for [requestId] is over; from the watch, [answered]: picked up there, else declined. */
+/** A ring stopped, was [answered], or is [claiming] a scoped pickup while the watch prepares its offer. */
 @Serializable
-data class RingEnd(val requestId: String, val answered: Boolean = false)
+data class RingEnd(val requestId: String, val answered: Boolean = false, val claiming: Boolean = false)
 
 /** The watch rings for [requestId]. */
 @Serializable

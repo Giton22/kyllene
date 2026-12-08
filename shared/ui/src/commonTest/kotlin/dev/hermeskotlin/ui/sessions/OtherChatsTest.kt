@@ -296,6 +296,18 @@ class OtherChatsTest {
         assertEquals(listOf("y", "x"), watch.queue(now).map { it.id })
     }
 
+    @Test
+    fun aRunningTurnKeepsItsStartBoundaryThroughWaitingAndNullInitialActivity() {
+        val watch = OtherChatsWatch()
+        watch.update(chats(OtherChat("b", "B", activityAt = null)), 1)
+        watch.update(chats(OtherChat("b", "B", running = true, activityAt = 20.0)), 2)
+        // A waiting pause with running=false does not discard the turn's start boundary.
+        watch.update(chats(OtherChat("b", "B", waiting = Waiting.Approval, running = false, activityAt = 25.0)), 3)
+        var candidateAfter: Double? = -1.0
+        watch.update(chats(reply("b", at = 30.0)), 4) { _, after -> candidateAfter = after }
+        assertNull(candidateAfter)
+    }
+
     // previewOf(text)
 
     @Test

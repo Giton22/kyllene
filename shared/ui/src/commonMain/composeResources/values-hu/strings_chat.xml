@@ -100,6 +100,8 @@
     <string name="chat_load_failed_named">Nem sikerült betölteni: %1$s</string>
     <string name="chat_picture_load_failed">Nem sikerült betölteni ezt a képet.</string>
     <string name="chat_picture_show_failed">Nem sikerült megjeleníteni ezt a képet.</string>
+    <string name="chat_picture_show_controls">Képvezérlők megjelenítése</string>
+    <string name="chat_picture_hide_controls">Képvezérlők elrejtése</string>
     <string name="chat_link_open">Link megnyitása</string>
     <string name="chat_link_copy">Link másolása</string>
 
@@ -476,7 +478,6 @@
     <string name="chat_link_none">Nincs kapcsolat</string>
     <string name="chat_link_connecting_again">Nincs kapcsolat · újracsatlakozás…</string>
     <string name="chat_link_signed_out">Kijelentkezve · jelentkezz be újra</string>
-    <string name="chat_link_waiting_network">Várakozás a hálózatra…</string>
     <string name="chat_link_reconnecting">Újracsatlakozás…</string>
     <string name="chat_offline_title">Nem érhető el: %1$s</string>
     <string name="chat_offline_draft_kept">%1$s A piszkozatod megmaradt.</string>

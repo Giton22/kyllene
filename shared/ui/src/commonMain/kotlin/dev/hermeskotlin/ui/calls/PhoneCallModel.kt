@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.calls
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.chat.InputRequest
@@ -15,10 +16,16 @@ import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.ui.bots.AVATAR_EDGE
+import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.call_ended
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +33,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 
 data class PhoneCallState(
     /** Who's on the line: the chat that called. */
@@ -36,6 +45,7 @@ data class PhoneCallState(
     val error: String? = null,
     /** Over before it went on the line (another call on, the gateway out of reach): its question wasn't asked. */
     val notAsked: PickedUpCall? = null,
+    val picture: ImageBitmap? = null,
 )
 
 /**
@@ -48,6 +58,7 @@ data class PickedUpCall(
     val caller: String,
     val request: InputRequest?,
     val agent: AgentCall? = null,
+    val scope: WatchScope? = null,
 )
 
 /**
@@ -96,9 +107,9 @@ class PhoneCallModel(
         // Counted from here, so the gateway link stays up and the chat's turns aren't notified over the call.
         relay.callStarted()
         counted = true
-        call.storedSessionId?.let(relay::callChat)
+        if (call.scope == null) call.storedSessionId?.let(relay::callChat)
         viewModelScope.launch {
-            val chat = when (val found = relay.chatForCall(call.storedSessionId)) {
+            val chat = when (val found = relay.chatForCall(call.storedSessionId, scope = call.scope, incoming = call.agent != null)) {
                 is CallChat.Failed -> {
                     _state.update { it?.copy(notAsked = call) }
                     call.agent?.end(CallOutcome.Declined)
@@ -111,15 +122,22 @@ class PhoneCallModel(
                 return@launch
             }
             // On the line: the agent hears it was answered, and the voice opens with why it called.
-            call.agent?.end(CallOutcome.Answered)
+            if (call.agent?.end(CallOutcome.Answered) == false) return@launch end(getString(Res.string.call_ended))
+            chat.session.state.value.storedSessionId?.let(relay::callChat)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)
+            val artwork = launch {
+                val bytes = relay.callPicture(chat) ?: return@launch
+                val picture = withContext(Dispatchers.Default) { decodeImageBitmap(bytes, AVATAR_EDGE) } ?: return@launch
+                _state.update { it?.takeUnless { it.ended }?.copy(picture = picture) ?: it }
+            }
             // A new chat gets its id with the first request: it's held from then on.
             if (call.storedSessionId == null) {
                 launch { relay.callChat(chat.session.state.mapNotNull { it.storedSessionId }.first()) }
             }
             launch { voice.chat.collect { v -> _state.update { it?.copy(voice = v) } } }
             voice.chat.first { it.phase == VoicePhase.Off }
+            artwork.cancel()
             end(voice.chat.value.error)
         }
     }
