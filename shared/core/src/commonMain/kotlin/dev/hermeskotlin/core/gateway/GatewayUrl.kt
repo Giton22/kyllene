@@ -48,6 +48,20 @@ value class GatewayUrl private constructor(val value: String) {
 
     fun resolve(path: String): String = value + "/" + path.trimStart('/')
 
+    /**
+     * This address without a `user:password@` part, for anything that leaves the device (a backup): those are
+     * credentials. The same address when it has none.
+     */
+    fun withoutUserInfo(): GatewayUrl {
+        val url = Url(value)
+        if (url.encodedUser == null && url.encodedPassword == null) return this
+        val bare = URLBuilder(url).apply {
+            encodedUser = null
+            encodedPassword = null
+        }
+        return GatewayUrl(bare.buildString().trimEnd('/'))
+    }
+
     override fun toString(): String = value
 
     companion object {

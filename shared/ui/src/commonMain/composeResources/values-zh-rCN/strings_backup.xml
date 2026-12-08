@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chinese (Simplified): Settings › Backup, as values/strings_backup.xml. -->
+<resources>
+    <string name="settings_section_backup">备份</string>
+    <string name="backup_export_file">导出备份…</string>
+    <string name="backup_export_file_detail">把设置保存到文件，用于其他设备或重新安装。</string>
+    <string name="backup_import_file">导入备份…</string>
+    <string name="backup_import_file_detail">从备份文件恢复设置。</string>
+    <string name="backup_to_gateway">备份到网关</string>
+    <string name="backup_to_gateway_detail">在 %1$s 上保存一份设置备份。</string>
+    <string name="backup_from_gateway">从网关恢复…</string>
+    <string name="backup_from_gateway_detail">从 %1$s 上保存的备份中选择一份。</string>
+    <string name="backup_from_gateway_title">从网关恢复</string>
+    <string name="backup_undo_last">撤销上次恢复</string>
+    <string name="backup_undo_title">撤销上次恢复？</string>
+    <string name="backup_undo_detail">你的设置、网关和对话背景会回到恢复之前的样子。</string>
+    <string name="backup_save_dialog_title">保存备份</string>
+    <string name="backup_open_dialog_title">打开备份</string>
+    <string name="backup_export_title">导出备份</string>
+    <string name="backup_export_what">备份中绝不包含登录信息：恢复后，每个网关都会要求你重新登录。</string>
+    <string name="backup_to_gateway_what">备份保存在 %1$s 上。其中绝不包含登录信息：恢复后，每个网关都会要求你重新登录。</string>
+    <string name="backup_section_settings_detail">外观、对话、语音和通知。</string>
+    <string name="backup_section_gateways_detail">网关的地址和名称，不含登录信息。</string>
+    <string name="backup_nothing_chosen">请至少选择一项要备份的内容。</string>
+    <string name="backup_encrypt">用口令加密</string>
+    <string name="backup_encrypt_on_detail">没有口令就无法打开这份备份。Kyllene 无法找回口令。</string>
+    <string name="backup_encrypt_off_detail">文件未加密。其中没有登录信息，但包含你的网关地址和开场指令。</string>
+    <string name="backup_encrypt_off_gateway">此网关上的智能体可以读取它。</string>
+    <string name="backup_passphrase">口令</string>
+    <string name="backup_passphrase_min">至少 %1$d 个字符。</string>
+    <string name="backup_passphrase_repeat">再次输入口令</string>
+    <string name="backup_passphrase_mismatch">两次输入的口令不一致。</string>
+    <string name="backup_save">保存…</string>
+    <string name="backup_back_up">备份</string>
+    <string name="backup_saved">备份已保存。</string>
+    <string name="backup_saved_gateway">备份已保存到 %1$s。</string>
+    <string name="backup_restore_title">恢复备份</string>
+    <string name="backup_reading">正在读取备份…</string>
+    <string name="backup_from">来自</string>
+    <string name="backup_made">创建时间</string>
+    <string name="backup_encrypted_ask">这份备份已加密。输入口令以查看其中的内容。</string>
+    <string name="backup_wrong_passphrase">口令错误，或文件已损坏。</string>
+    <string name="backup_restore">恢复</string>
+    <string name="backup_restore_what">在你选择“恢复”之前不会有任何更改。添加的网关处于未登录状态。</string>
+    <string name="backup_section_unreadable">无法读取，此处保持原样。</string>
+    <string name="backup_settings_same">你的设置已经一致。</string>
+    <plurals name="backup_settings_differ">
+        <item quantity="other">%1$d 项设置不同</item>
+    </plurals>
+    <string name="backup_gateways_none_new">没有新网关。</string>
+    <plurals name="backup_gateways_to_add">
+        <item quantity="other">将添加 %1$d 个网关</item>
+    </plurals>
+    <string name="backup_wallpaper_same">对话背景与此处相同。</string>
+    <string name="backup_wallpaper_differs">将替换对话背景。</string>
+    <plurals name="backup_newer_keys">
+        <item quantity="other">由更新的版本创建：已跳过 %1$d 项设置。</item>
+    </plurals>
+    <string name="backup_newer_sections">由更新的版本创建：已跳过 %1$s。</string>
+    <string name="backup_summary_title">备份已恢复</string>
+    <string name="backup_undone">已撤销恢复。一切都回到了之前的样子。</string>
+    <string name="backup_nothing_restored">没有恢复任何内容。</string>
+    <string name="backup_settings_unchanged">你的设置原本就一致。</string>
+    <plurals name="backup_settings_restored">
+        <item quantity="other">已恢复 %1$d 项设置。</item>
+    </plurals>
+    <string name="backup_gateways_none_added">没有添加网关。</string>
+    <plurals name="backup_gateways_added">
+        <item quantity="other">已添加 %1$d 个网关，未登录。</item>
+    </plurals>
+    <string name="backup_wallpaper_unchanged">对话背景原本就相同。</string>
+    <string name="backup_wallpaper_restored">已恢复对话背景。</string>
+    <string name="backup_skipped">保持原样</string>
+    <string name="backup_skip_no_screen_lock">未开启应用锁：此设备没有屏幕锁。</string>
+    <string name="backup_skip_section">无法恢复%1$s。</string>
+    <string name="backup_skip_unreadable">无法读取“%1$s”。</string>
+    <string name="backup_notifications_off">Kyllene 的通知已关闭。</string>
+    <string name="backup_notification_settings">通知设置</string>
+    <string name="backup_turn_back_on">重新开启这些功能</string>
+    <string name="backup_turn_back_on_detail">它们在备份中是开启的，需要在此设备上重新设置。</string>
+    <string name="backup_turn_back_on_later">它们在备份中是开启的。登录后，请在“设置”中开启。</string>
+    <string name="backup_gateway_loading">正在查找备份…</string>
+    <string name="backup_gateway_empty">此网关上还没有备份。</string>
+    <string name="backup_delete">删除备份</string>
+    <string name="backup_delete_title">删除这份备份？</string>
+    <string name="backup_delete_detail">来自 %1$s 的备份（%2$s）将从网关中删除。此操作无法撤销。</string>
+    <string name="backup_delete_detail_undated">来自 %1$s 的备份将从网关中删除。此操作无法撤销。</string>
+    <string name="backup_actions_of">来自 %1$s 的备份的操作</string>
+    <string name="backup_error_not_a_backup">该文件不是 Kyllene 备份。</string>
+    <string name="backup_error_too_large">该文件太大，不可能是备份。</string>
+    <string name="backup_error_newer">由更新版本的 Kyllene 创建。请更新后再恢复。</string>
+    <string name="backup_error_proxy">无法访问网关的文件。请检查代理是否转发 /api/files。</string>
+    <string name="backup_error_too_large_gateway">网关拒绝了这份备份：它太大了。</string>
+    <string name="backup_error_gateway">无法连接网关。</string>
+    <string name="backup_error_gateway_said">无法访问网关上的备份：%1$s</string>
+    <string name="backup_error_read">无法读取该文件。</string>
+    <string name="backup_error_write">无法把备份保存到那里。</string>
+    <string name="backup_error_unexpected">备份时出了点问题。</string>
+    <string name="backup_offer">此网关上有一份来自 %1$s 的备份（%2$s）。</string>
+    <string name="backup_offer_undated">此网关上有一份来自 %1$s 的备份。</string>
+    <string name="connect_import_backup">导入备份</string>
+</resources>
