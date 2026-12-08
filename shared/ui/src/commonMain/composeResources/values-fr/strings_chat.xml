@@ -100,6 +100,8 @@
     <string name="chat_load_failed_named">Impossible de charger %1$s</string>
     <string name="chat_picture_load_failed">Impossible de charger cette image.</string>
     <string name="chat_picture_show_failed">Impossible d’afficher cette image.</string>
+    <string name="chat_picture_show_controls">Afficher les commandes de l’image</string>
+    <string name="chat_picture_hide_controls">Masquer les commandes de l’image</string>
     <string name="chat_link_open">Ouvrir le lien</string>
     <string name="chat_link_copy">Copier le lien</string>
 
@@ -228,6 +230,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modèle</string>
+    <string name="chat_quick_model_title">Choisir un modèle</string>
+    <string name="chat_quick_model_effort">Niveau de réflexion</string>
+    <string name="chat_quick_model_favorites">Favoris</string>
+    <string name="chat_quick_model_providers">Fournisseurs</string>
+    <string name="chat_quick_model_unsupported">Le niveau de réflexion de ce modèle ne peut pas être réglé.</string>
     <string name="chat_model_for_this_chat">Pour cette conversation</string>
     <string name="chat_model_saving">Enregistrement…</string>
     <string name="chat_model_thinking">Réflexion</string>
@@ -476,7 +483,6 @@
     <string name="chat_link_none">Pas de connexion</string>
     <string name="chat_link_connecting_again">Pas de connexion · reconnexion…</string>
     <string name="chat_link_signed_out">Déconnecté · reconnectez-vous</string>
-    <string name="chat_link_waiting_network">En attente du réseau…</string>
     <string name="chat_link_reconnecting">Reconnexion…</string>
     <string name="chat_offline_title">Impossible de joindre %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Votre brouillon est conservé.</string>

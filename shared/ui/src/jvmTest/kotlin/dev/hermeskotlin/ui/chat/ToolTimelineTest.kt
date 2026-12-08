@@ -47,7 +47,7 @@ class ToolTimelineTest {
     private val tools = listOf(
         ToolActivity("read", "read_file", startedAt = 50.0, detail = "Read the backup log", output = "All archives found"),
         ToolActivity(
-            "check", "terminal", startedAt = 50.2, detail = "Check backup snapshots",
+            "check", "terminal", startedAt = 50.2, summary = "Check backup snapshots",
             input = "backupctl snapshots --latest", output = "Snapshot listing timed out", failed = true, durationSeconds = 2.0,
         ),
     )
@@ -140,12 +140,14 @@ class ToolTimelineTest {
         onNodeWithText("Running call 3").performClick()
         onNodeWithText("Running call 3").performClick()
         onNodeWithText("Tool details").assertExists()
+        onNodeWithText("No output was recorded.").assertDoesNotExist()
+        assertTrue(onAllNodesWithText("Still running…").fetchSemanticsNodes().isNotEmpty())
         onNode(expandsCall("Finished call 1")).assertExists()
     }
 
     @Test
     fun liveStepCanCollapseWithChevronOrOpenDetailsFromTheRow() = runComposeUiTest {
-        val tool = tools.last().copy(summary = "Snapshot check timed out.", completed = true)
+        val tool = tools.last().copy(detail = "Check backup snapshots", summary = "Snapshot check timed out.", completed = true)
         val running = ToolActivity("live", "terminal", running = true, detail = "Check the backup server", startedAt = 51.0)
         fun action(label: String) = SemanticsMatcher("tool row action $label") {
             it.config.getOrNull(SemanticsActions.OnClick)?.label == label

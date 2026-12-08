@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">A conversa mudou. Escolha-a de novo no seu relógio.</string>
     <string name="watch_call_unreachable">O Kyllene não consegue alcançar seu Gateway agora.</string>
     <string name="watch_call_bot_unavailable">Este bot não está mais disponível. Escolha outra conversa.</string>
+    <string name="incoming_call_chat_unavailable">Não foi possível abrir a conversa desta chamada.</string>
     <string name="watch_call_bot_chat_failed">Não foi possível abrir a conversa do bot.</string>
     <string name="watch_call_target_invalid">O destino padrão das chamadas é inválido. Escolha-o de novo no seu celular.</string>
     <string name="watch_call_target_bot_gone">Esse bot não existe mais. Escolha outro destino no seu celular.</string>
@@ -71,6 +72,12 @@
     <string name="call_reason_approval">Precisa da sua aprovação</string>
     <string name="call_reason_question">Tem uma pergunta para você</string>
     <string name="call_reason_agent">Está ligando para você</string>
+    <string name="call_audio_output">Saída de áudio</string>
+    <string name="call_audio_earpiece">Auricular do telefone</string>
+    <string name="call_audio_speaker">Alto-falante</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Fone de ouvido</string>
+    <string name="call_audio_output_error">Não foi possível trocar a saída de áudio.</string>
     <string name="call_ended">Chamada encerrada</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Escutando</string>

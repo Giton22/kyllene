@@ -97,6 +97,8 @@
     <string name="chat_load_failed_named">无法加载 %1$s</string>
     <string name="chat_picture_load_failed">无法加载这张图片。</string>
     <string name="chat_picture_show_failed">无法显示这张图片。</string>
+    <string name="chat_picture_show_controls">显示图片控件</string>
+    <string name="chat_picture_hide_controls">隐藏图片控件</string>
     <string name="chat_link_open">打开链接</string>
     <string name="chat_link_copy">复制链接</string>
 
@@ -221,6 +223,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">模型</string>
+    <string name="chat_quick_model_title">选择模型</string>
+    <string name="chat_quick_model_effort">思考强度</string>
+    <string name="chat_quick_model_favorites">收藏</string>
+    <string name="chat_quick_model_providers">提供方</string>
+    <string name="chat_quick_model_unsupported">此模型不支持调整思考强度。</string>
     <string name="chat_model_for_this_chat">用于此对话</string>
     <string name="chat_model_saving">正在保存…</string>
     <string name="chat_model_thinking">思考</string>
@@ -462,7 +469,6 @@
     <string name="chat_link_none">未连接</string>
     <string name="chat_link_connecting_again">未连接 · 正在重新连接…</string>
     <string name="chat_link_signed_out">已退出登录 · 请重新登录</string>
-    <string name="chat_link_waiting_network">正在等待网络…</string>
     <string name="chat_link_reconnecting">正在重新连接…</string>
     <string name="chat_offline_title">无法连接 %1$s</string>
     <string name="chat_offline_draft_kept">%1$s 你的草稿已保留。</string>

@@ -14,9 +14,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,6 +62,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
@@ -68,6 +71,7 @@ import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.chat.BackgroundProcess
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.SubagentRow
+import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.bodySmall
@@ -75,6 +79,7 @@ import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.BottomSheet
+import dev.hermeskotlin.designsystem.components.CopyButton
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.danger
@@ -83,11 +88,14 @@ import dev.hermeskotlin.designsystem.eyebrow
 import dev.hermeskotlin.designsystem.label
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
-import dev.hermeskotlin.designsystem.radiusMedium
+import dev.hermeskotlin.designsystem.radiusSmall
 import dev.hermeskotlin.designsystem.stroke
+import dev.hermeskotlin.designsystem.strokeStrong
 import dev.hermeskotlin.designsystem.success
 import dev.hermeskotlin.designsystem.successSoft
+import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.surface2
+import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.text
 import dev.hermeskotlin.designsystem.textMuted
 import dev.hermeskotlin.designsystem.textSecondary
@@ -243,14 +251,14 @@ internal fun ProcessesSheetView(
         )
         when {
             waiting -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { Spinner() }
-            else -> ScrollbarBox { listState -> LazyColumn(
+            else -> ScrollbarBox(Modifier.weight(1f, fill = false)) { listState -> LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 560.dp),
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (subagents.isNotEmpty()) {
-                    item("subagents") { SectionLabel(stringResource(Res.string.chat_processes_subagents)) }
+                    item("subagents") { SectionLabel(stringResource(Res.string.chat_processes_subagents), count = subagents.sumOf { it.count() }) }
                     items(subagents, key = { "subagent:${it.key}" }) { SubagentCard(it) }
                 }
                 // A chat that isn't attached yet gets neither list, and the one note below says why.
@@ -259,7 +267,7 @@ internal fun ProcessesSheetView(
                 }
                 // Finished ones have their own label.
                 if (subagents.isNotEmpty() && running.isNotEmpty()) {
-                    item("shell-processes") { SectionLabel(stringResource(Res.string.chat_processes_shell)) }
+                    item("shell-processes") { SectionLabel(stringResource(Res.string.chat_processes_shell), count = running.size, divider = true) }
                 }
                 when {
                     processes == null -> if (state.unavailable) {
@@ -280,7 +288,11 @@ internal fun ProcessesSheetView(
                 }
                 if (finished.isNotEmpty()) {
                     item(key = "finished") {
-                        SectionLabel(stringResource(Res.string.chat_processes_finished))
+                        SectionLabel(
+                            stringResource(Res.string.chat_processes_finished),
+                            count = finished.size,
+                            divider = running.isNotEmpty() || subagents.isNotEmpty(),
+                        )
                     }
                     items(finished, key = { it.id }) { process ->
                         FinishedRow(
@@ -300,66 +312,142 @@ internal fun ProcessesSheetView(
 private fun SubagentRow.count(): Int = 1 + children.sumOf { it.count() }
 
 @Composable
-private fun SectionLabel(label: String) {
-    Text(
-        label.uppercase(),
-        style = Theme[typography][eyebrow],
-        color = Theme[colors][textTertiary],
-        modifier = Modifier.padding(start = 4.dp, top = 4.dp).semantics {
-            heading()
-            contentDescription = label
-        },
-    )
-}
-
-/** The sheet's title, and how many are running beside a live dot. */
-@Composable
-private fun Header(status: String, live: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(stringResource(Res.string.chat_processes_title), style = Theme[typography][title], color = Theme[colors][text], modifier = Modifier.semantics { heading() })
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (live) {
-                Box(
-                    Modifier
-                        .size(12.dp)
-                        .background(Theme[colors][successSoft], CircleShape)
-                        .padding(3.dp)
-                        .background(Theme[colors][success], CircleShape),
+private fun SectionLabel(label: String, count: Int? = null, divider: Boolean = false) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = if (divider) 4.dp else 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (divider) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp)
+                .semantics(mergeDescendants = true) {
+                    heading()
+                    contentDescription = if (count != null) "$label, $count" else label
+                },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label.uppercase(),
+                style = Theme[typography][eyebrow],
+                color = Theme[colors][textTertiary],
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (count != null) {
+                Text(
+                    count.toString(),
+                    style = Theme[typography][caption].copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = Theme[colors][textSecondary],
+                    singleLine = true,
+                    modifier = Modifier
+                        .background(Theme[colors][surface3], CircleShape)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
                 )
             }
-            Text(status, style = Theme[typography][bodySmall].copy(fontSize = 13.sp), color = Theme[colors][textTertiary])
+        }
+    }
+}
+
+/** The sheet's title, matching SheetHeader's desktop scale, with a semantic live status pill. */
+@Composable
+private fun Header(status: String, live: Boolean) {
+    val desktop = LocalDesktopLayout.current
+    val headingStyle = Theme[typography][title]
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 18.dp, top = if (desktop) 2.dp else 4.dp, bottom = if (desktop) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            stringResource(Res.string.chat_processes_title),
+            style = if (desktop) headingStyle.copy(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold) else headingStyle,
+            color = Theme[colors][text],
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (live) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Theme[colors][successSoft])
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(Theme[colors][success], CircleShape),
+                )
+                Text(
+                    status,
+                    style = Theme[typography][label].copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = Theme[colors][success],
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text(
+                status,
+                style = Theme[typography][bodySmall].copy(fontSize = 13.sp),
+                color = Theme[colors][textTertiary],
+            )
         }
     }
 }
 
 /**
- * A running process on a ringed card: its command in mono, the program in the keyword color, how long and
- * where, and a red Stop. A tap opens its output underneath, in a recessed well.
+ * A running process on a ringed card: a live dot, its command in mono with the program in the accent
+ * color, structured uptime/pid/directory metadata, a red Stop pill, and a disclosure chevron. Tapping
+ * expands its output underneath in a recessed terminal well.
  */
 @Composable
 private fun RunningCard(process: BackgroundProcess, expanded: Boolean, stopping: Boolean, onToggle: () -> Unit, onKill: () -> Unit) {
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
+    val borderColor = if (expanded) Theme[colors][strokeStrong] else Theme[colors][stroke]
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Theme[colors][surface2])
-            .border(1.dp, Theme[colors][stroke], shape),
+            .border(1.dp, borderColor, shape),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .handCursor()
                 .clickable(role = Role.Button, onClickLabel = outputLabel(expanded), onClick = onToggle)
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(
+                Modifier
+                    .size(14.dp)
+                    .background(Theme[colors][successSoft], CircleShape)
+                    .padding(3.5.dp)
+                    .background(Theme[colors][success], CircleShape),
+            )
+            Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Command(process, maxLines = if (expanded) 6 else 2, color = Theme[colors][text])
-                Text(process.statusLine(), style = Theme[typography][caption].copy(fontSize = 12.sp), color = Theme[colors][textTertiary], maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ProcessMetadata(process, running = true, failed = false)
             }
             StopButton(stopping, onKill)
+            UnstyledIcon(
+                if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
+                contentDescription = null,
+                tint = Theme[colors][if (expanded) textSecondary else textMuted],
+                modifier = Modifier.size(14.dp),
+            )
         }
         if (expanded) Output(process)
     }
@@ -386,7 +474,7 @@ private fun StopButton(stopping: Boolean, onClick: () -> Unit) {
                 .clip(CircleShape)
                 .background(Theme[colors][dangerSoft])
                 .indication(interaction, rememberHoverIndication(tint))
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -405,28 +493,46 @@ private fun StopButton(stopping: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * A process that ended: a disc saying how (a check, a cross for an error, a square when stopped), its
- * command and exit, and a chevron that opens its output.
+ * A process that ended on a subtle card: a semantic status disc (green check for exit 0, red cross for
+ * non-zero, neutral square when stopped), its command and structured exit metadata, and a chevron that
+ * expands its output seamlessly inside the same card.
  */
 @Composable
 private fun FinishedRow(process: BackgroundProcess, expanded: Boolean, onToggle: () -> Unit) {
     val failed = !process.stopped && process.exitCode != null && process.exitCode != 0
+    val succeeded = !process.stopped && process.exitCode == 0
     // No exit code and not stopped: how it ended isn't known, so the disc claims neither success nor failure.
     val unknown = !process.stopped && process.exitCode == null
-    Column(Modifier.fillMaxWidth()) {
+    val shape = RoundedCornerShape(Theme[radii][radiusLarge])
+    val borderColor = if (expanded) Theme[colors][strokeStrong] else Theme[colors][stroke]
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Theme[colors][surface])
+            .border(1.dp, borderColor, shape),
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(Theme[radii][radiusMedium]))
+                .heightIn(min = 52.dp)
                 .handCursor()
                 .clickable(role = Role.Button, onClickLabel = outputLabel(expanded), onClick = onToggle)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(26.dp).background(if (failed) Theme[colors][dangerSoft] else Theme[colors][surface2], CircleShape),
+                Modifier
+                    .size(26.dp)
+                    .background(
+                        when {
+                            failed -> Theme[colors][dangerSoft]
+                            succeeded -> Theme[colors][successSoft]
+                            else -> Theme[colors][surface3]
+                        },
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (unknown) {
@@ -439,26 +545,86 @@ private fun FinishedRow(process: BackgroundProcess, expanded: Boolean, onToggle:
                             else -> Lucide.Check
                         },
                         contentDescription = null,
-                        tint = if (failed) Theme[colors][danger] else Theme[colors][textTertiary],
+                        tint = when {
+                            failed -> Theme[colors][danger]
+                            succeeded -> Theme[colors][success]
+                            else -> Theme[colors][textSecondary]
+                        },
                         modifier = Modifier.size(12.dp),
                     )
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Command(process, maxLines = if (expanded) 6 else 1, color = Theme[colors][textSecondary])
-                Text(process.statusLine(), style = Theme[typography][caption].copy(fontSize = 12.sp), color = Theme[colors][textMuted], maxLines = 2, overflow = TextOverflow.Ellipsis)
+                ProcessMetadata(process, running = false, failed = failed)
             }
             UnstyledIcon(
                 if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
                 contentDescription = null,
-                tint = Theme[colors][textMuted],
+                tint = Theme[colors][if (expanded) textSecondary else textMuted],
                 modifier = Modifier.size(14.dp),
             )
         }
-        if (expanded) {
-            Box(Modifier.padding(top = 4.dp).clip(RoundedCornerShape(Theme[radii][radiusMedium])).border(1.dp, Theme[colors][stroke], RoundedCornerShape(Theme[radii][radiusMedium]))) {
-                Output(process)
-            }
+        if (expanded) Output(process)
+    }
+}
+
+/** Structured metadata row: semantic uptime/exit status, quiet monospace pid pill, and working directory. */
+@Composable
+private fun ProcessMetadata(process: BackgroundProcess, running: Boolean, failed: Boolean) {
+    val statusText = when {
+        running -> process.uptimeSeconds?.let { duration(it) } ?: stringResource(Res.string.chat_process_running)
+        process.stopped -> stringResource(Res.string.chat_process_stopped)
+        process.exitCode != null -> stringResource(Res.string.chat_process_exited, process.exitCode ?: 0)
+        else -> stringResource(Res.string.chat_process_ended)
+    }
+    val pidText = process.pid?.let { stringResource(Res.string.chat_process_pid, it) }
+    val cwdText = process.cwd?.takeIf { it.isNotBlank() }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (running) {
+            Text(
+                statusText,
+                style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                color = Theme[colors][success],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .background(Theme[colors][successSoft], RoundedCornerShape(Theme[radii][radiusSmall]))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        } else {
+            Text(
+                statusText,
+                style = Theme[typography][caption].copy(fontSize = 11.5.sp, fontWeight = if (failed) FontWeight.Medium else FontWeight.Normal),
+                color = Theme[colors][if (failed) danger else textSecondary],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (pidText != null) {
+            Text(
+                pidText,
+                style = Theme[typography][code].copy(fontSize = 11.sp),
+                color = Theme[colors][textTertiary],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .background(Theme[colors][surface3], RoundedCornerShape(Theme[radii][radiusSmall]))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+        }
+        if (cwdText != null) {
+            Text(
+                cwdText,
+                style = Theme[typography][code].copy(fontSize = 11.sp),
+                color = Theme[colors][textTertiary],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -489,15 +655,30 @@ private fun Command(process: BackgroundProcess, maxLines: Int, color: Color) {
 }
 
 /**
- * The last of the output, in a recessed well under a hairline, the newest line brightest. Reverse scrolling
- * starts at the bottom and stays there as lines arrive, like a terminal.
+ * The last of the output, in a recessed well under a hairline with a compact terminal utility bar
+ * and copy button; the newest line is brightest. Reverse scrolling starts at the bottom and stays
+ * there as lines arrive, like a terminal.
  */
 @Composable
 private fun Output(process: BackgroundProcess) {
-    val lines = process.output.trimEnd().lines().takeLast(OUTPUT_LINES).takeUnless { it.singleOrNull()?.isEmpty() == true }
+    val trimmed = remember(process.output) { process.output.trimEnd() }
+    val lines = remember(trimmed) {
+        trimmed.lines().takeLast(OUTPUT_LINES).takeUnless { it.singleOrNull()?.isEmpty() == true }
+    }
     val line = Theme[colors][stroke]
     val dim = Theme[colors][textSecondary]
     val bright = Theme[colors][text]
+    val desktop = LocalDesktopLayout.current
+    val logText = remember(lines, bright, dim) {
+        lines?.let {
+            buildAnnotatedString {
+                it.forEachIndexed { index, text ->
+                    if (index > 0) append("\n")
+                    withStyle(SpanStyle(color = if (index == it.lastIndex) bright else dim)) { append(text) }
+                }
+            }
+        }
+    }
     // On the desktop the log scrolls the usual way, with a bar, and keeps to the newest line as lines arrive
     // unless the user scrolled up to read; its text can be selected and copied.
     val scroll = rememberScrollState()
@@ -513,30 +694,68 @@ private fun Output(process: BackgroundProcess) {
             }
         }
     }
-    val log = @Composable {
-    Text(
-        if (lines == null) {
-            AnnotatedString(stringResource(Res.string.chat_process_no_output))
-        } else {
-            buildAnnotatedString {
-                lines.forEachIndexed { index, text ->
-                    if (index > 0) append("\n")
-                    withStyle(SpanStyle(color = if (index == lines.lastIndex) bright else dim)) { append(text) }
-                }
-            }
-        },
-        style = Theme[typography][code].copy(fontSize = 11.5.sp, lineHeight = 18.sp),
-        color = dim,
-        modifier = Modifier
+    Column(
+        Modifier
             .fillMaxWidth()
-            .heightIn(max = 240.dp)
             .background(Theme[colors][well])
-            .drawBehind { drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-            .verticalScroll(scroll, reverseScrolling = !isDesktop)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-    )
+            .drawBehind { drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) },
+    ) {
+        if (lines != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 12.dp,
+                        end = if (desktop) 6.dp else 2.dp,
+                        top = if (desktop) 4.dp else 0.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                UnstyledIcon(
+                    Lucide.Terminal,
+                    contentDescription = null,
+                    tint = Theme[colors][textTertiary],
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    process.id,
+                    style = Theme[typography][code].copy(fontSize = 11.sp),
+                    color = Theme[colors][textTertiary],
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                CopyButton(
+                    text = trimmed,
+                    modifier = if (desktop) Modifier else Modifier.size(MinTouchTarget),
+                    label = stringResource(Res.string.chat_copy),
+                )
+            }
+        }
+        val log = @Composable {
+            Text(
+                logText ?: AnnotatedString(stringResource(Res.string.chat_process_no_output)),
+                style = Theme[typography][code].copy(fontSize = 11.5.sp, lineHeight = 18.sp),
+                color = dim,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 240.dp)
+                    .verticalScroll(scroll, reverseScrolling = !isDesktop)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = when {
+                            lines == null -> 10.dp
+                            desktop -> 2.dp
+                            else -> 0.dp
+                        },
+                        bottom = 10.dp,
+                    ),
+            )
+        }
+        if (isDesktop) ScrollbarBox(scroll) { SelectionContainer { log() } } else log()
     }
-    if (isDesktop) ScrollbarBox(scroll) { SelectionContainer { log() } } else log()
 }
 
 /** How near the end a scrolled log still counts as at it, so it goes on following. */
@@ -552,19 +771,6 @@ internal fun Note(text: String, error: Boolean = false) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
     )
 }
-
-/** "12m · pid 48211 · /opt/backup" while it runs; "Exited with code 0 · pid 47990" once it ends. */
-@Composable
-private fun BackgroundProcess.statusLine(): String = listOfNotNull(
-    when {
-        running -> uptimeSeconds?.let { duration(it) } ?: stringResource(Res.string.chat_process_running)
-        stopped -> stringResource(Res.string.chat_process_stopped)
-        exitCode != null -> stringResource(Res.string.chat_process_exited, exitCode ?: 0)
-        else -> stringResource(Res.string.chat_process_ended)
-    },
-    pid?.let { stringResource(Res.string.chat_process_pid, it) },
-    cwd?.takeIf { it.isNotBlank() },
-).joinToString(" · ")
 
 /** "45s", "12m", "3h 5m". */
 internal fun duration(seconds: Long): String = when {

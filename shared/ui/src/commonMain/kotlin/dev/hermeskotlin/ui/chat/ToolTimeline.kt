@@ -266,7 +266,9 @@ private fun ToolKindIcon(icon: ImageVector) {
 
 private fun validToolDuration(value: Double) = value.isFinite() && value >= 0
 
-private fun ToolActivity.title() = detail?.lineSequence()?.firstOrNull()?.trim().takeUnless { it.isNullOrEmpty() } ?: name
+private fun ToolActivity.title() =
+    (detail?.takeIf(String::isNotBlank) ?: summary)?.lineSequence()?.firstOrNull()?.trim()
+        .takeUnless { it.isNullOrEmpty() } ?: name
 
 @Composable
 private fun ToolActivity.statusColor() = when {
@@ -486,10 +488,11 @@ private fun ToolComparisonRow(
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ToolDetailsContent(tool, messageKey)
                 if (tool.output.isNullOrBlank() && tool.diff.isNullOrBlank()) {
-                    Text(
-                        tool.summary?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.chat_tool_no_output),
-                        style = Theme[typography][bodySmall], color = Theme[colors][textSecondary],
-                    )
+                    val summary = tool.summary?.takeIf { it.isNotBlank() }
+                        ?: if (tool.running) null else stringResource(Res.string.chat_tool_no_output)
+                    summary?.let {
+                        Text(it, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])
+                    }
                 }
             }
         }

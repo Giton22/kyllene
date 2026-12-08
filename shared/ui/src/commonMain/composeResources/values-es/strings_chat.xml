@@ -100,6 +100,8 @@
     <string name="chat_load_failed_named">No se pudo cargar %1$s</string>
     <string name="chat_picture_load_failed">No se pudo cargar esta imagen.</string>
     <string name="chat_picture_show_failed">No se pudo mostrar esta imagen.</string>
+    <string name="chat_picture_show_controls">Mostrar controles de imagen</string>
+    <string name="chat_picture_hide_controls">Ocultar controles de imagen</string>
     <string name="chat_link_open">Abrir enlace</string>
     <string name="chat_link_copy">Copiar enlace</string>
 
@@ -228,6 +230,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modelo</string>
+    <string name="chat_quick_model_title">Elegir modelo</string>
+    <string name="chat_quick_model_effort">Nivel de razonamiento</string>
+    <string name="chat_quick_model_favorites">Favoritos</string>
+    <string name="chat_quick_model_providers">Proveedores</string>
+    <string name="chat_quick_model_unsupported">El nivel de razonamiento de este modelo no se puede ajustar.</string>
     <string name="chat_model_for_this_chat">Para este chat</string>
     <string name="chat_model_saving">Guardando…</string>
     <string name="chat_model_thinking">Razonamiento</string>
@@ -476,7 +483,6 @@
     <string name="chat_link_none">Sin conexión</string>
     <string name="chat_link_connecting_again">Sin conexión · reconectando…</string>
     <string name="chat_link_signed_out">Sesión cerrada · vuelve a iniciar sesión</string>
-    <string name="chat_link_waiting_network">Esperando la red…</string>
     <string name="chat_link_reconnecting">Reconectando…</string>
     <string name="chat_offline_title">No se puede contactar con %1$s</string>
     <string name="chat_offline_draft_kept">%1$s Tu borrador se conserva.</string>

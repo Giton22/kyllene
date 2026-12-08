@@ -71,6 +71,7 @@ fun ModelCatalog.offersAny(keys: Collection<String>): Boolean =
  * word that does, then one that has it anywhere. A query with digits also matches letters in order, so "op55"
  * finds Opus 5.5. Outside a provider's scope, typing the start of a provider's name also lists that provider's
  * other models, in a section of their own after the models that matched by name.
+ * When [separateProviders] is true, each provider variant matches on its own.
  */
 fun ModelCatalog.pickerSections(
     query: String,
@@ -78,10 +79,11 @@ fun ModelCatalog.pickerSections(
     starred: List<String> = emptyList(),
     recent: List<String> = emptyList(),
     current: String? = null,
+    separateProviders: Boolean = false,
 ): List<PickerSection> {
     val needle = query.trim()
     val slug = (scope as? PickerScope.Provider)?.slug
-    val models = pickerModels(slug)
+    val models = if (separateProviders && slug == null) providers.flatMap { pickerModels(it.slug) } else pickerModels(slug)
     val sections = when {
         needle.isNotEmpty() -> search(needle, models, acrossProviders = slug == null)
         scope == PickerScope.Yours -> {

@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">A beszélgetés megváltozott. Válaszd ki újra az órádon.</string>
     <string name="watch_call_unreachable">A Kyllene most nem éri el a Gateway-edet.</string>
     <string name="watch_call_bot_unavailable">Ez a bot már nem érhető el. Válassz másik beszélgetést.</string>
+    <string name="incoming_call_chat_unavailable">Nem sikerült megnyitni a híváshoz tartozó beszélgetést.</string>
     <string name="watch_call_bot_chat_failed">Nem sikerült megnyitni a bot beszélgetését.</string>
     <string name="watch_call_target_invalid">Érvénytelen alapértelmezett hívási cél. Válaszd ki újra a telefonodon.</string>
     <string name="watch_call_target_bot_gone">Ez a bot már nem létezik. Válassz másik célt a telefonodon.</string>
@@ -71,6 +72,12 @@
     <string name="call_reason_approval">Jóváhagyásodra vár</string>
     <string name="call_reason_question">Kérdése van hozzád</string>
     <string name="call_reason_agent">Hív téged</string>
+    <string name="call_audio_output">Hangkimenet</string>
+    <string name="call_audio_earpiece">Telefon beszédhangszórója</string>
+    <string name="call_audio_speaker">Kihangosító</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Fejhallgató</string>
+    <string name="call_audio_output_error">Nem sikerült átváltani a hangkimenetet.</string>
     <string name="call_ended">A hívás véget ért</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Figyel</string>

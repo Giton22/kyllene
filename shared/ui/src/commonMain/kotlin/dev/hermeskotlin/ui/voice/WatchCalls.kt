@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.phone.AgentCall
 import dev.hermeskotlin.core.phone.CallOpeners
+import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.liveOpener
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
@@ -14,6 +16,7 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.CallEnd
 import dev.hermeskotlin.wearlink.CallEvents
 import dev.hermeskotlin.wearlink.CallPhase
+import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.CallUpdate
 import dev.hermeskotlin.wearlink.InOrder
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
@@ -60,6 +64,7 @@ class WatchCalls(
     private val outbox: WatchOutbox,
     appScope: CoroutineScope,
     private val openers: CallOpeners = CallOpeners(),
+    private val thumbnail: (ByteArray) -> ByteArray? = { null },
 ) {
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + serial)
@@ -67,7 +72,15 @@ class WatchCalls(
     private var call: WatchHeldCall? = null
 
     /** The watch [node] starts a call. Busy at once, before the caller returns, so the app may keep itself up. */
-    fun start(node: String, start: CallStart) {
+    fun start(node: String, start: CallStart, agent: AgentCall? = null) {
+        if (start.ringRequestId != null && agent == null) {
+            scope.launch {
+                if (call?.id == start.id) return@launch
+                val over = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = getString(Res.string.watch_call_lost))
+                outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(over))
+            }
+            return
+        }
         relay.callStarted()
         scope.launch {
             val previous = running
@@ -78,8 +91,9 @@ class WatchCalls(
             val job = scope.launch(start = CoroutineStart.ATOMIC) {
                 try {
                     previous?.cancelAndJoin()
-                    run(node, start, held)
+                    run(node, start, held, agent)
                 } finally {
+                    agent?.end(CallOutcome.Declined)
                     if (call === held) call = null
                 }
             }
@@ -109,7 +123,7 @@ class WatchCalls(
         scope.launch { call?.takeIf { it.id == end.callId }?.hungUp() }
     }
 
-    private suspend fun run(node: String, start: CallStart, held: WatchHeldCall) {
+    private suspend fun run(node: String, start: CallStart, held: WatchHeldCall, agent: AgentCall?) {
         if (held.over) return
         var seq = 0
         var last = CallUpdate(start.id, CallPhase.Connecting, chatId = start.chatId)
@@ -123,12 +137,17 @@ class WatchCalls(
         suspend fun end(error: String?) = tell(last.copy(phase = CallPhase.Ended, answerSdp = null, error = error, thinking = false, working = null))
 
         tell(last)
-        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope)) {
+        if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
+        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }
-        last = last.copy(scope = WatchScope(chat.gateway.value, chat.profile))
         if (held.over) return
+        val callScope = WatchScope(chat.gateway.value, chat.profile)
+        // A slow connection can show the photo once this update arrives. If it stalls, Live will also carry it.
+        withTimeoutOrNull(SCOPE_UPDATE_MS) { tell(last.copy(scope = callScope)) }
+        if (held.over) return
+        if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
         when (val status = audio.voiceLiveStatus(chat.gateway, chat.profile)) {
             is ApiResult.Success -> {
                 relay.liveVoiceIs(chat.gateway, status.value.live, chat.profile)
@@ -140,9 +159,11 @@ class WatchCalls(
 
         val voice = MutableStateFlow(VoiceChatState(VoicePhase.Connecting, live = true))
         // A call the agent placed, picked up on the watch: the voice opens with why.
-        val conversation = LiveConversation(held, chat.session, voice, opener = openers.take(start.chatId)?.liveOpener())
+        val reason = agent?.reason ?: openers.take(start.chatId)
+        val conversation = LiveConversation(held, chat.session, voice, opener = reason?.liveOpener())
         var answer: String? = null
         held.onAnswer = { sdp ->
+            if (agent != null && (held.over || !agent.end(CallOutcome.Answered))) error(getString(Res.string.watch_call_lost))
             answer = sdp
             tell(last.copy(phase = CallPhase.Live, answerSdp = sdp))
         }
@@ -185,6 +206,14 @@ class WatchCalls(
             }
         }
         val watching = scope.launch { held.watch() }
+        val artwork = scope.launch {
+            val bytes = relay.callPicture(chat) ?: return@launch
+            val picture = withContext(Dispatchers.Default) {
+                thumbnail(bytes)?.let { CallPicture.fromBytes(start.id, callScope, it) }
+            } ?: return@launch
+            if (held.over) return@launch
+            outbox.sendSafely(node, WearPaths.CALL_PICTURE, WearJson.encode(picture))
+        }
         val error = try {
             conversation.run {
                 held.connect { offer ->
@@ -192,6 +221,7 @@ class WatchCalls(
                     if (defaultRequest != null && !relay.defaultCallCurrent(node, defaultRequest)) {
                         error(getString(Res.string.watch_call_target_changed))
                     }
+                    if (agent?.isPending == false) error(getString(Res.string.watch_call_lost))
                     when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
                         is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(result))
@@ -200,6 +230,7 @@ class WatchCalls(
             }
         } finally {
             withContext(NonCancellable) {
+                artwork.cancel()
                 watching.cancel()
                 answering.cancel()
                 forward.cancelAndJoin()
@@ -317,6 +348,7 @@ class WatchCalls(
     }
 
     companion object {
+        private const val SCOPE_UPDATE_MS = 500L
         private const val UPDATE_EVERY_MS = 250L
         private const val ANSWER_AGAIN_MS = 1_500L
         private const val SEND_GATHER_MS = 60L

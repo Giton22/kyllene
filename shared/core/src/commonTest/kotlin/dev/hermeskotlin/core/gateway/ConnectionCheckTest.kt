@@ -200,6 +200,16 @@ class ConnectionCheckTest {
     }
 
     @Test
+    fun aSocketErrorIsShownWithoutTheAddressItCarried() = runTest {
+        val failure = IllegalStateException("Unexpected end of stream on wss://hermes.example.ts.net/api/ws?ticket=SECRET-TICKET")
+        val report = check(openSocket = { _, _ -> throw failure }).run(url)
+
+        val live = assertIs<StageResult.Failed>(report.results[CheckStage.Live])
+        assertEquals(CheckNote.Kind.ChatFailed, live.problem.kind)
+        assertEquals(listOf("Unexpected end of stream on hermes.example.ts.net"), live.problem.args)
+    }
+
+    @Test
     fun aReachableProbeLeavesTheLaterStagesToSignIn() = runTest {
         val probe = GatewayProbe(
             createHttpClient(MockEngine { respond("""{"version":"0.42.0","auth_required":true,"auth_providers":["basic"]}""", HttpStatusCode.OK, json) }),
