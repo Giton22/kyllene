@@ -56,6 +56,12 @@ class MainActivity : ComponentActivity() {
     private var recognitionGeneration: Long? = null
     private var callGeneration: Long? = null
 
+    /** An answered ring whose call waits to start, with the profile generation it was answered in. */
+    private var startingRing: Pair<WatchRing, Long>? = null
+
+    /** A call whose microphone was just allowed, while it checks the phone before it starts. */
+    private var grantJob: Job? = null
+
     private val recognize = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val said = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         val generation = recognitionGeneration
@@ -76,7 +82,7 @@ class MainActivity : ComponentActivity() {
         permissionRing = null
         callPermissionPending = false
         if (granted && pending) {
-            completeInput(inputGeneration, ring) { launchCall(target, ring) }
+            grantJob = completeInput(inputGeneration, ring) { launchCall(target, ring) }
         } else {
             ring?.let { app.link.cancelScopedPickup(it.requestId) }
             if (!granted) listening.value = Listening(error = NEEDS_MICROPHONE)
@@ -92,6 +98,11 @@ class MainActivity : ComponentActivity() {
                 callPermissionPending = true
                 inputGeneration = savedInstanceState.getLong(STATE_RING_GENERATION)
             }
+        // A configuration change found a ring's call waiting to start: it goes on from here, where the watch still
+        // has that pickup to take (launchCall).
+        savedInstanceState?.getString(STATE_STARTING_RING)
+            ?.let { WearJson.decode<WatchRing>(it.encodeToByteArray()) }
+            ?.let { launchCall(ring = it, generation = savedInstanceState.getLong(STATE_STARTING_GENERATION)) }
         setContent {
             HeraldWatchApp(
                 link = app.link,
@@ -151,6 +162,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        startingRing?.let { (ring, generation) ->
+            outState.putString(STATE_STARTING_RING, WearJson.encode(ring).decodeToString())
+            outState.putLong(STATE_STARTING_GENERATION, generation)
+        }
         val ring = permissionRing ?: return
         val generation = inputGeneration ?: return
         outState.putString(EXTRA_SCOPED_RING, WearJson.encode(ring).decodeToString())
@@ -173,7 +188,7 @@ class MainActivity : ComponentActivity() {
     private fun wake(endMs: Int) {
         if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        defaultCallJob?.cancel()
+        dropWaitingCall()
         permissionDefault = null
         callPermissionPending = false
         callGeneration = null
@@ -218,7 +233,7 @@ class MainActivity : ComponentActivity() {
 
     /** A ring answered: a live call in its chat, whatever the talk setting, since that's how the question is asked. */
     private fun call(ring: WatchRing?) {
-        defaultCallJob?.cancel()
+        dropWaitingCall()
         permissionDefault = null
         cancelPermissionRing()
         callPermissionPending = true
@@ -247,25 +262,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchCall(target: String? = null, ring: WatchRing? = null) {
+    /**
+     * [generation]: the phone's profile generation [ring] was answered in. A ring's call starts only from the pickup
+     * this takes from [WatchLink]: one given back, started, or answered before the app was last started is left alone,
+     * before anything is asked of the microphone and before what the screen is doing now is stopped for it.
+     */
+    private fun launchCall(target: String? = null, ring: WatchRing? = null, generation: Long = app.link.profileReset.value) {
+        val pickup = ring?.let { it to generation }
+        if (pickup != null && !app.link.holdPickup(pickup.first, pickup)) return
         defaultCallJob?.cancel()
+        startingRing = pickup
         defaultCallJob = lifecycleScope.launch {
             var started = false
             try {
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
-                started = startOwnedCall(target, ring)
+                started = startOwnedCall(target, pickup)
             } finally {
-                if (!started) ring?.let { app.link.cancelScopedPickup(it.requestId) }
+                val held = pickup != null && startingRing === pickup
+                if (held) startingRing = null
+                // A configuration change leaves the pickup this activity still held to the one made next, which
+                // has it saved and takes it over.
+                if (!started && pickup != null && !(held && isChangingConfigurations)) {
+                    app.link.releasePickup(pickup.first.requestId, pickup)
+                }
             }
         }
     }
 
-    /** True once the call was handed to [WatchLink.startCall], which then owns [ring]'s pickup. */
-    private suspend fun startOwnedCall(target: String? = null, ring: WatchRing? = null): Boolean {
+    /**
+     * True once the call was handed to [WatchLink.startCall], which then owns the ring's pickup. For an answered ring
+     * ([pickup], with the profile generation it was answered in) only while this still holds that pickup, checked
+     * before the microphone is asked for and again at the handover, and never after the phone's profile moved on.
+     */
+    private suspend fun startOwnedCall(target: String? = null, pickup: Pair<WatchRing, Long>? = null): Boolean {
+        fun mayStart() = pickup == null ||
+            (pickup.second == app.link.profileReset.value && app.link.holdsPickup(pickup.first.requestId, pickup))
+        if (!mayStart()) return false
         val lease = app.wake.acquireForegroundMic() ?: return false
         try {
             if (app.link.call.value?.active == true || !app.wake.allowed()) return false
-            app.link.startCall(target, ring)
+            if (!mayStart()) return false
+            app.link.startCall(target, pickup?.first)
             return true
         } finally {
             lease.close()
@@ -281,7 +318,7 @@ class MainActivity : ComponentActivity() {
 
     /** The mic: a live call when the gateway talks live and it's on, else listening for one ask. */
     private fun defaultCall() {
-        defaultCallJob?.cancel()
+        dropWaitingCall()
         permissionDefault = null
         cancelPermissionRing()
         callPermissionPending = false
@@ -315,7 +352,7 @@ class MainActivity : ComponentActivity() {
         // A second call-up while Herald already hears (the assistant button pressed twice) changes nothing: its own
         // recording, the watch's recognizer, or a live call.
         if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
-        defaultCallJob?.cancel()
+        dropWaitingCall()
         permissionDefault = null
         cancelPermissionRing()
         callPermissionPending = false
@@ -342,12 +379,18 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
+    /** A newer input takes over: the call waiting to start goes, and one still checking the phone after its grant. */
+    private fun dropWaitingCall() {
+        defaultCallJob?.cancel()
+        grantJob?.cancel()
+    }
+
     private fun cancelPermissionRing() {
         permissionRing?.let { app.link.cancelScopedPickup(it.requestId) }
         permissionRing = null
     }
 
-    private fun completeInput(generation: Long?, ring: WatchRing? = null, action: () -> Unit) {
+    private fun completeInput(generation: Long?, ring: WatchRing? = null, action: () -> Unit): Job =
         lifecycleScope.launch {
             var started = false
             try {
@@ -363,7 +406,6 @@ class MainActivity : ComponentActivity() {
                 if (!started) ring?.let { app.link.cancelScopedPickup(it.requestId) }
             }
         }
-    }
 
     private suspend fun listen() {
         val lease = app.wake.acquireForegroundMic() ?: return
@@ -431,6 +473,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_LISTEN = "listen"
         private const val EXTRA_ANSWER_CALL = "call"
         private const val EXTRA_SCOPED_RING = "scoped_ring"
+        private const val STATE_STARTING_RING = "starting_ring"
+        private const val STATE_STARTING_GENERATION = "starting_generation"
         private const val STATE_RING_GENERATION = "ring_generation"
         private const val EXTRA_DEBUG_ASK = "ask"
         private const val PHONE_CHECK_MS = 30_000L

@@ -480,6 +480,12 @@ class WatchLink(
     private var pendingScopedRing: String? = null
     private var pendingScopedCall: String? = null
 
+    /** Who waits to start [pendingScopedRing]'s call, from the screen taking it until the call starts or it's given back. */
+    private var pickupHolder: Any? = null
+
+    /** The ring [pickupHolder] waits for: its call will talk in that ring's chat. */
+    private var heldRing: WatchRing? = null
+
     fun startCall(defaultRequestId: String? = null, ring: WatchRing? = null) {
         startCall(defaultRequestId, ring, null)
     }
@@ -516,7 +522,11 @@ class WatchLink(
         callSends = InOrder { batch -> watchCall?.let { call -> batch.events.forEach(call::send) } }
         _turn.value = null
         _call.value = WatchCallState(id, CallStage.Starting)
-        if (ring != null) pendingScopedCall = id
+        if (ring != null) {
+            pendingScopedCall = id
+            pickupHolder = null
+            heldRing = null
+        }
         if (defaultRequestId != null && resolvedDefault != defaultRequestId) {
             finishCall(id, say(R.string.wear_default_call_target_changed))
             return false
@@ -620,11 +630,34 @@ class WatchLink(
         return ring
     }
 
+    /**
+     * [holder] takes the answered [ring]'s pickup, to start its call once it may (in sight, with the microphone).
+     * Only a ring answered in this run of the app whose call hasn't started; the one holding it before no longer
+     * does. From here what ends a call ([endCall]) gives the pickup back too, as it would end the call once started.
+     */
+    internal fun holdPickup(ring: WatchRing, holder: Any): Boolean {
+        if (pendingScopedRing != ring.requestId || pendingScopedCall != null) return false
+        pickupHolder = holder
+        heldRing = ring
+        return true
+    }
+
+    /** [holder] still has the pickup it took ([holdPickup]): not given back, started or taken over since. */
+    internal fun holdsPickup(requestId: String, holder: Any): Boolean =
+        pendingScopedRing == requestId && pendingScopedCall == null && pickupHolder === holder
+
+    /** [holder] gives back the pickup it still has; one it no longer has is left to who has it now. */
+    internal fun releasePickup(requestId: String, holder: Any) {
+        if (holdsPickup(requestId, holder)) cancelScopedPickup(requestId)
+    }
+
     /** Setup stopped before an offer went out: release the reservation even though the watch is silent. */
     fun cancelScopedPickup(requestId: String) {
         if (pendingScopedRing != requestId) return
         pendingScopedRing = null
         pendingScopedCall = null
+        pickupHolder = null
+        heldRing = null
         reportRingEnd(RingEnd(requestId))
     }
 
@@ -650,9 +683,10 @@ class WatchLink(
         if (wakeCallId == null) endCall()
     }
 
-    /** Hangs up. */
+    /** Hangs up. A ring answered whose call a screen is about to start is given back as well. */
     fun endCall() {
         cancelDefault()
+        if (pickupHolder != null) pendingScopedRing?.let(::cancelScopedPickup)
         val now = _call.value?.takeIf { it.active } ?: return
         if (unsentWakeCall != now.id) scope.launch { send(WearPaths.CALL_END, WearJson.encode(CallEnd(now.id))) }
         finishCall(now.id, null)
@@ -770,11 +804,16 @@ class WatchLink(
         _turn.value = null
     }
 
+    /** The chat a call talks in: the watch's own, or that of an answered ring whose call a screen is about to start. */
+    private fun callChat(): WatchChatChoice =
+        heldRing?.let { WatchChatChoice(it.chatId, it.title, scope = it.scope) } ?: store.chat.value
+
     fun pickChat(chat: WatchChat) {
         clearHistory()
         cancelDefault()
         speech.stop()
-        if (chat.id != store.chat.value.id || store.chat.value.botProfile != null || _chats.value?.scope != store.chat.value.scope) endCall()
+        val talking = callChat()
+        if (chat.id != talking.id || talking.botProfile != null || _chats.value?.scope != talking.scope) endCall()
         dismissCall()
         store.setChat(chat.id, chat.title, scope = _chats.value?.scope)
         _liveVoice.value = false
@@ -786,7 +825,8 @@ class WatchLink(
         clearHistory()
         cancelDefault()
         speech.stop()
-        if (bot.profile != store.chat.value.botProfile || _chats.value?.scope?.copy(profile = bot.profile) != store.chat.value.scope) endCall()
+        val talking = callChat()
+        if (bot.profile != talking.botProfile || _chats.value?.scope?.copy(profile = bot.profile) != talking.scope) endCall()
         dismissCall()
         store.setChat(null, bot.title, bot.profile, _chats.value?.scope?.copy(profile = bot.profile))
         _liveVoice.value = false
