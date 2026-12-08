@@ -539,9 +539,14 @@ class WatchLink(
         fun current(): Boolean = generation == _profileReset.value && profileChecked && _call.value?.id == id &&
             (wakeAuthority == null || (wakeAuthority() && node == phoneNode && verifiedWakeTarget(chat) &&
                 !wakeTurnBusy() && !speech.speaking.value))
+        fun goesOn(): Boolean = callStartGoesOn(
+            hidden = wakeAuthority != null,
+            same = generation == _profileReset.value && _call.value?.id == id,
+            sendable = ::current,
+        )
         callJob = scope.launch(main) {
             if (wakeAuthority == null && !synchronizeProfile()) return@launch finishCall(id, notConnected)
-            if (!current()) return@launch finishCall(id, null)
+            if (!goesOn()) return@launch finishCall(id, null)
             if (chat.scope != null && !profileSync) return@launch finishCall(id, say(R.string.wear_update_for_profiles))
             if (ring != null) {
                 if (chat.scope?.gateway != store.phoneScope?.gateway) return@launch finishCall(id, say(R.string.wear_call_start_failed))
@@ -553,7 +558,7 @@ class WatchLink(
             watchCall = call
             try {
                 val offer = call.offer()
-                if (!current()) return@launch finishCall(id, null)
+                if (!goesOn()) return@launch finishCall(id, null)
                 val path = when {
                     ring != null -> WearPaths.SCOPED_CALL_START
                     defaultRequestId != null -> WearPaths.DEFAULT_CALL_START
@@ -1082,6 +1087,15 @@ class WatchLink(
         private const val ANSWER_AGAIN_MS = 1_000L
     }
 }
+
+/**
+ * Whether a call still starting goes on after one of its waits (the phone's profile check, making its offer). A
+ * [hidden] wake goes on only while it's [sendable], and ends without a word otherwise. A call asked for on screen
+ * goes on while it's the [same] call in the same profile: a profile the phone changed and hasn't confirmed again is
+ * said by its send, which checks the rest.
+ */
+internal fun callStartGoesOn(hidden: Boolean, same: Boolean, sendable: () -> Boolean): Boolean =
+    if (hidden) sendable() else same
 
 /** The `type` of an event-channel message; null for garbage. */
 internal fun eventType(raw: String): String? = runCatching {
