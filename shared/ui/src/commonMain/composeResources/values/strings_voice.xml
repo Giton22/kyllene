@@ -100,11 +100,11 @@
     <string name="settings_phone_live_detail">Off: a voice chat records one request until you send it. On: it starts a live call.</string>
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Phone wake phrase</string>
-    <string name="settings_phone_wake_detail">Listens only for 5 seconds as a chat opens, with this phone's speech recognition. Never in the background or with the screen off. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_phone_wake_detail">With the app in view and a chat open, the phone can listen for up to 5 seconds when the app comes on screen or the screen turns on, using this phone's speech recognition. It never listens with the screen off, and with the app out of view only when “Background wake phrase” is on; background listening uses Android's on-device recognizer only. With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
     <string name="settings_phone_wake_background">Background wake phrase</string>
-    <string name="settings_phone_wake_background_detail">Listen for your wake phrase when the app is not on screen.</string>
+    <string name="settings_phone_wake_background_detail">With “Phone wake phrase” on, the phone can also listen for up to 5 seconds when the screen turns on with the app out of view and the phone unlocked, only with Android's on-device recognizer. The app requests standby while it's in view and posts a notification when standby starts.</string>
     <string name="settings_watch_wake">Watch wake phrase</string>
-    <string name="settings_watch_wake_detail">Listens only for 5 seconds as the watch screen turns on with the app open, with the watch's speech recognition. Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_watch_wake_detail">While the watch app is in view, the watch can listen during the first 5 seconds after its screen turns on, using the watch's speech recognition. With the app out of view it listens only when “Background wake phrase” is on on the watch; background listening uses Android's on-device recognizer only. With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
     <string name="settings_wake_phrases">Wake phrases</string>
     <string name="settings_wake_phrases_detail">Separated by spaces; * matches inside a word. Left blank, neither the phone nor the watch listens, even with its switch on.</string>
     <string name="settings_wake_save">Save phrases</string>

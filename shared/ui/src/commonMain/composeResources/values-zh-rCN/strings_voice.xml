@@ -94,11 +94,11 @@
     <string name="settings_phone_live_detail">关闭：语音聊天录制一条请求，直到你发送。开启：发起实时通话。</string>
 <!-- The wake phrase -->
     <string name="settings_phone_wake">手机唤醒词</string>
-    <string name="settings_phone_wake_detail">仅在打开聊天时聆听 5 秒，使用这部手机的语音识别。从不在后台或屏幕关闭时聆听。没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
+    <string name="settings_phone_wake_detail">应用在屏幕上且已打开聊天时，手机可以在应用出现在屏幕上或屏幕亮起时聆听最多 5 秒，使用这部手机的语音识别。屏幕关闭时从不聆听；应用不在屏幕上时，只有开启“后台唤醒词”才会聆听，后台聆听只使用 Android 的设备端识别器。应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
     <string name="settings_phone_wake_background">后台唤醒词</string>
-    <string name="settings_phone_wake_background_detail">应用不在屏幕上时监听你的唤醒词。</string>
+    <string name="settings_phone_wake_background_detail">“手机唤醒词”开启时，在应用不在屏幕上、手机已解锁且屏幕亮起时，手机也可以聆听最多 5 秒，仅使用 Android 的设备端识别器。应用在屏幕上时会请求待机，待机开始后会显示通知。</string>
     <string name="settings_watch_wake">手表唤醒词</string>
-    <string name="settings_watch_wake_detail">仅在应用打开、手表屏幕亮起时聆听 5 秒，使用手表的语音识别。没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
+    <string name="settings_watch_wake_detail">手表应用在屏幕上时，手表可以在屏幕亮起后的前 5 秒内聆听，使用手表的语音识别。应用不在屏幕上时，只有在手表上开启“后台唤醒词”才会聆听，后台聆听只使用 Android 的设备端识别器。应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
     <string name="settings_wake_phrases">唤醒词</string>
     <string name="settings_wake_phrases_detail">用空格分隔；* 匹配词内的任意字符。留空时，即使开关已打开，手机和手表都不会聆听。</string>
     <string name="settings_wake_save">保存唤醒词</string>

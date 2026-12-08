@@ -43,10 +43,11 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Settings › Voice › the wake phrase rows on the phone: right under Phone Live (left as it is), above Dictation. Both
- * switches start off and the phrases start blank; only turning the phone's switch on asks for the microphone; what's
+ * switches start off and the phrases start blank; only turning a phone switch on asks for the microphone; what's
  * typed is saved as [dev.hermeskotlin.wearlink.WakePhrases.normalize] keeps it, blank as none; the quiet spell is
  * picked in half seconds. No gateway row: the app sends nothing anywhere. Both switches' words say, in every language,
- * that without Android's on-device recognizer the device's recognition service is used, which may use the network.
+ * that without Android's on-device recognizer the device's recognition service is used, which may use the network,
+ * and name the Background wake phrase switch as the only way either listens with the app out of view.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -145,6 +146,34 @@ class WakePhraseSettingsTest {
     }
 
     @Test
+    fun theRowsSayWhenEachSwitchListens() {
+        show()
+        row(PHONE_DETAIL).assertExists()
+        row(BACKGROUND).assertIsOff()
+        row(BACKGROUND_DETAIL).assertExists()
+        row(WATCH_DETAIL).assertExists()
+    }
+
+    @Test
+    fun everyLanguageNamesTheSwitchThatLetsItListenOutOfView() {
+        NETWORK_BY_FOLDER.keys.forEach { folder ->
+            val text = voiceStrings(folder)
+            val phone = text.getValue("settings_phone_wake")
+            val background = text.getValue("settings_phone_wake_background")
+            assertTrue("$folder: the phone's words don't name \"$background\"", background in text.getValue("settings_phone_wake_detail"))
+            assertTrue("$folder: the watch's words don't name \"$background\"", background in text.getValue("settings_watch_wake_detail"))
+            assertTrue("$folder: the background switch's words don't name \"$phone\"", phone in text.getValue("settings_phone_wake_background_detail"))
+        }
+    }
+
+    /** A language's voice strings by key, read from the catalogue's own file. */
+    private fun voiceStrings(folder: String): Map<String, String> {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/commonMain/composeResources/$folder/strings_voice.xml"))
+        val strings = doc.getElementsByTagName("string")
+        return (0 until strings.length).map { strings.item(it) as Element }.associate { it.getAttribute("name") to it.textContent }
+    }
+
+    @Test
     fun theWatchSwitchOnlyStoresTheChoiceAndAsksForNothing() {
         show()
         row(WATCH).performClick()
@@ -216,10 +245,12 @@ class WakePhraseSettingsTest {
 
     private companion object {
         const val PHONE = "Phone wake phrase"
-        const val NETWORK = "Without Android's on-device recognizer, the device's recognition service is used and may use the network: it isn't guaranteed offline."
-        const val PHONE_DETAIL = "Listens only for 5 seconds as a chat opens, with this phone's speech recognition. Never in the background or with the screen off. $NETWORK"
+        const val NETWORK = "With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline."
+        const val PHONE_DETAIL = "With the app in view and a chat open, the phone can listen for up to 5 seconds when the app comes on screen or the screen turns on, using this phone's speech recognition. It never listens with the screen off, and with the app out of view only when “Background wake phrase” is on; background listening uses Android's on-device recognizer only. $NETWORK"
+        const val BACKGROUND = "Background wake phrase"
+        const val BACKGROUND_DETAIL = "With “Phone wake phrase” on, the phone can also listen for up to 5 seconds when the screen turns on with the app out of view and the phone unlocked, only with Android's on-device recognizer. The app requests standby while it's in view and posts a notification when standby starts."
         const val WATCH = "Watch wake phrase"
-        const val WATCH_DETAIL = "Listens only for 5 seconds as the watch screen turns on with the app open, with the watch's speech recognition. $NETWORK"
+        const val WATCH_DETAIL = "While the watch app is in view, the watch can listen during the first 5 seconds after its screen turns on, using the watch's speech recognition. With the app out of view it listens only when “Background wake phrase” is on on the watch; background listening uses Android's on-device recognizer only. $NETWORK"
         const val PHRASES = "Wake phrases"
         const val PHRASES_DETAIL = "Separated by spaces; * matches inside a word. Left blank, neither the phone nor the watch listens, even with its switch on."
         const val SAVE = "Save phrases"
@@ -229,12 +260,12 @@ class WakePhraseSettingsTest {
         /** The disclosure each language ends both switches' words with. */
         val NETWORK_BY_FOLDER = mapOf(
             "values" to NETWORK,
-            "values-de" to "Ohne den On-Device-Erkenner von Android wird der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.",
-            "values-es" to "Sin el reconocedor en el dispositivo de Android, se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.",
-            "values-fr" to "Sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.",
-            "values-hu" to "Az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.",
-            "values-pt-rBR" to "Sem o reconhecedor no dispositivo do Android, é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.",
-            "values-zh-rCN" to "没有 Android 的设备端识别器时，会使用设备的识别服务，它可能会使用网络：不保证离线。",
+            "values-de" to "Bei sichtbarer App wird ohne den On-Device-Erkenner von Android der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.",
+            "values-es" to "Con la app en pantalla, sin el reconocedor en el dispositivo de Android se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.",
+            "values-fr" to "Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.",
+            "values-hu" to "Amikor az alkalmazás a képernyőn van, az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.",
+            "values-pt-rBR" to "Com o app na tela, sem o reconhecedor no dispositivo do Android é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.",
+            "values-zh-rCN" to "应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。",
         )
     }
 }
