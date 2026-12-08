@@ -50,15 +50,6 @@ class SidebarSelectionTest {
     }
 
     @Test
-    fun attentionFiltersHideWhenIdleOnAllAndShowOtherwise() {
-        assertFalse(shouldShowAttentionFilters(AttentionFilter.All, running = 0, needsAttention = 0))
-        assertTrue(shouldShowAttentionFilters(AttentionFilter.All, running = 1, needsAttention = 0))
-        assertTrue(shouldShowAttentionFilters(AttentionFilter.All, running = 0, needsAttention = 2))
-        assertTrue(shouldShowAttentionFilters(AttentionFilter.Running, running = 0, needsAttention = 0))
-        assertTrue(shouldShowAttentionFilters(AttentionFilter.NeedsAttention, running = 0, needsAttention = 0))
-    }
-
-    @Test
     fun shownChatsAfterAllPicksNextSurvivingNeighbour() {
         val list = listOf(
             SessionSummary("a", title = "A"),

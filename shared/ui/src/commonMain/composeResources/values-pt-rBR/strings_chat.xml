@@ -14,6 +14,7 @@
     <string name="chat_stop">Parar</string>
     <string name="chat_restore">Restaurar</string>
     <string name="chat_remove_named">Remover %1$s</string>
+    <string name="chat_detail_rail_width">Largura do painel de detalhes</string>
     <string name="chat_hide_details">Ocultar detalhes</string>
     <string name="chat_show_details">Mostrar detalhes</string>
     <string name="chat_details_shown">Detalhes visíveis</string>
@@ -144,6 +145,11 @@
     <string name="chat_tool_changes">Alterações</string>
     <string name="chat_tool_error">Erro</string>
     <string name="chat_tool_output">Saída</string>
+    <string name="chat_tool_no_output">Nenhuma saída foi registrada.</string>
+    <string name="chat_tool_details_page">Detalhes das ferramentas</string>
+    <string name="chat_tool_completed">Concluída</string>
+    <string name="chat_tool_duration">Duração: %1$s</string>
+    <string name="chat_tool_completion_unknown">Conclusão não confirmada</string>
     <string name="chat_tool_still_running">Ainda em execução…</string>
     <string name="chat_tool_risk">Esta saída parece tentar conduzir o agente ou chegar a segredos. O agente foi instruído a não confiar nela.</string>
     <string name="chat_tool_risk_found">Encontrado: %1$s</string>
@@ -163,6 +169,15 @@
     <string name="chat_plan_done_of">%1$d de %2$d concluídas</string>
     <string name="chat_stop_task">Parar a tarefa</string>
 
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d subagente</item>
+        <item quantity="other">%1$d subagentes</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Transcrição do subagente</string>
+    <string name="chat_subagent_open_transcript">Abrir transcrição</string>
+    <string name="chat_subagent_instructions">Instruções da tarefa</string>
+    <string name="chat_subagent_transcript_unavailable">Transcrição completa indisponível</string>
+    <string name="chat_subagent_transcript_empty">Ainda não há mensagens na transcrição</string>
     <string name="chat_subagent_activity">Atividade</string>
     <string name="chat_subagent_result">Resultado</string>
     <string name="chat_subagent_what_went_wrong">O que deu errado</string>
@@ -191,7 +206,7 @@
     <string name="chat_checkpoint">Ponto de restauração</string>
     <string name="chat_checkpoints_unchanged">A pasta está igual a este ponto de restauração.</string>
 
-    <string name="chat_processes_title">Processos em segundo plano</string>
+    <string name="chat_processes_title">Subagentes e processos</string>
     <string name="chat_processes_subtitle">Iniciados pelo agente nesta conversa</string>
     <string name="chat_processes_none_running">Nenhum em execução</string>
     <plurals name="chat_processes_running">
@@ -215,6 +230,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modelo</string>
+    <string name="chat_quick_model_title">Escolher modelo</string>
+    <string name="chat_quick_model_effort">Nível de raciocínio</string>
+    <string name="chat_quick_model_favorites">Favoritos</string>
+    <string name="chat_quick_model_providers">Provedores</string>
+    <string name="chat_quick_model_unsupported">O nível de raciocínio deste modelo não pode ser ajustado.</string>
     <string name="chat_model_for_this_chat">Para esta conversa</string>
     <string name="chat_model_saving">Salvando…</string>
     <string name="chat_model_thinking">Raciocínio</string>

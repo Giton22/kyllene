@@ -125,7 +125,7 @@
     <string name="sessions_make_thread">Szál készítése</string>
     <string name="sessions_start_fresh">Újrakezdés</string>
     <string name="sessions_usage_and_cost">Használat és költség</string>
-    <string name="sessions_background_processes">Háttérfolyamatok</string>
+    <string name="sessions_background_processes">Alügynökök és folyamatok</string>
     <string name="sessions_checkpoints">Mentési pontok</string>
     <string name="sessions_goal_and_loops">Cél és ciklusok</string>
     <string name="sessions_export_markdown">Exportálás Markdownként</string>

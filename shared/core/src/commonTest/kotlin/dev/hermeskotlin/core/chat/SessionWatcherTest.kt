@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.event
@@ -103,6 +104,7 @@ class SessionWatcherTest {
         val watcher = setup().watcher
         val chats = watcher.chats.first { it.isNotEmpty() }
         assertEquals(setOf("a"), chats.keys)
+        assertFalse(chats.getValue("a").launchScope)
         val activate = sentMethods("session.activate").single()["params"]!!.jsonObject
         assertEquals("rt-a", activate["session_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("true", activate["omit_messages"]?.jsonPrimitive?.contentOrNull)
@@ -434,6 +436,7 @@ class SessionWatcherTest {
         live.value = listOf(Row("a", "working"), Row("b", "idle"))
         val watcher = setup(authority = true).watcher
         assertEquals(setOf("a"), watcher.chats.first { it.isNotEmpty() }.keys)
+        assertTrue(watcher.findForCall(FakeGateway.URL, "rt-a")?.launchScope == true)
         val resume = sentMethods("session.resume").single()["params"]!!.jsonObject
         assertEquals("rt-a", resume["session_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("true", resume["omit_messages"]?.jsonPrimitive?.contentOrNull)
@@ -481,6 +484,7 @@ class SessionWatcherTest {
     }
 
     @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun onTheSessionAuthorityNamedProfileIsForwardedOnAttachReplyAndAnswer() = runTest {
         val scope = backgroundScope
         gateway = FakeGateway(scope).apply {
@@ -520,6 +524,13 @@ class SessionWatcherTest {
         assertTrue(watcher.answer("prm-w", InputAnswers.clarify(clarify, listOf(listOf("Ada")))))
         val respondParams = sentMethods("clarify.respond").single()["params"]!!.jsonObject
         assertEquals("work", respondParams["profile"]?.jsonPrimitive?.contentOrNull)
+
+        profiles.set(FakeGateway.URL, "another")
+        runCurrent()
+        val callChat = watcher.findForCall(FakeGateway.URL, "rt-w")
+        assertEquals("w", callChat?.storedId)
+        assertEquals("work", callChat?.profile)
+        assertNull(watcher.findForCall(GatewayUrl.parse("https://other.test"), "rt-w"))
     }
 
     private companion object {
