@@ -29,6 +29,7 @@ import dev.hermeskotlin.ui.connect.ConnectionChecklist
 import dev.hermeskotlin.ui.signin.SignInMethods
 import dev.hermeskotlin.ui.signin.SignInUiState
 import dev.hermeskotlin.ui.signin.SignInView
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.gateway.GatewayStatus
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.ProbeResult
@@ -309,7 +310,7 @@ fun HeraldPreview(
                 PreviewScene.VaultCode -> SampleChat(ChatSamples.vaultCode)
                 PreviewScene.VaultSaveLogin -> SampleChat(ChatSamples.vaultSaveLogin)
                 PreviewScene.Undelivered -> SampleChat(ChatSamples.undelivered)
-                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents)
+                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents, loadSubagentTranscript = { id, _ -> ChatSamples.subagentTranscript(id) })
                 PreviewScene.AgentScreen -> CompositionLocalProvider(
                     LocalAgentScreens provides AgentScreenContext(
                         live = listOf(AgentScreens.Live(null, setOf(ChatSamples.SCREEN_SURFACE))),
@@ -928,6 +929,7 @@ private fun SampleChat(
     mediaLoader: suspend (String) -> ByteArray? = { null },
     previewImageViewer: Boolean = false,
     onAttach: () -> Unit = {},
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
 ) {
     val viewer = remember { mutableStateOf<ViewerImage?>(null) }
     ChatView(
@@ -961,6 +963,7 @@ private fun SampleChat(
         place = "homelab",
         places = places,
         cwd = cwd,
+        loadSubagentTranscript = loadSubagentTranscript,
     )
     viewer.value?.let { image ->
         CompositionLocalProvider(LocalMediaLoader provides mediaLoader) {
