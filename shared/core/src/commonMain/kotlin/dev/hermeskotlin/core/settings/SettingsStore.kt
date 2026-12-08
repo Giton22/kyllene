@@ -146,13 +146,17 @@ data class AppSettings(
     /**
      * The phone's and the watch's wake phrase, each off until turned on. Heard in the device's one short window
      * while the app is on screen, a phrase starts a live call (that device's Live on) or one request; it's never the
-     * request itself.
+     * request itself. A switch stays with the phone it was turned on at: a restore never starts a device listening.
      */
+    @DeviceLocal
     val phoneWake: Boolean = false,
+    @DeviceLocal
     val watchWake: Boolean = false,
     /** The phrases, space-separated, as saved ([WakePhrases.normalize]); empty is none, and neither device listens. Both devices. */
+    @PhoneOnly
     val wakePhrases: String = "",
     /** A quiet spell this long ends a request a wake phrase started (0.5–10 s); Talk's own recordings aren't affected. */
+    @PhoneOnly
     val wakeEndSilenceMs: Int = WakeEndSilence.DEFAULT_MS,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
