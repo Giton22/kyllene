@@ -156,6 +156,10 @@
     <string name="sessions_new_project">Nuevo proyecto</string>
     <string name="sessions_project_options">Opciones de %1$s</string>
     <string name="sessions_choose_project">Elegir un proyecto</string>
+    <string name="sessions_move_to_project">Mover a un proyecto</string>
+    <string name="sessions_move_running">Ese chat está en marcha. Muévelo cuando termine.</string>
+    <string name="sessions_move_failed">No se pudo mover el chat.</string>
+    <string name="sessions_move_no_targets">Ningún otro proyecto tiene una carpeta.</string>
     <string name="sessions_delete_project">Eliminar proyecto</string>
     <string name="sessions_save_as_project">Guardar como proyecto</string>
     <string name="sessions_choose_folder">Elegir una carpeta</string>

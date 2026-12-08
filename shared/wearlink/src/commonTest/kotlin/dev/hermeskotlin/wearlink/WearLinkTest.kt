@@ -167,6 +167,24 @@ class WearLinkTest {
     }
 
     @Test
+    fun aTentativeRingClaimSurvivesTheWire() {
+        val claim = RingEnd("r1", answered = true, claiming = true)
+        assertEquals(claim, WearJson.decode<RingEnd>(WearJson.encode(claim)))
+        assertFalse(WearJson.decode<RingEnd>("""{"requestId":"r1","answered":true}""".encodeToByteArray())!!.claiming)
+    }
+
+    @Test
+    fun scopedRingAndPickupRetainTheOwnerAndRingId() {
+        val caller = WatchScope("https://fixture.test", "assistant")
+        val ring = WatchRing("ring-1", "s1", "Assistant", agent = true, scope = caller)
+        assertEquals(ring, WearJson.decode<WatchRing>(WearJson.encode(ring)))
+
+        val answer = CallStart("call-1", "s1", "offer", scope = caller, ringRequestId = ring.requestId)
+        assertEquals(answer, WearJson.decode<CallStart>(WearJson.encode(answer)))
+        assertNull(WearJson.decode<CallStart>("""{"id":"call-2","chatId":"s1","offerSdp":"offer"}""".encodeToByteArray())?.ringRequestId)
+    }
+
+    @Test
     fun speechPathRoundTrips() {
         val path = WearPaths.speechPath("a/b c", 1, 3, "audio/ogg; codecs=opus")
         assertEquals(WearPaths.SpeechClip("a/b c", 1, 3, "audio/ogg; codecs=opus"), WearPaths.parseSpeech(path))
@@ -204,6 +222,30 @@ class WearLinkTest {
         assertEquals(events, WearJson.decode<CallEvents>(WearJson.encode(events)))
         val update = CallUpdate("c1", CallPhase.Live, seq = 2, answerSdp = "v=0", caption = "Hello", captionIsVoice = true, thinking = true, working = "terminal")
         assertEquals(update, WearJson.decode<CallUpdate>(WearJson.encode(update)))
+    }
+
+    @Test
+    fun callPictureOnlyBelongsToItsCallAndScope() {
+        val scope = WatchScope("https://example.com", "bot")
+        val image = CallPicture("call-one", scope, "AQID")
+        val decoded = WearJson.decode<CallPicture>(WearJson.encode(image))
+        assertEquals(image, decoded)
+        assertEquals(listOf<Byte>(1, 2, 3), decoded?.bytesFor("call-one", scope)?.toList())
+        assertNull(image.bytesFor("call-two", scope))
+        assertNull(image.bytesFor("call-one", scope.copy(profile = "other")))
+        assertNull(image.copy(image = "!!!!").bytesFor("call-one", scope))
+        assertNull(image.copy(image = "AAAA".repeat(CallPicture.MAX_IMAGE_BYTES)).bytesFor("call-one", scope))
+    }
+
+    @Test
+    fun callPictureMayArriveBeforeScopeButStillRequiresItsOwnCallAndGateway() {
+        val scope = WatchScope("https://example.com", "bot")
+        val picture = CallPicture("call-one", scope, "AQID")
+        assertTrue(picture.canReceiveFor("call-one", null, null))
+        assertTrue(picture.canReceiveFor("call-one", scope, scope.gateway))
+        assertFalse(picture.canReceiveFor("call-two", null, null))
+        assertFalse(picture.canReceiveFor("call-one", null, "https://other.example"))
+        assertFalse(picture.canReceiveFor("call-one", scope.copy(profile = "other"), scope.gateway))
     }
 
     @Test

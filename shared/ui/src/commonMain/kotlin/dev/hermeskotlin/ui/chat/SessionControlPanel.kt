@@ -36,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,9 +47,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.HeartPulse
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pause
@@ -65,6 +71,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ControlAction
+import dev.hermeskotlin.core.chat.GoalContract
 import dev.hermeskotlin.core.chat.GoalControl
 import dev.hermeskotlin.core.chat.GoalGate
 import dev.hermeskotlin.core.chat.GoalPhase
@@ -73,6 +80,7 @@ import dev.hermeskotlin.core.chat.LoopControl
 import dev.hermeskotlin.core.chat.SessionControl
 import dev.hermeskotlin.core.chat.WaitBarrier
 import dev.hermeskotlin.designsystem.accent
+import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
@@ -91,13 +99,18 @@ import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.components.SheetHeader
 import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.danger
+import dev.hermeskotlin.designsystem.dangerSoft
 import dev.hermeskotlin.designsystem.eyebrow
 import dev.hermeskotlin.designsystem.label
 import dev.hermeskotlin.designsystem.radii
 import dev.hermeskotlin.designsystem.radiusLarge
+import dev.hermeskotlin.designsystem.radiusMedium
+import dev.hermeskotlin.designsystem.radiusSmall
 import dev.hermeskotlin.designsystem.stroke
 import dev.hermeskotlin.designsystem.strokeStrong
 import dev.hermeskotlin.designsystem.success
+import dev.hermeskotlin.designsystem.successSoft
+import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.surface2
 import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.surfaceElevated
@@ -107,10 +120,13 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.designsystem.warning
+import dev.hermeskotlin.designsystem.warningSoft
+import dev.hermeskotlin.designsystem.well
 import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.components.messageTime
 import dev.hermeskotlin.ui.components.relativeTime
 import dev.hermeskotlin.ui.components.uses24HourClock
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -209,7 +225,7 @@ private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> U
             backgroundColor(page)
         }
     }
-    Column(
+    Row(
         Modifier
             .padding(start = 12.dp, end = 12.dp, top = 6.dp)
             .fillMaxWidth()
@@ -219,10 +235,19 @@ private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> U
             .semantics { contentDescription = spoken }
             // The whole strip is the touch target, so its rows sit close rather than 48dp apart each.
             .heightIn(min = MinTouchTarget)
-            .padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.Center,
+            .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        rows.forEach { StripRow(it) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+            rows.forEach { StripRow(it) }
+        }
+        UnstyledIcon(
+            Lucide.ChevronRight,
+            contentDescription = null,
+            tint = Theme[colors][textMuted],
+            modifier = Modifier.size(14.dp).clearAndSetSemantics {},
+        )
     }
 }
 
@@ -233,7 +258,7 @@ private class StripItem(val icon: androidx.compose.ui.graphics.vector.ImageVecto
 @Composable
 private fun StripRow(item: StripItem) {
     Row(
-        Modifier.fillMaxWidth().clearAndSetSemantics {}.padding(horizontal = 14.dp, vertical = 5.dp),
+        Modifier.fillMaxWidth().clearAndSetSemantics {}.padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -358,15 +383,20 @@ internal fun everyLabel(intervalSeconds: Double): Words? {
     }
 }
 
-/** "2 of 3 attempts · exit 1"; "not run yet" before the first try. */
-internal fun gateLabel(gate: GoalGate): List<Words> {
-    if (gate.attempts <= 0) return listOf(Words.Of(Res.string.chat_gate_not_run))
+/** "2 of 3 attempts"; "not run yet" before the first try. */
+internal fun gateAttemptsLabel(gate: GoalGate): Words {
+    if (gate.attempts <= 0) return Words.Of(Res.string.chat_gate_not_run)
     val tries = gate.maxRetries + 1
-    return listOfNotNull(
-        Words.Count(Res.plurals.chat_gate_attempts, tries, listOf(gate.attempts, tries)),
-        gate.lastExitCode?.let { Words.Of(Res.string.chat_gate_exit, listOf(it)) },
-    )
+    return Words.Count(Res.plurals.chat_gate_attempts, tries, listOf(gate.attempts, tries))
 }
+
+/** Whole-number percentage (0..100) for a bounded progress track, rounded rather than truncated. */
+internal fun progressPercent(used: Int, max: Int): Int =
+    if (max <= 0) 0 else ((used.toFloat() / max).coerceIn(0f, 1f) * 100f).roundToInt()
+
+/** Whether the contract has at least one non-blank field to show in its card. */
+internal fun GoalContract.hasVisibleFields(): Boolean =
+    outcome.isNotBlank() || verification.isNotBlank() || constraints.isNotBlank() || boundaries.isNotBlank() || stopWhen.isNotBlank()
 
 /**
  * "Waiting until 3:45 PM", "Waiting to resume" once that time passed, "Waiting on another chat"; the barrier's
@@ -397,7 +427,23 @@ private fun phaseTint(phase: GoalPhase): Color = Theme[colors][when (phase) {
     GoalPhase.Active -> accentText
     GoalPhase.Paused, GoalPhase.Waiting -> warning
     GoalPhase.Blocked -> danger
-    GoalPhase.Done -> textMuted
+    GoalPhase.Done -> success
+}]
+
+@Composable
+private fun phaseSoft(phase: GoalPhase): Color = Theme[colors][when (phase) {
+    GoalPhase.Active -> accentSoft
+    GoalPhase.Paused, GoalPhase.Waiting -> warningSoft
+    GoalPhase.Blocked -> dangerSoft
+    GoalPhase.Done -> successSoft
+}]
+
+@Composable
+private fun phaseBarFill(phase: GoalPhase): Color = Theme[colors][when (phase) {
+    GoalPhase.Active -> accent
+    GoalPhase.Paused, GoalPhase.Waiting -> warning
+    GoalPhase.Blocked -> danger
+    GoalPhase.Done -> success
 }]
 
 @Composable
@@ -526,22 +572,48 @@ private fun ConfirmControlAction(pending: ConfirmAction?, subgoals: List<String>
 
 @Composable
 private fun GoalSection(goal: GoalControl, use24Hour: Boolean, busy: ControlAction?, onAction: (ControlAction, String?, Int?) -> Unit, onConfirm: (ConfirmAction) -> Unit) {
-    Section(stringResource(Res.string.chat_goal)) {
+    val tint = phaseTint(goal.phase)
+    val soft = phaseSoft(goal.phase)
+    Section(
+        header = stringResource(Res.string.chat_goal),
+        icon = Lucide.Target,
+        iconTint = tint,
+        iconBackground = soft,
+        statusLabel = stringResource(goalPhaseLabel(goal.phase)),
+        statusTint = tint,
+        statusBackground = soft,
+    ) {
         SelectionContainer {
-            Text(goal.title, style = Theme[typography][body].copy(fontWeight = FontWeight.Medium), color = Theme[colors][text])
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                listOfNotNull(Words.Of(goalPhaseLabel(goal.phase)), turnsLabel(goal.turnsUsed, goal.maxTurns)).line(),
-                style = Theme[typography][label],
-                color = phaseTint(goal.phase),
+                goal.title,
+                style = Theme[typography][body].copy(fontWeight = FontWeight.SemiBold, lineHeight = 21.sp),
+                color = Theme[colors][text],
             )
         }
-        if (goal.maxTurns > 0) {
-            val fraction = (goal.turnsUsed.toFloat() / goal.maxTurns).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Theme[colors][surface3])) {
-                // Progress is one of the three things the accent fills (accentText is for text).
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(Theme[colors][accent]))
+        val turns = turnsLabel(goal.turnsUsed, goal.maxTurns)?.text()
+        if (turns != null || goal.maxTurns > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        if (turns != null) {
+                            Text(turns, style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium), color = Theme[colors][textSecondary])
+                        }
+                    }
+                    if (goal.maxTurns > 0) {
+                        val pct = progressPercent(goal.turnsUsed, goal.maxTurns)
+                        Text("$pct%", style = Theme[typography][code].copy(fontSize = 11.sp), color = Theme[colors][textTertiary])
+                    }
+                }
+                if (goal.maxTurns > 0) {
+                    ProgressTrack(
+                        fraction = (goal.turnsUsed.toFloat() / goal.maxTurns).coerceIn(0f, 1f),
+                        fillColor = phaseBarFill(goal.phase),
+                    )
+                }
             }
         }
         // The one line that matters now: what it's parked on, why it paused, or the judge's last word.
@@ -553,9 +625,18 @@ private fun GoalSection(goal: GoalControl, use24Hour: Boolean, busy: ControlActi
             !goal.lastReason.isNullOrBlank() -> goal.lastReason
             else -> null
         }
-        relevant?.let { Detail(it) }
-        if (!goal.contract.isEmpty) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        relevant?.let { StatusCallout(it, accentBar = tint) }
+        if (goal.contract.hasVisibleFields()) {
+            val contractShape = RoundedCornerShape(Theme[radii][radiusMedium])
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(contractShape)
+                    .background(Theme[colors][surface])
+                    .border(1.dp, Theme[colors][stroke], contractShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 ContractLine(stringResource(Res.string.chat_contract_outcome), goal.contract.outcome)
                 ContractLine(stringResource(Res.string.chat_contract_verification), goal.contract.verification, codeValue = true)
                 ContractLine(stringResource(Res.string.chat_contract_constraints), goal.contract.constraints)
@@ -565,22 +646,12 @@ private fun GoalSection(goal: GoalControl, use24Hour: Boolean, busy: ControlActi
         }
         Subgoals(goal, busy, onAction, onConfirm)
         if (goal.gates.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(Res.string.chat_goal_checks).uppercase(), style = Theme[typography][eyebrow], color = Theme[colors][textTertiary], modifier = Modifier.semantics { heading() })
-                goal.gates.forEach { gate ->
-                    Column {
-                        Text(
-                            gate.command,
-                            style = Theme[typography][code].copy(fontSize = 12.sp),
-                            color = Theme[colors][textSecondary],
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(gateLabel(gate).line(), style = Theme[typography][caption], color = Theme[colors][textMuted])
-                    }
-                }
+                goal.gates.forEach { gate -> GateCard(gate) }
             }
         }
+        SectionDivider()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // What Pause and Resume mean for a blocked goal follows its stored status, as Desktop does.
             val resumable = goal.status == "paused"
@@ -623,7 +694,7 @@ private fun Subgoals(goal: GoalControl, busy: ControlAction?, onAction: (Control
             newSubgoal.clearText()
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (goal.subgoals.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(Res.string.chat_subgoals).uppercase(), style = Theme[typography][eyebrow], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f).semantics { heading() })
@@ -637,18 +708,35 @@ private fun Subgoals(goal: GoalControl, busy: ControlAction?, onAction: (Control
                     )
                 }
             }
-            goal.subgoals.forEach { text ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(text, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary], modifier = Modifier.weight(1f))
-                    // Named on hover on the desktop, as every icon button is.
-                    IconButton(
-                        Lucide.X,
-                        contentDescription = stringResource(Res.string.chat_subgoal_remove),
-                        onClick = { onConfirm(ConfirmAction.RemoveSubgoal(text)) },
-                        enabled = busy == null,
-                        tint = Theme[colors][textTertiary],
-                        iconSize = 13.dp,
-                    )
+            val listShape = RoundedCornerShape(Theme[radii][radiusMedium])
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(listShape)
+                    .background(Theme[colors][surface])
+                    .border(1.dp, Theme[colors][stroke], listShape),
+            ) {
+                goal.subgoals.forEachIndexed { index, subgoal ->
+                    if (index > 0) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).background(Theme[colors][accentText].copy(alpha = 0.7f), CircleShape))
+                        Text(subgoal, style = Theme[typography][bodySmall], color = Theme[colors][text], modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                        // Named on hover on the desktop, as every icon button is.
+                        IconButton(
+                            Lucide.X,
+                            contentDescription = stringResource(Res.string.chat_subgoal_remove),
+                            onClick = { onConfirm(ConfirmAction.RemoveSubgoal(subgoal)) },
+                            enabled = busy == null,
+                            tint = Theme[colors][textTertiary],
+                            iconSize = 13.dp,
+                        )
+                    }
                 }
             }
         }
@@ -684,14 +772,49 @@ private fun addSubgoal(field: TextFieldState, busy: ControlAction?, onAction: (C
 
 @Composable
 private fun LoopSection(loop: LoopControl, use24Hour: Boolean, busy: ControlAction?, onAction: (ControlAction, String?, Int?) -> Unit, onConfirm: (ConfirmAction) -> Unit) {
-    Section(stringResource(Res.string.chat_loop)) {
-        if (loop.prompt.isNotBlank()) Detail(loop.prompt)
+    val active = loop.status == "active" && !loop.deferredByGoal
+    val tint = Theme[colors][when {
+        active -> accentText
+        loop.status == "done" -> success
+        loop.status == "paused" || loop.deferredByGoal -> warning
+        else -> textSecondary
+    }]
+    val soft = Theme[colors][when {
+        active -> accentSoft
+        loop.status == "done" -> successSoft
+        loop.status == "paused" || loop.deferredByGoal -> warningSoft
+        else -> surface3
+    }]
+    Section(
+        header = stringResource(Res.string.chat_loop),
+        icon = Lucide.Repeat,
+        iconTint = tint,
+        iconBackground = soft,
+        statusLabel = stringResource(loopStateLabel(loop)),
+        statusTint = tint,
+        statusBackground = soft,
+    ) {
+        if (loop.prompt.isNotBlank()) {
+            CopyableOnDesktop {
+                Text(loop.prompt, style = Theme[typography][body].copy(fontWeight = FontWeight.Medium), color = Theme[colors][text])
+            }
+        }
         val cadence = if (loop.selfPaced) stringResource(Res.string.chat_loop_self_paced) else everyLabel(loop.intervalSeconds)?.text()?.replaceFirstChar { it.uppercase() }
-        Text(
-            listOfNotNull(stringResource(loopStateLabel(loop)), cadence, runsLabel(loop.ticksFired, loop.times)?.text()).joinToString(" · "),
-            style = Theme[typography][label],
-            color = Theme[colors][textSecondary],
-        )
+        val runs = runsLabel(loop.ticksFired, loop.times)?.text()
+        val summary = listOfNotNull(cadence, runs).joinToString(" · ")
+        if (summary.isNotEmpty() || loop.times > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (summary.isNotEmpty()) {
+                    Text(summary, style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium), color = Theme[colors][textSecondary])
+                }
+                if (loop.times > 0) {
+                    ProgressTrack(
+                        fraction = (loop.ticksFired.toFloat() / loop.times).coerceIn(0f, 1f),
+                        fillColor = if (active) Theme[colors][accent] else tint,
+                    )
+                }
+            }
+        }
         if (loop.status == "active" && !loop.deferredByGoal && loop.nextDueAt > 0) {
             Detail(
                 if (loop.nextDueAt * 1000 <= Clock.System.now().toEpochMilliseconds()) {
@@ -702,10 +825,11 @@ private fun LoopSection(loop: LoopControl, use24Hour: Boolean, busy: ControlActi
             )
         }
         if (loop.until.isNotBlank()) Detail(stringResource(Res.string.chat_loop_until, loop.until))
-        if (loop.deferredByGoal) Detail(stringResource(Res.string.chat_loop_waits_for_goal))
+        if (loop.deferredByGoal) StatusCallout(stringResource(Res.string.chat_loop_waits_for_goal), accentBar = Theme[colors][warning])
         if (loop.awaitingResponse) Detail(stringResource(Res.string.chat_loop_awaiting_reply))
-        pausedReasonLabel(loop.pausedReason)?.let { Detail(it) }
+        pausedReasonLabel(loop.pausedReason)?.let { StatusCallout(it, accentBar = Theme[colors][warning]) }
         loop.lastStopReason?.takeIf { it.isNotBlank() }?.let { Detail(stringResource(Res.string.chat_loop_stopped_reason, it)) }
+        SectionDivider()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when (loop.status) {
                 "active" -> PanelButton(stringResource(Res.string.chat_pause), ControlAction.LoopPause, busy, onAction, leadingIcon = Lucide.Pause)
@@ -729,28 +853,41 @@ private fun LoopSection(loop: LoopControl, use24Hour: Boolean, busy: ControlActi
 
 @Composable
 private fun HeartbeatSection(heartbeat: HeartbeatControl, busy: ControlAction?, onAction: (ControlAction, String?, Int?) -> Unit, onConfirm: (ConfirmAction) -> Unit) {
-    Section(stringResource(Res.string.chat_heartbeat)) {
-        if (heartbeat.prompt.isNotBlank()) Detail(heartbeat.prompt)
-        Text(
-            if (heartbeat.status == "paused") {
-                stringResource(Res.string.chat_paused)
-            } else {
-                listOfNotNull(
-                    everyLabel(heartbeat.intervalSeconds.toDouble())?.text()?.replaceFirstChar { it.uppercase() },
-                    firedLabel(heartbeat.fireCount)?.text(),
-                ).joinToString(" · ")
-            },
-            style = Theme[typography][label],
-            color = Theme[colors][textSecondary],
-        )
-        if (heartbeat.lastFiredAt > 0) {
-            val ago = relativeTime(heartbeat.lastFiredAt)
-            if (ago.isNotEmpty()) {
-                Detail(if (ago == "now") stringResource(Res.string.chat_heartbeat_fired_now) else stringResource(Res.string.chat_heartbeat_fired_ago, ago))
+    val paused = heartbeat.status == "paused"
+    val tint = Theme[colors][if (paused) warning else accentText]
+    val soft = Theme[colors][if (paused) warningSoft else accentSoft]
+    val badgeText = if (paused) {
+        stringResource(Res.string.chat_paused)
+    } else {
+        everyLabel(heartbeat.intervalSeconds.toDouble())?.text()?.replaceFirstChar { it.uppercase() } ?: stringResource(Res.string.chat_process_running)
+    }
+    Section(
+        header = stringResource(Res.string.chat_heartbeat),
+        icon = Lucide.HeartPulse,
+        iconTint = tint,
+        iconBackground = soft,
+        statusLabel = badgeText,
+        statusTint = tint,
+        statusBackground = soft,
+    ) {
+        if (heartbeat.prompt.isNotBlank()) {
+            CopyableOnDesktop {
+                Text(heartbeat.prompt, style = Theme[typography][body].copy(fontWeight = FontWeight.Medium), color = Theme[colors][text])
             }
         }
+        val fired = firedLabel(heartbeat.fireCount)?.text()
+        val lastFired = if (heartbeat.lastFiredAt > 0) {
+            val ago = relativeTime(heartbeat.lastFiredAt)
+            if (ago.isNotEmpty()) {
+                if (ago == "now") stringResource(Res.string.chat_heartbeat_fired_now) else stringResource(Res.string.chat_heartbeat_fired_ago, ago)
+            } else null
+        } else null
+        listOfNotNull(fired, lastFired).joinToString(" · ").takeIf { it.isNotEmpty() }?.let {
+            Detail(it)
+        }
+        SectionDivider()
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (heartbeat.status == "paused") {
+            if (paused) {
                 PanelButton(stringResource(Res.string.chat_resume), ControlAction.HeartbeatResume, busy, onAction, leadingIcon = Lucide.Play)
             } else {
                 PanelButton(stringResource(Res.string.chat_pause), ControlAction.HeartbeatPause, busy, onAction, leadingIcon = Lucide.Pause)
@@ -767,9 +904,18 @@ private fun HeartbeatSection(heartbeat: HeartbeatControl, busy: ControlAction?, 
     }
 }
 
-/** A section of the sheet: its eyebrow header on a ringed card. */
+/** A section of the sheet: its icon tile, eyebrow header and status pill on a ringed card. */
 @Composable
-private fun Section(header: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+private fun Section(
+    header: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    iconBackground: Color,
+    statusLabel: String,
+    statusTint: Color,
+    statusBackground: Color,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
     Column(
         Modifier
@@ -778,11 +924,146 @@ private fun Section(header: String, content: @Composable androidx.compose.founda
             .background(Theme[colors][surface2])
             .border(1.dp, Theme[colors][stroke], shape)
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(header.uppercase(), style = Theme[typography][eyebrow], color = Theme[colors][textTertiary], modifier = Modifier.semantics { heading() })
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(24.dp).background(iconBackground, RoundedCornerShape(Theme[radii][radiusSmall])),
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(13.dp))
+            }
+            Text(
+                header.uppercase(),
+                style = Theme[typography][eyebrow],
+                color = Theme[colors][textTertiary],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
+            )
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                StatusPill(statusLabel, tint = statusTint, background = statusBackground)
+            }
+        }
         content()
     }
+}
+
+@Composable
+private fun StatusPill(text: String, tint: Color, background: Color) {
+    Text(
+        text,
+        style = Theme[typography][caption].copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+        color = tint,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .background(background, CircleShape)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ProgressTrack(fraction: Float, fillColor: Color) {
+    Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Theme[colors][surface3])) {
+        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(CircleShape).background(fillColor))
+    }
+}
+
+/** A recessed status callout with a semantic left accent stripe for the judge's last word, wait barrier, or pause reason. */
+@Composable
+private fun StatusCallout(text: String, accentBar: Color) {
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Theme[colors][surface])
+            .border(1.dp, Theme[colors][stroke], shape)
+            .drawBehind {
+                val barWidth = 3.dp.toPx()
+                val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+                drawRect(accentBar, topLeft = Offset(left, 0f), size = Size(barWidth, size.height))
+            }
+            .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        CopyableOnDesktop {
+            Text(text, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])
+        }
+    }
+}
+
+/** A verification gate in a recessed code well, with semantic exit status styling. */
+@Composable
+private fun GateCard(gate: GoalGate) {
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Theme[colors][well])
+            .border(1.dp, Theme[colors][stroke], shape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        CopyableOnDesktop {
+            Text(
+                gate.command,
+                style = Theme[typography][code].copy(fontSize = 12.sp, lineHeight = 17.sp),
+                color = Theme[colors][text],
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val attemptsText = gateAttemptsLabel(gate).text()
+            if (gate.attempts <= 0) {
+                Box(Modifier.size(6.dp).background(Theme[colors][textMuted], CircleShape))
+                Text(attemptsText, style = Theme[typography][caption], color = Theme[colors][textMuted])
+            } else {
+                Text(attemptsText, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f, fill = false))
+                gate.lastExitCode?.let { codeVal ->
+                    val passed = codeVal == 0
+                    val exitTint = Theme[colors][if (passed) success else danger]
+                    val exitSoft = Theme[colors][if (passed) successSoft else dangerSoft]
+                    Row(
+                        Modifier
+                            .background(exitSoft, CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 1.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        UnstyledIcon(
+                            if (passed) Lucide.Check else Lucide.X,
+                            contentDescription = null,
+                            tint = exitTint,
+                            modifier = Modifier.size(10.dp),
+                        )
+                        Text(
+                            stringResource(Res.string.chat_gate_exit, codeVal),
+                            style = Theme[typography][code].copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = exitTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionDivider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
 }
 
 /** A quiet line of detail inside a section. */
@@ -795,13 +1076,33 @@ private fun Detail(text: String) {
 @Composable
 private fun ContractLine(name: String, value: String, codeValue: Boolean = false) {
     if (value.isBlank()) return
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, style = Theme[typography][eyebrow], color = Theme[colors][textTertiary])
-        Text(
-            value,
-            style = if (codeValue) Theme[typography][code] else Theme[typography][bodySmall],
-            color = Theme[colors][textSecondary],
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(name.uppercase(), style = Theme[typography][eyebrow].copy(fontSize = 10.sp), color = Theme[colors][textTertiary])
+        if (codeValue) {
+            val shape = RoundedCornerShape(Theme[radii][radiusSmall])
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(Theme[colors][well])
+                    .border(1.dp, Theme[colors][stroke], shape)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                CopyableOnDesktop {
+                    Text(
+                        value,
+                        style = Theme[typography][code].copy(fontSize = 12.sp, lineHeight = 17.sp),
+                        color = Theme[colors][textSecondary],
+                    )
+                }
+            }
+        } else {
+            Text(
+                value,
+                style = Theme[typography][bodySmall],
+                color = Theme[colors][text],
+            )
+        }
     }
 }
 

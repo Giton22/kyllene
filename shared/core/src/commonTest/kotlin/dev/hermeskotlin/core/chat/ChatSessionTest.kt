@@ -656,6 +656,77 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aHistoryReloadCoalescesIdenticalNoticesGroupedAfterSavedReplies() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        val refresh = event("notice", "rt1", """{"message":"Capabilities updated."}""")
+        transport.push(refresh)
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"An image delivery"}"""))
+        transport.push(refresh)
+        testScheduler.runCurrent()
+        assertEquals(2, chat.state.value.messages.filterIsInstance<ChatMessage.Notice>().size)
+
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"assistant","content":"An image delivery"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"An image delivery","status":"complete"}"""))
+        testScheduler.runCurrent()
+
+        assertEquals(
+            listOf("hello", "Hi! What next?\n\nAn image delivery", "Capabilities updated."),
+            chat.state.value.messages.map { it.textOf() },
+        )
+    }
+
+    @Test
+    fun aReconnectDroppingAStaleReplyCoalescesAdjacentIdenticalNotices() = runTest {
+        val results = mutableMapOf("session.resume" to """{"session_id":"rt1","running":false}""")
+        val (connection, transports) = reconnectingSetup(backgroundScope, results)
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+
+        val first = transports.last()
+        val refresh = event("notice", "rt1", """{"message":"Capabilities updated."}""")
+        first.push(refresh)
+        first.push(event("message.start", "rt1"))
+        first.push(event("message.delta", "rt1", """{"text":"An image delivery"}"""))
+        first.push(refresh)
+        testScheduler.runCurrent()
+        assertEquals(2, chat.state.value.messages.filterIsInstance<ChatMessage.Notice>().size)
+
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"assistant","content":"An image delivery"}]}"""
+        first.serverClose(1006)
+        chat.state.first { !it.running && it.runtimeSessionId == "rt1" && transports.last() !== first }
+
+        assertEquals(
+            listOf("hello", "Hi! What next?\n\nAn image delivery", "Capabilities updated."),
+            chat.state.value.messages.map { it.textOf() },
+        )
+    }
+
+    @Test
+    fun dismissingASideCardCoalescesAdjacentIdenticalNotices() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        val refresh = event("notice", "rt1", """{"message":"Capabilities updated."}""")
+        transport.push(refresh)
+        transport.push(event("btw.complete", "rt1", """{"task_id":"t1","question":"status","text":"All good."}"""))
+        transport.push(refresh)
+        testScheduler.runCurrent()
+        assertEquals(2, chat.state.value.messages.filterIsInstance<ChatMessage.Notice>().size)
+
+        val card = chat.state.value.messages.filterIsInstance<ChatMessage.Command>().single()
+        chat.dismissSideCard(card)
+
+        assertEquals(
+            listOf("hello", "Hi! What next?", "Capabilities updated."),
+            chat.state.value.messages.map { it.textOf() },
+        )
+    }
+
+    @Test
     fun aChatOpenedWhileItsSessionRunsElsewhereShowsAndStreamsThatTurn() = runTest {
         // A smoke of the feature's premise: opening the chat mid-turn streams the turn in. The attach here is
         // the connection's own resume (the pre-existing path); the live list's attach is covered by the
@@ -3188,6 +3259,57 @@ class ChatSessionTest {
             }
         }
         assertEquals(listOf(1L, 2L, 3L, 4L), saved?.rows?.map { it.id })
+    }
+
+    @Test
+    fun observedToolTimingSurvivesReplacingLiveReplyWithHistoryAndReopening() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"rt1","running":false}"""),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyRead }
+
+        // A turn sent from another client reloads the authoritative transcript at completion.
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("tool.start", "rt1", """{"tool_id":"call-1","name":"terminal"}"""))
+        transport.push(event("tool.complete", "rt1", """{"tool_id":"call-1","name":"terminal","duration_s":1.4,"result":"ok"}"""))
+        fun ChatState.oneTool(): ToolActivity? = messages.filterIsInstance<ChatMessage.Assistant>()
+            .flatMap { it.tools }.singleOrNull()
+        val observed = chat.state.first { it.oneTool()?.durationSeconds == 1.4 }.oneTool()!!
+        assertNotNull(observed.startedAt)
+
+        history = """{"session_id":"stored-1","messages":[
+          {"id":1,"role":"user","content":"Check it"},
+          {"id":2,"role":"assistant","content":"","tool_calls":[{"id":"call-1","type":"function","function":{"name":"terminal","arguments":"{}"}}]},
+          {"id":3,"role":"tool","tool_call_id":"call-1","content":"ok"},
+          {"id":4,"role":"assistant","content":"Finished"}
+        ]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"Finished","status":"complete"}"""))
+        val stored = chat.state.first { state ->
+            !state.running && state.oneTool() != null &&
+                state.messages.any { it.key == "row-2" && it is ChatMessage.Assistant && it.tools.isNotEmpty() }
+        }
+        assertEquals(observed.startedAt, stored.oneTool()?.startedAt)
+        assertEquals(1.4, stored.oneTool()?.durationSeconds)
+        var savedTiming: ToolTiming? = null
+        repeat(100) {
+            if (savedTiming == null) {
+                testScheduler.advanceTimeBy(10)
+                testScheduler.runCurrent()
+                savedTiming = cache.savedTranscript(url, null, "stored-1")?.toolTimings?.get("call-1")
+            }
+        }
+        assertEquals(ToolTiming(observed.startedAt, 1.4), savedTiming)
+        chat.stop()
+
+        val reopened = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        reopened.start()
+        val fresh = reopened.state.first { it.historyRead && it.oneTool() != null }
+        assertEquals(observed.startedAt, fresh.oneTool()?.startedAt)
+        assertEquals(1.4, fresh.oneTool()?.durationSeconds)
     }
 
     @Test

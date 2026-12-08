@@ -14,6 +14,7 @@
     <string name="chat_stop">停止</string>
     <string name="chat_restore">恢复</string>
     <string name="chat_remove_named">移除 %1$s</string>
+    <string name="chat_detail_rail_width">详情面板宽度</string>
     <string name="chat_hide_details">隐藏详情</string>
     <string name="chat_show_details">显示详情</string>
     <string name="chat_details_shown">详情已显示</string>
@@ -96,6 +97,8 @@
     <string name="chat_load_failed_named">无法加载 %1$s</string>
     <string name="chat_picture_load_failed">无法加载这张图片。</string>
     <string name="chat_picture_show_failed">无法显示这张图片。</string>
+    <string name="chat_picture_show_controls">显示图片控件</string>
+    <string name="chat_picture_hide_controls">隐藏图片控件</string>
     <string name="chat_link_open">打开链接</string>
     <string name="chat_link_copy">复制链接</string>
 
@@ -139,6 +142,11 @@
     <string name="chat_tool_changes">更改</string>
     <string name="chat_tool_error">错误</string>
     <string name="chat_tool_output">输出</string>
+    <string name="chat_tool_no_output">没有记录输出。</string>
+    <string name="chat_tool_details_page">工具详情</string>
+    <string name="chat_tool_completed">已完成</string>
+    <string name="chat_tool_duration">耗时：%1$s</string>
+    <string name="chat_tool_completion_unknown">未确认完成</string>
     <string name="chat_tool_still_running">仍在运行…</string>
     <string name="chat_tool_risk">这段输出看起来想操纵智能体或获取机密。已告知智能体不要信任它。</string>
     <string name="chat_tool_risk_found">发现：%1$s</string>
@@ -448,7 +456,6 @@
     <string name="chat_link_none">未连接</string>
     <string name="chat_link_connecting_again">未连接 · 正在重新连接…</string>
     <string name="chat_link_signed_out">已退出登录 · 请重新登录</string>
-    <string name="chat_link_waiting_network">正在等待网络…</string>
     <string name="chat_link_reconnecting">正在重新连接…</string>
     <string name="chat_offline_title">无法连接 %1$s</string>
     <string name="chat_offline_draft_kept">%1$s 你的草稿已保留。</string>

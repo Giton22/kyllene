@@ -61,6 +61,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -259,7 +260,12 @@ class SessionsViewModelTest {
     }
 
     /** A gateway socket that says it's ready and lists [live] as live sessions (`stored id to status`). */
-    private class LiveGateway(live: Map<String, String>, projects: Map<String, String> = emptyMap()) : RpcTransport {
+    private class LiveGateway(
+        live: Map<String, String>,
+        projects: Map<String, String> = emptyMap(),
+        sessionAuthority: Boolean = false,
+        private val gate: (suspend (String) -> Unit)? = null,
+    ) : RpcTransport {
         /** The live sessions it lists, as `stored id to status`; a test changes them as a turn ends. */
         val live = live.toMutableMap()
 
@@ -272,7 +278,8 @@ class SessionsViewModelTest {
         val methods = mutableListOf<String>()
 
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
-            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
+            val payload = if (sessionAuthority) """{"session_authority":true}""" else "{}"
+            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":$payload}}""")
         }
 
         /** How many times `session.active_list` was asked. */
@@ -285,6 +292,18 @@ class SessionsViewModelTest {
             val id = message["id"] ?: return
             val method = message["method"]?.jsonPrimitive?.content
             method?.let { methods += it }
+            if (method != null) gate?.invoke(method)
+            // A refusal that carries the gateway's machine-readable reason, as `session.workspace.move` or
+            // `session.mutate` does.
+            projects[method]?.takeIf { it.startsWith("reason:") }?.let { refusal ->
+                val reason = refusal.removePrefix("reason:")
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"$reason","data":{"reason":"$reason"}}}""")
+                return
+            }
+            projects[method]?.takeIf { it.startsWith("busy:") }?.let { refusal ->
+                inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":4009,"message":"${refusal.removePrefix("busy:")}","data":{"reason":"session_busy"}}}""")
+                return
+            }
             projects[method]?.takeIf { it.startsWith("error:") }?.let { reason ->
                 inbound.send("""{"jsonrpc":"2.0","id":$id,"error":{"code":5063,"message":"${reason.removePrefix("error:")}"}}""")
                 return
@@ -609,6 +628,183 @@ class SessionsViewModelTest {
         val after = vm.state.first { it.projects.singleOrNull()?.id == "p_site" && it.projectSessions != null }
         assertEquals("p_site", after.project?.id)
         assertEquals(listOf("z"), after.projectSessions?.map { it.id })
+    }
+
+    @Test
+    fun movingAChatMakesTheGatewayRehomeItAndAsksForTheTreeAgain() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to """{"cwd":"/srv/herald","branch":"main","git_repo_root":"/srv/herald"}""",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+        val asked = socket.methods.count { it == "projects.tree" }
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        // No event says a chat changed projects, so the tree is asked again once, without showing pull-to-refresh.
+        vm.state.first { socket.methods.count { it == "projects.tree" } > asked }
+        testScheduler.advanceUntilIdle()
+        assertEquals(asked + 1, socket.methods.count { it == "projects.tree" })
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(1, socket.methods.count { it == "session.workspace.move" })
+        assertNull(vm.state.value.message)
+    }
+
+    @Test
+    fun aChatWhoseTurnIsRunningIsNotMovedAndSaysWhy() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to "busy:session busy",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        val after = vm.state.first { it.message != null }
+        assertEquals(Res.string.sessions_move_running, assertIs<Said.Line>(after.message).res)
+    }
+
+    @Test
+    fun movingAChatOnSessionAuthoritySurfacesSessionBusy() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            sessionAuthority = true,
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.resume" to """{"session_id":"z","stored_session_id":"z","subscription_id":"sub-1","revision":2,"execution_generation":1}""",
+                "session.mutate" to "reason:session_busy",
+                "session.detach" to """{"session_id":"z","subscription_id":"sub-1","detached":true}""",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        val after = vm.state.first { it.message != null }
+        assertEquals(Res.string.sessions_move_running, assertIs<Said.Line>(after.message).res)
+        assertTrue("session.workspace.move" !in socket.methods)
+        assertEquals(1, socket.methods.count { it == "session.mutate" })
+        assertEquals(1, socket.methods.count { it == "session.detach" })
+    }
+
+    @Test
+    fun movingAChatWithSlowTreeRefreshAsksForProjectsTreeOnlyOnce() = runTest(dispatcher) {
+        var treeCalls = 0
+        val secondTree = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to """{"cwd":"/srv/herald","branch":"main","git_repo_root":"/srv/herald"}""",
+            ),
+            gate = { method ->
+                if (method == "projects.tree" && ++treeCalls == 2) secondTree.await()
+            },
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+        val asked = socket.methods.count { it == "projects.tree" }
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+        testScheduler.runCurrent()
+        assertFalse(vm.state.value.refreshing)
+        secondTree.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(asked + 1, socket.methods.count { it == "projects.tree" })
+    }
+
+    @Test
+    fun aBareAuthorityRefusalFallsBackToPlainMoveFailureWords() = runTest(dispatcher) {
+        val socket = LiveGateway(
+            live = emptyMap(),
+            sessionAuthority = true,
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.resume" to """{"session_id":"z","stored_session_id":"z","subscription_id":"sub-1","revision":1,"execution_generation":0}""",
+                "session.mutate" to "reason:invalid_params",
+                "session.detach" to """{"session_id":"z","subscription_id":"sub-1","detached":true}""",
+            ),
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+
+        val after = vm.state.first { it.message != null }
+        assertEquals(Res.string.sessions_move_failed, assertIs<Said.Line>(after.message).res)
+    }
+
+    @Test
+    fun aLateMoveFailureAfterSwitchingProfileIsDropped() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to "error:stale profile failure",
+            ),
+            gate = { method -> if (method == "session.workspace.move") gate.await() },
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+
+        vm.moveToProject(SessionSummary("z", title = "Older work", cwd = "/srv/site"), project)
+        testScheduler.runCurrent()
+        // Switch profile before the in-flight move fails.
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertNull(vm.state.value.message)
+    }
+
+    @Test
+    fun tappingMoveTwiceWhileInFlightSendsOnlyOneCall() = runTest(dispatcher) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf(
+                "projects.tree" to """{"projects":[{"id":"p1","label":"herald","path":"/srv/herald","sessionIds":["z"]}]}""",
+                "session.workspace.move" to """{"cwd":"/srv/herald","branch":"main","git_repo_root":"/srv/herald"}""",
+            ),
+            gate = { method -> if (method == "session.workspace.move") gate.await() },
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        val project = vm.state.first { it.projects.isNotEmpty() }.projects.single()
+        val chat = SessionSummary("z", title = "Older work", cwd = "/srv/site")
+
+        vm.moveToProject(chat, project)
+        vm.moveToProject(chat, project)
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(1, socket.methods.count { it == "session.workspace.move" })
     }
 
     @Test
