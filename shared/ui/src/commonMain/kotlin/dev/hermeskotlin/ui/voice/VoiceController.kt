@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.voice
 
+import kotlinx.coroutines.flow.combine
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
@@ -78,7 +79,11 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class VoicePhase { Off, Connecting, Listening, Transcribing, Thinking, Speaking }
+enum class VoicePhase {
+    Off, Connecting, Listening, Transcribing, Thinking, Speaking,
+    /** Talk ([VoiceMode.Manual]) waits for the next press, its microphone closed. */
+    Ready,
+}
 
 data class VoiceChatState(
     val phase: VoicePhase = VoicePhase.Off,
@@ -99,6 +104,8 @@ data class VoiceChatState(
     val working: String? = null,
     /** Talking over the reply cuts in (the profile's `voice.barge_in`). */
     val bargeIn: Boolean = false,
+    /** Talk, Phone Live off ([VoiceMode.Manual]): each request is recorded until it's sent or dropped. */
+    val manual: Boolean = false,
     val audioOutput: LiveAudioOutput? = null,
 )
 
@@ -228,6 +235,17 @@ class VoiceController(
     private var chained: Job? = null
     private var chainedAudio: (() -> Unit)? = null
 
+    /** Presses that start Talk's next recording; null outside a Talk chat. */
+    private var talkPresses: Channel<Unit>? = null
+    /** The press that started the Talk chat records at once, without waiting at Ready first. */
+    private var talkArmed = false
+    /** The Talk request under way (recording, sending, read aloud); End drops it, back to Ready. */
+    private var talkTurn: Job? = null
+    /** Send was asked for this Talk recording; told to the recorder again once it's running. */
+    @Volatile private var talkSend = false
+    /** Herald is out of sight now (unlike [away], which stays set until the next chat). */
+    private var outOfSight = false
+
     /**
      * [pauseMs] is how long a quiet spell after speech has to last before it's sent. [opener]: a call the agent placed,
      * which the voice opens by saying why.
@@ -239,20 +257,70 @@ class VoiceController(
         pauseMs: Long = VoiceActivity().silenceMs,
         opener: CallReason? = null,
         ringback: Boolean = false,
+        /** Talk or a live call for a chat started on the phone; the chat's own voice otherwise. */
+        mode: VoiceMode = VoiceMode.Stock,
     ) {
-        if (chatJob?.isActive == true) return
+        startChatInternal(session, gateway, profile, pauseMs, opener, ringback, mode, requireKeepAlive = false)
+    }
+
+    /**
+     * Starts manual Talk while Kyllene's UI is hidden: queues [keepAlive] admission synchronously, waits for the
+     * foreground service acknowledgement (bounded by [admissionTimeoutMs]), runs [prepareCapture] only after admission
+     * succeeds, and fails closed without opening the microphone on refusal, timeout, or failed verification.
+     */
+    fun startBackgroundTalk(
+        session: ChatSession,
+        gateway: GatewayUrl,
+        profile: String?,
+        pauseMs: Long = VoiceActivity().silenceMs,
+        admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
+        prepareCapture: suspend () -> Boolean = { true },
+        onEnd: () -> Unit,
+        onEnded: () -> Unit,
+    ): Boolean = startChatInternal(
+        session = session,
+        gateway = gateway,
+        profile = profile,
+        pauseMs = pauseMs,
+        opener = null,
+        ringback = false,
+        mode = VoiceMode.Manual,
+        requireKeepAlive = true,
+        admissionTimeoutMs = admissionTimeoutMs,
+        prepareCapture = prepareCapture,
+        onEnd = onEnd,
+        onEnded = onEnded,
+    )
+
+    private fun startChatInternal(
+        session: ChatSession,
+        gateway: GatewayUrl,
+        profile: String?,
+        pauseMs: Long,
+        opener: CallReason?,
+        ringback: Boolean,
+        mode: VoiceMode,
+        requireKeepAlive: Boolean,
+        admissionTimeoutMs: Long = BACKGROUND_ADMISSION_TIMEOUT_MS,
+        prepareCapture: suspend () -> Boolean = { true },
+        onEnd: () -> Unit = ::stopChat,
+        onEnded: () -> Unit = {},
+    ): Boolean {
+        if (chatJob?.isActive == true) return false
         cancelDictation()
         // The voice chat has the speaker now.
         stopReading()
         // Connecting while it checks for a live call: nothing listens yet, so Mute isn't offered until it does.
-        _chat.value = VoiceChatState(VoicePhase.Connecting)
+        _chat.value = VoiceChatState(VoicePhase.Connecting, manual = mode == VoiceMode.Manual)
         stoppedByUser = false
         endedElsewhere = false
         roomFloor = 0f
         noSpeechStream = null
         // A new chat listens over its replies afresh, even one that starts by answering a question already asked.
         echoHolds = 0
-        away = false
+        away = requireKeepAlive
+        if (requireKeepAlive) outOfSight = true
+        val admitted = if (requireKeepAlive) CompletableDeferred<Boolean>() else null
         var windingDown = emptyList<Job>()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var ringing: Job? = null
@@ -260,6 +328,10 @@ class VoiceController(
                 // Inside the try, so an End while it waits still puts the panel back. One that hasn't ended by then
                 // is stuck, and no later chat waits on it again.
                 if (withTimeoutOrNull(WIND_DOWN_MS) { windingDown.joinAll() } == null) VoiceChats.forget(windingDown)
+                if (admitted != null) {
+                    val admittedOk = withTimeoutOrNull(admissionTimeoutMs) { admitted.await() } == true
+                    if (!admittedOk || !prepareCapture()) return@launch
+                }
                 ringing = if (ringback) launch {
                     try {
                         while (isActive) {
@@ -272,6 +344,12 @@ class VoiceController(
                         // A connection cue must never prevent the call.
                     }
                 } else null
+                // Talk never becomes a live call, and the microphone opens only for the press that started it.
+                if (mode == VoiceMode.Manual) {
+                    ringing?.cancelAndJoin()
+                    converseManual(session, gateway, profile)
+                    return@launch
+                }
                 // Asked while the live check goes on: a chained chat needs it before its first listen.
                 val talkOver = async { audio.bargeIn(gateway, profile) }
                 if (startLive(session, gateway, profile, opener) { ringing?.cancelAndJoin() }) {
@@ -279,6 +357,13 @@ class VoiceController(
                     return@launch
                 }
                 ringing?.cancelAndJoin()
+                // Phone Live on is a live call or nothing: the gateway's reason, not the chained chat instead.
+                if (mode == VoiceMode.Live) {
+                    talkOver.cancel()
+                    val why = runCatching { getString(Res.string.voice_error_live_unavailable) }.getOrNull() ?: LIVE_UNAVAILABLE
+                    _chat.update { it.copy(error = why) }
+                    return@launch
+                }
                 converseChained(session, gateway, profile, pauseMs, opener, talkOver)
             } finally {
                 ringing?.cancel()
@@ -298,29 +383,63 @@ class VoiceController(
         // One chat at a time, app-wide. This one counts as on first, so another screen's, ending at once inside
         // endOthers on the main thread, leaves the call service up for it. It routes only once every earlier one (this
         // screen's last, still winding down, too) has let its route and microphone go.
-        VoiceChats.started(job, this) {
+        VoiceChats.started(job, this, manual = mode == VoiceMode.Manual, hidden = requireKeepAlive) {
             endedElsewhere = true
             stopChat()
         }
         windingDown = VoiceChats.endOthers(this, job)
         // Held now, on the tap: Android only lets the microphone go to the background from the foreground.
-        held = keepAlive?.hold(
-            onEnd = ::stopChat,
-            onLost = {
-                held = false
-                // Refused after the app already went away: it can't listen from there.
-                if (away) stopChat()
-            },
-        ) == true
+        held = if (admitted != null) {
+            keepAlive?.holdWithAdmission(
+                onEnd = onEnd,
+                onLost = {
+                    if (chatJob === job) held = false
+                    admitted.complete(false)
+                    if (away && chatJob === job) onEnd()
+                },
+                onAdmitted = {
+                    if (chatJob === job && !job.isCancelled && !job.isCompleted) {
+                        admitted.complete(true)
+                    }
+                },
+            ) == true
+        } else {
+            keepAlive?.hold(
+                onEnd = ::stopChat,
+                onLost = {
+                    held = false
+                    // Refused after the app already went away: it can't listen from there.
+                    if (away) stopChat()
+                },
+            ) == true
+        }
+        if (requireKeepAlive && !held) {
+            chatJob = null
+            admitted?.cancel()
+            VoiceChats.ended(job)
+            _chat.value = VoiceChatState()
+            job.cancel()
+            onEnded()
+            return false
+        }
         // After the hold, so a chat that can't start (its screen closing) still lets it go.
         job.invokeOnCompletion {
+            admitted?.cancel()
             VoiceChats.ended(job)
-            if (chatJob === job || chatJob == null) held = false
+            if (chatJob === job || chatJob == null) {
+                held = false
+                // If cancelled before the coroutine body ran, its finally block never executes; reset to Off here.
+                if (_chat.value.phase != VoicePhase.Off) {
+                    _chat.update { VoiceChatState(error = it.error.takeUnless { stoppedByUser }) }
+                }
+            }
             // The call service is one for all: up while a chat is on, here or on another screen, and let go once none
             // is, by whichever ends last, whether or not it's still this screen's newest.
             if (!VoiceChats.on) keepAlive?.release()
+            onEnded()
         }
         job.start()
+        return true
     }
 
     /** Desktop's chained voice chat: listen, send what you said, read the reply aloud, until it ends. */
@@ -389,9 +508,117 @@ class VoiceController(
      */
     fun onBackground() {
         away = true
+        outOfSight = true
         cancelDictation()
         if (!readingHeld) stopReading()
         if (!held) stopChat()
+        // Talk waiting at Ready goes with Herald.
+        else if (_chat.value.phase == VoicePhase.Ready) stopChat()
+    }
+
+    /** Herald is in sight again: Talk may wait at Ready. */
+    fun onForeground() {
+        outOfSight = false
+    }
+
+    /**
+     * Talk (Phone Live off), one request at a time. Each is recorded until it's sent or dropped, voiced as the
+     * chained chat voices a reply, then the chat waits at [VoicePhase.Ready] for the next press ([talk]); it never
+     * listens on its own, nor over the reply. Earphones take each request as they take the chained chat; between
+     * requests nothing is routed, so music and calls have the audio as usual.
+     */
+    private suspend fun converseManual(session: ChatSession, gateway: GatewayUrl, profile: String?) = coroutineScope {
+        appScope.launch { audio.ttsLease(gateway, active = true, profile) }
+        val presses = Channel<Unit>(Channel.CONFLATED)
+        talkPresses = presses
+        talkArmed = true
+        bargeIn = null
+        cantListenOver = true
+        var openingExistingQuestion = true
+        try {
+            while (isActive) {
+                val mayOpenQuestion = openingExistingQuestion || !session.usesCanonicalControls()
+                openingExistingQuestion = false
+                val turn = async {
+                    val reply = ChatSession.ManualReply()
+                    try {
+                        converseOnce(session, gateway, profile, MANUAL_TALK, null, manualReply = reply, mayOpenQuestion = mayOpenQuestion)
+                    } finally {
+                        withContext(NonCancellable) { session.takeManualFinal(reply) }
+                    }
+                }
+                talkTurn = turn
+                val result = try {
+                    turn.await()
+                } catch (e: CancellationException) {
+                    // The chat ending goes on ending; End only dropped this request, and the chat is Ready again.
+                    currentCoroutineContext().ensureActive()
+                    null
+                } finally {
+                    if (talkTurn === turn) talkTurn = null
+                    closeTalkAudio()
+                }
+                // "Stop" said, or a microphone that can't record: the chat ends, as the chained chat does.
+                if (result == Turn.End) break
+            }
+        } finally {
+            if (talkPresses === presses) talkPresses = null
+            talkTurn = null
+            appScope.launch { audio.ttsLease(gateway, active = false, profile) }
+        }
+    }
+
+    /** In Talk, waits at Ready for a press, unless the chat's first press is still to be recorded. */
+    private suspend fun awaitTalk() {
+        val presses = talkPresses ?: return
+        if (talkArmed) {
+            talkArmed = false
+        } else {
+            _chat.update { it.copy(phase = VoicePhase.Ready, level = 0f, hearing = false, working = null, bargeIn = false) }
+            // Out of sight, Talk doesn't wait at Ready: the chat ends.
+            if (outOfSight) {
+                stopChat()
+                currentCoroutineContext().ensureActive()
+            }
+            presses.receive()
+        }
+        talkSend = false
+    }
+
+    /**
+     * Nothing to send. Talk was sent on purpose, so it says it caught nothing, and is Ready again with nothing
+     * sent; the chained chat listens again quietly, as before.
+     */
+    private suspend fun talkSilence(): Heard {
+        if (talkPresses != null) {
+            val why = runCatching { getString(Res.string.voice_error_nothing_heard) }.getOrNull() ?: NOTHING_HEARD
+            _chat.update { it.copy(error = why) }
+        }
+        return Heard.Silence
+    }
+
+    private fun closeTalkAudio() {
+        chainedAudio?.let { chainedAudio = null; it() }
+    }
+
+    /** Talk is Ready: record the next request (the Mic button, or the earphones). */
+    fun talk() {
+        if (_chat.value.phase == VoicePhase.Ready && chatJob?.isActive == true) {
+            talkPresses?.trySend(Unit)
+        }
+    }
+
+    /**
+     * End. In Talk, a request under way is dropped, unsent if it's still being recorded or written down, and
+     * the chat is Ready again; at Ready, End closes the chat. Any other voice ends as [stopChat] ends it.
+     */
+    fun end() {
+        val turn = talkTurn
+        if (_chat.value.manual && _chat.value.phase != VoicePhase.Ready && turn != null && turn.isActive) {
+            turn.cancel()
+        } else {
+            stopChat()
+        }
     }
 
     /**
@@ -446,6 +673,12 @@ class VoiceController(
         chainedAudio?.let { chainedAudio = null; it() }
     }
 
+    /** Hidden End is terminal, even while the coroutine/native recorder still has cleanup to do. */
+    internal fun stopBackgroundTalk() {
+        stopChat()
+        _chat.value = VoiceChatState()
+    }
+
     /** Cuts the reply being read aloud and listens again. */
     fun skipSpeech() {
         speechJob?.cancel()
@@ -457,7 +690,10 @@ class VoiceController(
      */
     fun sendNow() {
         // As the button shows: once it has heard you, so the recording is under way and has something to send.
+        // Talk's recording can be sent from its start, heard or not.
         if (!canSendNow(_chat.value) || chatJob?.isActive != true) return
+        // A Send that lands before Talk's recording has started finishes it once it does (its first level).
+        if (_chat.value.manual) talkSend = true
         recorder.finish()
     }
 
@@ -473,14 +709,16 @@ class VoiceController(
         profile: String?,
         activity: VoiceActivity,
         cutIn: String?,
+        manualReply: ChatSession.ManualReply? = null,
+        mayOpenQuestion: Boolean = true,
     ): Turn {
         // Each turn listens over its reply afresh, a turn that starts on a question already asked included.
         echoHolds = 0
         // Hermes already waits on an answer (the chat opened from a call for one): that comes first, then the rest of
         // its turn, whose reply follows the last prompt.
-        if (cutIn == null && session.state.value.inputRequests.any(VoiceAnswers::canAsk)) {
+        if (mayOpenQuestion && cutIn == null && session.state.value.inputRequests.any(VoiceAnswers::canAsk)) {
             val from = session.state.value.messages.indexOfLast { it is ChatMessage.User } + 1
-            return finishTurn(session, from, gateway, profile, activity, streamed = false)
+            return finishTurn(session, from, gateway, profile, activity, streamed = false, manualReply = manualReply)
         }
         // What was said over the last reply was heard and written down already.
         val transcript = cutIn ?: when (val heard = hear(gateway, profile, activity)) {
@@ -490,17 +728,22 @@ class VoiceController(
             is Heard.Words -> heard.text.also { if (isVoiceStopCommand(it)) return Turn.End }
         }
 
+        currentCoroutineContext().ensureActive()
         _chat.update { it.copy(phase = VoicePhase.Thinking, caption = transcript.trim(), captionIsVoice = false) }
         val sentAt = session.state.value.messages.size
         voicedSoFar = ""
         voicedUntilAsked = false
         voiced = ""
         val cut = coroutineScope {
-            // The speech socket opens while the prompt goes out, so the first words don't wait for it.
-            val opening = async { openSpeech(gateway, profile) }
+            // Stock opens the socket while the prompt goes out. Manual still uses the same turn-start and route gates.
+            val opening = async { if (manualReply == null) openSpeech(gateway, profile) else null }
             val sent = try {
                 // What was said over a reply replaces it: a turn still running stops first.
-                if (cutIn != null) session.stopAndSubmit(transcript).outcome == SendOutcome.Sent else session.send(transcript)
+                when {
+                    cutIn != null -> session.stopAndSubmit(transcript).outcome == SendOutcome.Sent
+                    manualReply != null -> session.sendManual(transcript, manualReply)
+                    else -> session.send(transcript)
+                }
             } catch (e: Throwable) {
                 closeUnused(opening)
                 throw e
@@ -510,7 +753,7 @@ class VoiceController(
                 closeUnused(opening)
                 return@coroutineScope null
             }
-            overVoice(session, gateway, profile, activity) { voiceAsWritten(session, sentAt, opening) }
+            overVoice(session, gateway, profile, activity) { voiceAsWritten(session, sentAt, opening, waitForStart = manualReply == null) }
         } ?: return Turn.Failed
         val voiced = when (cut) {
             is Cut.Over -> return cut.turn
@@ -519,15 +762,17 @@ class VoiceController(
         // Skipped while the agent is still at work: listen again now rather than once it's done. Anything it then
         // waits on is asked at the start of the next turn.
         if (voiced == Voiced.Skipped) return Turn.Done
-        return finishTurn(session, sentAt, gateway, profile, activity, streamed = voiced == Voiced.Yes)
+        return finishTurn(session, sentAt, gateway, profile, activity, streamed = voiced == Voiced.Yes, manualReply = manualReply)
     }
 
     /** The reply once the prompt has gone, voiced as it's written where the gateway can. */
-    private suspend fun voiceAsWritten(session: ChatSession, sentAt: Int, opening: Deferred<SpeechStream?>): Voiced {
+    private suspend fun voiceAsWritten(
+        session: ChatSession, sentAt: Int, opening: Deferred<SpeechStream?>, waitForStart: Boolean,
+    ): Voiced {
         var handedOver = false
         try {
-            // The turn starts once the gateway takes it.
-            withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
+            // Manual submit has already published Running or observed its owned terminal before ACK.
+            if (waitForStart) withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
             val stream = opening.await()
             handedOver = true
             // Voiced while it's written where the gateway can; otherwise read out once it's done.
@@ -710,6 +955,7 @@ class VoiceController(
         profile: String?,
         activity: VoiceActivity,
         streamed: Boolean,
+        manualReply: ChatSession.ManualReply?,
     ): Turn {
         val pointedAt = mutableSetOf<String>()
         var stopped = false
@@ -717,41 +963,53 @@ class VoiceController(
             // The microphone listens over the agent at work, but not while it asks: that takes the microphone itself. Nor
             // while the turn waits on something said to be answered elsewhere ("unlock the phone"): what's said then
             // is about that, and a cut-in would stop the turn that's waiting.
-            val chat = if (session.state.value.inputRequests.isNotEmpty()) {
-                nextStop(session, pointedAt)
+            val chat = if (voiceInputs(session, manualReply, session.state.value).isNotEmpty()) {
+                nextStop(session, pointedAt, manualReply)
             } else {
-                when (val cut = overVoice(session, gateway, profile, activity, voice = false) { nextStop(session, pointedAt) }) {
+                when (val cut = overVoice(session, gateway, profile, activity, voice = false) { nextStop(session, pointedAt, manualReply) }) {
                     is Cut.Over -> return cut.turn
                     is Cut.Done -> cut.value
                 }
             }
-            val request = askable(chat)
+            if (manualSettlementFailed(manualReply)) return Turn.Failed
+            val inputs = voiceInputs(session, manualReply, chat)
+            val request = askable(inputs)
             if (request != null) {
                 stopped = true
-                if (!askAloud(session, request, gateway, profile, activity)) return Turn.End
+                val done = duringManualPrompt(session, manualReply, request) { allowed ->
+                    askAloud(session, request, gateway, profile, activity, manualReply, allowed)
+                }
+                if (!done) return Turn.End
                 _chat.update { it.copy(phase = VoicePhase.Thinking) }
                 continue
             }
             // A password or a code is never said aloud, nor an approval taken from a locked phone: the turn waits,
             // and the voice says so once.
-            val typed = chat.inputRequests.firstOrNull { it.id !in pointedAt }
+            val typed = inputs.firstOrNull { it.id !in pointedAt }
             if (typed != null) {
                 stopped = true
                 pointedAt += typed.id
-                val said = if (typed is InputRequest.Approval) {
-                    getString(Res.string.voice_said_unlock_for_approval)
-                } else {
-                    getString(Res.string.voice_said_type_in_chat)
+                duringManualPrompt(session, manualReply, typed) { allowed ->
+                    val said = if (typed is InputRequest.Approval) {
+                        getString(Res.string.voice_said_unlock_for_approval)
+                    } else {
+                        getString(Res.string.voice_said_type_in_chat)
+                    }
+                    if (allowed()) {
+                        _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
+                        speak(said, gateway, profile, allowed)
+                    }
+                    true
                 }
-                _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
-                speak(said, gateway, profile)
                 _chat.update { it.copy(phase = VoicePhase.Thinking) }
                 continue
             }
-            if (!chat.running && chat.inputRequests.none(VoiceAnswers::canAsk)) break
+            if (turnSettled(chat, manualReply) && inputs.none(VoiceAnswers::canAsk)) break
         }
         val messages = session.state.value.messages
         val text = when {
+            // Manual speaks only the owned completion body, not the transcript's merged draft/terminal row.
+            manualReply != null -> session.takeManualFinal(manualReply)?.let(::speakableText).orEmpty()
             // All of it was voiced as it was written.
             streamed && !stopped && !voicedUntilAsked -> ""
             // Voiced up to where it stopped to ask: the rest of it, which the one-shot voice reads as plain text.
@@ -773,27 +1031,77 @@ class VoiceController(
      * [pointedAt], or ends. Looked at again now and then too: an approval held back while the phone was locked can
      * be asked once it isn't.
      */
-    private suspend fun nextStop(session: ChatSession, pointedAt: Set<String>): ChatState {
+    private suspend fun nextStop(session: ChatSession, pointedAt: Set<String>, manualReply: ChatSession.ManualReply?): ChatState {
+        val changes = promptChanges(session, manualReply)
+        fun waiting(chat: ChatState): Boolean {
+            val inputs = voiceInputs(session, manualReply, chat)
+            return askable(inputs) != null || inputs.any { it.id !in pointedAt }
+        }
         while (true) {
             val chat = withTimeoutOrNull(LOCK_CHECK_MS) {
-                session.state.first { !it.running || askable(it) != null || it.inputRequests.any { r -> r.id !in pointedAt } }
+                changes.first { turnSettled(it, manualReply) || waiting(it) }
             } ?: session.state.value
-            val waiting = askable(chat) != null || chat.inputRequests.any { it.id !in pointedAt }
-            if (waiting || !chat.running && chat.inputRequests.none(VoiceAnswers::canAsk)) return chat
+            if (manualSettlementFailed(manualReply) || waiting(chat) ||
+                turnSettled(chat, manualReply) && voiceInputs(session, manualReply, chat).none(VoiceAnswers::canAsk)) return chat
         }
     }
 
+    private fun ownsSubmittedPrompts(reply: ChatSession.ManualReply?) =
+        reply != null && reply.settlement.value != ChatSession.ManualReply.Settlement.Shared
+
+    private fun voiceInputs(session: ChatSession, reply: ChatSession.ManualReply?, chat: ChatState): List<InputRequest> =
+        if (!ownsSubmittedPrompts(reply)) chat.inputRequests else chat.inputRequests.filter { session.ownsManualPrompt(reply!!, it) }
+
+    private fun promptChanges(session: ChatSession, reply: ChatSession.ManualReply?) =
+        if (reply == null) session.state else combine(session.state, reply.settlement, reply.promptExecution) { _, _, _ -> session.state.value }
+
+    /** Revocation ends only this owned prompt interaction, not the enclosing Manual turn. */
+    private suspend fun duringManualPrompt(
+        session: ChatSession, reply: ChatSession.ManualReply?, request: InputRequest, work: suspend (() -> Boolean) -> Boolean,
+    ): Boolean = coroutineScope {
+        if (!ownsSubmittedPrompts(reply)) return@coroutineScope work { true }
+        val owner = checkNotNull(reply)
+        val allowed = { session.ownsManualPrompt(owner, request) }
+        if (!allowed()) return@coroutineScope true
+        val retired = async { promptChanges(session, owner).first { !allowed() } }
+        val action = async { if (allowed()) work(allowed) else true }
+        select {
+            action.onAwait { result -> retired.cancel(); result }
+            retired.onAwait { action.cancelAndJoin(); true }
+        }
+    }
+
+    private fun manualSettlementFailed(reply: ChatSession.ManualReply?): Boolean = when (reply?.settlement?.value) {
+        ChatSession.ManualReply.Settlement.Uncertain, ChatSession.ManualReply.Settlement.Overflow -> true
+        else -> false
+    }
+
+    // Canonical Talk's admission can be queued while a different turn sets the shared chat idle.
+    private fun turnSettled(chat: ChatState, manualReply: ChatSession.ManualReply?): Boolean = when (manualReply?.settlement?.value) {
+        null, ChatSession.ManualReply.Settlement.Shared -> !chat.running
+        ChatSession.ManualReply.Settlement.Pending -> false
+        else -> true
+    }
+
     /** What's said next, as [Heard] tells. An error on show stays through silence, and goes once words come. */
-    private suspend fun hear(gateway: GatewayUrl, profile: String?, activity: VoiceActivity): Heard {
+    private suspend fun hear(gateway: GatewayUrl, profile: String?, activity: VoiceActivity, allowed: () -> Boolean = { true }): Heard {
         while (true) {
+            // Talk records only on a press.
+            awaitTalk()
+            if (!allowed()) return Heard.Broken
             _chat.update { it.copy(phase = VoicePhase.Listening, level = 0f, hearing = false) }
             // Muted: the microphone stays shut until it's unmuted, between turns and for a question asked aloud alike.
             _chat.first { !it.muted }
             val recording = try {
                 unlessMuted({ null }) {
+                    if (!allowed()) return@unlessMuted null
                     recorder.record(
                         activity,
-                        onLevel = { level -> _chat.update { it.copy(level = level) } },
+                        onLevel = { level ->
+                            // Send asked for before the recorder started, which forgets it then.
+                            if (talkSend) recorder.finish()
+                            _chat.update { it.copy(level = level) }
+                        },
                         onSpeech = { _chat.update { it.copy(hearing = true) } },
                     )
                 }
@@ -803,9 +1111,10 @@ class VoiceController(
                 _chat.update { it.copy(error = e.message ?: getString(Res.string.voice_error_microphone)) }
                 return Heard.Broken
             }
+            if (!allowed()) return Heard.Broken
             // Cut off by Mute: the sentence is dropped, and it listens afresh once unmuted.
             if (recording == null) continue
-            if (!recording.heardSpeech) return Heard.Silence
+            if (!recording.heardSpeech) return talkSilence()
             _chat.update { it.copy(phase = VoicePhase.Transcribing, level = 0f, hearing = false) }
             val transcript = when (val result = audio.transcribe(gateway, recording.bytes, recording.mimeType, profile)) {
                 is ApiResult.Success -> result.value
@@ -818,7 +1127,7 @@ class VoiceController(
             if (_chat.value.muted) continue
             // From here, an error on show is this turn's own.
             _chat.update { it.copy(error = null) }
-            return if (transcript.isBlank()) Heard.Silence else Heard.Words(transcript)
+            return if (transcript.isBlank()) talkSilence() else Heard.Words(transcript)
         }
     }
 
@@ -848,7 +1157,7 @@ class VoiceController(
     }
 
     /** The question or approval Hermes waits on in [chat] that can be answered aloud. */
-    private fun askable(chat: ChatState): InputRequest? = chat.inputRequests.firstOrNull {
+    private fun askable(inputs: List<InputRequest>): InputRequest? = inputs.firstOrNull {
         VoiceAnswers.canAsk(it) && (it !is InputRequest.Approval || !deviceLock.locked())
     }
 
@@ -863,29 +1172,33 @@ class VoiceController(
         gateway: GatewayUrl,
         profile: String?,
         activity: VoiceActivity,
+        manualReply: ChatSession.ManualReply?,
+        allowed: () -> Boolean,
     ): Boolean {
+        if (!allowed()) return true
         val answer = when (request) {
             is InputRequest.Approval -> {
-                val choice = askUntilClear(session, request, VoiceAnswers.approvalPrompt(request), gateway, profile, activity) {
+                val choice = askUntilClear(session, request, VoiceAnswers.approvalPrompt(request), gateway, profile, activity, allowed) {
                     VoiceAnswers.approval(request, it)
-                } ?: return answeredElsewhere(session, request)
+                } ?: return !allowed() || answeredElsewhere(session, request)
                 InputAnswers.approval(choice)
             }
             is InputRequest.Clarify -> {
                 val answers = request.questions.map { question ->
-                    askUntilClear(session, request, VoiceAnswers.questionPrompt(question), gateway, profile, activity) {
+                    askUntilClear(session, request, VoiceAnswers.questionPrompt(question), gateway, profile, activity, allowed) {
                         VoiceAnswers.clarify(question, it).takeIf { picked -> picked.isNotEmpty() }
-                    } ?: return answeredElsewhere(session, request)
+                    } ?: return !allowed() || answeredElsewhere(session, request)
                 }
                 InputAnswers.clarify(request, answers)
             }
             else -> return true
         }
         // Answered on the screen while it was being said: the gateway takes the first answer only.
-        if (answeredElsewhere(session, request)) return true
+        if (!allowed() || answeredElsewhere(session, request)) return true
         // The phone locked while it was asked: whoever is near it doesn't get to approve. It's asked again unlocked.
         if (request is InputRequest.Approval && deviceLock.locked()) return true
-        if (!session.answer(request, answer)) {
+        if (!allowed()) return true
+        if (!session.answer(request, answer, manualReply)) {
             _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send_answer)) }
             return false
         }
@@ -907,19 +1220,20 @@ class VoiceController(
         gateway: GatewayUrl,
         profile: String?,
         activity: VoiceActivity,
+        allowed: () -> Boolean,
         heard: (String) -> T?,
     ): T? {
         var tries = 0
         var say = true
         while (tries < MAX_ASKS) {
-            if (answeredElsewhere(session, request)) return null
+            if (!allowed() || answeredElsewhere(session, request)) return null
             if (say) {
                 val said = if (tries == 0) prompt else getString(Res.string.voice_said_again, prompt)
                 _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
-                speak(said, gateway, profile)
-                if (answeredElsewhere(session, request)) return null
+                speak(said, gateway, profile, allowed)
+                if (!allowed() || answeredElsewhere(session, request)) return null
             }
-            val transcript = when (val result = hear(gateway, profile, activity)) {
+            val transcript = when (val result = hear(gateway, profile, activity, allowed)) {
                 Heard.Broken -> return null
                 // Nothing said listens on; a recording that couldn't be written down counts as a try.
                 Heard.Silence -> {
@@ -939,10 +1253,11 @@ class VoiceController(
             tries++
             say = true
         }
+        if (!allowed()) return null
         // The chat ends here, so it says why, and where the question went.
         val said = getString(Res.string.voice_said_waiting_in_chat)
         _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
-        speak(said, gateway, profile)
+        speak(said, gateway, profile, allowed)
         return null
     }
 
@@ -1070,13 +1385,12 @@ class VoiceController(
     }
 
     /** Reads [text] aloud in the voice chat; Skip cuts it. */
-    private suspend fun speak(text: String, gateway: GatewayUrl, profile: String?) = coroutineScope {
+    private suspend fun speak(text: String, gateway: GatewayUrl, profile: String?, allowed: () -> Boolean = { true }) = coroutineScope {
         voiced = text
         // A child of the conversation, so ending the chat stops the voice; skipping cancels only this.
-        val job = launch { voice(text, gateway, profile) { error -> _chat.update { it.copy(error = error) } } }
+        val job = launch { voice(text, gateway, profile, allowed = allowed) { error -> _chat.update { it.copy(error = error) } } }
         speechJob = job
-        job.join()
-        speechJob = null
+        try { job.join() } finally { if (speechJob === job) speechJob = null }
     }
 
     /**
@@ -1090,11 +1404,13 @@ class VoiceController(
         gateway: GatewayUrl,
         profile: String?,
         keptAs: String? = null,
+        allowed: () -> Boolean = { true },
         onError: (String) -> Unit,
     ) = coroutineScope {
         val clips = Channel<SpokenAudio>(capacity = 1)
         launch {
             for (chunk in speechChunks(text)) {
+                if (!allowed()) break
                 val clip = keptAs?.let { readAloudVoices.piece(it, chunk) } ?: when (val result = audio.speak(gateway, chunk, profile)) {
                     is ApiResult.Success -> result.value.also { made -> keptAs?.let { readAloudVoices.keep(it, chunk, made) } }
                     else -> {
@@ -1107,6 +1423,7 @@ class VoiceController(
             clips.close()
         }
         for (clip in clips) {
+            if (!allowed()) continue
             try {
                 playing.value = true
                 player.play(clip)
@@ -1134,6 +1451,7 @@ class VoiceController(
         // Another screen's or window's reading stops: the player and its Pause are one for all, and so is the hold.
         Readings.current?.takeIf { it !== this }?.stopReading()
         Readings.current = this
+        VoiceChats.readingChanged()
         // Started from the screen, so Herald is in sight.
         away = false
         _reading.value = ReadAloudState(key)
@@ -1200,7 +1518,10 @@ class VoiceController(
 
     /** Lets the hold go if this controller took it: the keep-alive is the app's, and another screen's reading may hold it. */
     private fun releaseReading() {
-        if (Readings.current === this) Readings.current = null
+        if (Readings.current === this) {
+            Readings.current = null
+            VoiceChats.readingChanged()
+        }
         if (!readingHeld) return
         readingHeld = false
         readAloudKeepAlive?.release()
@@ -1239,7 +1560,7 @@ class VoiceController(
         val device = deviceDictation?.takeIf { engine == DictationEngine.Device && it.available() }
         dictating = device
         dictationFinished = false
-        dictationJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (device != null) {
                     val text = try {
@@ -1292,6 +1613,10 @@ class VoiceController(
                 _dictation.value = DictationState(error = e.message ?: getString(Res.string.voice_error_microphone))
             }
         }
+        dictationJob = job
+        VoiceChats.dictationStarted(job)
+        job.invokeOnCompletion { VoiceChats.dictationEnded(job) }
+        job.start()
     }
 
     fun finishDictation() {
@@ -1315,12 +1640,18 @@ class VoiceController(
     }
 
     private companion object {
+        /** The words where the catalogue can't be read (host tests); the app says them in its language. */
+        const val NOTHING_HEARD = "Didn't catch anything."
+        const val LIVE_UNAVAILABLE = "Live voice isn't set up for this profile on your gateway. Turn Phone Live off to record requests instead."
+
         const val MAX_FAILURES = 3
         /**
          * How long a new chat waits for earlier ones to let their route go. Past it, it goes on regardless: the
          * microphone lets go within a frame of the cancel, so what's still slow then is a socket closing.
          */
         const val WIND_DOWN_MS = 2_000L
+        /** Bounded wait for the platform foreground service to acknowledge foreground admission on background Talk. */
+        const val BACKGROUND_ADMISSION_TIMEOUT_MS = 5_000L
         /** Holds nobody talked through before the rest of a reply plays without listening over it. */
         const val MAX_ECHO_HOLDS = 2
         /** Times a question is asked before it's left for the screen. */
@@ -1350,16 +1681,44 @@ private object Readings {
  * speak for another. All on the main thread, as the voice chat is.
  */
 internal object VoiceChats {
-    private class Chat(val job: Job, val owner: Any, val stop: () -> Unit)
+    private class Chat(val job: Job, val owner: VoiceController, val manual: Boolean, val hidden: Boolean, val stop: () -> Unit)
 
     private val running = MutableStateFlow(emptyList<Chat>())
+    private val dictations = MutableStateFlow(emptyList<Job>())
+    private val _changes = MutableStateFlow(0L)
 
-    fun started(job: Job, owner: Any, stop: () -> Unit) = running.update { it + Chat(job, owner, stop) }
+    /** Increments whenever an app-wide voice chat, dictation, or Read aloud session starts or stops. */
+    val changes: StateFlow<Long> = _changes.asStateFlow()
 
-    fun ended(job: Job) = running.update { chats -> chats.filterNot { it.job === job } }
+    fun started(job: Job, owner: VoiceController, manual: Boolean = false, hidden: Boolean = false, stop: () -> Unit) {
+        running.update { it + Chat(job, owner, manual, hidden, stop) }
+        _changes.update { it + 1 }
+    }
+
+    fun ended(job: Job) {
+        running.update { chats -> chats.filterNot { it.job === job } }
+        _changes.update { it + 1 }
+    }
 
     /** Chats that didn't let go in time: stuck, so no later chat waits on them. */
-    fun forget(jobs: List<Job>) = running.update { chats -> chats.filterNot { chat -> !chat.job.isCompleted && jobs.any { it === chat.job } } }
+    fun forget(jobs: List<Job>) {
+        running.update { chats -> chats.filterNot { chat -> !chat.job.isCompleted && jobs.any { it === chat.job } } }
+        _changes.update { it + 1 }
+    }
+
+    fun dictationStarted(job: Job) {
+        dictations.update { it + job }
+        _changes.update { it + 1 }
+    }
+
+    fun dictationEnded(job: Job) {
+        dictations.update { list -> list.filterNot { it === job } }
+        _changes.update { it + 1 }
+    }
+
+    fun readingChanged() {
+        _changes.update { it + 1 }
+    }
 
     private class Quiet(val owner: Any, val quiet: () -> Unit)
 
@@ -1380,6 +1739,24 @@ internal object VoiceChats {
      * up for good.
      */
     val on: Boolean get() = running.value.any { !it.job.isCancelled && !it.job.isCompleted }
+
+    private val manualChat: Chat?
+        get() = running.value.lastOrNull {
+            it.manual && !it.job.isCancelled && !it.job.isCompleted &&
+                it.owner.chat.value.manual && it.owner.chat.value.phase != VoicePhase.Off
+        }
+
+    /** The active manual Talk controller anywhere in the app (foreground screen or background owner), or null. */
+    val activeManual: VoiceController? get() = manualChat?.owner
+
+    /** The active manual controller only if it owns a hidden-started turn. */
+    val activeBackgroundTalk: VoiceController? get() = manualChat?.takeIf { it.hidden }?.owner
+
+    /** True while any dictation is recording or transcribing. */
+    val dictating: Boolean get() = dictations.value.any { !it.isCancelled && !it.isCompleted }
+
+    /** True while any Read aloud session is active. */
+    val reading: Boolean get() = Readings.current?.reading?.value?.key != null
 
     /**
      * Ends every chat [owner] doesn't run ([stop]) and quiets the other screens' dictation and Read aloud ([quietWith]),
