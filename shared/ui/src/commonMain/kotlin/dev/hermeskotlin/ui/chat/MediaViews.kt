@@ -1,7 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.ui.fullScreenDialogProperties
-import dev.hermeskotlin.ui.clearOfWindowControls
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
@@ -11,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -54,6 +54,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -69,6 +70,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -87,6 +89,7 @@ import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.label
@@ -128,6 +131,7 @@ internal fun ReplyMediaList(
     gallery: List<ReplyMedia> = remember(media) { replyGalleryImages(media) },
     showGallery: Boolean = true,
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
+    messageKey: String = "",
 ) {
     val gallerySources = remember(gallery) { gallery.map { it.source }.toSet() }
     val files = LocalWidgetFiles.current
@@ -143,7 +147,7 @@ internal fun ReplyMediaList(
         media.forEach { item -> key(item.source) {
             val file = widgetFile(item)
             when {
-                file != null && files != null -> InlineWidget(item, file, files)
+                file != null && files != null -> InlineWidget(item, file, files, messageKey)
                 item.isImage && item.source in gallerySources -> {
                     if (showGallery && item.source == gallery.first().source) imageState.content(gallery)
                 }
@@ -166,6 +170,7 @@ internal fun ReplyImage(
     viewerGallery: ViewerGallery? = null,
     stablePreview: Boolean = false,
     onRetry: () -> Unit = {},
+    thumbnails: (@Composable () -> Unit)? = null,
 ) {
     val open = LocalOpenImage.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
@@ -196,58 +201,85 @@ internal fun ReplyImage(
         }
     } ?: Modifier
     if (consentHost != null && ratio == null) {
-        WebImageConsent(consentHost, onAllowWebImage)
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WebImageConsent(consentHost, onAllowWebImage)
+            thumbnails?.invoke()
+        }
         return
     }
     val canAllowWeb = consentHost != null
     val canOpen = !canAllowWeb && selected?.painter != null
     val canRetry = !canAllowWeb && selected?.loadFailed == true
-    Box(
-        Modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .then(gallerySize)
-            .clip(shape)
-            .border(1.dp, Theme[colors][stroke], shape)
-            .background(Theme[colors][surface])
-            .handCursor(canAllowWeb || canOpen || canRetry)
-            .clickable(enabled = canAllowWeb || canOpen || canRetry) {
-                when {
-                    canAllowWeb -> onAllowWebImage()
-                    canOpen -> {
-                        viewerGallery?.select(item)
-                        open(request)
-                    }
-                    else -> {
-                        selected?.retry?.invoke()
-                        onRetry()
-                    }
-                }
-            },
-        contentAlignment = Alignment.Center,
+    val readyImageBytes = selected?.takeUnless { it.loading }?.data?.bytes
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        Modifier.widthIn(max = 420.dp).fillMaxWidth()
+            .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface])
+            .then(if (isDesktop) Modifier.hoverable(hover).onFocusChanged { focused = it.hasFocus }.focusGroup() else Modifier),
     ) {
-        val painter = shown?.painter
-        when {
-            consentHost != null -> WebImageConsent(consentHost, onAllowWebImage, framed = false)
-            painter != null -> Image(
-                painter = painter,
-                contentDescription = shown.image.name,
-                contentScale = ContentScale.Fit,
-                modifier = if (ratio != null) Modifier.fillMaxSize() else
-                    Modifier.fillMaxWidth().aspectRatio(pictureRatio ?: 1f).heightIn(max = 480.dp),
-            )
-            selected?.loading == false -> Row(
-                Modifier.padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
-                Column {
-                    Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
-                    if (canRetry) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(gallerySize)
+                .handCursor(canAllowWeb || canOpen || canRetry)
+                // A file that cannot be displayed can still be saved from the keyboard.
+                .then(if (isDesktop && !canOpen && readyImageBytes != null) Modifier.focusable() else Modifier)
+                .clickable(enabled = canAllowWeb || canOpen || canRetry) {
+                    when {
+                        canAllowWeb -> onAllowWebImage()
+                        canOpen -> {
+                            viewerGallery?.select(item)
+                            open(request)
+                        }
+                        else -> {
+                            selected?.retry?.invoke()
+                            onRetry()
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val painter = shown?.painter
+            when {
+                consentHost != null -> WebImageConsent(consentHost, onAllowWebImage, framed = false)
+                painter != null -> Image(
+                    painter = painter,
+                    contentDescription = shown.image.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = if (ratio != null) Modifier.fillMaxSize() else
+                        Modifier.fillMaxWidth().aspectRatio(pictureRatio ?: 1f).heightIn(max = 480.dp),
+                )
+                selected?.loading == false -> Row(
+                    Modifier.padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UnstyledIcon(Lucide.ImageOff, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(stringResource(Res.string.chat_load_failed_named, item.name), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary])
+                        if (canRetry) Text(stringResource(if (isDesktop) Res.string.chat_retry_click else Res.string.chat_retry_tap), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+                    }
                 }
+                else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
             }
-            else -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { Spinner() }
+        }
+        if (thumbnails != null) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                thumbnails()
+            }
+        }
+        if (!canAllowWeb) {
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+            ReplyFile(
+                item,
+                insidePreview = true,
+                imageBytes = readyImageBytes,
+                visible = !isDesktop || hovered || focused,
+            )
+        } else {
+            Spacer(Modifier.height(MinTouchTarget + 1.dp))
         }
     }
 }
@@ -300,29 +332,59 @@ internal fun webHost(source: String): String? {
     return source.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@')
 }
 
+/** The shared frame and file actions for a preview rendered in the chat. */
+@Composable
+internal fun InlineFilePreviewFrame(
+    item: ReplyMedia,
+    maxWidth: Dp,
+    download: (suspend () -> FileDownload)?,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    Column(
+        Modifier.widthIn(max = maxWidth).fillMaxWidth()
+            .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface]),
+    ) {
+        ReplyFile(item, download = download, insidePreview = true)
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Theme[colors][stroke]))
+        content()
+    }
+}
+
 /** A delivered file: its name, with Save and Share. */
 @Composable
-internal fun ReplyFile(item: ReplyMedia, download: (suspend () -> FileDownload)? = null) {
+internal fun ReplyFile(
+    item: ReplyMedia,
+    download: (suspend () -> FileDownload)? = null,
+    insidePreview: Boolean = false,
+    imageBytes: ByteArray? = null,
+    visible: Boolean = true,
+) {
     val load = LocalMediaLoader.current
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+    val imageActions = insidePreview && item.isImage
+    val enabled = !imageActions || imageBytes != null
 
-    fun withBytes(action: suspend (ByteArray) -> Unit) {
-        if (busy) return
+    fun withBytes(action: suspend (ByteArray, String) -> Unit) {
+        if (busy || !enabled) return
         busy = true
         scope.launch {
             try {
-                if (download != null) {
-                    when (val result = download()) {
-                        is FileDownload.Ready -> action(result.bytes)
+                when {
+                    imageActions -> imageBytes?.let { action(it, item.name.withImageExtension(it)) }
+                    download != null -> when (val result = download()) {
+                        is FileDownload.Ready -> action(result.bytes, item.name)
                         is FileDownload.Failed -> notify(fileProblemWords(result.problem))
                     }
-                } else {
-                    val bytes = load(item.source)
-                    if (bytes == null) notify(getString(Res.string.chat_get_failed_named, item.name)) else action(bytes)
+                    else -> {
+                        val bytes = load(item.source)
+                        if (bytes == null) notify(getString(Res.string.chat_get_failed_named, item.name))
+                        else action(bytes, item.name)
+                    }
                 }
             } finally {
                 busy = false
@@ -330,27 +392,46 @@ internal fun ReplyFile(item: ReplyMedia, download: (suspend () -> FileDownload)?
         }
     }
 
+    // Keep an in-flight file action alive when the pointer leaves the image.
+    if (!visible) {
+        Spacer(Modifier.height(MinTouchTarget))
+        return
+    }
+    val container = if (insidePreview) Modifier.fillMaxWidth() else Modifier
+        .widthIn(max = 420.dp)
+        .fillMaxWidth()
+        .clip(shape)
+        .border(1.dp, Theme[colors][stroke], shape)
+        .background(Theme[colors][surface])
+    val verticalPadding = if (insidePreview) 0.dp else 6.dp
     Row(
-        Modifier
-            .widthIn(max = 420.dp)
-            .fillMaxWidth()
-            .clip(shape)
-            .border(1.dp, Theme[colors][stroke], shape)
-            .background(Theme[colors][surface])
-            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (insidePreview) 0.dp else 10.dp),
     ) {
-        UnstyledIcon(Lucide.File, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(22.dp))
-        Column(Modifier.weight(1f)) {
+        if (!insidePreview) {
+            UnstyledIcon(Lucide.File, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(22.dp))
+        }
+        if (imageActions) {
+            Spacer(Modifier.weight(1f))
+        } else Column(Modifier.weight(1f)) {
             Text(item.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.name.substringAfterLast('.', stringResource(Res.string.chat_kind_file)).uppercase(), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+            if (!insidePreview) {
+                Text(item.name.substringAfterLast('.', stringResource(Res.string.chat_kind_file)).uppercase(), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+            }
         }
         if (busy) {
-            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
+            val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
+            Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
-            IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), onClick = { withBytes { notify(actions.save(it, item.name)) } })
-            IconButton(shareIcon, contentDescription = shareNamed(item.name), onClick = { withBytes { actions.shareFailure(it, item.name)?.let(notify) } })
+            IconButton(
+                Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
+                onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)) } },
+            )
+            IconButton(
+                shareIcon, contentDescription = shareNamed(item.name), enabled = enabled,
+                onClick = { withBytes { bytes, name -> actions.shareFailure(bytes, name)?.let(notify) } },
+            )
         }
     }
 }
@@ -403,7 +484,7 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     val stripHover = remember { MutableInteractionSource() }
     val stripHovered by stripHover.collectIsHoveredAsState()
     LaunchedEffect(gallery == null) { if (gallery == null) chrome.show() }
-    AutoHideViewerChrome(chrome, toolbarHovered || stripHovered, enabled = gallery != null)
+    AutoHideViewerChrome(chrome, toolbarHovered || stripHovered, enabled = true)
 
     Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
         val focus = remember { FocusRequester() }
@@ -411,21 +492,14 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
             chrome.toggle()
             if (isDesktop) focus.requestFocus()
         }
-        Box(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = gallery != null, focus = focus)) {
-            val toggle = if (gallery != null) {
-                val label = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
-                Modifier.semantics { onClick(label) { toggleControls(); true } }
-            } else Modifier
-            val gestures = if (gallery != null || canZoom) {
-                Modifier.pointerInput(gallery) {
-                    detectTapGestures(
-                        onTap = if (gallery != null) ({ toggleControls() }) else null,
-                        onDoubleTap = { zoomOnDoubleTap() },
-                    )
-                }
-            } else Modifier
+        Column(Modifier.fillMaxSize().background(Color.Black).viewerChromeInput(chrome, gallery, autoHide = true, focus = focus)) {
+            val toggleLabel = stringResource(if (chrome.visible) Res.string.chat_picture_hide_controls else Res.string.chat_picture_show_controls)
+            val toggle = Modifier.semantics { onClick(toggleLabel) { toggleControls(); true } }
+            val gestures = Modifier.pointerInput(gallery) {
+                detectTapGestures(onTap = { toggleControls() }, onDoubleTap = { zoomOnDoubleTap() })
+            }
             Box(
-                Modifier.fillMaxSize().then(toggle).then(gestures),
+                Modifier.weight(1f).fillMaxWidth().clipToBounds().then(toggle).then(gestures),
                 contentAlignment = Alignment.Center,
             ) {
                 val painter = shownPicture?.painter
@@ -440,7 +514,8 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                         painter = painter,
                         contentDescription = shownPicture.image.name,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().transformable(transform)
+                        modifier = Modifier.fillMaxSize()
+                            .transformable(transform)
                             .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
                     )
                     else -> {
@@ -457,77 +532,86 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                         }
                     }
                 }
-            }
-            if (gallery == null || chrome.visible) Row(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f)).clearOfWindowControls()
-                    .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp)
-                    .hoverable(toolbarHover)
-                    .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = onDismiss, tint = Color.White)
-                Text(
-                    image.name,
-                    style = Theme[typography][label],
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                )
-                val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || !selectedPicture.loading }
-                IconButton(
-                    Lucide.Download,
-                    contentDescription = stringResource(Res.string.chat_save),
-                    onClick = { ready?.let { scope.launch { notice = actions.save(it, image.name.withImageExtension(it)) } } },
-                    enabled = ready != null,
-                    tint = Color.White,
-                )
-                IconButton(
-                    shareIcon,
-                    contentDescription = shareText(),
-                    onClick = {
-                        if (ready != null && !opening) {
-                            notice = null
-                            opening = true
-                            scope.launch {
-                                try {
-                                    notice = actions.shareFailure(ready, image.name.withImageExtension(ready))
-                                } finally {
-                                    opening = false
-                                }
-                            }
-                        }
-                    },
-                    enabled = ready != null && !opening,
-                    tint = Color.White,
-                )
-            }
-            if (chrome.visible && gallery != null) {
-                CompositionLocalProvider(LocalMediaLoader provides load) {
-                    GalleryThumbnails(
-                        gallery,
-                        Modifier.align(Alignment.BottomCenter)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                            .padding(8.dp).widthIn(max = 420.dp)
-                            .onFocusChanged { chrome.stripFocused = it.hasFocus }.focusGroup()
-                            .hoverable(stripHover)
-                            .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(Theme[radii][radiusMedium]))
-                            .padding(6.dp),
+                notice?.let {
+                    Text(
+                        it,
+                        style = Theme[typography][bodySmall],
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp, start = 24.dp, end = 24.dp)
+                            .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(Theme[radii][radiusMedium]))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
             }
-            notice?.let {
-                Text(
-                    it,
-                    style = Theme[typography][bodySmall],
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = if (gallery != null && chrome.visible) 96.dp else 24.dp, start = 24.dp, end = 24.dp)
-                        .background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(Theme[radii][radiusMedium]))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
+            // Reserve the control area even when hidden so a tap never refits the picture.
+            Column(
+                Modifier.fillMaxWidth().windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (gallery != null) {
+                    Box(
+                        Modifier.fillMaxWidth().height(GalleryThumbnailHeight + 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (chrome.visible) {
+                            CompositionLocalProvider(LocalMediaLoader provides load) {
+                                GalleryThumbnails(
+                                    gallery,
+                                    Modifier.padding(horizontal = 8.dp).widthIn(max = 420.dp)
+                                        .onFocusChanged { chrome.stripFocused = it.hasFocus }.focusGroup()
+                                        .hoverable(stripHover),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (chrome.visible) Row(
+                    Modifier.fillMaxWidth().background(Color(0xFF181818)).padding(horizontal = 8.dp)
+                        .hoverable(toolbarHover)
+                        .onFocusChanged { chrome.toolbarFocused = it.hasFocus }.focusGroup(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_close), onClick = onDismiss, tint = Color.White)
+                    Text(
+                        image.name,
+                        style = Theme[typography][label],
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || !selectedPicture.loading }
+                    IconButton(
+                        Lucide.Download,
+                        contentDescription = stringResource(Res.string.chat_save),
+                        onClick = { ready?.let { scope.launch { notice = actions.save(it, image.name.withImageExtension(it)) } } },
+                        enabled = ready != null,
+                        tint = Color.White,
+                    )
+                    IconButton(
+                        shareIcon,
+                        contentDescription = shareText(),
+                        onClick = {
+                            if (ready != null && !opening) {
+                                notice = null
+                                opening = true
+                                scope.launch {
+                                    try {
+                                        notice = actions.shareFailure(ready, image.name.withImageExtension(ready))
+                                    } finally {
+                                        opening = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = ready != null && !opening,
+                        tint = Color.White,
+                    )
+                } else Spacer(Modifier.height(MinTouchTarget))
             }
         }
     }

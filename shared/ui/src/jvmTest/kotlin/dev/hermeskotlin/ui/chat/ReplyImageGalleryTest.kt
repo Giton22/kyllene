@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -443,6 +444,30 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun inlineActionsWaitForTheSelectedImageToReplaceThePreviousImage() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val next = CompletableDeferred<ByteArray>()
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == coast.source) png else next.await() }) {
+                    ReplyMediaList(listOf(coast, hills))
+                }
+            }
+        }
+        val coastPicture = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPicture).fetchSemanticsNodes().size == 1 }
+        onNode(isSelectable() and hasContentDescription(hills.name)).performClick()
+        onNode(coastPicture).performMouseInput { moveTo(center) }
+        onNodeWithContentDescription("Save Hills").assertIsNotEnabled()
+        onNodeWithContentDescription("Open in app: Hills").assertIsNotEnabled()
+        runOnIdle { next.complete(png(8, 20)) }
+        waitUntil { onAllNodes(hasContentDescription(hills.name) and !isSelectable()).fetchSemanticsNodes().size == 1 }
+        onNodeWithContentDescription("Save Hills").assertIsEnabled()
+        onNodeWithContentDescription("Open in app: Hills").assertIsEnabled()
+    }
+
+    @Test
     fun fullScreenKeepsThePreviousPictureButDisablesSaveUntilTheNextIsReady() = runDesktopComposeUiTest(width = 900, height = 600) {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
@@ -523,6 +548,23 @@ class ReplyImageGalleryTest {
         runOnIdle { pictures.value = listOf(coast) }
         onNodeWithContentDescription("Close").assertExists()
         onNodeWithContentDescription("Save").assertExists()
+    }
+
+    @Test
+    fun keyboardFocusRevealsActionsForAnUndecodableInlineImage() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val diagram = ReplyMedia("/diagram.svg", "diagram.svg", isImage = true)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { "<svg/>".encodeToByteArray() }) {
+                    ReplyMediaList(listOf(diagram))
+                }
+            }
+        }
+        waitUntil { onAllNodes(hasText("Couldn’t load diagram.svg")).fetchSemanticsNodes().size == 1 }
+        val save = onNodeWithContentDescription("Save diagram.svg")
+        save.assertDoesNotExist()
+        onRoot().performKeyInput { pressKey(Key.Tab) }
+        save.assertIsEnabled()
     }
 
     @Test

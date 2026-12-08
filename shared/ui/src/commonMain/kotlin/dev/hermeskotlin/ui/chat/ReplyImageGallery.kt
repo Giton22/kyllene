@@ -5,12 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -119,19 +117,19 @@ private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGallery
     val load = rememberGalleryLoader(timeout = INLINE_IMAGE_LOAD_TIMEOUT)
 
     CompositionLocalProvider(LocalMediaLoader provides load) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReplyImage(
-                selected,
-                webImageAllowed = gallery.canLoad(selected),
-                onAllowWebImage = { gallery.allow(selected) },
-                viewerGallery = gallery,
-                stablePreview = true,
-                onRetry = { gallery.retry(selected) },
-            )
-            if (hasThumbnails) GalleryThumbnails(gallery, Modifier.fillMaxWidth())
-        }
+        ReplyImage(
+            selected,
+            webImageAllowed = gallery.canLoad(selected),
+            onAllowWebImage = { gallery.allow(selected) },
+            viewerGallery = gallery,
+            stablePreview = true,
+            onRetry = { gallery.retry(selected) },
+            thumbnails = if (hasThumbnails) ({ GalleryThumbnails(gallery, Modifier.fillMaxWidth()) }) else null,
+        )
     }
 }
+
+internal val GalleryThumbnailHeight = 58.dp
 
 @Composable
 internal fun GalleryThumbnails(gallery: ViewerGallery, modifier: Modifier = Modifier) {
@@ -200,7 +198,7 @@ private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boole
     val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Box(
-        Modifier.size(width = 72.dp, height = 58.dp)
+        Modifier.size(width = 72.dp, height = GalleryThumbnailHeight)
             .clip(shape)
             .background(Theme[colors][surface])
             .border(if (selected) 2.dp else 1.dp, Theme[colors][if (selected) accent else stroke], shape)
