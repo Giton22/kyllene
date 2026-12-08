@@ -139,6 +139,7 @@ data class AppSettings(
      * The phone's voice chat (its Voice button, the earphones, the wake phrase) is a live call. Off, it's Talk: one
      * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
      */
+    @PhoneOnly
     val phoneLive: Boolean = false,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
