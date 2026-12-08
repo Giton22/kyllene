@@ -14,6 +14,7 @@
     <string name="chat_stop">Detener</string>
     <string name="chat_restore">Restaurar</string>
     <string name="chat_remove_named">Quitar %1$s</string>
+    <string name="chat_detail_rail_width">Ancho del panel de detalles</string>
     <string name="chat_hide_details">Ocultar detalles</string>
     <string name="chat_show_details">Mostrar detalles</string>
     <string name="chat_details_shown">Detalles visibles</string>
@@ -144,6 +145,11 @@
     <string name="chat_tool_changes">Cambios</string>
     <string name="chat_tool_error">Error</string>
     <string name="chat_tool_output">Salida</string>
+    <string name="chat_tool_no_output">No se registró ninguna salida.</string>
+    <string name="chat_tool_details_page">Detalles de las herramientas</string>
+    <string name="chat_tool_completed">Completada</string>
+    <string name="chat_tool_duration">Duración: %1$s</string>
+    <string name="chat_tool_completion_unknown">Finalización sin confirmar</string>
     <string name="chat_tool_still_running">Aún en curso…</string>
     <string name="chat_tool_risk">Esta salida parece querer dirigir al agente o llegar a secretos. Se le indicó al agente que no confíe en ella.</string>
     <string name="chat_tool_risk_found">Encontrado: %1$s</string>
