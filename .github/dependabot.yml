@@ -1,0 +1,62 @@
+version: 2
+updates:
+  # Kotlin Multiplatform, Android, Wear OS, and Desktop Gradle dependencies
+  # (gradle/libs.versions.toml and project build.gradle.kts files).
+  # Note: Gradle plugin or dependency bumps also require regenerating
+  # packaging/flatpak/gradle-sources.json via packaging/flatpak/generate-sources.py.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    ignore:
+      # Robolectric pins three Android SDK levels of this artifact (11, 13, 15)
+      # keyed by major version in gradle/robolectric.gradle.kts.
+      - dependency-name: "org.robolectric:android-all-instrumented"
+      # Compile-only API jar pinned to match the JetBrains Runtime's bundled JCEF API (1.21).
+      - dependency-name: "org.jetbrains.intellij.deps.jcef:jcef"
+      # Pinned to the Maven Central version brought in by multiplatform-markdown-renderer;
+      # Dependabot otherwise picks IntelliJ-only 4-part builds (e.g. 0.7.18.5) from the
+      # exclusiveContent intellij-dependencies repository that Gradle does not query for it.
+      - dependency-name: "org.jetbrains:markdown"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions workflows in .github/workflows/.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Desktop agent-screen Node dependencies (desktopApp/agent-screen/package.json).
+  # Note: pebbleApp/package.json is a Pebble SDK 3 watchapp manifest with no npm dependencies.
+  # Note: updating these packages requires running `npm ci` and `npm run build` in
+  # desktopApp/agent-screen to refresh the committed renderer.js.gz bundle and license notices.
+  - package-ecosystem: "npm"
+    directory: "/desktopApp/agent-screen"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

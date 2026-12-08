@@ -8,6 +8,7 @@ enum class WatchCallLine(val english: String) {
     TargetChanged("Default Call Target changed. Tap Call again."),
     Unreachable("Kyllene can't reach your gateway right now."),
     BotUnavailable("This bot is no longer available. Choose another conversation."),
+    IncomingChatUnavailable("Couldn't open the conversation for this call."),
     BotChatFailed("Couldn't open the bot's conversation."),
     TargetInvalid("Invalid Default Call Target. Choose it again on your phone."),
     TargetBotGone("That bot no longer exists. Choose another target on your phone."),

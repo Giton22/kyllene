@@ -7,6 +7,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.MarkdownElementTypes
 import org.intellij.markdown.ast.getTextInNode
 import org.intellij.markdown.html.entities.EntityConverter
+import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
 import org.intellij.markdown.html.HtmlGenerator
@@ -49,9 +50,14 @@ actual fun replyWebLinks(text: String): List<String> {
                 ?: Jsoup.parse("<a ${attributes.joinToString(" ")}>").selectFirst("a")?.attr("href")
             val bare = node.type == GFMTokenTypes.GFM_AUTOLINK
             var href = if (bare) {
-                val end = node.parent?.children?.firstOrNull {
-                    it.startOffset >= node.endOffset && it.type != MarkdownTokenTypes.TEXT
-                }?.startOffset ?: node.parent?.endOffset ?: node.endOffset
+                val parent = node.parent
+                val end = parent?.children?.firstOrNull {
+                    it.startOffset >= node.endOffset &&
+                        it.type != MarkdownTokenTypes.TEXT &&
+                        // org.jetbrains:markdown 0.7.17+ tokenizes '=' as GFMTokenTypes.EQUALS for ==highlight==;
+                        // only treat it as a boundary when it closes an enclosing HIGHLIGHT span.
+                        !(it.type == GFMTokenTypes.EQUALS && (parent.type != GFMElementTypes.HIGHLIGHT || it.startOffset < parent.endOffset - 2))
+                }?.startOffset ?: parent?.endOffset ?: node.endOffset
                 BARE_WEB_URL.find(source, node.startOffset)?.takeIf { it.range.first == node.startOffset }?.value
                     ?.take(end - node.startOffset)?.trimEnd('.', ',', ';', ':', '!', '?', '"', '\'') ?: rendered
             } else rendered

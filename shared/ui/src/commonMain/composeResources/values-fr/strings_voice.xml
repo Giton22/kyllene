@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">La conversation a changé. Choisissez-la à nouveau sur votre montre.</string>
     <string name="watch_call_unreachable">Kyllene ne parvient pas à joindre votre Gateway pour le moment.</string>
     <string name="watch_call_bot_unavailable">Ce bot n’est plus disponible. Choisissez une autre conversation.</string>
+    <string name="incoming_call_chat_unavailable">Impossible d’ouvrir la conversation pour cet appel.</string>
     <string name="watch_call_bot_chat_failed">Impossible d’ouvrir la conversation du bot.</string>
     <string name="watch_call_target_invalid">Cible d’appel par défaut non valide. Choisissez-la à nouveau sur votre téléphone.</string>
     <string name="watch_call_target_bot_gone">Ce bot n’existe plus. Choisissez une autre cible sur votre téléphone.</string>

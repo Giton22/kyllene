@@ -18,9 +18,12 @@ import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.bots.AVATAR_EDGE
 import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.call_ended
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.VoicePhase
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 
 data class PhoneCallState(
     /** Who's on the line: the chat that called. */
@@ -54,6 +58,7 @@ data class PickedUpCall(
     val caller: String,
     val request: InputRequest?,
     val agent: AgentCall? = null,
+    val scope: WatchScope? = null,
 )
 
 /**
@@ -102,9 +107,9 @@ class PhoneCallModel(
         // Counted from here, so the gateway link stays up and the chat's turns aren't notified over the call.
         relay.callStarted()
         counted = true
-        call.storedSessionId?.let(relay::callChat)
+        if (call.scope == null) call.storedSessionId?.let(relay::callChat)
         viewModelScope.launch {
-            val chat = when (val found = relay.chatForCall(call.storedSessionId)) {
+            val chat = when (val found = relay.chatForCall(call.storedSessionId, scope = call.scope, incoming = call.agent != null)) {
                 is CallChat.Failed -> {
                     _state.update { it?.copy(notAsked = call) }
                     call.agent?.end(CallOutcome.Declined)
@@ -117,7 +122,8 @@ class PhoneCallModel(
                 return@launch
             }
             // On the line: the agent hears it was answered, and the voice opens with why it called.
-            call.agent?.end(CallOutcome.Answered)
+            if (call.agent?.end(CallOutcome.Answered) == false) return@launch end(getString(Res.string.call_ended))
+            chat.session.state.value.storedSessionId?.let(relay::callChat)
             val pause = (settings.settings.value ?: AppSettings()).voicePause
             voice.startChat(chat.session, chat.gateway, chat.profile, pause.millis, opener = call.agent?.reason)
             val artwork = launch {
