@@ -1,6 +1,8 @@
 package dev.hermeskotlin.ui.preview
 
 import dev.hermeskotlin.core.capabilities.Skill
+import dev.hermeskotlin.core.vault.LoginIdentifier
+import dev.hermeskotlin.core.vault.VaultLogin
 import dev.hermeskotlin.core.config.ConfigCatalog
 import dev.hermeskotlin.core.config.ConfigSchema
 import dev.hermeskotlin.ui.sessions.ConfigPlace
@@ -508,4 +510,12 @@ internal object PageSamples {
 
     /** Picked lately, newest first. */
     val recentModels = listOf("openai-codex/gpt-6.1-sol", "openrouter/deepseek/deepseek-v4", "anthropic/claude-opus-5-5")
+
+    /** A profile's saved logins: one with 2FA, one from a password manager, one being removed. */
+    val vaultLogins = listOf(
+        VaultLogin("v1", "example.com", "https://example.com", "sam@example.com", LoginIdentifier.Email, hasOtp = true),
+        VaultLogin("v2", "Team wiki", "https://wiki.example.net", "sam.rivera", LoginIdentifier.Username),
+        VaultLogin("v3", "Old forum", "https://forum.example.org", "sam_r", LoginIdentifier.Username),
+        VaultLogin("op:4", "Bank", "https://bank.example.com", "+1 555 0100", LoginIdentifier.Phone, backend = "onepassword"),
+    )
 }

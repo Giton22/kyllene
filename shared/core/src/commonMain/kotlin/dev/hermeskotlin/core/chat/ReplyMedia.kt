@@ -96,7 +96,8 @@ fun extractReplyMedia(text: String, generated: List<GeneratedImage> = emptyList(
     val echoes = generated.flatMap { it.echoes }.toSet()
     if ("![" !in text && "MEDIA:" !in text && "::preview" !in text && echoes.none { it in text }) return text to emptyList()
     val media = LinkedHashMap<String, ReplyMedia>()
-    var cleaned = MARKDOWN_IMAGE.replaceOutsideCode(text.replace("\r\n", "\n")) { groups ->
+    val normalized = text.replace("\r\n", "\n")
+    var cleaned = MARKDOWN_IMAGE.replaceOutsideCode(normalized) { groups ->
         val source = groups[2]
         media.getOrPut(source) { ReplyMedia(source, nameOf(source, groups[1]), isImage = true) }
         ""
@@ -124,7 +125,39 @@ fun extractReplyMedia(text: String, generated: List<GeneratedImage> = emptyList(
     // Lines left empty by the removal shouldn't leave gaps in the reply; code keeps its blank lines.
     cleaned = TRAILING_SPACE.replaceOutsideCode(cleaned) { "" }
     cleaned = BLANK_LINES.replaceOutsideCode(cleaned) { "\n\n" }.trim()
-    return cleaned to media.values.filterNot { it.gatewayPath in echoes || it.source in echoes }
+    val delivered = media.values.filterNot { it.gatewayPath in echoes || it.source in echoes }
+    val images = delivered.filter { it.isImage }
+    if (images.size < 2) return cleaned to delivered
+
+    val positions = deliveryPositions(normalized)
+    // Keep file and widget slots intact while putting the images in their original order.
+    val ordered = images.sortedBy { positions[it.source] ?: Int.MAX_VALUE }.iterator()
+    return cleaned to delivered.map { if (it.isImage) ordered.next() else it }
+}
+
+/** Read positions in extraction order, masking removed matches without shifting later offsets. */
+private fun deliveryPositions(text: String): Map<String, Int> {
+    val positions = mutableMapOf<String, Int>()
+    var masked = maskCode(text)
+
+    fun record(match: MatchResult, sourceGroup: Int) {
+        val range = match.groups[sourceGroup]!!.range
+        val source = text.substring(range)
+        val start = range.first
+        positions[source] = minOf(start, positions[source] ?: start)
+    }
+
+    masked = MARKDOWN_IMAGE.replace(masked) {
+        record(it, 2)
+        // Preserve offsets while allowing a following preview directive to be alone on the line.
+        " ".repeat(it.value.length)
+    }
+    masked = PREVIEW_DIRECTIVE.replace(masked) {
+        record(it, 1)
+        CODE_MASK.toString().repeat(it.value.length)
+    }
+    MEDIA_TOKEN.findAll(masked).forEach { record(it, 1) }
+    return positions
 }
 
 /**

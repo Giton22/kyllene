@@ -14,6 +14,7 @@
     <string name="chat_stop">Arrêter</string>
     <string name="chat_restore">Restaurer</string>
     <string name="chat_remove_named">Retirer %1$s</string>
+    <string name="chat_detail_rail_width">Largeur du panneau de détails</string>
     <string name="chat_hide_details">Masquer les détails</string>
     <string name="chat_show_details">Afficher les détails</string>
     <string name="chat_details_shown">Détails affichés</string>
@@ -99,6 +100,8 @@
     <string name="chat_load_failed_named">Impossible de charger %1$s</string>
     <string name="chat_picture_load_failed">Impossible de charger cette image.</string>
     <string name="chat_picture_show_failed">Impossible d’afficher cette image.</string>
+    <string name="chat_picture_show_controls">Afficher les commandes de l’image</string>
+    <string name="chat_picture_hide_controls">Masquer les commandes de l’image</string>
     <string name="chat_link_open">Ouvrir le lien</string>
     <string name="chat_link_copy">Copier le lien</string>
 
@@ -142,6 +145,11 @@
     <string name="chat_tool_changes">Modifications</string>
     <string name="chat_tool_error">Erreur</string>
     <string name="chat_tool_output">Sortie</string>
+    <string name="chat_tool_no_output">Aucune sortie n’a été enregistrée.</string>
+    <string name="chat_tool_details_page">Détails des outils</string>
+    <string name="chat_tool_completed">Terminé</string>
+    <string name="chat_tool_duration">Durée : %1$s</string>
+    <string name="chat_tool_completion_unknown">Fin non confirmée</string>
     <string name="chat_tool_still_running">Toujours en cours…</string>
     <string name="chat_tool_risk">Cette sortie semble chercher à orienter l’agent ou à atteindre des secrets. L’agent a reçu l’ordre de ne pas s’y fier.</string>
     <string name="chat_tool_risk_found">Trouvé : %1$s</string>
@@ -161,6 +169,15 @@
     <string name="chat_plan_done_of">%1$d sur %2$d terminées</string>
     <string name="chat_stop_task">Arrêter la tâche</string>
 
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d sous-agent</item>
+        <item quantity="other">%1$d sous-agents</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Transcription du sous-agent</string>
+    <string name="chat_subagent_open_transcript">Ouvrir la transcription</string>
+    <string name="chat_subagent_instructions">Instructions de la tâche</string>
+    <string name="chat_subagent_transcript_unavailable">Transcription complète indisponible</string>
+    <string name="chat_subagent_transcript_empty">Aucun message dans la transcription pour le moment</string>
     <string name="chat_subagent_activity">Activité</string>
     <string name="chat_subagent_result">Résultat</string>
     <string name="chat_subagent_what_went_wrong">Ce qui a échoué</string>
@@ -189,7 +206,7 @@
     <string name="chat_checkpoint">Point de contrôle</string>
     <string name="chat_checkpoints_unchanged">Le dossier est identique à ce point de contrôle.</string>
 
-    <string name="chat_processes_title">Processus en arrière-plan</string>
+    <string name="chat_processes_title">Sous-agents et processus</string>
     <string name="chat_processes_subtitle">Lancés par l’agent dans cette conversation</string>
     <string name="chat_processes_none_running">Aucun en cours</string>
     <plurals name="chat_processes_running">
@@ -213,6 +230,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modèle</string>
+    <string name="chat_quick_model_title">Choisir un modèle</string>
+    <string name="chat_quick_model_effort">Niveau de réflexion</string>
+    <string name="chat_quick_model_favorites">Favoris</string>
+    <string name="chat_quick_model_providers">Fournisseurs</string>
+    <string name="chat_quick_model_unsupported">Le niveau de réflexion de ce modèle ne peut pas être réglé.</string>
     <string name="chat_model_for_this_chat">Pour cette conversation</string>
     <string name="chat_model_saving">Enregistrement…</string>
     <string name="chat_model_thinking">Réflexion</string>

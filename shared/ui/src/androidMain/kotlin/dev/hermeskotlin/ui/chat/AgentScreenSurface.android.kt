@@ -1,17 +1,21 @@
 package dev.hermeskotlin.ui.chat
 
 import android.content.Context
+import androidx.a2ui.compose.runtime.A2uiComponentState
 import androidx.a2ui.compose.runtime.A2uiMessageParser
+import androidx.a2ui.compose.runtime.A2uiMessageProcessor
+import androidx.a2ui.compose.runtime.ProvideActionInterceptor
+import androidx.a2ui.compose.runtime.observeA2uiComponentState
 import androidx.a2ui.compose.ui.A2uiCatalog
-import androidx.a2ui.compose.ui.A2uiMessageProcessor
+import androidx.a2ui.compose.ui.toJsonSchemaString
 import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1
+import androidx.a2ui.model.processor.A2uiActionInterceptor
 import androidx.a2ui.model.processor.A2uiMessageProcessor
+import androidx.a2ui.model.processor.A2uiSurfaceModel
 import androidx.a2ui.model.processor.processInput
 import androidx.a2ui.model.protocol.A2uiClientErrorMessage
 import androidx.a2ui.model.protocol.A2uiClientEventMessage
 import androidx.a2ui.model.protocol.A2uiException
-import androidx.a2ui.compose.runtime.A2uiComponentState
-import androidx.a2ui.compose.runtime.observeA2uiComponentState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -131,10 +136,16 @@ internal actual fun AgentScreenSurface(
     val drawn = remember(key, screen) { DrawnScreens.of(context, key, screen) }
     val answer by rememberUpdatedState(onAnswer)
     val fail by rememberUpdatedState(onFail)
-    // Taps go somewhere only when the card says so; at other times the screen is what the agent showed.
+    val allowsTaps by rememberUpdatedState(takesTaps)
+    val blockWhenQuiet: (Map<String, Any?>) -> Boolean = remember { { !allowsTaps } }
+    // Actions run only when the card takes taps; at other times the screen is a quiet snapshot of what the agent showed.
     DisposableEffect(drawn, takesTaps) {
+        drawn.allowsActions = takesTaps
         drawn.onTap = if (takesTaps) { tap -> answer(tap.surfaceId, tap.toAnswer()) } else null
-        onDispose { drawn.onTap = null }
+        onDispose {
+            drawn.allowsActions = false
+            drawn.onTap = null
+        }
     }
     val error by drawn.error.collectAsStateWithLifecycle()
     LaunchedEffect(live, error) {
@@ -143,11 +154,10 @@ internal actual fun AgentScreenSurface(
     }
     val surfaces by drawn.processor.activeSurfaces.collectAsStateWithLifecycle()
     val closed = remember(screen) { closedSurfaces(screen) }
-    val rendered = surfaces.mapNotNull { surface ->
-        key(surface.id) {
-            surface.id.takeIf { observeA2uiComponentState(surface) is A2uiComponentState.Success }
-        }
-    }.toSet() + closed
+    val rootStates = surfaces.associate { surface ->
+        key(surface.id) { surface.id to observeA2uiComponentState(surface) }
+    }
+    val rendered = rootStates.filterValues { it is A2uiComponentState.Success }.keys + closed
     val notifyRendered by rememberUpdatedState(onRendered)
     LaunchedEffect(revision, rendered, error, validateOnly) {
         if (error == null && rendered.containsAll(screen.surfaceIds)) notifyRendered(screen.surfaceIds)
@@ -158,11 +168,15 @@ internal actual fun AgentScreenSurface(
     val scheme = materialColors().let { if (takesTaps) it else it.quieted() }
     MaterialTheme(colorScheme = scheme, shapes = materialShapes(), typography = materialType()) {
         // Material's text takes its color from a Surface around it; there's none here, so it's given the app's.
-        CompositionLocalProvider(LocalContentColor provides textColor) {
+        val allowsInput = LocalAgentScreenAllowsInput.current && takesTaps
+        CompositionLocalProvider(
+            LocalContentColor provides textColor,
+            LocalAgentScreenAllowsInput provides allowsInput,
+        ) {
             Box(modifier) {
-                // Taking no taps: presses are held back before the screen sees them, so a drag still scrolls the
-                // card and the chat, and a player still plays. TalkBack still reads it; a click it sends goes
-                // nowhere, since onTap is off.
+                // Taking no taps: pointer presses are held back before the screen sees them, so buttons don't ripple,
+                // a drag still scrolls the card and the chat, and a player still plays. TalkBack still reads it; any
+                // semantics click it sends is dropped by the action interceptors (outbound events and local functions).
                 val players = remember { mutableStateMapOf<Any, Rect>() }
                 var placed by remember { mutableStateOf<LayoutCoordinates?>(null) }
                 val gate = if (takesTaps) Modifier else Modifier.pointerInput(Unit) {
@@ -183,7 +197,25 @@ internal actual fun AgentScreenSurface(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CompositionLocalProvider(LocalPlayerAreas provides players) {
-                        surfaces.forEach { key(it.id) { AgentColor(accents[it.id]?.takeIf { takesTaps }) { A2uiSurface(surfaceModel = it) } } }
+                        surfaces.forEach { surface ->
+                            key(surface.id) {
+                                val surfaceContent = remember {
+                                    movableContentOf<A2uiSurfaceModel> { model ->
+                                        A2uiSurface(surfaceModel = model)
+                                    }
+                                }
+                                AgentColor(accents[surface.id]?.takeIf { takesTaps }) {
+                                    val rootScope = (rootStates[surface.id] as? A2uiComponentState.Success)?.component?.scope
+                                    if (rootScope != null) {
+                                        rootScope.ProvideActionInterceptor(onIntercept = blockWhenQuiet) {
+                                            surfaceContent(surface)
+                                        }
+                                    } else {
+                                        surfaceContent(surface)
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (surfaces.isEmpty() && screen.messages.any { "\"deleteSurface\"" in it }) {
                         Text(
@@ -217,10 +249,14 @@ private class DrawnScreen(context: Context, private val screen: AgentScreen) {
             error.value = screen.surfaceIds.first() to "The screen couldn't be drawn: ${e.message ?: e::class.simpleName}"
         },
     )
-    val processor: A2uiMessageProcessor = A2uiMessageProcessor(catalogs = listOf(catalog(context)))
-    private val parser = A2uiMessageParser()
-
+    @Volatile var allowsActions = false
     @Volatile var onTap: ((A2uiClientEventMessage) -> Unit)? = null
+
+    val processor: A2uiMessageProcessor = A2uiMessageProcessor(
+        catalogs = listOf(kylleneA2uiCatalog(context)),
+        interceptors = listOf(A2uiActionInterceptor { action -> action.takeIf { allowsActions } }),
+    )
+    private val parser = A2uiMessageParser()
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -271,7 +307,14 @@ private object DrawnScreens {
                 drawn.put(key, screen to new)?.second?.close()
             }
     }
+
+    fun clear() = synchronized(drawn) {
+        drawn.values.forEach { it.second.close() }
+        drawn.clear()
+    }
 }
+
+internal fun clearDrawnScreens() = DrawnScreens.clear()
 
 /**
  * Why [screen]'s messages aren't a screen Kyllene can draw, in words for the agent to fix them; null when they are.
@@ -314,7 +357,7 @@ private fun closedSurfaces(screen: AgentScreen): Set<String> = buildSet {
 private suspend fun drawsWithoutError(context: Context, screen: AgentScreen, shown: Set<String>): String? =
     coroutineScope {
         val parser = A2uiMessageParser()
-        val processor = A2uiMessageProcessor(catalogs = listOf(catalog(context.applicationContext)))
+        val processor = A2uiMessageProcessor(catalogs = listOf(kylleneA2uiCatalog(context.applicationContext)))
         val errors = MutableStateFlow<String?>(null)
         val listen = launch(start = CoroutineStart.UNDISPATCHED) {
             processor.outboundEvents.collect { if (it is A2uiClientErrorMessage) errors.compareAndSet(null, it.describe()) }
@@ -339,25 +382,43 @@ private fun AgentScreen.surfaceOf(error: A2uiClientErrorMessage): String =
 
 private fun A2uiClientErrorMessage.describe() = "$code: $message"
 
+private const val KYLLENE_A2UI_CATALOG_TITLE = "Kyllene Agent Screen Catalog"
+private const val KYLLENE_A2UI_CATALOG_DESCRIPTION =
+    "A2UI Basic Catalog v1 components with Kyllene custom CodeBlock, DiffCard, and QuickApproval components."
+
 /**
- * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt) and
- * its pictures, video and audio (AgentScreenMedia.kt).
+ * The Basic Catalog in Material 3, with the app's cards, buttons, fields and rows (AgentScreenComponents.kt),
+ * its pictures, video and audio (AgentScreenMedia.kt), and custom Kyllene components (AgentScreenCustomCatalog.android.kt).
  */
-private fun catalog(context: Context): A2uiCatalog = materialA2uiBasicCatalogV1(
-    image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
-    video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
-    audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
-    functions = A2uiBasicCatalogV1.Functions(context),
-    row = ScreenRow,
-    list = ScreenList,
-    card = ScreenCard,
-    button = ScreenButton,
-    textField = ScreenTextField,
-)
+internal fun kylleneA2uiCatalog(context: Context): A2uiCatalog {
+    val basic = materialA2uiBasicCatalogV1(
+        image = MaterialA2uiBasicCatalogV1Defaults.image(ScreenImages),
+        video = MaterialA2uiBasicCatalogV1Defaults.video(ScreenVideos),
+        audioPlayer = MaterialA2uiBasicCatalogV1Defaults.audioPlayer(ScreenAudio),
+        functions = A2uiBasicCatalogV1.Functions(context),
+        row = ScreenRow,
+        list = ScreenList,
+        card = ScreenCard,
+        button = ScreenButton,
+        textField = ScreenTextField,
+    )
+    return A2uiCatalog(
+        catalogId = basic.id,
+        components = basic.components + kylleneCustomA2uiComponents,
+        functions = basic.functions,
+        themeSchema = basic.themeSchema,
+        title = KYLLENE_A2UI_CATALOG_TITLE,
+        description = KYLLENE_A2UI_CATALOG_DESCRIPTION,
+    )
+}
+
+/** Exports Kyllene's registered A2UI catalog as a JSON Schema string for capability metadata and tests. */
+internal fun kylleneA2uiCatalogSchemaJson(context: Context): String =
+    kylleneA2uiCatalog(context).toJsonSchemaString()
 
 /** The app's colors in Material's roles, so the catalog's components look like the rest of the chat. */
 @Composable
-private fun materialColors(): ColorScheme {
+internal fun materialColors(): ColorScheme {
     val dark = Theme[colors][background].luminance() < 0.5f
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
@@ -394,7 +455,7 @@ private fun materialColors(): ColorScheme {
  * and the rest are no bigger than a heading, so a screen with three headings doesn't shout.
  */
 @Composable
-private fun materialType(): Typography {
+internal fun materialType(): Typography {
     val display = Theme[typography][display]
     val title = Theme[typography][title]
     val heading = Theme[typography][heading]
@@ -454,7 +515,7 @@ private fun AgentColor(color: Color?, content: @Composable () -> Unit) {
 
 /** The app's corner radii in Material's shape steps: fields, menus and cards round off like the rest of the chat. */
 @Composable
-private fun materialShapes(): Shapes = Shapes(
+internal fun materialShapes(): Shapes = Shapes(
     extraSmall = RoundedCornerShape(Theme[radii][radiusSmall]),
     small = RoundedCornerShape(Theme[radii][radiusSmall]),
     medium = RoundedCornerShape(Theme[radii][radiusMedium]),

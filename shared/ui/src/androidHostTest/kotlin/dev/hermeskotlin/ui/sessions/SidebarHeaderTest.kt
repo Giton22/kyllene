@@ -4,8 +4,11 @@ import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.chat.Waiting
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.insights.InsightsApi
@@ -39,8 +42,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.composeunstyled.Text
+import dev.hermeskotlin.ui.bots.BotActions
 import dev.hermeskotlin.ui.bots.BotsRoster
 import dev.hermeskotlin.ui.bots.BotsUiState
+import dev.hermeskotlin.ui.bots.NeedsYou
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
@@ -190,6 +195,40 @@ class SidebarHeaderTest {
         val top = composeRule.onNodeWithText("Page buttons").assertIsDisplayed().getUnclippedBoundsInRoot()
         val bots = composeRule.onNodeWithText("No bots on this gateway yet.").getUnclippedBoundsInRoot()
         assertTrue(top.bottom <= bots.top, "top ${top.bottom}, bots ${bots.top}")
+    }
+
+    @Test
+    fun botsUseSingleColumnRowsAndOpenChatFromTheCompactNeedsYouRow() {
+        val research = Bot("research", displayName = "Research")
+        val writing = Bot("writing", displayName = "Writing")
+        var opened: Bot? = null
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Dark) {
+                BotsRoster(
+                    state = BotsUiState(bots = listOf(research, writing), loading = false),
+                    avatars = emptyMap(),
+                    selectedId = null,
+                    selectedRunning = false,
+                    nowSeconds = 0.0,
+                    actions = object : BotActions by PreviewBotActions {
+                        override fun open(bot: Bot) { opened = bot }
+                    },
+                    onRetry = {},
+                    onDismissNotice = {},
+                    needsYou = listOf(NeedsYou.Answer(research, Waiting.Approval)),
+                )
+            }
+        }
+        settle()
+        val first = composeRule.onNodeWithText("Research").getUnclippedBoundsInRoot()
+        val second = composeRule.onNodeWithText("Writing").getUnclippedBoundsInRoot()
+        assertTrue(first.bottom <= second.top, "The next bot should be on its own row")
+
+        val needsYou = composeRule.onNodeWithText("Research needs you").assertIsDisplayed()
+        val alertBounds = needsYou.getUnclippedBoundsInRoot()
+        assertTrue(alertBounds.bottom - alertBounds.top <= 52.dp, "The alert should fit one compact row")
+        needsYou.performClick()
+        assertEquals(research, opened)
     }
 
     private fun settle() {

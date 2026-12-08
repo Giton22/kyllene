@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.ResumeBoundary
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.RpcTimeoutException
+import dev.hermeskotlin.core.rpc.TransportClosedException
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.LiveSessions
 import dev.hermeskotlin.core.sessions.LiveStatus
@@ -25,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -255,8 +257,10 @@ class ChatSession(
     private var seqRuntime: String? = null
     private var seqEpoch: String? = null
 
+    private data class ReceivedEvent(val event: GatewayEvent, val toolStartedAt: Double?)
+
     /** Live events held back while the gap before them is filled; null when nothing is being caught up. */
-    private var held: MutableList<GatewayEvent>? = null
+    private var held: MutableList<ReceivedEvent>? = null
 
     private class PendingResume(val client: JsonRpcClient, val boundary: ResumeBoundary = ResumeBoundary())
 
@@ -273,7 +277,7 @@ class ChatSession(
      * them). Null when none is being taken up.
      */
     private var gapRuntime: String? = null
-    private var gapHeld: MutableList<GatewayEvent>? = null
+    private var gapHeld: MutableList<ReceivedEvent>? = null
 
     /** Orders applying events, holding them and filling gaps, which run on different threads. Never held across I/O. */
     private val streamMutex = Mutex()
@@ -666,7 +670,7 @@ class ChatSession(
                         error = if (refused != null) null else error,
                         refused = refused,
                         // The caller gets the text back to resend; a dead bubble would only duplicate it.
-                        messages = state.messages.filterNot { it.key == key },
+                        messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                     )
                 }
                 SendOutcome.NotSent
@@ -703,7 +707,7 @@ class ChatSession(
                 _state.update { state ->
                     state.copy(
                         error = "Hermes didn't get your message. It's back in the composer.",
-                        messages = state.messages.filterNot { it.key == key },
+                        messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
                     )
                 }
             }
@@ -791,7 +795,7 @@ class ChatSession(
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
         if (message.check == null || message.check == SendCheck.Checking) return null
         unsettled.remove(key)
-        _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }) }
+        _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices()) }
         return message.text
     }
 
@@ -913,7 +917,7 @@ class ChatSession(
             if (cut) return keepPromptAfterCut(newKey, trimmed, e)
             if (submitted && e !is RpcException) {
                 // No answer: the cut may have happened. The transcript shows which, and its last prompt says whether this went.
-                _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == newKey }) }
+                _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == newKey }.coalescingLiveNotices()) }
                 loadHistory()
                 // The session authority's prompt never went: its cut got no answer.
                 val arrived = !client.sessionAuthority && _state.value.historyRead &&
@@ -1910,7 +1914,7 @@ class ChatSession(
                         dismissed -> null
                         else -> it.copy(taskId = taskId)
                     }
-                })
+                }.coalescingLiveNotices())
             }
             if (taskId != null && !dismissed && command == "/bg") scope.launch { followBackgroundTask(taskId) }
         } catch (e: CancellationException) {
@@ -2348,7 +2352,9 @@ class ChatSession(
         )
     }
 
-    private fun removeMessage(key: String) = _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }) }
+    private fun removeMessage(key: String) = _state.update { state ->
+        state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices())
+    }
 
     /**
      * Slips [text] into the running turn with `session.steer`: the agent reads it after its current tool
@@ -2618,7 +2624,7 @@ class ChatSession(
         _state.update { state ->
             val (queued, kept) = state.messages.partition { it is ChatMessage.User && it.queued }
             dropped = queued.map { (it as ChatMessage.User).text }
-            state.copy(messages = kept)
+            state.copy(messages = kept.coalescingLiveNotices())
         }
         return dropped
     }
@@ -2670,6 +2676,31 @@ class ChatSession(
         } catch (e: Exception) {
             _state.update { it.copy(error = e.message ?: "Couldn't stop the subagent.") }
         }
+    }
+
+    /** Read a delegated child's stored transcript through this chat's attached parent session. */
+    suspend fun subagentTranscript(subagentId: String, cursor: String?): SubagentTranscriptRead? {
+        val client = connectedClient() ?: return null
+        val runtimeId = liveRuntimeId(client) ?: return null
+        val read = try {
+            val result = client.request("session.transcript", buildJsonObject {
+                put("session_id", runtimeId)
+                put("subagent_id", subagentId)
+                cursor?.let { put("cursor", it) }
+            }) as? JsonObject
+            result?.let { decodeSubagentTranscript(it, runtimeId, subagentId) }
+                ?: SubagentTranscriptRead.Retryable
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: TransportClosedException) {
+            // Pending RPCs can fail before the connection state publishes the detach.
+            return null
+        } catch (e: Exception) {
+            if (e is RpcException && e.code == METHOD_NOT_FOUND) SubagentTranscriptRead.Unsupported
+            else SubagentTranscriptRead.Retryable
+        }
+        if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return null
+        return read
     }
 
     /**
@@ -2815,6 +2846,13 @@ class ChatSession(
         if (_state.value.attachment is Attachment.Failed) scope.launch { runCatchingAttach(client, reuse = true) }
     }
 
+    /** Retries a failed attach on the current socket and reports whether it attached. */
+    internal suspend fun retryAttach(): Boolean {
+        val client = connectedClient() ?: return false
+        if (isAttachedTo(client)) return true
+        return scope.async { runCatchingAttach(client, reuse = true) == AttachOutcome.Attached }.await()
+    }
+
     fun dismissError() = _state.update { it.copy(error = null, refused = null) }
 
     /** Hides a gateway notice on this phone (its ×). The gateway isn't told. */
@@ -2826,7 +2864,8 @@ class ChatSession(
             .firstOrNull { it.rowIdentity === card.rowIdentity && it.canDismiss } ?: return@update state
         val taskId = current.taskId
         state.copy(
-            messages = state.messages.filterNot { it === current || (taskId != null && it is ChatMessage.Command && it.taskId == taskId) },
+            messages = state.messages.filterNot { it === current || (taskId != null && it is ChatMessage.Command && it.taskId == taskId) }
+                .coalescingLiveNotices(),
             dismissedSideTaskIds = if (taskId == null) state.dismissedSideTaskIds else state.dismissedSideTaskIds + taskId,
         )
     }
@@ -2896,7 +2935,7 @@ class ChatSession(
             if (manualSpeech?.canonical == true) streamMutex.withLock {
                 if ((connectionState as? ConnectionState.Connected)?.client !== manualSpeech?.client) invalidateCanonicalManual()
             }
-            if (connectionState !is ConnectionState.Connected) {
+            if (connectionState !is ConnectionState.Connected || connectionState.gateway != gateway) {
                 connectionAttach.value = null
                 _state.update { it.copy(attachment = Attachment.Detached) }
                 return@collectLatest
@@ -3040,6 +3079,7 @@ class ChatSession(
         connection.state.collectLatest { state ->
             val client = (state as? ConnectionState.Connected)?.client ?: return@collectLatest
             client.events.collect { event ->
+                val received = ReceivedEvent(event, if (event.type == "tool.start") nowSeconds() else null)
                 val runtimeId = event.sessionId ?: return@collect
                 val replayGap = streamMutex.withLock {
                     if (connectedClient() !== client) return@collect
@@ -3048,7 +3088,7 @@ class ChatSession(
                     if (attachedClient === client && event.receiveOrder <= resumeReceiveOrder) return@collect
                     val live = liveRuntimeId(client)
                     if (live == null) {
-                        gapHeld?.takeIf { gapRuntime == runtimeId }?.add(event)
+                        gapHeld?.takeIf { gapRuntime == runtimeId }?.add(received)
                         return@collect
                     }
                     if (live != runtimeId) {
@@ -3056,11 +3096,11 @@ class ChatSession(
                         // replay sequence is independent of the attached runtime's.
                         if (!client.sessionAuthority && event.type == "message.reaction" &&
                             runtimeId == _state.value.storedSessionId
-                        ) deliver(event.copy(seq = null)) // behind any frames a catch-up still holds
+                        ) deliver(ReceivedEvent(event.copy(seq = null), null)) // behind any frames a catch-up still holds
                         return@collect
                     }
                     if (event.type == REPLAY_GAP && client.sessionAuthority) true else {
-                        deliver(event)
+                        deliver(received)
                         false
                     }
                 }
@@ -3094,7 +3134,7 @@ class ChatSession(
      * wait for it in [gapHeld], then go through in order; a gap among them takes another resume.
      */
     private suspend fun reattachAfterGap(client: JsonRpcClient, runtimeId: String) {
-        val waiting = mutableListOf<GatewayEvent>()
+        val waiting = mutableListOf<ReceivedEvent>()
         streamMutex.withLock {
             if (pendingGapClient !== client) return
             pendingGapClient = null
@@ -3110,7 +3150,7 @@ class ChatSession(
             gapHeld = null
             gapRuntime = null
             if (!attached || connectedClient() !== client) return
-            if (waiting.none { it.type == REPLAY_GAP }) {
+            if (waiting.none { it.event.type == REPLAY_GAP }) {
                 waiting.forEach(::deliver)
                 return
             }
@@ -3136,7 +3176,7 @@ class ChatSession(
             val waiting = streamMutex.withLock {
                 // The existing catch-up or gap recovery will pick up events for this socket.
                 if (liveRuntimeId(client) != runtimeId || held != null || gapHeld != null || pendingGapClient === client) return@launch
-                mutableListOf<GatewayEvent>().also { held = it }
+                mutableListOf<ReceivedEvent>().also { held = it }
             }
             catchUp(client, runtimeId, waiting, foreground = true)
         }
@@ -3146,13 +3186,14 @@ class ChatSession(
      * Applies a live event in order: one already applied (replayed, or sent twice) is skipped, and one past a gap
      * waits, with those after it, while [catchUp] fills the gap. Called under [streamMutex].
      */
-    private fun deliver(event: GatewayEvent) {
+    private fun deliver(received: ReceivedEvent) {
+        val event = received.event
         gapHeld?.let {
-            it += event
+            it += received
             return
         }
         held?.let {
-            it += event
+            it += received
             return
         }
         val seq = event.seq
@@ -3173,13 +3214,13 @@ class ChatSession(
             if (seq > last + 1) {
                 val client = connectedClient() ?: return
                 val runtimeId = liveRuntimeId(client) ?: return
-                val waiting = mutableListOf(event)
+                val waiting = mutableListOf(received)
                 held = waiting
                 scope.launch { catchUp(client, runtimeId, waiting) }
                 return
             }
         }
-        apply(event)
+        apply(event, received.toolStartedAt)
     }
 
     /**
@@ -3190,7 +3231,7 @@ class ChatSession(
     private suspend fun catchUp(
         client: JsonRpcClient,
         runtimeId: String,
-        waiting: MutableList<GatewayEvent>,
+        waiting: MutableList<ReceivedEvent>,
         foreground: Boolean = false,
     ) {
         val (from, epoch) = streamMutex.withLock {
@@ -3223,7 +3264,10 @@ class ChatSession(
         streamMutex.withLock {
             if (!ownsCatchUp(client, runtimeId, waiting)) return
             if (missed != null) {
-                missed.forEach(::apply)
+                val observedStarts = waiting
+                    .filter { it.toolStartedAt != null && it.event.seq != null }
+                    .associate { (it.event.replayEpoch to it.event.seq) to it.toolStartedAt }
+                missed.forEach { event -> apply(event, observedStarts[event.replayEpoch to event.seq]) }
             } else if (!keep) {
                 lastSeq = null
                 val streamed = inflightText
@@ -3248,7 +3292,7 @@ class ChatSession(
     }
 
     /** Only this catch-up may abandon its buffer. Caller holds [streamMutex]. */
-    private fun ownsCatchUp(client: JsonRpcClient, runtimeId: String, waiting: MutableList<GatewayEvent>): Boolean {
+    private fun ownsCatchUp(client: JsonRpcClient, runtimeId: String, waiting: MutableList<ReceivedEvent>): Boolean {
         if (held !== waiting) return false
         if (connectedClient() === client && liveRuntimeId(client) == runtimeId) return true
         held = null
@@ -3263,7 +3307,7 @@ class ChatSession(
         pendingGapClient = null
     }
 
-    private fun apply(event: GatewayEvent) {
+    private fun apply(event: GatewayEvent, toolStartedAt: Double?) {
         event.seq?.let { lastSeq = it }
         // The session authority stamps a turn's events with its generation beside the payload; a few payloads carry it
         // too. Only ever forward, as Desktop keeps it: a replayed or late event of an older turn must not rewind it.
@@ -3297,7 +3341,7 @@ class ChatSession(
             stashedTurnStartedAtMillis = null
             rebuiltToolIds = emptySet()
         }
-        _state.update { it.reduce(event, now) }
+        _state.update { it.reduce(event, now, toolStartedAt) }
         when (event.type) {
             // Timed here, not on screen, so it ends on time even while the chat isn't showing. A notice that
             // replaced this one by the time it runs out has its own timer.
@@ -3576,7 +3620,7 @@ class ChatSession(
                 rowsSessionId = saved.rowsSessionId
                 olderSkew = 0
                 // Earlier pages can't be read until the gateway can, which brings this copy up to date first.
-                showRows(risks?.all().orEmpty(), older = false, savedCopyAt = saved.savedAt)
+                showRows(risks?.all().orEmpty(), older = false, savedCopyAt = saved.savedAt, cachedTimings = saved.toolTimings)
             }
         }
         val shownBeforeRead = _state.value.messages
@@ -3630,8 +3674,13 @@ class ChatSession(
         }
     }
 
-    /** The last saved copy's row count, newest row ID and reactions by author. */
-    private var savedCopyKey: Triple<Int, Long?, List<Triple<Long?, String?, String?>>>? = null
+    private data class SavedCopyKey(
+        val rowCount: Int,
+        val newestRow: Long?,
+        val reactions: List<Triple<Long?, String?, String?>>,
+        val toolTimings: Map<String, ToolTiming>,
+    )
+    private var savedCopyKey: SavedCopyKey? = null
     private var latestSavedRows: Pair<List<SessionMessage>, String?>? = null
     private var saveJob: Job? = null
     private val savedCopyRefreshMutex = Mutex()
@@ -3645,12 +3694,15 @@ class ChatSession(
             val agent = row.agentReaction
             if (user == null && agent == null) null else Triple(row.id, user, agent)
         }
-        val key = Triple(retained.size, retained.lastOrNull()?.id, reactions)
+        val ids = retained.asSequence().filter { it.role == "tool" }.mapNotNull { it.toolCallId }
+            .groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+        val timing = _state.value.messages.observedToolTimings().filterKeys { it in ids }
+        val key = SavedCopyKey(retained.size, retained.lastOrNull()?.id, reactions, timing)
         if (key == savedCopyKey) return
         savedCopyKey = key
         latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId, timing) }
     }
 
     private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
@@ -3750,6 +3802,7 @@ class ChatSession(
                     state.copy(
                         // The live reply took in the turn's saved steps, which this page brings again.
                         messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+                            .withToolTimings(state.messages.observedToolTimings())
                             .keepShownAgentReactions(state.messages) + state.messages.drop(stored))
                             .withSavedStepsFolded(),
                         olderMessages = full,
@@ -3771,6 +3824,7 @@ class ChatSession(
         older: Boolean,
         savedCopyAt: Long? = null,
         relaid: Boolean = false,
+        cachedTimings: Map<String, ToolTiming> = emptyMap(),
         freshRows: Set<Long> = emptySet(),
         shownBeforeRead: List<ChatMessage> = emptyList(),
     ) = _state.update { state ->
@@ -3786,6 +3840,7 @@ class ChatSession(
         }
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+            .withToolTimings(cachedTimings + state.messages.observedToolTimings())
             .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead)
         // A prompt sent without a reply that the transcript now has arrived after all.
         val storedPrompts = stored.mapNotNull { (it as? ChatMessage.User)?.text }
@@ -3800,8 +3855,10 @@ class ChatSession(
                 else storedPrompts.any { it.contains(message.text) }
             }
         }
+        // Moving live rows after the saved transcript can bring identical notices together.
+        val liveRows = unsettled.coalescingLiveNotices()
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
-        val messages = (stored + unsettled).withSavedStepsFolded()
+        val messages = (stored + liveRows).withSavedStepsFolded()
         // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
         val (refinedStart, refinedSource) = if (savedCopyAt == null) {
             refineTurnStartFromMessages(state, messages)
@@ -4046,7 +4103,7 @@ class ChatSession(
             // The resume may name another runtime (the session's newest after a compression): its frames are held.
             if (afterGap && gapHeld != null) gapRuntime = runtimeId
             // Held from before the state names the runtime, so no live event slips in ahead of the missed ones.
-            val waiting = if ((resumable || rebuildTo != null) && held == null) mutableListOf<GatewayEvent>().also { held = it } else null
+            val waiting = if ((resumable || rebuildTo != null) && held == null) mutableListOf<ReceivedEvent>().also { held = it } else null
             Triple(resumable, waiting, rebuildTo)
         }
         if (reconnected && (!resumable || (!_state.value.historyRead && !historyMutex.isLocked))) loadHistory()
@@ -4135,8 +4192,8 @@ class ChatSession(
             if (client.sessionAuthority && (interruptedReplay || handoff.events.any { it.type == REPLAY_GAP })) {
                 true
             } else {
-                beforeReply.forEach(::deliver)
-                handoff.events.forEach(::deliver)
+                beforeReply.forEach { deliver(ReceivedEvent(it, null)) }
+                handoff.events.forEach { deliver(ReceivedEvent(it, null)) }
                 false
             }
         }
@@ -4208,7 +4265,7 @@ class ChatSession(
      * `message.start` the ring still holds, and that hasn't ended by [upTo], is rebuilt ([turnSoFar]); otherwise the
      * reply shows what streams from now on, as before.
      */
-    private suspend fun rebuildTurn(client: JsonRpcClient, runtimeId: String, waiting: MutableList<GatewayEvent>, upTo: Long) {
+    private suspend fun rebuildTurn(client: JsonRpcClient, runtimeId: String, waiting: MutableList<ReceivedEvent>, upTo: Long) {
         val epoch = streamMutex.withLock {
             if (!ownsCatchUp(client, runtimeId, waiting)) return
             seqEpoch
@@ -4245,7 +4302,7 @@ class ChatSession(
             if (!ownsCatchUp(client, runtimeId, waiting)) return
             if (turn != null) {
                 rebuiltToolIds = turn.filter { it.type == "tool.start" }.mapNotNull { (it.payload as? JsonObject).string("tool_id") }.toSet()
-                turn.forEach(::apply)
+                turn.forEach { apply(it, null) }
                 // Applied up to where the live stream takes over.
                 lastSeq = upTo
                 // The transcript may hold the steps the turn saved so far, which the rebuilt reply repeats.
@@ -4347,7 +4404,8 @@ class ChatSession(
         runtimeId
     }
 
-    private fun connectedClient(): JsonRpcClient? = (connection.state.value as? ConnectionState.Connected)?.client
+    private fun connectedClient(): JsonRpcClient? =
+        (connection.state.value as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
 
     private companion object {
         const val LIVE_ATTACH_RETRIES = 2
@@ -4611,9 +4669,9 @@ internal fun List<ChatMessage>.withSavedStepsInLiveReply(
             when {
                 shown == null -> tool
                 // The saved call has its result row (empty ones included): its end, missed while the link was down.
-                shown.running && !tool.running -> tool
-                // An end the live copy got itself carries its time or summary; one folded from older rows has neither.
-                tool.running && !shown.running && shown.output == null && shown.durationSeconds == null && shown.summary == null -> tool
+                !shown.completed && tool.completed -> tool.copy(startedAt = shown.startedAt)
+                // The live copy can look stopped if it was folded before the turn start was known.
+                tool.running && !shown.running && !shown.completed -> tool.copy(startedAt = shown.startedAt)
                 else -> shown
             }
         } +
@@ -4754,7 +4812,7 @@ internal fun ChatState.withoutStaleReply(): ChatState {
     if (messages.none { it is ChatMessage.Assistant && it.streaming }) return this
     return copy(
         messages = if (historyRead) {
-            messages.filterNot { it is ChatMessage.Assistant && it.streaming }
+            messages.filterNot { it is ChatMessage.Assistant && it.streaming }.coalescingLiveNotices()
         } else {
             messages.map { if (it is ChatMessage.Assistant && it.streaming) it.copy(streaming = false) else it }
         },
@@ -4777,13 +4835,41 @@ internal fun ChatState.sealReplyBefore(key: String, sameResponse: Boolean = true
     if (prompt < 0 || open !in 0 until prompt) return this
     val reply = messages[open] as ChatMessage.Assistant
     if (reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty()) {
-        return copy(messages = messages.toMutableList().apply { removeAt(open) })
+        return copy(messages = messages.toMutableList().apply { removeAt(open) }.coalescingLiveNotices())
     }
     return copy(
         messages = messages.toMutableList().apply { set(open, reply.copy(streaming = false)) },
         correctedReplyKey = reply.key,
         responseStart = responseStart.takeIf { sameResponse },
     )
+}
+
+private fun List<ChatMessage>.observedToolTimings(): Map<String, ToolTiming> =
+    filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }.groupBy { it.id }
+        .mapNotNull { (id, calls) ->
+            // The open reply and the transcript can briefly show the same tool during a refresh.
+            val observed = calls.mapNotNull { tool ->
+                val start = tool.startedAt?.takeIf { it.isFinite() }
+                val duration = tool.durationSeconds?.takeIf { it.isFinite() && it >= 0 }
+                if (start == null && duration == null) null else ToolTiming(start, duration)
+            }.distinct().singleOrNull()
+            observed?.let { id to it }
+        }.toMap()
+
+/** Gateway history has results and order, but no per-call timing. Reused ids are ambiguous. */
+private fun List<ChatMessage>.withToolTimings(timings: Map<String, ToolTiming>): List<ChatMessage> {
+    if (timings.isEmpty()) return this
+    val idCounts = filterIsInstance<ChatMessage.Assistant>().flatMap { it.tools }.groupingBy { it.id }.eachCount()
+    return map { message ->
+        if (message !is ChatMessage.Assistant || message.tools.none { it.id in timings }) message
+        else message.copy(tools = message.tools.map { tool ->
+            val timing = timings[tool.id]?.takeIf { idCounts[tool.id] == 1 }
+            if (timing == null) tool else tool.copy(
+                startedAt = tool.startedAt ?: timing.startedAt,
+                durationSeconds = tool.durationSeconds ?: timing.durationSeconds,
+            )
+        })
+    }
 }
 
 /**
