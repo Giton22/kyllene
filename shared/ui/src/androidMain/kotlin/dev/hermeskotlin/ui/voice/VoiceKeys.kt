@@ -13,13 +13,15 @@ internal fun isVoiceKey(keyCode: Int): Boolean = when (keyCode) {
 }
 
 /**
- * One key event from the activity in front (onKeyDown and onKeyUp) to [VoiceButton]: true when Talk took it. Android
- * hands media keys to the foreground activity first and, when it doesn't take them, to a media session
- * (https://developer.android.com/media/legacy/media-buttons), so a key Talk lets go reaches music as before.
+ * One key event from the activity in front (onKeyDown and onKeyUp) or a platform media-button entry to [press]:
+ * true when Talk took it. Android hands media keys to the foreground activity first and, when it doesn't take them,
+ * to a media session (https://developer.android.com/media/legacy/media-buttons), so a key Talk lets go reaches music
+ * as before.
  */
-fun voiceKeyEvent(event: KeyEvent, press: (Boolean, Int, Long, Int) -> Boolean = VoiceButton::press): Boolean {
+fun voiceKeyEvent(event: KeyEvent, press: (Boolean, Int, Long, Int, Boolean) -> Boolean = VoiceButton::press): Boolean {
     if (!isVoiceKey(event.keyCode)) return false
     if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
-    val downTime = event.downTime.takeIf { it > 0 } ?: event.eventTime
-    return press(event.action == KeyEvent.ACTION_DOWN, event.repeatCount, downTime, event.deviceId)
+    val fromEventTime = event.downTime <= 0L
+    val time = if (fromEventTime) event.eventTime.coerceAtLeast(0L) else event.downTime
+    return press(event.action == KeyEvent.ACTION_DOWN, event.repeatCount, time, event.deviceId, fromEventTime)
 }

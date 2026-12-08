@@ -8,6 +8,7 @@ import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.android.notify.ChatNotifier
 import dev.hermeskotlin.android.notify.RoomNotifier
+import dev.hermeskotlin.android.notify.TalkMediaSession
 import dev.hermeskotlin.android.notify.VoiceCallKeeper
 import dev.hermeskotlin.android.notify.WatchNotifier
 import dev.hermeskotlin.android.phone.PhoneConfirmations
@@ -73,6 +74,7 @@ class HermesApplication : Application() {
         // Wear OS watches (in `full`) and Pebbles ring along with the phone.
         koin.get<ChatNotifications>().alsoRings = ChatNotifications.AllRings(listOfNotNull(wear.ringer, koin.get<PebbleRinger>()))
         koin.get<ChatNotifier>().start()
+        koin.get<TalkMediaSession>().start()
         koin.get<BotNotifier>().start()
         koin.get<RoomNotifier>().start()
         koin.get<WatchNotifier>().start()

@@ -30,10 +30,11 @@ internal fun voicePress(chat: VoiceChatState, canStart: Boolean): VoicePress = w
  * otherwise busy a press is taken and does nothing, so music doesn't start over it. End stays on the screen.
  *
  * Only while a chat screen is resumed, and only for Talk: a live call, the chained chat, dictation, Read aloud and Phone
- * Live on leave the key where it would have gone. Nothing holds the button out of sight.
+ * Live on leave the key where it would have gone. Out of sight, [BackgroundTalkController] handles presses delivered
+ * through the platform media session while sharing press deduplication with [VoiceButton].
  *
- * A press is one press however it's told (its down, repeats while held, its up, the same event again): each is known by
- * its device and the time it went down, so the next press, which went down later, is its own.
+ * A press is one action: matching downs, repeats and ups don't act again. A positive timestamp identifies each down;
+ * when both Android timestamps are missing, only the observed down/up boundary distinguishes presses.
  *
  * The chat screen binds itself while it shows ([bind]) and says when it's resumed ([resumed]); the activity's key events
  * come in through [press]. Main thread only.
@@ -46,8 +47,12 @@ object VoiceButton {
     /** Owners whose chat screen is resumed: in front, taking input. */
     private var resumed = emptyList<Any>()
 
-    /** Presses acted on, by device and the time they went down; their repeats and ups are theirs too. */
+    /** Recent acted-on downs, keyed by device and the positive time of that down. Zero is never an identity. */
     private val acted = ArrayDeque<Pair<Int, Long>>()
+
+    /** While held, a repeat/up without its original downTime can still follow the most recent taken down on its device. */
+    private val heldByDevice = linkedMapOf<Int, Long>()
+    private val fallbackUps = ArrayDeque<Pair<Int, Long>>()
 
     /** [voice] is the chat's on screen; [canStart] says whether its Voice button would start Talk, which [start] does. */
     fun bind(owner: Any, voice: VoiceController, canStart: () -> Boolean, start: () -> Unit) {
@@ -65,21 +70,23 @@ object VoiceButton {
     }
 
     /**
-     * One key event of the button: [down] or up, [repeat] while held, [downTime] when its press went down, from
-     * [device]. True when Talk took it, false to let it go on.
+     * One key event of the button: [down] or up, [repeat] while held, [downTime] (event time instead if
+     * [fromEventTime]), from [device]. True when Talk took it, false to let it go on.
      */
-    fun press(down: Boolean, repeat: Int, downTime: Long, device: Int): Boolean {
-        val id = device to downTime
-        // A press's repeats, its up and the same down told again follow what its down did.
-        if (!down || repeat > 0 || id in acted) return id in acted
+    fun press(down: Boolean, repeat: Int, downTime: Long, device: Int, fromEventTime: Boolean = false): Boolean {
+        dedupCheck(down, repeat, downTime, device, fromEventTime)?.let { return it }
         val target = targets.lastOrNull { target -> resumed.any { it === target.owner } } ?: return false
+        val hiddenTalk = VoiceChats.activeBackgroundTalk
+        if (hiddenTalk != null && hiddenTalk !== target.voice) {
+            if (VoiceChats.reading || VoiceChats.dictating) return false
+            return dispatchActive(hiddenTalk, downTime, device)
+        }
         val voice = target.voice
         // Read aloud and dictation keep the button while they run.
         val idle = voice.reading.value.key == null && !voice.dictation.value.active
         val action = voicePress(voice.chat.value, canStart = idle && target.canStart())
         if (action == VoicePress.None) return false
-        acted.addLast(id)
-        while (acted.size > MAX_REMEMBERED) acted.removeFirst()
+        rememberActed(downTime, device)
         when (action) {
             VoicePress.Start -> target.start()
             VoicePress.Send -> voice.sendNow()
@@ -89,11 +96,80 @@ object VoiceButton {
         return true
     }
 
+    /**
+     * Dispatches a fresh press to an already-active manual Talk [voice] (foreground or background), sharing
+     * deduplication without starting another screen's controller.
+     */
+    internal fun dispatchActive(voice: VoiceController, downTime: Long, device: Int): Boolean {
+        val action = voicePress(voice.chat.value, canStart = false)
+        if (action == VoicePress.None) return false
+        rememberActed(downTime, device)
+        when (action) {
+            VoicePress.Send -> voice.sendNow()
+            VoicePress.Record -> voice.talk()
+            VoicePress.Wait -> Unit
+            VoicePress.Start, VoicePress.None -> Unit
+        }
+        return true
+    }
+
+    /**
+     * Shared down/repeat/up deduplication across foreground and background Talk entry points. Returns a final
+     * consumed verdict for repeats, key-ups, and duplicate downs; null for a fresh initial press.
+     *
+     * A fallback eventTime identifies the delivered initial down, not the whole press. When no original downTime is
+     * available on a repeat/up, use the held press on that device and any available event ordering. With neither time,
+     * a release (or a newly identifiable down) clears the hold. The platform gives no way to distinguish a duplicate
+     * complete anonymous pair from a second real press, or a duplicate anonymous down from a lost release.
+     */
+    internal fun dedupCheck(down: Boolean, repeat: Int, downTime: Long, device: Int, fromEventTime: Boolean): Boolean? {
+        val id = device to downTime
+        val held = heldByDevice[device]
+        val positive = downTime > 0L
+        if (down && repeat == 0) {
+            if ((positive && id in acted) || (!positive && held != null)) return true
+            // A freshly identifiable down supersedes any earlier hold, even if Talk doesn't take the new down.
+            heldByDevice.remove(device)
+            return null
+        }
+
+        val exact = positive && !fromEventTime
+        if (exact && id in acted) {
+            if (!down && held == downTime) heldByDevice.remove(device)
+            return true
+        }
+        if (!down && positive && fromEventTime && id in fallbackUps) return true
+        val followsHeld = held != null && when {
+            held <= 0L || !positive -> true
+            fromEventTime -> downTime >= held
+            else -> downTime == held
+        }
+        if (!down && followsHeld) {
+            heldByDevice.remove(device)
+            if (positive && fromEventTime) fallbackUps.remember(id)
+        }
+        return followsHeld
+    }
+
+    /** Records an acted-on press so its repeats, ups, and duplicate deliveries follow the same verdict. */
+    internal fun rememberActed(downTime: Long, device: Int) {
+        heldByDevice[device] = downTime
+        if (heldByDevice.size > MAX_REMEMBERED) heldByDevice.remove(heldByDevice.keys.first())
+        if (downTime > 0L) acted.remember(device to downTime)
+    }
+
+    private fun ArrayDeque<Pair<Int, Long>>.remember(id: Pair<Int, Long>) {
+        addLast(id)
+        if (size > MAX_REMEMBERED) removeFirst()
+    }
+
     /** For tests: forgets every binding and press. */
     internal fun reset() {
         targets = emptyList()
         resumed = emptyList()
         acted.clear()
+        heldByDevice.clear()
+        fallbackUps.clear()
     }
 
     private const val MAX_REMEMBERED = 32

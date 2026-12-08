@@ -112,6 +112,9 @@
         </intent>
         <!-- The Health phone tool: Health Connect, an app of its own before Android 14. -->
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Platform-signed MediaSession controllers verified by UID + platform signature for headset Talk. -->
+        <package android:name="com.android.systemui" />
+        <package android:name="com.android.bluetooth" />
     </queries>
 
     <!--
@@ -378,6 +381,11 @@
             android:name=".notify.VoiceCallService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Receives system-routed headset media-button intents for Talk's MediaSession; non-exported so other apps cannot forge it. -->
+        <receiver
+            android:name=".notify.TalkMediaButtonReceiver"
+            android:exported="false" />
 
         <!-- Keeps the app answering the browser's return to it (on 127.0.0.1) while a sign-in in the browser waits. -->
         <service

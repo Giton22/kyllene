@@ -57,7 +57,8 @@ internal object TalkFixtures {
             method?.let(methods::add)
             val id = message["id"] ?: return
             val result = when (method) {
-                "session.create" -> """{"session_id":"rt9","stored_session_id":"stored-9","message_count":0,"messages":[],"info":{}}"""
+                "session.create", "session.resume" ->
+                    """{"session_id":"rt9","stored_session_id":"stored-9","message_count":0,"messages":[],"info":{}}"""
                 "prompt.submit" -> """{"status":"streaming"}""".also { submits.update { it + text } }
                 else -> "{}"
             }

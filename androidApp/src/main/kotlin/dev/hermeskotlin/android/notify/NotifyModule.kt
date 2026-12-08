@@ -18,10 +18,17 @@ import dev.hermeskotlin.core.inbox.InboxApi
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.push.PushKeys
 import dev.hermeskotlin.core.push.PushSetup
+import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.SignInKeepAlive
 import dev.hermeskotlin.core.voice.ReadAloudKeepAlive
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.ui.voice.BackgroundTalkAudioGate
+import dev.hermeskotlin.ui.voice.BackgroundTalkController
+import dev.hermeskotlin.ui.voice.VoiceController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import org.koin.android.ext.koin.androidApplication
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.bind
@@ -46,6 +53,40 @@ val notifyModule = module {
     single { RequestAnswers(get(), get(), get(), get(), get()) }
     single { VoiceCallKeeper(androidContext()) } bind VoiceKeepAlive::class
     single { ReadAloudKeeper(androidContext()) } bind ReadAloudKeepAlive::class
+    single { AndroidTalkAudioGate(androidContext(), get()) } bind BackgroundTalkAudioGate::class
+    single {
+        val koin = getKoin()
+        val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val voice = VoiceController(
+            audio = get(),
+            recorder = get(),
+            player = get(),
+            scope = mainScope,
+            appScope = get(),
+            keepAlive = get(),
+            speechStreams = get(),
+            deviceLock = get(),
+        )
+        BackgroundTalkController(
+            host = get(),
+            gateways = get(),
+            connection = get(),
+            settings = get(),
+            voice = voice,
+            audioGate = get(),
+            scope = mainScope,
+            isAuthorized = { url -> koin.get<AuthApi>().hasStoredSession(url) },
+            isForegroundVisible = { koin.get<AppVisibility>().visible.value },
+            isWatchCallActive = { koin.get<WatchRelay>().onCall },
+            isReadAloudActive = { koin.get<ReadAloudKeeper>().holding },
+            extraSignals = listOf(
+                get<AppVisibility>().visible,
+                get<ReadAloudKeeper>().held,
+                get<WatchRelay>().busy,
+            ),
+        )
+    }
+    single { TalkMediaSession(androidContext(), get()) }
     single { ChatServiceKeeper(androidContext()) }
     single { SignInKeeper(androidContext(), get()) } bind SignInKeepAlive::class
     single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
