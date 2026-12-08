@@ -333,7 +333,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -343,7 +342,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -354,7 +352,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -366,7 +363,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -377,7 +373,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         projects = ChatSamples.projects,
                         profiles = ChatSamples.profiles,
@@ -390,7 +385,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.threadSessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.threadStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -400,7 +394,6 @@ fun HeraldPreview(
                 PreviewScene.Bots -> OpenSidebar {
                     BotsSidebarSample(
                         BotSamples.roster,
-                        userLabel = ChatSamples.USER,
                         nowSeconds = BotSamples.now,
                         needsYou = BotSamples.needsYou,
                         rooms = BotSamples.rooms,
@@ -417,7 +410,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions().filterNot { it.id == "s3" },
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                         )
@@ -435,7 +427,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -616,7 +607,7 @@ fun HeraldPreview(
                 )
                 PreviewScene.NewRoom -> Box(Modifier.fillMaxSize()) {
                     OpenSidebar {
-                        BotsSidebarSample(BotSamples.roster, userLabel = ChatSamples.USER, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
+                        BotsSidebarSample(BotSamples.roster, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
                     }
                     CreateRoomDialog(visible = true, bots = BotSamples.roster.bots, busy = null, onDismiss = {}, onCreate = { _, _ -> })
                 }
