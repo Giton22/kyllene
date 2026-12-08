@@ -200,7 +200,7 @@
     <string name="chat_checkpoint">检查点</string>
     <string name="chat_checkpoints_unchanged">文件夹与此检查点一致。</string>
 
-    <string name="chat_processes_title">后台进程</string>
+    <string name="chat_processes_title">子智能体和进程</string>
     <string name="chat_processes_subtitle">由智能体在此对话中启动</string>
     <string name="chat_processes_none_running">无运行中的进程</string>
     <plurals name="chat_processes_running">

@@ -206,7 +206,7 @@
     <string name="chat_checkpoint">Ponto de restauração</string>
     <string name="chat_checkpoints_unchanged">A pasta está igual a este ponto de restauração.</string>
 
-    <string name="chat_processes_title">Processos em segundo plano</string>
+    <string name="chat_processes_title">Subagentes e processos</string>
     <string name="chat_processes_subtitle">Iniciados pelo agente nesta conversa</string>
     <string name="chat_processes_none_running">Nenhum em execução</string>
     <plurals name="chat_processes_running">

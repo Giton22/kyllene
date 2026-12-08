@@ -206,7 +206,7 @@
     <string name="chat_checkpoint">Point de contrôle</string>
     <string name="chat_checkpoints_unchanged">Le dossier est identique à ce point de contrôle.</string>
 
-    <string name="chat_processes_title">Processus en arrière-plan</string>
+    <string name="chat_processes_title">Sous-agents et processus</string>
     <string name="chat_processes_subtitle">Lancés par l’agent dans cette conversation</string>
     <string name="chat_processes_none_running">Aucun en cours</string>
     <plurals name="chat_processes_running">
