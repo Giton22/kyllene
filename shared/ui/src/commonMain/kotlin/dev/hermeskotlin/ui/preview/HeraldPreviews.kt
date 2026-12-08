@@ -263,6 +263,7 @@ enum class PreviewScene(val label: String) {
     Models("Your starred and recent models in the model picker"),
     ModelsAll("Every model, one row per model, in the model picker"),
     ModelSearch("A search in the model picker"),
+    QuickModel("Reasoning effort and model selection from the composer"),
     Offline("A chat that can't reach the gateway"),
     EmptyPage("A page with nothing on it yet"),
     LoadError("A page that couldn't load"),
@@ -717,20 +718,21 @@ fun HeraldPreview(
                     load = { FileLoad.Failed("") },
                     download = { FileDownload.Ready(FileSamples.pdf) },
                 )
-                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch -> Box(Modifier.fillMaxSize()) {
+                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch, PreviewScene.QuickModel -> Box(Modifier.fillMaxSize()) {
                     SampleChat(ChatSamples.reply)
                     val settings = AppSettings(showPet = false, glow = glow, starredModels = PageSamples.starredModels, recentModels = PageSamples.recentModels)
                     CompositionLocalProvider(LocalAppSettings provides settings) {
                         ModelSheet(
                             visible = true,
                             onDismiss = {},
-                            state = ChatState(),
+                            state = if (scene == PreviewScene.QuickModel) ChatState(reasoningEffort = "medium", fast = true) else ChatState(),
                             picker = ModelPickerState(catalog = PageSamples.modelCatalog),
                             onRefresh = {},
                             onSelectModel = {},
                             onSelectEffort = {},
                             onFast = {},
                             onSettings = {},
+                            quickPicker = scene == PreviewScene.QuickModel,
                             initialQuery = if (scene == PreviewScene.ModelSearch) "open" else "",
                             initialScope = PickerScope.All.takeIf { scene == PreviewScene.ModelsAll },
                         )
