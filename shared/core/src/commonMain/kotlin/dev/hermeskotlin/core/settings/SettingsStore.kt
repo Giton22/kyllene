@@ -145,6 +145,7 @@ data class AppSettings(
      * While the latest input (anywhere) was a Talk request on the phone, later finals that come on their own in its chat
      * (a wake's final, a scheduled job's note) are read aloud once each on the phone. Off until turned on.
      */
+    @PhoneOnly
     val readBackgroundCompletions: Boolean = false,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
