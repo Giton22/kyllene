@@ -129,6 +129,12 @@ data class AppSettings(
     /** The gateway's Next Prompt plugin's suggested next message, over the composer once a turn ends. */
     val suggestedReplies: Boolean = true,
     val voicePause: VoicePause = VoicePause.Normal,
+    /**
+     * While the latest input on the phone or its watch was a spoken request, each new reply in its chat is read aloud
+     * once on the device it was spoken to. Off until turned on.
+     */
+    @PhoneOnly
+    val readBackgroundCompletions: Boolean = false,
     /** Default call destination per saved gateway; absence starts a new conversation in its selected profile. */
     val callTargets: Map<String, CallTarget> = emptyMap(),
     /** The mic for dictation in the composer and on an empty chat. Off, it goes, and the model name gets the room. */

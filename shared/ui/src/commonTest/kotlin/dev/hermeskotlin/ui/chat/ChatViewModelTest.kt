@@ -1,5 +1,10 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
+import dev.hermeskotlin.ui.voice.VoiceController
+import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.InputAnswers
+import dev.hermeskotlin.core.chat.ApprovalChoice
 import androidx.lifecycle.ViewModelStore
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.auth.AuthApi
@@ -55,6 +60,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -175,6 +181,69 @@ class ChatViewModelTest {
         assertEquals(SendOutcome.Sent, result.await())
     }
 
+    /** What reads a spoken request's chat aloud, armed for the open chat as a request spoken in its voice chat arms it. */
+    private fun laterResults() = LatestVoiceReplies(
+        VoiceController(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoRecorder, NoPlayer, scope, scope),
+        scope, MutableStateFlow(true), account = { "basic\u0000user-a" },
+    )
+
+    /**
+     * Only text taken for sending is a newer input ([LatestVoiceReplies]): a draft typed and cleared leaves the spoken
+     * request the latest input; a sent message doesn't.
+     */
+    @Test
+    fun aDraftLeavesTheSpokenRequestTheLatestInputUntilTextIsSent() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader)
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        settle()
+        val chat = assertNotNull(host.session.value)
+
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat, "a spoken request didn't arm its chat")
+        vm.composer.setTextAndPlaceCursorAtEnd("remind me to")
+        settle()
+        vm.composer.setTextAndPlaceCursorAtEnd("")
+        settle()
+        assertTrue(reader.armedChat === chat, "a draft counted as input")
+
+        vm.composer.setTextAndPlaceCursorAtEnd("never mind")
+        vm.send(null)
+        assertNull(reader.armedChat, "a sent message didn't count as input")
+    }
+
+    /** A picked prompt and a typed answer are text taken for sending; an approval tap isn't a message. */
+    @Test
+    fun aPickedPromptAndATypedAnswerAreTextAndAnApprovalTapIsNot() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader)
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        settle()
+        val chat = assertNotNull(host.session.value)
+
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        val approval = InputRequest.Approval(id = "r1", command = "ls", description = "List", toolName = null, choices = listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
+        vm.answer(approval, InputAnswers.approval(ApprovalChoice.Once))
+        assertTrue(reader.armedChat === chat, "an approval tap counted as input")
+
+        vm.answer(InputRequest.Clarify("q1", emptyList()), InputAnswers.clarify(InputRequest.Clarify("q1", emptyList()), emptyList()))
+        assertNull(reader.armedChat, "a typed answer didn't count as text")
+
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat)
+        vm.sendPrompt("Summarize it")
+        assertNull(reader.armedChat, "a picked prompt didn't count as text")
+    }
+
     private val dispatcher = UnconfinedTestDispatcher()
     private val gateway = SavedGateway("https://hermes.example.ts.net")
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -258,6 +327,7 @@ class ChatViewModelTest {
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
+        latestVoiceReplies: LatestVoiceReplies? = null,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -289,6 +359,7 @@ class ChatViewModelTest {
             NoDeviceDictation,
             { _, _ -> null },
             seen = seenStore,
+            latestVoiceReplies = latestVoiceReplies,
         )
         viewModels.put("chat", vm)
         return vm to chatHost

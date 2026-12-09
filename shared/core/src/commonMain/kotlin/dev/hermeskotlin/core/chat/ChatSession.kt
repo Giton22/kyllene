@@ -39,7 +39,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -51,6 +54,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -191,6 +195,58 @@ class ChatSession(
     private var rewound = false
 
     /**
+     * The replies this chat gets, for what reads them aloud ([laterTurns]): a turn's final words (this device's own
+     * turn, one the gateway started itself, or a scheduled job's result written into the chat as a note, each by its own
+     * identity), an input that wasn't this device's, or the chat closing. Only from the attached session's events, in
+     * order, those the gateway sends again after a short drop included: a turn whose start wasn't among them (one
+     * already running on attach, one from before events were lost), history read on opening the chat, tool output and
+     * partial replies are never one.
+     */
+    sealed interface LaterTurn {
+        /**
+         * [identity] is the turn's admission or the note's stored row; a legacy gateway's turn has only its place. [own]:
+         * the reply to a prompt this device sent, which the voice that sent it may be reading already.
+         */
+        data class Final(val identity: String, val body: String, val own: Boolean = false) : LaterTurn
+
+        /** Someone else's input (another device's prompt), or one this socket can't tell from one. */
+        data object OtherInput : LaterTurn
+
+        /** [stop] was called: nothing more of this chat arrives here. */
+        data object Closed : LaterTurn
+    }
+
+    /** [stop] was called: nothing more of this chat arrives. */
+    @kotlin.concurrent.Volatile var stopped = false
+        private set
+
+    private val _laterTurns = MutableSharedFlow<LaterTurn>(extraBufferCapacity = 64)
+
+    /** [LaterTurn]s as they happen; a collector sees only what happens after it started collecting. */
+    val laterTurns: SharedFlow<LaterTurn> = _laterTurns.asSharedFlow()
+
+    private class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean)
+
+    /** A legacy gateway's turn whose start this socket saw last: known only by being the one running. Under [streamMutex]. */
+    private var legacyStart: LiveStart? = null
+
+    /**
+     * Turns seen starting live and not ended yet, by their admission (the session authority's name for a turn, the same on
+     * every socket): an end that comes after a drop, a replay or a handover from another session ([handLaterStartsTo]) is
+     * still that turn's, and it keeps what it was (this device's own, or the gateway's). Under [streamMutex].
+     */
+    private val liveStarts = LinkedHashMap<String, LiveStart>()
+    private var legacyLaterTurns = 0L
+    /** Stored rows up to this id were there before, or came unseen (no note of them is told); null before the first read. */
+    @kotlin.concurrent.Volatile private var noteFloor: Long? = null
+    /** Counts the times events were lost. The floor is good for the count it was set at ([noteFloorAt]) only. */
+    @kotlin.concurrent.Volatile private var noteLosses = 0L
+    private var noteFloorAt = 0L
+    /** A turn of someone else's ended live without a word: the next read started after it looks for its note. */
+    @kotlin.concurrent.Volatile private var noteProbe = 0L
+    private var noteProbesTaken = 0L
+
+    /**
      * Agent reactions to a prompt not shown with its row yet, held while its turn runs: reading the transcript
      * mid-turn would lay the turn's saved steps beside its live reply. The turn's receipt names the row, or a
      * read under way for another reason shows it.
@@ -275,6 +331,7 @@ class ChatSession(
 
     fun start() {
         if (jobs.isNotEmpty()) return
+        stopped = false
         jobs = listOf(
             scope.launch { if (rowExists) loadHistory() else _state.update { it.copy(historyLoaded = true) } },
             scope.launch { followLiveSessions() },
@@ -290,6 +347,9 @@ class ChatSession(
     fun stop() {
         jobs.forEach { it.cancel() }
         jobs = emptyList()
+        // Nothing more of this chat is seen arriving here: what reads its replies follows it elsewhere, or stops.
+        stopped = true
+        _laterTurns.tryEmit(LaterTurn.Closed)
     }
 
     /**
@@ -3024,6 +3084,7 @@ class ChatSession(
             if (connectedClient() !== client || liveRuntimeId(client) != runtimeId) return
             if (pendingGapClient === client) return
             pendingGapClient = client
+            forgetLiveTurns()
         }
         scope.launch { reattachAfterGap(client, runtimeId) }
     }
@@ -3103,6 +3164,7 @@ class ChatSession(
         // epoch, whatever a frame says.
         event.replayEpoch?.takeIf { attachedClient?.sessionAuthority == true }?.let { epoch ->
             if (epoch != seqEpoch) {
+                if (seqEpoch != null) forgetLiveTurns(restarted = true)
                 seqEpoch = epoch
                 lastSeq = null
             }
@@ -3158,6 +3220,8 @@ class ChatSession(
         // Back in sight mid-turn with no replay: the running reply and the gateway's copy of it are from before the
         // app went away, so neither is laid over a fresh transcript. The turn goes on from what shows, as before.
         val keep = missed == null && foreground && _state.value.running
+        // No replay: what happened meanwhile wasn't seen, the rows the read below brings included.
+        if (missed == null) streamMutex.withLock { forgetLiveTurns() }
         // Read while live events stay held; the stream lock is only taken to apply.
         if (missed == null && !keep && rowExists && _state.value.runtimeSessionId == runtimeId) loadHistory()
         streamMutex.withLock {
@@ -3214,6 +3278,7 @@ class ChatSession(
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
         if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) return
+        observeLaterTurns(event)
         if (event.type == "session.info" || event.type == "session.updated") {
             val payload = event.payload as? JsonObject
             // A receipt names its session; only ever forward, as a replayed older one must not rewind it.
@@ -3388,6 +3453,8 @@ class ChatSession(
         }
         val shownBeforeRead = _state.value.messages
         val heldBeforeRead = heldReactions.value
+        val probeAtStart = noteProbe
+        val lossesAtStart = noteLosses
         val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
         val flagged = risks?.all().orEmpty()
         when (result) {
@@ -3401,6 +3468,7 @@ class ChatSession(
                 rows = joined ?: if (full) page.fromFirstTurn() else page
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
+                observeNotes(page, probeAtStart, lossesAtStart)
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
@@ -3768,6 +3836,110 @@ class ChatSession(
         }
     }
 
+    /**
+     * Replies and other inputs of this chat ([laterTurns]), from live events on this socket only. A turn this device
+     * submitted tells its final as its own; one the gateway started itself (`message.start` names a `display_kind`)
+     * tells its final; anyone else's that ends with words is another input. One that ends without a word (a scheduled
+     * job's note is written that way) is looked for in the stored rows read next ([observeNotes]). Failed turns tell no
+     * final. Called under [streamMutex].
+     */
+    private fun observeLaterTurns(event: GatewayEvent) {
+        val runtime = event.sessionId ?: return
+        val client = connectedClient() ?: return
+        if (liveRuntimeId(client) != runtime) return
+        val payload = event.payload as? JsonObject
+        val admission = (event.admissionId ?: payload.string("admission_id"))?.takeIf { it.isNotBlank() }
+        val key = admission ?: if (client.sessionAuthority) return else LEGACY_TURN
+        when (event.type) {
+            "message.start" -> {
+                val start = LiveStart(key, client, own = ownTurnsPending > 0, gateways = !payload.string("display_kind").isNullOrBlank())
+                if (admission == null) {
+                    legacyStart = start
+                } else if (admission !in liveStarts) {
+                    // Sent again (a replay, a session that took the chat over): it stays what it was seen as first.
+                    liveStarts[admission] = start
+                    while (liveStarts.size > LIVE_STARTS_KEPT) liveStarts.remove(liveStarts.keys.first())
+                }
+            }
+            "message.complete" -> {
+                // No start seen for it (one already running on attach, say): nothing to tell, and what it stored
+                // wasn't seen coming either.
+                val start = if (admission != null) liveStarts.remove(admission) else legacyStart?.takeIf { it.client === client }
+                if (start == null) {
+                    noteLosses++
+                    return
+                }
+                if (admission == null) legacyStart = null
+                val status = payload?.get("status")
+                val success = status == null || status is JsonNull || payload.string("status") == "complete"
+                val body = payload.string("text")?.takeIf { it.isNotBlank() && !TranscriptRows.isSilence(it) }
+                fun final(own: Boolean) {
+                    val words = body ?: return
+                    _laterTurns.tryEmit(LaterTurn.Final(admission?.let { "admission:$it" } ?: "legacy:$runtime:${legacyLaterTurns++}", words, own))
+                }
+                when {
+                    start.own -> if (success) final(own = true)
+                    start.gateways -> if (success) final(own = false)
+                    body != null || !success -> _laterTurns.tryEmit(LaterTurn.OtherInput)
+                    // Ended without a word: a note it wrote shows in the stored rows (the chat reads them on this end).
+                    else -> noteProbe++
+                }
+            }
+        }
+    }
+
+    /**
+     * Events were lost: a legacy turn seen starting isn't told (its end can't be told from another's), and rows that came
+     * meanwhile are old ones. Turns known by admission still are, unless the gateway started over ([restarted]). Under
+     * [streamMutex].
+     */
+    private fun forgetLiveTurns(restarted: Boolean = false) {
+        legacyStart = null
+        if (restarted) liveStarts.clear()
+        noteLosses++
+    }
+
+    /**
+     * [next] takes this chat over (this one stopped, or the screen or the watch opened it again): turns seen starting
+     * here and not ended yet are told there when they end, as here. Only those known by admission; [next] is the same
+     * stored chat on the same gateway.
+     */
+    suspend fun handLaterStartsTo(next: ChatSession) {
+        if (next === this) return
+        val starts = streamMutex.withLock { liveStarts.values.toList() }
+        if (starts.isEmpty()) return
+        next.streamMutex.withLock {
+            // This device's own turn stays its own there, even if [next] saw its start as someone else's.
+            starts.forEach { start -> if (start.own || start.key !in next.liveStarts) next.liveStarts[start.key] = start }
+            while (next.liveStarts.size > LIVE_STARTS_KEPT) next.liveStarts.remove(next.liveStarts.keys.first())
+        }
+    }
+
+    /**
+     * After a read of the stored rows [page], begun at [probeAtStart] and [lossesAtStart]. A read begun after a live
+     * wordless end ([noteProbe]) tells each scheduled job's note above the floor ([TranscriptRows.cronNoteBody]), or,
+     * with none, that the chat had another input. The first read, and the first begun after events were lost, only set
+     * the floor: rows that weren't seen arriving (opening the chat, a reattach) are never told.
+     */
+    private fun observeNotes(page: List<SessionMessage>, probeAtStart: Long, lossesAtStart: Long) {
+        // Begun before events were lost: it can't say which rows came unseen.
+        if (lossesAtStart != noteLosses) return
+        val newest = page.maxOfOrNull { it.id ?: 0L } ?: 0L
+        val floor = noteFloor
+        if (floor == null || noteFloorAt != lossesAtStart) {
+            noteFloor = maxOf(floor ?: 0L, newest)
+            noteFloorAt = lossesAtStart
+            noteProbesTaken = probeAtStart
+            return
+        }
+        if (probeAtStart <= noteProbesTaken) return
+        noteProbesTaken = probeAtStart
+        val notes = page.filter { (it.id ?: 0L) > floor }.mapNotNull { row -> TranscriptRows.cronNoteBody(row)?.let { row to it } }
+        if (notes.isEmpty()) _laterTurns.tryEmit(LaterTurn.OtherInput)
+        notes.forEach { (row, body) -> _laterTurns.tryEmit(LaterTurn.Final("note:${rowsSessionId ?: _state.value.storedSessionId}:${row.id}", body)) }
+        noteFloor = maxOf(floor, newest)
+    }
+
     /** The runtime id, when it was attached on [client]; one from an earlier socket is null, since it's no good on this one. */
     private fun liveRuntimeId(client: JsonRpcClient): String? = _state.value.runtimeSessionId?.takeIf { attachedClient === client }
 
@@ -3849,6 +4021,8 @@ class ChatSession(
                 lastSeq = startSeq(client, result, epoch)
                 // The turn may have changed while away: the gateway's copy names its reply again below.
                 turnReplyKey = null
+                // Nor were rows that came meanwhile seen arriving: none is told as a later result.
+                if (reconnected) forgetLiveTurns()
             }
             // Only the turn they were rebuilt for dates its saved steps: not one that ended while away, nor another.
             if (!resumable || !running) rebuiltToolIds = emptySet()
@@ -4135,6 +4309,11 @@ class ChatSession(
         revision = result.long("revision")
         // The session authority stores every new chat's row on create, so a send after a lost link resumes it.
         if (client.sessionAuthority || !instruction.isNullOrBlank()) rowExists = true
+        // A chat made here holds nothing older than this socket saw: its rows are new from the first ([laterTurns]).
+        if (noteFloor == null) {
+            noteFloor = 0L
+            noteFloorAt = noteLosses
+        }
         streamMutex.withLock {
             resetReplayWork()
             resumeReceiveOrder = 0
@@ -4171,6 +4350,9 @@ class ChatSession(
 
         /** The session authority's notice that it ended this socket's subscription to a session. */
         const val REPLAY_GAP = "session.replay_gap"
+        private const val LEGACY_TURN = "legacy"
+        /** Turns seen starting kept at once; one that never ends goes when this many newer ones started. */
+        private const val LIVE_STARTS_KEPT = 16
 
         /** How many events the gateway's ring keeps per session (tui_gateway/event_replay.py `_REPLAY_BUFFER_MAX`). */
         const val REPLAY_RING_SIZE = 512L

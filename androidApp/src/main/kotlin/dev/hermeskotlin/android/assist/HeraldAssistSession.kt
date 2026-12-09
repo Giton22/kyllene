@@ -38,6 +38,7 @@ import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.ui.assistant.AssistantPanel
 import dev.hermeskotlin.ui.assistant.AssistantPanelModel
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,6 +88,7 @@ class HeraldAssistSession(context: Context) :
             deviceDictation = get<DeviceDictation>(),
             bots = get<BotsApi>(),
             profileRoster = get<ProfilesApi>(),
+            latestVoiceReplies = get<LatestVoiceReplies>(),
         ) { region ->
             screenshot?.let { shot -> withContext(Dispatchers.Default) { runCatching { ScreenReader.crop(shot, region) }.getOrNull() } }
         }

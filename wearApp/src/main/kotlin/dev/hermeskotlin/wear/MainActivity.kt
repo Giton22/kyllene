@@ -1,5 +1,6 @@
 package dev.hermeskotlin.wear
 
+import android.app.KeyguardManager
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -16,8 +17,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.hermeskotlin.wearlink.LaterCall
 import dev.hermeskotlin.wearlink.WatchRing
 import dev.hermeskotlin.wearlink.WearJson
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -170,8 +173,11 @@ class MainActivity : ComponentActivity() {
         // Debug builds take a typed question from adb (`--es ask "…"`), for trying a turn on an emulator without a mic.
         val typed = if (BuildConfig.DEBUG) intent.getStringExtra(EXTRA_DEBUG_ASK) else null
         when {
-            !typed.isNullOrBlank() -> app.link.ask(typed)
+            !typed.isNullOrBlank() -> app.link.ask(typed, typed = true)
             intent.getBooleanExtra(EXTRA_CALL, false) -> defaultCall()
+            intent.getStringExtra(EXTRA_LATER_CALL_TOKEN) == app.callToken -> {
+                WearJson.decode<LaterCall>(intent.getStringExtra(EXTRA_LATER_CALL)?.encodeToByteArray() ?: return)?.let(::laterCall)
+            }
             intent.getStringExtra(EXTRA_ANSWER_CALL) == app.callToken -> {
                 val ring = intent.getStringExtra(EXTRA_SCOPED_RING)?.let {
                     WearJson.decode<WatchRing>(it.encodeToByteArray())?.takeIf { ring -> ring.scope != null } ?: return
@@ -179,6 +185,29 @@ class MainActivity : ComponentActivity() {
                 call(ring)
             }
             AssistEntry.asksToListen(intent.action, intent.getBooleanExtra(EXTRA_LISTEN, false)) -> talk()
+        }
+    }
+
+    /**
+     * The phone asked for a live call to tell a reply that came later in [call]'s chat: the screen comes on and the call
+     * starts there, then hangs up once all is quiet. Only on an unlocked watch (nothing is said, or taken by voice, over
+     * the lock), while the ask is fresh, on the gateway the phone is on, and not over a call already on; without the
+     * microphone permission nothing is asked unbidden.
+     */
+    private fun laterCall(call: LaterCall) {
+        if (!app.rings.laterCallOpened(call.id) || app.link.call.value?.active == true) return
+        if (getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true) return
+        val gateway = call.scope?.gateway
+        if (gateway != null && gateway != app.store.phoneScope?.gateway) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        setTurnScreenOn(true)
+        app.store.setChat(call.chatId, call.title, scope = call.scope)
+        app.link.startCall()
+        app.link.endWhenQuiet(LATER_CALL_QUIET_MS)
+        lifecycleScope.launch {
+            withTimeoutOrNull(LATER_CALL_UP_MS) { app.link.call.first { it?.active == true } }
+            app.link.call.first { it?.active != true }
+            setTurnScreenOn(false)
         }
     }
 
@@ -344,6 +373,10 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_SCOPED_RING = "scoped_ring"
         private const val STATE_RING_GENERATION = "ring_generation"
         private const val EXTRA_DEBUG_ASK = "ask"
+        private const val EXTRA_LATER_CALL = "later_call"
+        private const val EXTRA_LATER_CALL_TOKEN = "later_call_token"
+        /** A call opened for a reply hangs up after this long with nobody speaking (the product spec's default). */
+        private const val LATER_CALL_QUIET_MS = 10_000L
         private const val PHONE_CHECK_MS = 30_000L
         private val NEEDS_MICROPHONE = WatchLine.Res(R.string.wear_needs_microphone)
 
@@ -351,6 +384,14 @@ class MainActivity : ComponentActivity() {
         fun callIntent(context: Context): Intent = Intent(context, MainActivity::class.java).putExtra(EXTRA_CALL, true)
 
         fun listenIntent(context: Context): Intent = Intent(context, MainActivity::class.java).putExtra(EXTRA_LISTEN, true)
+
+        /**
+         * A call the phone asked for, to tell a reply that came later: opens the call screen and calls in its chat, on an
+         * unlocked watch only.
+         */
+        fun laterCallIntent(context: Context, call: LaterCall): Intent = Intent(context, MainActivity::class.java)
+            .putExtra(EXTRA_LATER_CALL_TOKEN, HeraldWatch.of(context).callToken)
+            .putExtra(EXTRA_LATER_CALL, WearJson.encode(call).decodeToString())
 
         /** A ring answered: starts the call in its scoped target or the watch's legacy chat selection. */
         fun answerCallIntent(context: Context, ring: WatchRing): Intent = Intent(context, MainActivity::class.java)

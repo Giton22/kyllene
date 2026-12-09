@@ -9,6 +9,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.toolInProgress
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -29,6 +30,8 @@ import dev.hermeskotlin.core.voice.hasWordsToSay
 import dev.hermeskotlin.core.voice.speakableText
 import dev.hermeskotlin.core.voice.speechChunks
 import dev.hermeskotlin.wearlink.HistoryFailure
+import dev.hermeskotlin.wearlink.LaterCall
+import dev.hermeskotlin.wearlink.LaterHush
 import dev.hermeskotlin.wearlink.HistoryPage
 import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.ChatList
@@ -66,6 +69,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,13 +116,18 @@ class WatchRelay(
     private val settings: SettingsStore,
     private val profilesApi: ProfilesApi,
     private val words: WatchCallWords = WatchCallWords.English,
-) {
+    /**
+     * Told of each ask as it goes, spoken or typed: what reads the replies of the latest spoken request's chat. Not given,
+     * the app's own ([LatestInput.app]).
+     */
+    private val latestInput: LatestInput? = null,
+) : WatchLater {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
     private val _busy = MutableStateFlow(false)
 
     /** A watch ask is being answered or read aloud, or a call is on; the app keeps its connection up meanwhile. */
-    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    override val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     // Set at once, not through a flow: busy has to be true before the caller returns (see ask). Atomic, as the
     // watch's messages arrive on their own thread. Calls are counted: a new one starts before the last has ended.
@@ -156,7 +165,7 @@ class WatchRelay(
     private val _session = MutableStateFlow<ChatSession?>(null)
 
     /** The watch's chat, for answering its approvals and questions from the phone. */
-    val session: StateFlow<ChatSession?> = _session.asStateFlow()
+    override val session: StateFlow<ChatSession?> = _session.asStateFlow()
 
     private var sessionGateway: GatewayUrl? = null
     private var sessionProfile: String? = null
@@ -166,6 +175,15 @@ class WatchRelay(
     private val turnLock = Mutex()
     private var heldChat: String? = null
     private var releaseLater: Job? = null
+    /** Whether each watch reads replies aloud, as it said last: in an ask, or on its own when that changed ([speaks]). */
+    private val speaksOn = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val laterIds = AtomicInt(0)
+
+    /** When this relay started: in a later reply's ask id, so one sent after the phone app restarts is never an old one's. */
+    private val laterBase = Clock.System.now().toEpochMilliseconds()
+
+    /** Watches told a reply that came later, or asked for a call to tell one: where [hushLater] goes. */
+    private val laterNodes = MutableStateFlow<Set<String>>(emptySet())
 
     /**
      * An ask is on its way (a recording still being read off its channel): busy now, while Android still lets
@@ -666,11 +684,20 @@ class WatchRelay(
             return fail("Kyllene can't reach your gateway right now.")
         }
         val session = sessionFor(gateway, profile, storedId)
+        // The latest input as it goes: spoken (a recording, or the watch's own recognizer) or typed.
+        speaksOn.update { it + (node to ask.speak) }
+        val inputs = latestInput ?: LatestInput.app
+        val spokenAsk = recording != null || !ask.typed
+        if (!spokenAsk) inputs?.textInput()
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
+        // Gone: the chat whose later replies are read is this one's while it was spoken. Its place among the inputs is
+        // taken now, so text sent elsewhere while the watch's chat was still loading counts as sent before it.
+        val voiceOrder = if (spokenAsk) inputs?.voiceInput() else null
+        voiceOrder?.let { inputs?.voiceSent(it, session, gateway, profile, watch = node) }
 
         // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
         // Its own job, joined, so its last tell can't race the final one below for the next seq.
@@ -718,6 +745,63 @@ class WatchRelay(
             tell(last.copy(speech = ReplySpeech.Unavailable))
         }
     }
+
+    /**
+     * Tells the watch [node] a reply that came later in its chat [chatId], [text], unasked: it shows there in place of
+     * the last one, and is read in the gateway's voice when the watch's last ask said it reads replies aloud. False when
+     * it couldn't be sent.
+     */
+    override suspend fun tellLater(node: String, chatId: String?, text: String, gateway: GatewayUrl, profile: String?, wanted: () -> Boolean): Boolean {
+        laterNodes.update { it + node }
+        // Numbered before it's looked at: text sent from here on hushes it on the watch even if it gets there later.
+        val id = WearPaths.laterId(laterBase, laterIds.incrementAndFetch().toLong())
+        if (!wanted()) return false
+        // Voiced unless the watch said it doesn't read aloud: on its own when that changed ([speaks]), or else in its last
+        // ask (one that hasn't said yet is voiced). The watch plays it only when it reads aloud then.
+        val reads = speaksSaid.value[node]?.first ?: speaksOn.value[node]
+        val spoken = if (reads != false) speakableText(text).takeIf(::hasWordsToSay).orEmpty() else ""
+        val update = ReplyUpdate(
+            id, ReplyPhase.Done, seq = 1, chatId = chatId, text = clipForWatch(text), scope = WatchScope(gateway.value, profile),
+            speech = if (spoken.isEmpty()) ReplySpeech.Off else ReplySpeech.Coming, unasked = true,
+        )
+        if (!outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(update))) return false
+        // Its voice is sent here before the next reply goes, and goes on even if what asked is let go (text sent): the
+        // watch lets a reply already sounding play on, and drops one hushed before it began.
+        if (spoken.isNotEmpty()) scope.async {
+            if (!speak(node, id, spoken, gateway, profile)) {
+                outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(update.copy(seq = 2, speech = ReplySpeech.Unavailable)))
+            }
+        }.await()
+        return true
+    }
+
+    override suspend fun callForLater(node: String, chatId: String, title: String?, gateway: GatewayUrl, profile: String?): Boolean {
+        laterNodes.update { it + node }
+        val call = LaterCall(WearPaths.LATER_CALL_ID_PREFIX + WearPaths.laterId(laterBase, laterIds.incrementAndFetch().toLong()), chatId, title?.takeIf { it.isNotBlank() } ?: "Hermes", WatchScope(gateway.value, profile))
+        return outbox.sendSafely(node, WearPaths.LATER_CALL, WearJson.encode(call))
+    }
+
+    override fun hushLater() {
+        val nodes = laterNodes.value
+        if (nodes.isEmpty()) return
+        val hush = WearJson.encode(LaterHush(laterBase, laterIds.load().toLong()))
+        // A watch out of reach a moment is told again, a few times.
+        nodes.forEach { node ->
+            scope.launch {
+                for (wait in HUSH_AGAIN_MS) {
+                    delay(wait)
+                    if (outbox.sendSafely(node, WearPaths.LATER_HUSH, hush)) break
+                }
+            }
+        }
+    }
+
+    /** What each watch said on its own of reading aloud ([WatchSpeaks]), and when: newer than what its asks said. */
+    private val speaksSaid = MutableStateFlow<Map<String, Pair<Boolean, Long>>>(emptyMap())
+
+    /** Watch [node] says whether it reads replies aloud now ([WatchSpeaks]), as of [at]; an older word than one had is dropped. */
+    fun speaks(node: String, speaks: Boolean, at: Long = 0L) =
+        speaksSaid.update { said -> if ((said[node]?.second ?: Long.MIN_VALUE) > at) said else said + (node to (speaks to at)) }
 
     /**
      * Voices [text] in the gateway's voice, clip by clip, each sent as soon as it's made so the first plays
@@ -811,6 +895,8 @@ class WatchRelay(
 
         /** The longest voice clip sent to the watch, as the phone read it before pieces grew. */
         private const val WATCH_SPEECH_CHARS = 400
+        /** How long a hush waits before it's sent again to a watch that couldn't be reached, each time. */
+        private val HUSH_AGAIN_MS = listOf(0L, 5_000L, 15_000L, 30_000L)
     }
 }
 

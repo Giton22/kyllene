@@ -265,6 +265,18 @@ object TranscriptRows {
         )
     }
 
+    /**
+     * What a scheduled job's result note [row] says, to read aloud; null for any other row. [scheduledResult]'s rule
+     * for a row that names its producer: one without that metadata is never one here, whatever its text, nor is a
+     * failure notice or a result with nothing in it.
+     */
+    fun cronNoteBody(row: SessionMessage): String? {
+        if (row.role != "user" || row.displayKind != "internal_notification" || !row.active) return null
+        if (displayMetadataObject(row.displayMetadata)?.get("completion_note") == null) return null
+        val result = scheduledResult(promptText(row).trim(), row.displayMetadata)?.takeUnless { it.failed } ?: return null
+        return result.body.takeIf { it.isNotEmpty() && it != "(no reply)" }
+    }
+
     /** Each `completion_note` entry's producer: entries are JSON-encoded `[producer, route, id]` lists. */
     private fun completionProducers(notes: JsonElement): List<String?> {
         val entries = notes as? JsonArray ?: return emptyList()

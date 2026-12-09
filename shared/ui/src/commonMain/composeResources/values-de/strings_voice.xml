@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Hintergrundergebnisse vorlesen</string>
+    <string name="settings_read_background_results_detail">Wenn deine letzte Anfrage auf diesem Handy oder deiner Uhr gesprochen war, wird jede neue Antwort in diesem Chat einmal auf dem Gerät vorgelesen, mit dem du gesprochen hast, auch wenn die App nicht zu sehen ist, solange sie verbunden bleibt. Mit GPT-Live sagt sie ein Live-Anruf: Läuft keiner, startet das Gerät einen (die Uhr zeigt ihren Anrufbildschirm; ist die App nicht zu sehen, lässt Android das auf dem Handy eventuell nicht zu), der endet, sobald es still ist. Text, den du irgendwo sendest, hält sie stumm, bis du wieder sprichst.</string>
     <string name="voice_chat">Sprachchat</string>
     <string name="voice_connecting">Verbinde…</string>
     <string name="voice_muted">Stumm</string>

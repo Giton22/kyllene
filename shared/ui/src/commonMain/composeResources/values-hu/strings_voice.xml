@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Háttéreredmények felolvasása</string>
+    <string name="settings_read_background_results_detail">Ha a legutóbbi kérésedet ezen a telefonon vagy az órádon élőszóval mondtad, a csevegés minden új válaszát egyszer felolvassa azon az eszközön, amelyhez beszéltél, akkor is, ha az alkalmazás nincs a képernyőn, amíg kapcsolódva marad. GPT-Live-val egy élő hívás mondja el: ha nincs folyamatban, az eszköz indít egyet (az óra megjeleníti a hívásképernyőt; ha az alkalmazás nincs a képernyőn, az Android a telefonon ezt nem mindig engedi), amely csend esetén véget ér. Bárhol küldött szöveg elnémítja őket, amíg újra nem beszélsz.</string>
     <string name="voice_chat">Hangcsevegés</string>
     <string name="voice_connecting">Kapcsolódás…</string>
     <string name="voice_muted">Némítva</string>

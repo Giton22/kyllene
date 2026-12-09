@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">朗读后台结果</string>
+    <string name="settings_read_background_results_detail">当你最近一次请求是在这部手机或手表上说出的，该聊天里的每条新回复都会在你说话的那台设备上朗读一次；应用不在屏幕上时，只要仍保持连接也会朗读。使用 GPT-Live 时，由实时通话来讲述：没有通话时，设备会发起一通（手表会显示通话界面；应用不在屏幕上时，Android 可能不允许手机发起），安静后自动挂断。在任何地方发送文字都会让它们保持安静，直到你再次说话。</string>
     <string name="voice_chat">语音对话</string>
     <string name="voice_connecting">正在连接…</string>
     <string name="voice_muted">已静音</string>

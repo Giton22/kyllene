@@ -81,6 +81,34 @@ object WearPaths {
      */
     const val RING_ON = "/herald/ring/on"
 
+    /** Phone → watch: with live voice and no call up, open one in the chat to tell a reply that came there later ([LaterCall]). */
+    const val LATER_CALL = "/herald/later/call"
+
+    /** How the ask id of a reply that came later, unasked ([ReplyUpdate.unasked]), begins: its clips may come first. */
+    const val LATER_ID_PREFIX = "later-"
+
+    /**
+     * Phone → watch: a [LaterHush]. Text was sent (or the chat stopped being read): replies that came later and haven't
+     * begun to sound don't, wherever they wait.
+     */
+    const val LATER_HUSH = "/herald/later/hush"
+
+    /** Watch → phone: a [WatchSpeaks], whenever whether the watch reads replies aloud changes. */
+    const val SPEAKS = "/herald/speaks"
+
+    /** How the id of a call asked for to tell a reply that came later ([LaterCall]) begins, before its [laterId]. */
+    const val LATER_CALL_ID_PREFIX = "call-"
+
+    /** The ask id of the [n]th reply that came later, sent by a phone app that started at [base]. */
+    fun laterId(base: Long, n: Long): String = "$LATER_ID_PREFIX$base-$n"
+
+    /** The (base, n) of a [laterId]; null for any other ask id. */
+    fun parseLaterId(id: String): Pair<Long, Long>? {
+        val parts = id.removePrefix(LATER_ID_PREFIX).takeIf { it != id }?.split('-') ?: return null
+        if (parts.size != 2) return null
+        return (parts[0].toLongOrNull() ?: return null) to (parts[1].toLongOrNull() ?: return null)
+    }
+
     /** Every path above and below starts with this; the apps' listeners filter on it. */
     const val PREFIX = "/herald/"
 
@@ -158,6 +186,8 @@ data class WatchAsk(
     val text: String = "",
     val chatId: String? = null,
     val speak: Boolean = true,
+    /** Typed rather than said: [text] without a recording is otherwise what the watch's speech recognizer heard. */
+    val typed: Boolean = false,
     val audioType: String? = null,
     /** A bot's permanent conversation, resolved by the phone rather than a possibly stale stored id. */
     val botProfile: String? = null,
@@ -244,6 +274,8 @@ data class ReplyUpdate(
     /** How full the model's context window is, 0–100, once the gateway has said. */
     val contextPercent: Int? = null,
     val scope: WatchScope? = null,
+    /** No ask of the watch's: a reply that came later in its chat, which takes the place of the last one when that's over. */
+    val unasked: Boolean = false,
 )
 
 /** One of the recent chats, for picking which one the watch talks in. [activityAt] is in epoch seconds. */
@@ -317,6 +349,17 @@ data class PhoneStatus(
  */
 
 /** Starts call [id] in [chatId] (null: a new chat), with the watch's WebRTC [offerSdp]. */
+/**
+ * Replies that came later ([WearPaths.laterId]) from the phone app started at [base], up to the [upTo]th, aren't to
+ * begin sounding: those waiting go, and one that comes after this doesn't show.
+ */
+@Serializable
+data class LaterHush(val base: Long, val upTo: Long)
+
+/** Whether the watch reads replies aloud now (its setting, and something to hear them on), as of [at] (its clock, ms). */
+@Serializable
+data class WatchSpeaks(val speaks: Boolean, val at: Long = 0L)
+
 @Serializable
 data class CallStart(
     val id: String,
@@ -405,6 +448,13 @@ data class WatchRing(
     val agent: Boolean = false,
     val scope: WatchScope? = null,
 )
+
+/**
+ * A live call the phone asks the watch to open in chat [chatId] ([title], [scope]), to tell a reply that came there later
+ * while live voice is on and no call was up. The watch's call screen comes on and calls, as when the person starts one.
+ */
+@Serializable
+data class LaterCall(val id: String, val chatId: String, val title: String, val scope: WatchScope? = null)
 
 /** A ring stopped, was [answered], or is [claiming] a scoped pickup while the watch prepares its offer. */
 @Serializable

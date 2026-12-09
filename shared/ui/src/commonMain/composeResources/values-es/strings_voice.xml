@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Leer en voz alta los resultados en segundo plano</string>
+    <string name="settings_read_background_results_detail">Si tu última petición, en este teléfono o en tu reloj, fue hablada, cada nueva respuesta en ese chat se lee en voz alta una vez en el dispositivo al que hablaste, también con la app fuera de la vista mientras siga conectada. Con GPT-Live, la cuenta una llamada en directo: si no hay ninguna, el dispositivo inicia una (el reloj muestra su pantalla de llamada; con la app fuera de la vista, puede que Android no lo permita en el teléfono), que se cuelga cuando hay silencio. El texto que envíes en cualquier sitio las mantiene en silencio hasta que vuelvas a hablar.</string>
     <string name="voice_chat">Chat de voz</string>
     <string name="voice_connecting">Conectando…</string>
     <string name="voice_muted">Silenciado</string>
