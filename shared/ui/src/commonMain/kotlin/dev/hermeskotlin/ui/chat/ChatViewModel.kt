@@ -1390,7 +1390,9 @@ class ChatViewModel(
         _attachments.value = emptyList()
         _comments.value = emptyList()
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
-        val running = sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(outgoing, attachments)
@@ -1413,10 +1415,25 @@ class ChatViewModel(
         }
     }
 
+    internal suspend fun refreshReplyThreads(owner: ChatTarget, retry: Boolean = false) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
+    }
+
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, onResult: (SendOutcome) -> Unit) {
+        val chat = session.value
+        if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
+            onResult(SendOutcome.NotSent)
+            return
+        }
+        viewModelScope.launch { onResult(chat.submit(text, queue = chat.state.value.running, replyThreadRoot = root)) }
+    }
+
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
-        val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(text, emptyList())

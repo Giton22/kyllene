@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.OfflineDatabase
 import dev.hermeskotlin.core.chat.AttentionTracker
 import dev.hermeskotlin.core.phone.AgentScreens
+import dev.hermeskotlin.core.chat.BotReplyThreadJournal
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.DraftStore
@@ -139,7 +140,8 @@ val coreModule = module {
     single { ToolRiskStore(get()) }
     single { OfflineCache(get<OfflineDatabase>().dao(), get()) { getTimeMillis() } }
     single { ActiveSessions(get(), get(), profiles = get()) }
-    single { ChatHost(get(), get(), get(), get(), get(), get(), active = get()) }
+    single { BotReplyThreadJournal(get()) }
+    single { ChatHost(get(), get(), get(), get(), get(), get(), active = get(), replyThreadJournal = get()) }
     single(createdAtStart = true) { AttentionTracker(get(), get(), get(), get()) }
     single(createdAtStart = true) { SessionWatcher(get(), get(), get(), get(), get()) }
     single { SeenStore(get()) { getTimeMillis() / 1000.0 } }

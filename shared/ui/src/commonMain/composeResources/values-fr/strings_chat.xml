@@ -644,4 +644,8 @@
     <string name="chat_cmd_profile_already">Déjà dans %1$s.</string>
     <string name="chat_cmd_help_failed">Impossible de charger la liste des commandes. Tapez / pour réessayer.</string>
     <string name="chat_cmd_help_group">Commandes</string>
+    <string name="chat_reply_in_thread">Répondre dans le fil</string>
+    <string name="chat_view_reply_thread">Voir le fil (%1$d)</string>
+    <string name="chat_reply_thread">Fil</string>
+    <string name="chat_reply_thread_sync_failed">Le message a été envoyé. Synchronisez à nouveau le fil.</string>
 </resources>

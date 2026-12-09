@@ -644,4 +644,8 @@
     <string name="chat_cmd_profile_already">Már ezen vagy: %1$s.</string>
     <string name="chat_cmd_help_failed">Nem sikerült betölteni a parancslistát. Írj be egy / jelet az újrapróbáláshoz.</string>
     <string name="chat_cmd_help_group">Parancsok</string>
+    <string name="chat_reply_in_thread">Válasz a szálban</string>
+    <string name="chat_view_reply_thread">Szál megnyitása (%1$d)</string>
+    <string name="chat_reply_thread">Szál</string>
+    <string name="chat_reply_thread_sync_failed">Az üzenet elküldve. Szinkronizáld újra a szálat.</string>
 </resources>

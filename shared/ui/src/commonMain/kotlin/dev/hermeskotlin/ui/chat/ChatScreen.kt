@@ -1,5 +1,12 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.runtime.mutableStateMapOf
+import dev.hermeskotlin.core.chat.hasRunningReplyThread
+import dev.hermeskotlin.core.chat.replyThreadCount
+import dev.hermeskotlin.core.chat.replyThreadMessages
+import dev.hermeskotlin.core.chat.replyThreadRowId
+import dev.hermeskotlin.core.chat.replyThreadRoot
+
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.ReleaseFocusWhenKeyboardPutAway
@@ -339,6 +346,7 @@ import dev.hermeskotlin.ui.voice.VoiceScreen
 import dev.hermeskotlin.ui.voice.briefError
 import dev.hermeskotlin.core.voice.readAloudText
 import dev.hermeskotlin.core.voice.speakableText
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
 import androidx.lifecycle.Lifecycle
@@ -490,6 +498,27 @@ fun ChatScreen(
     val hasControl = state.control != null
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
     val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
+    var replyThread by rememberSaveable(conversationKey.toString()) { mutableStateOf<Long?>(null) }
+    val threadDrafts = rememberSaveable(
+        conversationKey,
+        saver = listSaver(
+            save = { drafts -> drafts.entries.flatMap { listOf(it.key, it.value.text.toString()) } },
+            restore = { saved ->
+                mutableStateMapOf<Long, TextFieldState>().apply {
+                    saved.chunked(2).forEach { (id, text) -> put(id as Long, TextFieldState(text as String)) }
+                }
+            },
+        ),
+    ) { mutableStateMapOf<Long, TextFieldState>() }
+    LaunchedEffect(target, ownsTranscript, connected, screenShown) {
+        if (ownsTranscript && connected && screenShown && target.bot != null) {
+            viewModel.refreshReplyThreads(target, retry = true)
+            while (true) {
+                delay(10_000)
+                viewModel.refreshReplyThreads(target)
+            }
+        }
+    }
     var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
     var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
@@ -499,12 +528,43 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
-    val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
+    val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image && replyThread == null } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
         checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
+    val threadRoot = replyThread.takeIf { ownsTranscript && target.bot != null && state.replyThreads != null }
+    val latest = state.messages.lastOrNull { it is ChatMessage.User || it is ChatMessage.Assistant }
+    val latestThread = latest?.replyThreadRoot(state.replyThreads)
+    val openedLatestThread = threadRoot != null && threadRoot == latestThread
+    LaunchedEffect(openedLatestThread, latest?.key, state.running, readPosition, connected, screenShown) {
+        if (openedLatestThread && readPosition != null && screenShown && connected && state.historyRead && !state.running) {
+            viewModel.readLatest(target, state)
+        }
+    }
+    val threadPane = threadRoot?.let { root ->
+        val draft = threadDrafts.getOrPut(root) { TextFieldState() }
+        val content: @Composable () -> Unit = {
+            CompositionLocalProvider(
+                LocalMediaLoader provides viewModel::loadMedia,
+                LocalWidgetFiles provides transcript.widgetFiles,
+                LocalLinkPreviewLoader provides viewModel::loadLinkPreview,
+                LocalOpenImage provides { viewing = it },
+                LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let { previewing = it } },
+            ) {
+                BotReplyThreadPane(
+                    state, root, draft, connected, viewModel, onClose = { replyThread = null },
+                    onSend = { text, result -> viewModel.sendReplyInThread(target, root, text, result) },
+                    onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
+                )
+            }
+        }
+        content
+    }
+    ShortcutHandler(enabled = keysEnabled && isDesktop && threadPane != null && !dialogOpen) { shortcut ->
+        (shortcut == Shortcut.Escape).also { if (it) replyThread = null }
+    }
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
@@ -689,7 +749,10 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
-        onOpenSubagentTranscript = { if (docked) previewing = null },
+        onOpenSubagentTranscript = {
+            if (docked) previewing = null
+            replyThread = null
+        },
         loadSubagentTranscript = { id, cursor ->
             if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
         },
@@ -698,7 +761,7 @@ fun ChatScreen(
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
         readUpTo = readPosition?.readUpTo?.takeIf { state.storedSessionId == target.storedSessionId },
-        onReadLatest = if (readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
+        onReadLatest = if (latestThread == null && readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
             { viewModel.readLatest(target, state) }
         } else null,
         onOpenSidebar = onOpenSidebar,
@@ -728,12 +791,21 @@ fun ChatScreen(
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
-        keysEnabled = keysEnabled && !dialogOpen,
+        keysEnabled = keysEnabled && !dialogOpen && threadPane == null,
+        onOpenReplyThread = if (ownsTranscript && target.bot != null && state.replyThreads != null) {
+            { id ->
+                if (docked) previewing = null
+                replyThread = state.replyThreads?.rootOf(id) ?: id
+            }
+        } else null,
         attachmentPicker = attachmentPicker.takeIf { isDesktop },
         imagePaste = imagePaste,
-        onOpenToolDetails = { if (docked) previewing = null },
+        onOpenToolDetails = {
+            if (docked) previewing = null
+            replyThread = null
+        },
         onDetailRailWidthChange = { width -> detailWidthStore?.update { it.copy(detailRailWidth = width) } },
-        rail = railFile?.let { file ->
+        rail = threadPane?.takeIf { isDesktop } ?: railFile?.let { file ->
             {
                 FileViewer(file, onDismiss = { previewing = null }, load = { viewModel.previewFile(it, target) },
                     download = { viewModel.downloadFile(it, target) }, docked = true)
@@ -742,6 +814,8 @@ fun ChatScreen(
     )
     }
     }
+
+    if (!isDesktop) threadPane?.invoke()
 
     AttachSheet(visible = attachOpen, onDismiss = { attachOpen = false }, picker = attachmentPicker)
     PetSheet(
@@ -833,6 +907,7 @@ internal fun ChatView(
     /** Drawn beside the title, e.g. the face of the bot whose chat this is. */
     titleFace: (@Composable () -> Unit)? = null,
     state: ChatState,
+    onOpenReplyThread: ((Long) -> Unit)? = null,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
     agentScreenChat: String? = state.storedSessionId,
@@ -1141,7 +1216,10 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
+            val listed = remember(state.messages, state.replyThreads, showReasoning, findOpen, onOpenReplyThread != null) {
+                val shown = if (onOpenReplyThread != null && !findOpen) state.replyThreadMessages(root = null) else state.messages
+                shown.withoutBlankReplies(showReasoning)
+            }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
             val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
@@ -1322,6 +1400,7 @@ internal fun ChatView(
                             key(conversationKey) {
                                 Messages(
                                     listed,
+                                    transcript = state.messages,
                                     conversationKey = conversationKey,
                                     savedViewport = savedViewport,
                                     onSaveViewport = onSaveViewport,
@@ -1346,6 +1425,8 @@ internal fun ChatView(
                                     canReadAloud = hasSpeechPlayback && !voiceOn && !dictation.active,
                                     found = found,
                                     gatewayCards = gatewayCards,
+                                    onOpenReplyThread = onOpenReplyThread,
+                                    replyThreadCount = state::replyThreadCount,
                                 )
                             }
                         }
@@ -2159,6 +2240,7 @@ internal fun openingPlace(messages: List<ChatMessage>, saved: TranscriptViewport
 @Composable
 private fun Messages(
     messages: List<ChatMessage>,
+    transcript: List<ChatMessage>,
     conversationKey: Any?,
     savedViewport: () -> TranscriptViewport?,
     onSaveViewport: ((TranscriptViewport) -> Unit)?,
@@ -2191,16 +2273,18 @@ private fun Messages(
     /** The message Find in chat is on, by its key, marked with an outline. */
     found: String? = null,
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
+    onOpenReplyThread: ((Long) -> Unit)? = null,
+    replyThreadCount: (Long) -> Int = { 0 },
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
-    val lastPrompt = messages.lastOrNull { it is ChatMessage.User }?.key
+    val lastPrompt = transcript.lastOrNull { it is ChatMessage.User }?.key
     val lastReply = messages.lastOrNull {
         it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
     }?.key
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
     // The rewind rules read only the messages; a queued edit, the admissions the gateway can replace too.
-    val chat = remember(messages, replaceable) { ChatState(messages = messages, replaceableAdmissions = replaceable) }
+    val chat = remember(transcript, replaceable) { ChatState(messages = transcript, replaceableAdmissions = replaceable) }
     ConfirmChange(confirm, canChange, lastPrompt, chat, actions, onDismiss = { confirm = null })
     // Edit and branch only show while the chat can change; each asks before it does anything.
     fun ask(change: MessageChange, key: String): (() -> Unit)? = if (canChange) ({ confirm = change to key }) else null
@@ -2426,6 +2510,8 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
+                val threadRow = message.replyThreadRowId()?.takeIf { onOpenReplyThread != null }
+                val openThread: (() -> Unit)? = threadRow?.let { row -> { onOpenReplyThread?.invoke(row) } }
                 Column {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
@@ -2483,11 +2569,13 @@ private fun Messages(
                             }.takeIf { editing != message.key },
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
+                            onOpenReplyThread = openThread,
                         )
                         is ChatMessage.Assistant -> {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,
+                                    onOpenReplyThread = openThread,
                                     onBranch = ask(MessageChange.Branch, message.key),
                                     onRegenerate = chat.regenerateTarget(message.key)?.let { prompt ->
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
@@ -2513,6 +2601,18 @@ private fun Messages(
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
+                    }
+                    if (threadRow != null && openThread != null) {
+                        val count = replyThreadCount(threadRow)
+                        if (count > 0) {
+                            Button(
+                                stringResource(Res.string.chat_view_reply_thread, count),
+                                onClick = openThread,
+                                variant = ButtonVariant.Secondary,
+                                leadingIcon = Lucide.MessageSquare,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
                     }
                     for (card in cardsByMessage[message.key].orEmpty()) {
                         key(card.cardId) {
@@ -2919,6 +3019,7 @@ internal fun UserBubble(
     onBranch: (() -> Unit)?,
     /** It's in the composer being edited. */
     editing: Boolean,
+    onOpenReplyThread: (() -> Unit)? = null,
 ) {
     val shape = userBubbleShape()
     val clipboard = LocalClipboard.current
@@ -2928,7 +3029,7 @@ internal fun UserBubble(
     var contextMenuOpen by remember { mutableStateOf(false) }
     val selection = remember { SelectionProbe() }
     // A prompt in doubt always has one: its Edit is there.
-    val hasMenu = message.text.isNotBlank() || onEdit != null || onBranch != null || message.check == SendCheck.Unknown
+    val hasMenu = onOpenReplyThread != null || message.text.isNotBlank() || onEdit != null || onBranch != null || message.check == SendCheck.Unknown
     val review = remember(message.text) { parseReview(message.text) }
     val commentHost = LocalCommentHost.current
     val hover = remember { MutableInteractionSource() }
@@ -2946,8 +3047,10 @@ internal fun UserBubble(
             val commentLabel = stringResource(Res.string.chat_select_comment)
             val plainEditLabel = stringResource(Res.string.chat_edit)
             val branchLabel = stringResource(Res.string.chat_branch_here)
+            val threadLabel = stringResource(Res.string.chat_reply_in_thread)
             val menuItems = {
                 listOfNotNull(
+                    onOpenReplyThread?.let { RowMenuItem(threadLabel, Lucide.MessageSquare, run = it) },
                     RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(message.text)) } }
                         .takeIf { message.text.isNotBlank() },
                     // From here the comment is on all of the prompt; a desktop selection's menu comments on part of it.
@@ -3285,6 +3388,7 @@ internal fun AssistantReply(
     onReact: ((ReplyReaction) -> Unit)? = null,
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
+    onOpenReplyThread: (() -> Unit)? = null,
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
@@ -3320,9 +3424,13 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
+    val threadAction = stringResource(Res.string.chat_reply_in_thread).let { label ->
+        onOpenReplyThread?.let { RowMenuItem(label, Lucide.MessageSquare, run = it) }
+    }
     if (canMenu) {
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }) {
             listOfNotNull(
+                threadAction,
                 RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(copyText)) } },
                 onRegenerate?.takeIf { actionable }?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
                 onBranch?.takeIf { actionable }?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
@@ -3395,7 +3503,7 @@ internal fun AssistantReply(
             }
         }
         val usage = message.usage?.takeIf { settings.showUsage && !message.streaming }
-        val actions = if (actionable) listOfNotNull(
+        val actions = listOfNotNull(threadAction) + if (actionable) listOfNotNull(
             onBranch?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
             onRegenerate?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
             onReadAloud?.takeIf { !reading && speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(text) } },
@@ -3403,7 +3511,7 @@ internal fun AssistantReply(
         val react = onReact.takeIf { !message.streaming && message.reactionRowId != null }
         val reaction = message.userReaction.takeUnless { message.streaming }
         val hasMore = actions.isNotEmpty() || react != null
-        if (copyable || usage != null || react != null || reaction != null) {
+        if (copyable || usage != null || react != null || reaction != null || hasMore) {
             var keysInside by remember { mutableStateOf(false) }
             var moreOpen by remember { mutableStateOf(false) }
             LaunchedEffect(hasMore) { if (!hasMore) moreOpen = false }
@@ -4319,6 +4427,7 @@ private fun Composer(
                     val command = attachments.isEmpty() && SlashCommand.parse(actions.composer.text.toString().trim()) != null
                     // A steer can't carry files; send() queues those instead, so say that.
                     val runningMode = sendModeFor(running = true, picked = null, setting = runningSend, withAttachments = attachments.isNotEmpty())!!
+                    val threadRunning = state.hasRunningReplyThread()
                     // Mid-turn, say what Send will do with the message.
                     if (state.running && editing) {
                         Text(
@@ -4337,7 +4446,7 @@ private fun Composer(
                     ) {
                         AttachButton(onClick = onAttach, enabled = attachments.size < OutgoingAttachment.MAX_COUNT)
                         // Queue and Steer need the room mid-task, so the model pill folds to its sparkle meanwhile.
-                        val segments = state.running && hasText && !editing && !editingQueued && !command
+                        val segments = state.running && hasText && !editing && !editingQueued && !command && !threadRunning
                         Box(Modifier.weight(1f).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
                             ModelPill(state, picker, onClick = onOpenModels, compact = segments)
                         }
@@ -4349,6 +4458,13 @@ private fun Composer(
                             if (command) {
                                 // A command runs at once; there's nothing to choose.
                                 Snug { SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected) }
+                            } else if (threadRunning) {
+                                ComposerButton(
+                                    RunningSend.Queue.icon,
+                                    stringResource(RunningSend.Queue.summary),
+                                    onClick = { actions.send(RunningSend.Queue) },
+                                    enabled = connected,
+                                )
                             } else {
                                 RunningSendSegments(
                                     mode = runningMode,

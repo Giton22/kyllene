@@ -152,6 +152,7 @@ sealed interface ChatMessage {
         val agentReactionRevision: Int = 0,
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
+        val replyThreadRoot: Long? = null,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
@@ -179,6 +180,9 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        val replyThreadRoot: Long? = null,
+        /** The last stored assistant row represented by this bubble, including tool-only replies. */
+        internal val storedReplyRowId: Long? = reactionRowId,
     ) : ChatMessage
 
     /**
@@ -241,6 +245,8 @@ enum class TurnStartSource { None, Fallback, Stashed, Authoritative }
 data class ChatState(
     /** The durable `sessions` row id; null for a new chat until `session.create` answers. */
     val storedSessionId: String? = null,
+    val replyThreads: BotReplyThreads? = null,
+    val replyThreadSyncNeeded: Boolean = false,
     val title: String? = null,
     val model: String? = null,
     /** Provider slug of [model]. */

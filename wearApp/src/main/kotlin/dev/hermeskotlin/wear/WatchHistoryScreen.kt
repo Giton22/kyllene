@@ -1,5 +1,7 @@
 package dev.hermeskotlin.wear
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,13 +46,41 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
     val state = rememberTransformingLazyColumnState()
     var refreshOnEntry by rememberSaveable { mutableStateOf(true) }
     var positioned by rememberSaveable(chat.id, chat.botProfile, chat.scope) { mutableStateOf(false) }
+    val selectedChat = chat.id.takeIf { chat.botProfile == null }
+    var thread by rememberSaveable(selectedChat, chat.botProfile, chat.scope) { mutableStateOf<Long?>(null) }
+    var draft by rememberSaveable(thread) { mutableStateOf("") }
+    var pendingAsk by rememberSaveable(selectedChat, chat.botProfile, chat.scope) { mutableStateOf<String?>(null) }
+    var pendingRoot by rememberSaveable(selectedChat, chat.botProfile, chat.scope) { mutableStateOf<Long?>(null) }
+    var replyError by rememberSaveable(thread) { mutableStateOf<String?>(null) }
+    val threadChanged = stringResource(R.string.wear_history_transcript_changed)
+    val turn by link.turn.collectAsState()
+    BackHandler(enabled = thread != null) { thread = null }
+    DisposableEffect(link, thread) {
+        link.showReplyThread(thread)
+        onDispose { link.showReplyThread(null) }
+    }
+    LaunchedEffect(turn?.running, turn?.askId) {
+        val completed = turn?.takeIf { !it.running && it.askId == pendingAsk } ?: return@LaunchedEffect
+        val done = completed.update.phase == dev.hermeskotlin.wearlink.ReplyPhase.Done
+        if (thread == pendingRoot) {
+            replyError = completed.update.error
+            if (done && draft.trim() == completed.asked) draft = ""
+        }
+        pendingAsk = null
+        pendingRoot = null
+        if (done) link.readHistory(replacePending = true)
+    }
     // Short pieces stay scrollable within the narrow middle of a round display, even for a very long answer.
-    val pieces = remember(page?.messages) {
-        page?.messages.orEmpty().flatMap { message ->
+    val pieces = remember(page?.messages, thread) {
+        val messages = page?.messages.orEmpty()
+        val shown = thread?.let { root -> messages.filter { it.replyThreadRow == root || it.replyThreadRoot == root } }
+            ?: messages.filter { row -> row.replyThreadRoot == null || messages.none { it.replyThreadRow == row.replyThreadRoot } }
+        shown.flatMap { message ->
             val parts = historyTextParts(message.text)
             parts.mapIndexed { index, text ->
                 HistoryPiece("${message.id}:$index", message.role, text,
-                    message.text.takeIf { message.role == "assistant" && index == parts.lastIndex })
+                    message.text.takeIf { message.role == "assistant" && index == parts.lastIndex },
+                    message.replyThreadRow.takeIf { index == parts.lastIndex }, message.replyThreadCount)
             }
         }
     }
@@ -76,7 +107,7 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
     ScreenScaffold(scrollState = state) { padding ->
         TransformingLazyColumn(state = state, contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding()), modifier = Modifier.fillMaxSize()) {
             item(key = "title") {
-                Text(chat.title ?: stringResource(R.string.wear_history_title), modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
+                Text(if (thread != null) stringResource(R.string.wear_reply_thread) else chat.title ?: stringResource(R.string.wear_history_title), modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp),
                     textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
             }
             item(key = "older") {
@@ -95,16 +126,48 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
                     if (!loading) Button(onClick = { positioned = false; link.readHistory() }, label = { Text(stringResource(R.string.wear_history_refresh)) })
                 }
             }
-            pieces.forEach { (id, role, text, readAloud) ->
+            pieces.forEach { (id, role, text, readAloud, threadRow, count) ->
                 item(key = id) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 26.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(if (role == "user") stringResource(R.string.wear_history_you) else replier, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                         Text(text, style = MaterialTheme.typography.bodyMedium)
+                        if (thread == null && threadRow != null) {
+                            Button(onClick = { thread = threadRow }, label = {
+                                Text(if (count == 0) stringResource(R.string.wear_reply_in_thread)
+                                    else stringResource(R.string.wear_view_reply_thread, count))
+                            })
+                        }
                         if (readAloud != null) IconButton(onClick = { speech.say("history:$id", spokenText(readAloud)) }) {
                             Icon(painterResource(R.drawable.ic_volume), stringResource(R.string.wear_history_read),
                                 modifier = Modifier.size(20.dp))
                         }
                     }
+                }
+            }
+            if (thread != null) item(key = "thread-composer") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    replyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    val label = stringResource(R.string.wear_reply_in_thread)
+                    BasicTextField(
+                        draft, { draft = it },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { field ->
+                            Column {
+                                if (draft.isEmpty()) Text(label)
+                                field()
+                            }
+                        },
+                    )
+                    Button(onClick = {
+                        val root = thread ?: return@Button
+                        if (draft.isBlank() || pendingAsk != null) return@Button
+                        pendingAsk = link.replyInThread(root, draft)
+                        pendingRoot = root.takeIf { pendingAsk != null }
+                        replyError = threadChanged.takeIf { pendingAsk == null }
+                    }, enabled = draft.isNotBlank() && phone == PhoneState.Ready && turn?.running != true && pendingAsk == null,
+                        label = { Text(stringResource(R.string.wear_reply_send)) })
+                    Button(onClick = { thread = null }, label = { Text(stringResource(R.string.wear_thread_back)) })
                 }
             }
         }
@@ -125,7 +188,9 @@ private fun HistoryFailure.messageRes(): Int = when (this) {
     HistoryFailure.TranscriptChanged -> R.string.wear_history_transcript_changed
 }
 
-private data class HistoryPiece(val id: String, val role: String, val text: String, val readAloud: String?)
+private data class HistoryPiece(
+    val id: String, val role: String, val text: String, val readAloud: String?, val threadRow: Long?, val replyThreadCount: Int,
+)
 
 internal fun historyTextParts(text: String): List<String> = buildList {
     var start = 0

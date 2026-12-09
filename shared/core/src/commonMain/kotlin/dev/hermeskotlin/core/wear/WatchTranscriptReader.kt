@@ -2,6 +2,8 @@ package dev.hermeskotlin.core.wear
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.BotReplyThreadsApi
 import dev.hermeskotlin.core.chat.ShownAttachment
 import dev.hermeskotlin.core.chat.TranscriptRows
 import dev.hermeskotlin.core.chat.parseDelegationReport
@@ -48,6 +50,7 @@ class WatchTranscriptReader(
         var connecting = false
         return try {
             withTimeoutOrNull(25_000) {
+                var replyThreads: BotReplyThreads? = null
                 val stored = if (request.botProfile != null) {
                     connecting = true
                     connection.start(gateway)
@@ -63,6 +66,9 @@ class WatchTranscriptReader(
                     if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
                     val bot = bots.roster().bots.firstOrNull { it.name == request.botProfile }
                         ?: return@withTimeoutOrNull failed(HistoryFailure.BotUnavailable)
+                    if ((ready as? ConnectionState.Connected)?.client?.sessionAuthority == true) {
+                        replyThreads = BotReplyThreadsApi.fromProfile(bot)
+                    }
                     bot.canonicalSession?.openId ?: return@withTimeoutOrNull failed(HistoryFailure.NoBotHistory)
                 } else request.chatId?.takeIf { it.isNotBlank() }
                     ?: return@withTimeoutOrNull failed(HistoryFailure.ChooseChat)
@@ -133,8 +139,13 @@ class WatchTranscriptReader(
                             legacyIds[id] = seen + 1
                             if (seen == 0) id else "$id:$seen"
                         }
-                    HistoryMessage("${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}",
-                        row.role, clipForWatch(text))
+                    val threadRow = row.id?.takeIf { replyThreads != null }
+                    HistoryMessage(
+                        "${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}", row.role, clipForWatch(text),
+                        replyThreadRow = threadRow,
+                        replyThreadRoot = threadRow?.let { replyThreads?.rootOf(it) },
+                        replyThreadCount = threadRow?.let { replyThreads?.membersOf(it)?.size } ?: 0,
+                    )
                 }
                 // Gateway offsets count every raw row, including the hidden/tool rows omitted above.
                 HistoryPage(request, page.sessionId, rows,

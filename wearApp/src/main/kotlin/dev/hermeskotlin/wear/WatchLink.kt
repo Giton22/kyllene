@@ -314,13 +314,33 @@ class WatchLink(
     /** The ask whose voice was stopped here: its clips still arriving are dropped. */
     @Volatile private var silenced: String? = null
 
+    fun showReplyThread(root: Long?) {
+        historyPager.openThread = root
+    }
+
+    fun replyInThread(root: Long, text: String): String? {
+        if (_turn.value?.running == true) return null
+        val page = history.value ?: return null
+        val chat = store.chat.value
+        if (page.request.scope != chat.scope || page.request.botProfile != chat.botProfile || chat.botProfile == null) return null
+        if (page.messages.none { it.replyThreadRow == root }) return null
+        ask(text, replyThreadRoot = root, threadChatId = page.chatId ?: return null)
+        return _turn.value?.askId
+    }
+
     /** Sends what was said or typed; with [audio], the phone has the gateway transcribe it first. */
-    fun ask(text: String?, audio: ByteArray? = null, audioType: String? = null) {
+    fun ask(
+        text: String?, audio: ByteArray? = null, audioType: String? = null,
+        replyThreadRoot: Long? = null, threadChatId: String? = null,
+    ) {
         speech.stop()
         dismissCall()
         val id = UUID.randomUUID().toString()
         val chat = store.chat.value
-        val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope)
+        val ask = WatchAsk(
+            id, text.orEmpty().trim(), threadChatId ?: chat.id, speak = store.speak.value && speech.canPlay(),
+            audioType = audioType, botProfile = chat.botProfile, scope = chat.scope, replyThreadRoot = replyThreadRoot,
+        )
         _turn.value = WatchTurn(id, text?.trim(), ReplyUpdate(id, if (audio != null) ReplyPhase.Transcribing else ReplyPhase.Sending, chatId = chat.id, title = chat.title))
         if (chat.botProfile != null && !botChats) return fail(id, say(R.string.wear_update_for_bots))
         val generation = _profileReset.value
