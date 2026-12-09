@@ -15,7 +15,7 @@ enum class ReplyReaction(val emoji: String, private val instruction: String? = n
 
     /**
      * The follow-up sent once it's set: what to do, and the end of the reply it's about, by which the agent finds
-     * it. Not the reply's row id: the agent can't look a row up, and the user sees this text as their prompt.
+     * it. The agent can't look up a transcript row ID.
      */
     fun prompt(reply: String): String? = instruction?.let {
         val tail = reply.trim().takeLast(600)

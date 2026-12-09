@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TurnOutcome
 import kotlin.test.Test
@@ -28,5 +29,14 @@ class BlankRepliesTest {
     @Test
     fun everyReplyIsListedWhileReasoningShows() {
         assertEquals(messages, messages.withoutBlankReplies(showReasoning = true))
+    }
+
+    @Test
+    fun aReactionPromptOnlyAppearsWhenDeliveryNeedsAttention() {
+        val prompt = ChatMessage.User("reaction", "Internal follow-up", pending = true, hidden = true)
+        val failed = prompt.copy(pending = false, check = SendCheck.NotReceived)
+        for (showReasoning in listOf(false, true)) {
+            assertEquals(listOf(failed), listOf(prompt, prompt.copy(pending = false), failed).withoutBlankReplies(showReasoning))
+        }
     }
 }

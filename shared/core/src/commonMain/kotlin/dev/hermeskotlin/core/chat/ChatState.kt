@@ -101,6 +101,7 @@ internal class UnsettledPrompt(
     val copiesBefore: Int = 0,
     /** Went by `session.steer`: the agent reads it into the turn, so no user row of the transcript shows it. */
     val steer: Boolean = false,
+    val hidden: Boolean = false,
 )
 
 internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
@@ -152,6 +153,8 @@ sealed interface ChatMessage {
         val agentReactionRevision: Int = 0,
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
+        /** Hide a generated reaction prompt unless delivery needs attention. */
+        val hidden: Boolean = false,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
