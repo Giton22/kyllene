@@ -12,10 +12,11 @@ import kotlinx.serialization.json.contentOrNull
  * Folds one live session event (tui_gateway/contracts/events.py) into the chat. Events for other
  * sessions must be filtered out by the caller. Unknown event types leave the state unchanged.
  * Events carry no time, so [now] (epoch seconds, when it arrived) stamps the reply it finishes.
+ * [toolStartedAt] is null for delayed or replayed events whose original receipt time is unavailable.
  */
-fun ChatState.reduce(event: GatewayEvent, now: Double? = null): ChatState {
+fun ChatState.reduce(event: GatewayEvent, now: Double? = null, toolStartedAt: Double? = now): ChatState {
     val payload = event.payload as? JsonObject
-    return retireCompactionDone(event.type, payload).fold(event, payload, now)
+    return retireCompactionDone(event.type, payload).fold(event, payload, now, toolStartedAt)
 }
 
 /**
@@ -37,7 +38,7 @@ private fun ChatState.retireCompactionDone(type: String, payload: JsonObject?): 
 internal fun ChatState.withoutCompactionDone(): ChatState =
     if (statusKind == COMPACTED_KIND) copy(status = null, statusKind = null) else this
 
-private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Double?): ChatState {
+private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Double?, toolStartedAt: Double?): ChatState {
     return when (event.type) {
         // Read from the released state: a missed turn's end it found no longer counts as running.
         "message.start" -> releaseQueued(event.admissionId).let { before ->
@@ -87,6 +88,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 name = payload.string("name") ?: "tool",
                 detail = payload.string("context") ?: payload.string("preview"),
                 running = true,
+                startedAt = toolStartedAt,
                 input = ToolDetails.input(payload?.get("args"), payload.string("args_text")),
                 agentScreen = AgentScreen.from(payload.string("name") ?: "", payload?.get("args")),
             ).let { if (it.name == DELEGATE_TOOL) it.copy(tasks = delegatedTasks(payload?.get("args"), null)) else it }
@@ -104,6 +106,7 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                 reply.copy(tools = reply.tools.map {
                     if (it.id != id) it else it.copy(
                         running = false,
+                        completed = true,
                         summary = payload.string("summary"),
                         durationSeconds = payload.double("duration_s"),
                         input = it.input ?: ToolDetails.input(payload?.get("args")),
@@ -748,11 +751,13 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 val earlier = !row.active || row.compacted ||
                     (liveSessionId != null && row.sessionId != null && row.sessionId != liveSessionId)
                 val tools = row.storedToolCalls.mapIndexed { i, call ->
-                    val result = call.id?.let(results::get)?.content
+                    val resultRow = call.id?.let(results::get)
+                    val result = resultRow?.content
                     ToolActivity(
                         id = call.id ?: "$key-$i",
                         name = call.name,
-                        running = runningTurn && call.id != null && call.id !in results,
+                        running = runningTurn && call.id != null && resultRow == null,
+                        completed = resultRow != null,
                         input = ToolDetails.input(call.arguments),
                         output = ToolDetails.output(result),
                         failed = ToolDetails.failed(result),
