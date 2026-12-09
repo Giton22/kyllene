@@ -443,6 +443,8 @@ fun ChatScreen(
     viewModel: ChatViewModel = koinViewModel(),
     /** The desktop's keys reach the chat; off while something covers it. */
     keysEnabled: Boolean = true,
+    /** The chat is in front: no page, room or phone drawer over it, so its own Back (Find's) may take Back. */
+    inFront: Boolean = true,
     /** What the Sessions button says about the other chats. */
     sessionsBadge: SessionsBadge = SessionsBadge(),
     /** Something that just happened in another chat, for the banner; null shows none. */
@@ -453,6 +455,10 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    /** Opens Find in chat: from the chat's options, or a chat-list search's result. */
+    findRequest: FindRequest? = null,
+    /** [findRequest] has opened the bar, so it can be let go. */
+    onFindTaken: (FindRequest) -> Unit = {},
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -650,6 +656,8 @@ fun ChatScreen(
         },
         state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
         conversationKey = conversationKey,
+        // A new chat is told from the last new chat by its nonce, which the transcript's key leaves out.
+        chatKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId ?: target.nonce),
         agentScreenChat = state.storedSessionId?.let {
             desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
         },
@@ -728,7 +736,10 @@ fun ChatScreen(
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
+        findRequest = findRequest,
+        onFindTaken = onFindTaken,
         keysEnabled = keysEnabled && !dialogOpen,
+        inFront = inFront,
         attachmentPicker = attachmentPicker.takeIf { isDesktop },
         imagePaste = imagePaste,
         onOpenToolDetails = { if (docked) previewing = null },
@@ -835,6 +846,8 @@ internal fun ChatView(
     state: ChatState,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
+    /** Which chat this is, a new one apart from the last: what Find in chat closes on. */
+    chatKey: Any? = conversationKey,
     agentScreenChat: String? = state.storedSessionId,
     gatewayScreenChat: String? = null,
     gatewayScreenOwner: ChatSession? = null,
@@ -908,8 +921,14 @@ internal fun ChatView(
     onNextChat: (() -> Unit)? = null,
     /** Goes up each time the composer should take the keyboard (a chat opened to type in). */
     focusComposer: Int = 0,
+    /** Opens Find in chat from outside the chat (its options menu, a chat-list search). */
+    findRequest: FindRequest? = null,
+    /** [findRequest] has opened the bar: whoever holds it lets it go. */
+    onFindTaken: (FindRequest) -> Unit = {},
     /** The desktop's keys reach the chat; off while something covers it. */
     keysEnabled: Boolean = true,
+    /** The chat is in front: no page, room or phone drawer over it, so its own Back (Find's) may take Back. */
+    inFront: Boolean = true,
     /** Takes files dropped on the chat and pasted into it (the desktop's). */
     attachmentPicker: AttachmentPicker? = null,
     imagePaste: Modifier = Modifier,
@@ -1128,8 +1147,9 @@ internal fun ChatView(
             val greetingInset = with(LocalDensity.current) { (paneHeight - lerp(restingTop, (paneHeight - dockHeight).toFloat(), toFoot)).coerceAtLeast(0f).toDp() }
             // Reading back up the chat folds the composer to one line; nearing the end opens it again.
             val composerFold = remember { ComposerFold() }
-            // Ctrl+F: the matches for what's typed, from the newest back, each brought on screen and marked.
-            var findOpen by remember { mutableStateOf(false) }
+            // Ctrl+F: the matches for what's typed, from the newest back, each brought on screen and marked. Closed
+            // on another chat, which it would otherwise load whole and search for the last one's words.
+            var findOpen by remember(chatKey) { mutableStateOf(false) }
             val focusHeld = LocalFocusHeld.current
             // Closing the find bar hands the keyboard back to the composer rather than to nothing.
             var findClosed by remember { mutableStateOf(0) }
@@ -1149,7 +1169,33 @@ internal fun ChatView(
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(findText, findOpen) { foundKey = matches.lastOrNull() }
+            // Matches that come in later (older pages loading, a search result's chat still opening) give the bar one
+            // to show; the one shown stays while it's still a match.
             LaunchedEffect(matches) { if (foundKey !in matches) foundKey = matches.lastOrNull() }
+            // Find looks through the whole conversation, not only the newest pages loaded so far.
+            // Asked again as the chat comes up (its history read, a saved copy replaced, the link back), so a search
+            // result's chat, opened with the bar, is searched whole too. Never while the link is down: that would put an
+            // error over the chat.
+            LaunchedEffect(findOpen, connected, state.storedSessionId, state.olderMessages, state.savedCopyAt == null) {
+                if (findOpen && connected) actions.loadWholeChat()
+            }
+            // The chat's options and a search result open the bar from outside; a result's words go in it, for its chat
+            // once that one is open. The keyboard stays down for a result, so the match it shows isn't covered.
+            var findTaken by remember { mutableStateOf<FindRequest?>(null) }
+            var findFocusOnOpen by remember { mutableStateOf(true) }
+            LaunchedEffect(findRequest, state.storedSessionId) {
+                if (!takesFindRequest(findRequest, findTaken, state.storedSessionId)) return@LaunchedEffect
+                val request = findRequest ?: return@LaunchedEffect
+                findTaken = request
+                // Taken: the screen holding it lets it go, so a chat view built again later (back from a room or a page)
+                // isn't opened by it a second time.
+                onFindTaken(request)
+                request.query?.let { findQuery.setTextAndPlaceCursorAtEnd(it) }
+                findFocusOnOpen = request.query == null
+                // Already open (from a search result, without the keyboard): the menu's Find gives it the keyboard.
+                if (findOpen && request.query == null) runCatching { findFocus.requestFocus() }
+                findOpen = true
+            }
             val (activeFoundKey, match) = resolveFoundMatch(matches, foundKey)
             val found = activeFoundKey.takeIf { findOpen && match >= 0 }
             LaunchedEffect(found) {
@@ -1159,6 +1205,14 @@ internal fun ChatView(
                     composerFold.list?.animateScrollToItem(index)
                 }
             }
+            val closeFind: () -> Unit = {
+                findOpen = false
+                findFocusOnOpen = true
+                findClosed++
+            }
+            // On a phone, Back closes the bar before the chat list behind the chat takes it (#560), as an edit's does;
+            // not under the drawer, whose search and pages take Back there.
+            PlatformBackHandler(enabled = !isDesktop && findOpen && inFront, onBack = closeFind)
             if (findOpen) {
                 FindBar(
                     query = findQuery,
@@ -1168,11 +1222,9 @@ internal fun ChatView(
                     onStep = { older ->
                         if (matches.isNotEmpty()) foundKey = matches[stepChat(match, matches.size, forward = !older)]
                     },
-                    onClose = {
-                        findOpen = false
-                        findClosed++
-                    },
+                    onClose = closeFind,
                     modifier = Modifier.align(Alignment.CenterHorizontally).widthIn(max = READING_WIDTH).padding(horizontal = 16.dp, vertical = 6.dp),
+                    focusOnOpen = findFocusOnOpen,
                 )
             }
             // The list keeps the open composer's height below the last message, so folding it doesn't move the end
@@ -1201,6 +1253,7 @@ internal fun ChatView(
                 when (shortcut) {
                     Shortcut.FocusComposer -> composerShown.also { if (it) composerFocus.requestFocus() }
                     Shortcut.FindInChat -> true.also {
+                        findFocusOnOpen = true
                         // Again while it's open, the query is selected to type over, as a browser's Ctrl+F does.
                         if (findOpen) {
                             findFocus.requestFocus()
@@ -1231,6 +1284,7 @@ internal fun ChatView(
                     Shortcut.Escape -> when {
                         findOpen -> true.also {
                             findOpen = false
+                            findFocusOnOpen = true
                             findClosed++
                         }
                         state.running && connected -> true.also { actions.interrupt() }

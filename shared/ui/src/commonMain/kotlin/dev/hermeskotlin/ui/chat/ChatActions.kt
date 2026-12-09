@@ -114,6 +114,9 @@ interface ChatActions {
     /** Loads the page of the conversation before what's shown, as the reader scrolls to the top. */
     fun loadOlder() {}
 
+    /** Every older page, for Find in chat to look through the whole conversation; nothing on a saved copy. */
+    fun loadWholeChat() {}
+
     /**
      * Runs an action from the goal and loops panel (pause, resume, clear, sub-goal edits) on the open
      * chat. The snapshot it answers with lands in [ChatState.control]; failures show in the sheet.

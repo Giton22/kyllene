@@ -1678,6 +1678,17 @@ class ChatViewModel(
         viewModelScope.launch { chat.loadOlder() }
     }
 
+    /** Find's load of a chat whole, and which chat, so asking again while it runs (the chat still coming up) starts no second one. */
+    private var wholeChat: Pair<Any, Job>? = null
+
+    override fun loadWholeChat() {
+        val chat = session.value ?: return
+        // On a saved copy, asking would put an error over the chat: Find keeps to what's here.
+        if (!wantsWholeChat(chat.state.value)) return
+        if (wholeChat?.let { (of, job) -> of === chat && job.isActive } == true) return
+        wholeChat = chat to viewModelScope.launch { chat.loadAllHistory() }
+    }
+
     override fun dismissError() {
         session.value?.dismissError()
     }
