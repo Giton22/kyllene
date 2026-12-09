@@ -681,5 +681,5 @@
     <string name="chat_view_reply_thread">View thread (%1$d)</string>
     <string name="chat_reply_thread">Thread</string>
     <string name="chat_reply_thread_sync_failed">The message was sent. Sync the thread again.</string>
-    <string name="chat_reply_thread_link_unconfirmed">The thread link couldn\'t be confirmed. Check Bot Chat for the reply.</string>
+    <string name="chat_reply_thread_link_unconfirmed">The thread link couldn’t be confirmed. Check Bot Chat for the reply.</string>
 </resources>
