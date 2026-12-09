@@ -18,6 +18,10 @@ import androidx.core.telecom.CallsManager
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.canUseAndroidSystemCalling
 import dev.hermeskotlin.core.voice.IncomingSystemCallFailure
+import dev.hermeskotlin.core.voice.LiveAudioOutput
+import dev.hermeskotlin.core.voice.LiveAudioRoute
+import dev.hermeskotlin.core.voice.LiveAudioRouteKind
+import dev.hermeskotlin.core.voice.LiveAudioRoutes
 import dev.hermeskotlin.core.voice.LiveSystemCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -173,6 +177,18 @@ internal class TelecomLiveCalls(private val context: Context, private val settin
         private var phoneAnswer: Deferred<Boolean>? = null
         private val currentEndpoint = MutableStateFlow<CallEndpointCompat?>(null)
         private val endpoints = MutableStateFlow<List<CallEndpointCompat>>(emptyList())
+        private val routeIds = mutableMapOf<String, Int>()
+        private val audioRoutes = MutableStateFlow(LiveAudioRoutes())
+        override val audioOutput: LiveAudioOutput = object : LiveAudioOutput {
+            override val state = audioRoutes.asStateFlow()
+
+            override suspend fun select(id: Int): Boolean {
+                val call = control ?: return false
+                if (closed || !activated) return false
+                val endpoint = endpoints.value.firstOrNull { routeIds[it.identifier.toString()] == id } ?: return false
+                return call.requestEndpointChange(endpoint) is CallControlResult.Success
+            }
+        }
         private val pickup = TelecomPickup(scope) { failPickup(IncomingSystemCallFailure.PickupTimedOut) }
 
         private fun failPickup(failure: IncomingSystemCallFailure) {
@@ -198,6 +214,24 @@ internal class TelecomLiveCalls(private val context: Context, private val settin
         fun observeEndpoints(call: CallControlScope) {
             call.launch { call.currentCallEndpoint.collect { currentEndpoint.value = it } }
             call.launch { call.availableEndpoints.collect { endpoints.value = it } }
+            call.launch {
+                combine(currentEndpoint, endpoints) { current, available ->
+                    val routes = available.map { endpoint ->
+                        val id = routeIds.getOrPut(endpoint.identifier.toString()) { routeIds.size }
+                        val kind = when (endpoint.type) {
+                            CallEndpointCompat.TYPE_EARPIECE -> LiveAudioRouteKind.Earpiece
+                            CallEndpointCompat.TYPE_SPEAKER -> LiveAudioRouteKind.Speaker
+                            CallEndpointCompat.TYPE_BLUETOOTH -> LiveAudioRouteKind.Bluetooth
+                            CallEndpointCompat.TYPE_WIRED_HEADSET -> LiveAudioRouteKind.Headset
+                            else -> LiveAudioRouteKind.Other
+                        }
+                        LiveAudioRoute(id, kind, endpoint.name.toString())
+                    }
+                    LiveAudioRoutes(routes, current?.let { routeIds[it.identifier.toString()] })
+                }.collect { routes ->
+                    if (!closed) audioRoutes.value = routes
+                }
+            }
         }
 
         fun abort() {
@@ -275,6 +309,7 @@ internal class TelecomLiveCalls(private val context: Context, private val settin
 
         private fun clear() {
             closed = true
+            audioRoutes.value = LiveAudioRoutes()
             pickup.finish()
             if (pending === this) {
                 pending = null

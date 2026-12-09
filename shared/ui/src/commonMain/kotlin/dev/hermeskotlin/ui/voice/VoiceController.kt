@@ -472,9 +472,9 @@ class VoiceController(
                     val name = callName ?: session.state.value.title?.takeIf { it.isNotBlank() } ?: "Kyllene"
                     keepAlive?.registerLiveCall(name, onMute, onEnd)
                 }
-                if (systemCall != null) {
+                systemCall?.let { registered ->
                     call.useSystemAudioRouting()
-                    _chat.update { it.copy(systemCall = true, audioOutput = null) }
+                    _chat.update { it.copy(systemCall = true, audioOutput = registered.audioOutput) }
                 }
             }
             // A hung up or timed-out incoming call must not start a separate conversation.

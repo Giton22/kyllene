@@ -243,7 +243,18 @@ class LiveConversationTest {
         connection.state.first { it is ConnectionState.Connected }
         val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
         session.start()
-        val call = FakeCall()
+        val appOutput = object : LiveAudioOutput {
+            override val state = MutableStateFlow(LiveAudioRoutes())
+            override suspend fun select(id: Int) = false
+        }
+        val telecomOutput = object : LiveAudioOutput {
+            override val state = MutableStateFlow(LiveAudioRoutes(listOf(
+                dev.hermeskotlin.core.voice.LiveAudioRoute(1, dev.hermeskotlin.core.voice.LiveAudioRouteKind.Earpiece),
+                dev.hermeskotlin.core.voice.LiveAudioRoute(2, dev.hermeskotlin.core.voice.LiveAudioRouteKind.Speaker),
+            ), selectedId = 1))
+            override suspend fun select(id: Int) = id == 2
+        }
+        val call = FakeCall(audioOutput = appOutput)
         lateinit var mute: (Boolean) -> Unit
         lateinit var end: () -> Unit
         var active = false
@@ -256,6 +267,7 @@ class LiveConversationTest {
                 mute = onMute
                 end = onEnd
                 return object : LiveSystemCall {
+                    override val audioOutput = telecomOutput
                     override suspend fun activate() { active = true }
                     override fun close() { released = true }
                 }
@@ -270,6 +282,7 @@ class LiveConversationTest {
         call.receive("""{"type":"session.started"}""")
         runCurrent()
         assertTrue(active)
+        assertSame(telecomOutput, voice.chat.value.audioOutput)
         mute(true)
         voice.toggleMute()
         assertTrue(voice.chat.value.muted)

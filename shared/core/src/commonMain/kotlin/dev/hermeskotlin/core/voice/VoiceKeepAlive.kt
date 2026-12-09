@@ -36,6 +36,8 @@ interface VoiceKeepAlive {
 enum class IncomingSystemCallFailure { ActivationRejected, PickupTimedOut }
 
 interface LiveSystemCall {
+    val audioOutput: LiveAudioOutput? get() = null
+
     /** Makes the registered call active. Throws if the platform rejects activation. */
     suspend fun activate()
     fun close()
