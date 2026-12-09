@@ -24,6 +24,7 @@ import io.ktor.http.Url
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +39,7 @@ class AssistantPanelModelTest {
     private val store = InMemoryKeyValueStore()
     private val cookies = PersistentCookiesStorage(store)
     private val gateways = GatewayRepository(store)
+    private val profiles = ProfileStore(store)
 
     // The connection waits on its ticket for good (a retry loop would keep the test clock busy, so a missed
     // chat would hang instead of time out); every other call fails.
@@ -62,7 +64,7 @@ class AssistantPanelModelTest {
     private fun TestScope.model(): AssistantPanelModel {
         val connection = GatewayConnection(auth, openSocket = { _, _ -> error("no socket in tests") }, scope = backgroundScope)
         return AssistantPanelModel(
-            gateways, auth, ProfileStore(store), connection, SessionsApi(client), AudioApi(client), Silent, Silent, backgroundScope,
+            gateways, auth, profiles, connection, SessionsApi(client), AudioApi(client), Silent, Silent, backgroundScope,
         )
     }
 
@@ -99,6 +101,54 @@ class AssistantPanelModelTest {
         model.phase.first { it == AssistantPhase.Ready }
 
         model.begin(expectText = false, expectScreenshot = false)
+
+        assertEquals(first, model.session.value)
+        model.close()
+    }
+
+    @Test
+    fun aCallUpAfterKylleneSwitchedProfilesStartsTheChatInTheNewOne() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        profiles.set(home.gatewayUrl, "coder")
+        val model = model()
+        val first = model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals("coder", first?.profile)
+
+        // Kyllene switches to another profile while the panel is hidden, then the user calls it up again.
+        profiles.set(home.gatewayUrl, "writer")
+        runCurrent()
+        model.begin(expectText = false, expectScreenshot = false)
+        // Not Ready on the old chat meanwhile: the call-up's listening waits for the new one.
+        assertEquals(AssistantPhase.Loading, model.phase.value)
+
+        val next = model.session.first { it != null && it !== first }
+        assertEquals("writer", next?.profile)
+        assertEquals(AssistantPhase.Ready, model.phase.first { it == AssistantPhase.Ready })
+
+        // Once taken up, the next call-up keeps the unused chat: the switch isn't taken up again.
+        runCurrent()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        assertEquals(next, model.session.value)
+        model.close()
+    }
+
+    @Test
+    fun aProfilePickedOnAnotherGatewayKeepsTheChat() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val model = model()
+        val first = model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        profiles.set(work.gatewayUrl, "writer")
+        runCurrent()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
 
         assertEquals(first, model.session.value)
         model.close()

@@ -165,6 +165,9 @@ class AssistantPanelModel(
     private var profile: String? = null
     private var sessionScope: CoroutineScope? = null
 
+    /** Kyllene picked another profile on the panel's gateway since [bind] read it: the next call-up takes it up. */
+    private val profileMoved = MutableStateFlow(false)
+
     // Above init: bind() may run before the constructor gets past it, and a later initializer would undo it.
     private var speakerJob: Job? = null
 
@@ -177,6 +180,7 @@ class AssistantPanelModel(
 
     init {
         scope.launch { bind() }
+        scope.launch { profiles.changes.collect { if (it == gateway?.gatewayUrl) profileMoved.value = true } }
     }
 
     /** Takes up the gateway Kyllene is on, its picked profile and a new chat there. */
@@ -196,6 +200,8 @@ class AssistantPanelModel(
             return
         }
         gateway = saved
+        // Cleared before the read, so a pick that lands while it's read still moves the next call-up.
+        profileMoved.value = false
         profile = profiles.get(saved.gatewayUrl)
         // Already running when Kyllene is open; otherwise the panel brings the socket up while the user speaks.
         connection.start(saved.gatewayUrl)
@@ -264,10 +270,16 @@ class AssistantPanelModel(
             // "Add" on a screen that never came would send nothing with the question.
             if (_screen.value.let { it.callUp == callUp && it.missed }) _includeScreen.value = false
         }
-        // The panel outlives a call-up, and Kyllene may have switched gateways since: the socket is shared, so
-        // the chat must move along with it.
+        // The panel outlives a call-up, and Kyllene may have switched gateways or profiles since: the socket is
+        // shared, so the chat must move along with it, and answer as the profile picked now.
         val current = gateways.list.value.current
-        if (_phase.value != AssistantPhase.Loading && current?.url != gateway?.url) scope.launch { bind() }
+        val moved = current?.url != gateway?.url || profileMoved.value
+        if (_phase.value != AssistantPhase.Loading && moved) {
+            // Loading until the new chat is up, so nothing on this call-up (its listening, a send) goes to the old one,
+            // and what waits on Ready runs again once it is.
+            _phase.value = AssistantPhase.Loading
+            scope.launch { bind() }
+        }
         else {
             // The last call-up's chat goes on in the sessions list; an unused one is simply kept.
             if (_session.value?.state?.value?.hasConversation == true) newChat()
