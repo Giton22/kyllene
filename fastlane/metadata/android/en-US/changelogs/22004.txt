@@ -1,0 +1,8 @@
+- Back up and restore settings to a file or your gateway
+- Gateway failover with clear connection failure reasons
+- Saved logins page for your gateway's vault
+- Choose audio output and see the bot avatar during live calls
+- Reply images now group into a gallery
+- Move a chat to another project from its menu
+- Polished Insights, Quick entry, Checkpoints and Usage screens
+- Fixed incoming call profiles, duplicate notices and Wear call drops

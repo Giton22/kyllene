@@ -77,13 +77,13 @@
     <string name="settings_projects_as_list">Projekte als Liste</string>
     <string name="settings_projects_as_list_detail">Zeigt die Projekte der Chatliste als einen Button, der eine Liste öffnet, statt als Chip-Reihe, die seitlich scrollt.</string>
     <string name="settings_sidebar_switch">Chats-/Bots-Umschalter</string>
-    <string name="settings_sidebar_switch_detail">Der Umschalter oben in der Seitenleiste. Aus zeigt die Seitenleiste nur die Ansicht, die du wählst.</string>
+    <string name="settings_sidebar_switch_detail">Zeigt Chats und Bots unten in der Seitenleiste. Ist der Schalter aus, erscheint dort nur die gewählte Ansicht.</string>
     <string name="settings_sidebar_view">Seitenleiste zeigt</string>
     <string name="settings_sidebar_view_detail">Solange der Umschalter ausgeblendet ist, zeigt die Seitenleiste immer diese Ansicht.</string>
     <string name="settings_sidebar_pages">Seiten in der Seitenleiste</string>
-    <string name="settings_sidebar_pages_intro">Die Buttons über deinen Chats in der Seitenleiste, etwa Geplant und Archiviert. Ausblenden entfernt nur den Button.</string>
+    <string name="settings_sidebar_pages_intro">Wähle, welche Seiten im Hub erscheinen, etwa Geplant und Archiviert. Ausgeblendete Seiten lassen sich weiterhin anderswo öffnen.</string>
     <string name="settings_sidebar_pages_show">Seiten-Buttons zeigen</string>
-    <string name="settings_sidebar_pages_show_detail">Aus hat die Seitenleiste keinen davon und beginnt mit deinen Chats.</string>
+    <string name="settings_sidebar_pages_show_detail">Ausblenden, um den Hub-Tab zu entfernen.</string>
     <string name="settings_sidebar_pages_each">Seiten</string>
     <string name="settings_sidebar_pages_off">Ausgeblendet.</string>
     <string name="settings_sidebar_pages_all">Alle sichtbar.</string>
