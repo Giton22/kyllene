@@ -680,7 +680,7 @@ class WatchRelay(
                 return fail(session.state.value.error ?: "Couldn't send that.")
             }
             if (submission == null) {
-                return tell(last.copy(phase = ReplyPhase.Done, error = "Check Bot Chat for the message. Its thread link couldn't be confirmed."))
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
             }
             val standaloneRow = submission.takeIf { it.startsWith("row:") }?.substringAfter(':')?.toLongOrNull()
             tell(last.copy(phase = ReplyPhase.Working))
@@ -691,10 +691,10 @@ class WatchRelay(
                         (standaloneRow != null && state.unconfirmedStandaloneThreadRow == standaloneRow)
                 }
             }
-            if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = "Refresh the conversation to check for the reply."))
+            if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
             session.refreshReplyThreads(retry = true)
             if (standaloneRow != null && settled.replyThreads?.rootOf(standaloneRow) != root) {
-                return tell(last.copy(phase = ReplyPhase.Done, error = "Check Bot Chat for the reply. Its thread link couldn't be confirmed."))
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
             }
             val user = standaloneRow ?: settled.messages.filterIsInstance<ChatMessage.User>()
                 .firstOrNull { it.submissionId == submission }?.agentReactionRowId
@@ -840,6 +840,7 @@ class WatchRelay(
     }
 
     companion object {
+        private const val CHECK_CONVERSATION = "Refresh the conversation to check for the reply."
         val SIGNED_OUT = WatchCallLine.SignedOut.english
         const val NOTHING_HEARD = "I didn't catch that."
         private const val CHAT_LIST_SIZE = 15
