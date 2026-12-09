@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.showsPicture
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -22,6 +23,7 @@ import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.startInstruction
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.DeviceDictation
+import dev.hermeskotlin.core.voice.ReadAloudKeepAlive
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.ui.bots.BotFaces
@@ -31,6 +33,7 @@ import dev.hermeskotlin.ui.chat.replySpeaker
 import dev.hermeskotlin.ui.voice.VoiceController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -45,7 +48,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.serialization.json.JsonObject
 
 /** Where the panel stands before there is anything to ask: still reading the saved gateway, or nobody signed in. */
@@ -119,6 +125,13 @@ class AssistantPanelModel(
     /** The gateway's bots, to name the one answering above its replies; without them the panel says "Hermes". */
     private val bots: BotsApi? = null,
     private val profileRoster: ProfilesApi? = null,
+    /** Holds a reading on (a media service with the speaker's focus), as the chat's Read aloud does. */
+    readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    /**
+     * Where the spoken answers are handled: the main thread on a phone, as Read aloud expects of its controller. The
+     * rest of the panel runs on [appScope]'s dispatcher.
+     */
+    private val ui: CoroutineContext = EmptyCoroutineContext,
     private val cropper: ScreenCropper = ScreenCropper { null },
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
@@ -157,7 +170,22 @@ class AssistantPanelModel(
     internal val speaker: StateFlow<ReplySpeaker?> = _speaker.asStateFlow()
 
     val composer = TextFieldState()
-    val voice = VoiceController(audio, recorder, player, scope, appScope, deviceDictation = deviceDictation)
+    // On [ui], as the chat screen's controller is on the main thread: its reading and dictation keep their state there.
+    val voice = VoiceController(
+        audio, recorder, player, CoroutineScope(scope.coroutineContext + ui), appScope,
+        deviceDictation = deviceDictation, readAloudKeepAlive = readAloudKeepAlive,
+    )
+
+    /**
+     * Counts the spoken questions given up on (the panel closed, a new call-up, asking again). A send or a wait begun
+     * before the count moved finds it moved and leaves the answer unread. All of it on [ui].
+     */
+    private var speakGeneration = 0
+    private var answerJob: Job? = null
+    private val _answerPending = MutableStateFlow(false)
+
+    /** A spoken question's answer is on its way to being read aloud; the screen stays on until it is. */
+    val answerPending: StateFlow<Boolean> = _answerPending.asStateFlow()
 
     val connectionState get() = connection.state
 
@@ -250,6 +278,7 @@ class AssistantPanelModel(
      */
     fun begin(expectText: Boolean, expectScreenshot: Boolean) {
         voice.cancelDictation()
+        stopSpeaking()
         composer.clearText()
         _includeScreen.value = false
         _circling.value = false
@@ -312,35 +341,58 @@ class AssistantPanelModel(
      * Sends what was typed with what the user chose to show: a circled part, else (on the first
      * question) the whole screen if they added it.
      */
-    fun send() {
+    fun send() = send(spoken = false)
+
+    /** [spoken]: a question said aloud, sent on [ui], whose answer is read aloud too; a typed one is answered in writing. */
+    private fun send(spoken: Boolean) {
+        val gen = speakGeneration
         val text = withoutEmptyListItem(composer.text).trim()
-        val session = _session.value ?: return
+        val session = _session.value ?: return run { if (spoken) settle(gen) }
         val first = !session.state.value.hasConversation
         val circled = _circledPart.value
         val wholeScreen = circled == null && first && _includeScreen.value
-        if (text.isEmpty() && circled == null && !wholeScreen) return
+        if (text.isEmpty() && circled == null && !wholeScreen) return run { if (spoken) settle(gen) }
         composer.clearText()
         // Asking moved on from whatever the microphone last missed.
         voice.dismissDictationError()
         // Sent before its picture was cut: the question waits for the cut rather than going without it.
         val cutting = circledFull?.takeIf { it.first === circled }?.second
         scope.launch {
-            val part = cutting?.await() ?: circled
-            val attachments = when {
-                part != null -> part.toAttachments()
-                wholeScreen -> awaitScreen().toAttachments()
-                else -> emptyList()
-            }
-            // What was shown alone still asks something.
-            val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
-            val sent = session.send(prompt, attachments)
-            // Not sent: the words go back where they were typed, and what was shown stays for the retry.
-            if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
-            if (sent) {
-                _includeScreen.value = false
-                if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
+            var handedOn = false
+            try {
+                val part = cutting?.await() ?: circled
+                val attachments = when {
+                    part != null -> part.toAttachments()
+                    wholeScreen -> awaitScreen().toAttachments()
+                    else -> emptyList()
+                }
+                // What was shown alone still asks something.
+                val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
+                val usersBefore = session.state.value.messages.count { it is ChatMessage.User }
+                val sent = session.send(prompt, attachments)
+                // Still the question being waited on, in the panel's chat: its answer is read once it's done.
+                if (spoken && sent) withContext(ui) {
+                    if (gen == speakGeneration && _session.value === session) {
+                        speakAnswer(session, usersBefore)
+                        handedOn = true
+                    }
+                }
+                // Not sent: the words go back where they were typed, and what was shown stays for the retry.
+                if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
+                if (sent) {
+                    _includeScreen.value = false
+                    if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
+                }
+            } finally {
+                // Not sent, given up on, or failed on the way: nothing keeps the screen on for it.
+                if (spoken && !handedOn) withContext(NonCancellable + ui) { settle(gen) }
             }
         }
+    }
+
+    /** The spoken question counted as [gen] has nothing more coming, if it's still the one waited on. */
+    private fun settle(gen: Int) {
+        if (gen == speakGeneration) _answerPending.value = false
     }
 
     /** Freezes the screen for circling; only with a screenshot, since that is what gets circled. */
@@ -390,10 +442,13 @@ class AssistantPanelModel(
     /** The circled part held without its picture yet, and the part once the picture is cut. */
     private var circledFull: Pair<ScreenContext, Deferred<ScreenContext>>? = null
 
-    /** Dictates into the composer and sends what was said, as an assistant does. */
+    /** Dictates into the composer and sends what was said, as an assistant does; its answer is read aloud. */
     fun toggleDictation() {
         val saved = gateway ?: return
         if (voice.dictation.value.recording) return voice.finishDictation()
+        // Asking again: the answer still being read, or still awaited, gives way.
+        stopSpeaking()
+        val gen = speakGeneration
         val engine = settings?.let { (it.settings.value ?: AppSettings()).dictationEngine } ?: DictationEngine.Gateway
         val typed = composer.text.toString()
         // The words so far show in the composer as they're said, unless the person edits it meanwhile.
@@ -413,8 +468,42 @@ class AssistantPanelModel(
         ) { spoken ->
             val current = composer.text.toString()
             composer.setTextAndPlaceCursorAtEnd(withSpoken(if (current == shown) typed else current, spoken))
-            send()
+            scope.launch(ui) {
+                // Given up on while it was being made out (the panel closed): not sent as a spoken question.
+                if (gen != speakGeneration) return@launch
+                _answerPending.value = true
+                send(spoken = true)
+            }
         }
+    }
+
+    /**
+     * Reads [session]'s answer to the question asked after [usersBefore] prompts aloud, once its turn is done, in the
+     * chat's own gateway and profile. On [ui]. A turn still going after [ANSWER_WAIT_MS] (the gateway gone quiet, say)
+     * isn't waited for any longer: its answer stays in writing.
+     */
+    private fun speakAnswer(session: ChatSession, usersBefore: Int) {
+        val gen = speakGeneration
+        answerJob?.cancel()
+        _answerPending.value = true
+        answerJob = scope.launch(ui) {
+            try {
+                val answer = withTimeoutOrNull(ANSWER_WAIT_MS) { spokenAnswer(session.state, usersBefore) }
+                if (answer != null && gen == speakGeneration) voice.readAloud(answer.key, answer.text, session.gateway, session.profile)
+            } finally {
+                // The reading, if any, has its own state from here; a newer question keeps its own wait.
+                settle(gen)
+            }
+        }
+    }
+
+    /** On [ui]. The panel closed or the person asked again: no answer is read aloud, or waited on to be. */
+    fun stopSpeaking() {
+        speakGeneration++
+        answerJob?.cancel()
+        answerJob = null
+        _answerPending.value = false
+        voice.stopReading()
     }
 
     fun stop() {
@@ -432,6 +521,7 @@ class AssistantPanelModel(
 
     fun close() {
         voice.cancelDictation()
+        stopSpeaking()
         _session.value?.stop()
         scope.cancel()
     }
@@ -458,6 +548,9 @@ class AssistantPanelModel(
         const val SCREEN_ONLY_PROMPT = "What's on my screen?"
         const val CIRCLED_PROMPT = "What's this?"
         private const val SCREEN_WAIT_MS = 2_000L
+
+        /** How long a spoken question's answer is waited for before it's left in writing (and the screen let go). */
+        private const val ANSWER_WAIT_MS = 5 * 60_000L
 
         /** Long past a slow app's text and screenshot, which take well under a second. */
         private const val SCREEN_GIVE_UP_MS = 4_000L
