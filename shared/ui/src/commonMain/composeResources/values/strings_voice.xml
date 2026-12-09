@@ -63,6 +63,7 @@
     <string name="watch_call_conversation_changed">Conversation changed. Choose it again on your watch.</string>
     <string name="watch_call_unreachable">Kyllene can’t reach your gateway right now.</string>
     <string name="watch_call_bot_unavailable">This bot is no longer available. Choose another conversation.</string>
+    <string name="incoming_call_chat_unavailable">Couldn’t open the conversation for this call.</string>
     <string name="watch_call_bot_chat_failed">Couldn’t open the bot’s conversation.</string>
     <string name="watch_call_target_invalid">Invalid Default Call Target. Choose it again on your phone.</string>
     <string name="watch_call_target_bot_gone">That bot no longer exists. Choose another target on your phone.</string>
@@ -77,6 +78,12 @@
     <string name="call_reason_approval">Needs your approval</string>
     <string name="call_reason_question">Has a question for you</string>
     <string name="call_reason_agent">Calling you</string>
+    <string name="call_audio_output">Audio output</string>
+    <string name="call_audio_earpiece">Phone earpiece</string>
+    <string name="call_audio_speaker">Speaker</string>
+    <string name="call_audio_bluetooth">Bluetooth</string>
+    <string name="call_audio_headset">Headset</string>
+    <string name="call_audio_output_error">Couldn’t switch audio output.</string>
     <string name="call_ended">Call ended</string>
     <string name="call_status">%1$s · %2$s</string>
     <string name="call_listening">Listening</string>

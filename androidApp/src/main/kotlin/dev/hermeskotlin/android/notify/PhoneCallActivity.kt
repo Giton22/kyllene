@@ -76,7 +76,8 @@ class PhoneCallActivity : ComponentActivity() {
         val managedId = requestId.takeIf(keeper.telecom::answerFromPhone)
         model.pickUp(PickedUpCall(
             requestId, chat, ringing.title?.takeIf { it.isNotBlank() } ?: "Hermes", ringing.request, ringing.agent,
-            managedId,
+            systemCallId = managedId,
+            scope = ringing.scope,
         ))
         watchPendingSystemCall(managedId)
         // Picked up: it stops ringing at once, whatever comes next.

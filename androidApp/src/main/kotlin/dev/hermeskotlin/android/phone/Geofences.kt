@@ -93,7 +93,7 @@ class Geofences(private val context: Context, private val settings: SettingsStor
     private val armed = mutableSetOf<String>()
 
     @SuppressLint("MissingPermission") // allowed() checks it first.
-    private fun arm(places: List<WatchedPlace>) = synchronized(this) {
+    private fun arm(places: List<WatchedPlace>): Unit = synchronized(this) {
         val manager = context.getSystemService(LocationManager::class.java) ?: return
         // Every kept place too, not only those armed in this process: Android may still hold alerts from an earlier one.
         (armed + _places.value.map { it.id } - places.map { it.id }.toSet()).forEach(::disarm)
