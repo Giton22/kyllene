@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.phone.liveOpener
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.wear.CallChat
+import dev.hermeskotlin.core.wear.WatchCallLine
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.core.wear.contextPercentOf
@@ -84,6 +85,15 @@ class WatchCalls(
         relay.callStarted()
         scope.launch {
             val previous = running
+            if (start.backgroundWake && previous?.isCompleted == false) {
+                try {
+                    val refused = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = CatalogueWatchCallWords.say(WatchCallLine.OnAnotherCall))
+                    outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(refused))
+                } finally {
+                    relay.callEnded()
+                }
+                return@launch
+            }
             val held = WatchHeldCall(start.id, node, start.offerSdp)
             // Before waiting on the last call: the watch's events and hang-up for this one find it meanwhile.
             call = held
@@ -138,7 +148,7 @@ class WatchCalls(
 
         tell(last)
         if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
-        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null)) {
+        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null, backgroundWake = start.backgroundWake)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }

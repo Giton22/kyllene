@@ -21,6 +21,9 @@ object WearPaths {
     /** Watch → phone: a [WatchStop], to end the running turn. */
     const val STOP = "/herald/stop"
 
+    /** The watch heard its wake phrase: a [WakeClaim], asked and answered (WakeWord.kt). Older phones ignore it. */
+    const val WAKE_CLAIM = "/herald/wake/claim"
+
     /** Watch → phone: an optional [ChatListRequest] for the recent chats. Phone → watch: a [ChatList]. */
     const val CHATS = "/herald/chats"
 
@@ -162,6 +165,8 @@ data class WatchAsk(
     /** A bot's permanent conversation, resolved by the phone rather than a possibly stale stored id. */
     val botProfile: String? = null,
     val scope: WatchScope? = null,
+    /** An automatic wake must not take over an existing request or call on the phone. */
+    val backgroundWake: Boolean = false,
 )
 
 /** What a [WearPaths.recordingPath] channel carries: the ask's length (4 bytes, big-endian), the ask, then the audio. */
@@ -306,6 +311,11 @@ data class PhoneStatus(
     val profileSync: Boolean = false,
     val scope: WatchScope? = null,
     val accent: WatchAccent? = null,
+    /** The watch's wake phrase settings; null says nothing (an older phone), and the watch keeps its own. */
+    val wake: WatchWakeSettings? = null,
+    /** Older phones may replace an existing turn; automatic background wake refuses them. */
+    val safeBackgroundWake: Boolean = false,
+    val backgroundWakeBusy: Boolean = false,
 )
 
 /*
@@ -326,6 +336,7 @@ data class CallStart(
     val defaultRequestId: String? = null,
     val scope: WatchScope? = null,
     val ringRequestId: String? = null,
+    val backgroundWake: Boolean = false,
 )
 
 /** Event-channel messages of call [callId], in order; [seq] counts each side's batches, so a late one is told apart. */

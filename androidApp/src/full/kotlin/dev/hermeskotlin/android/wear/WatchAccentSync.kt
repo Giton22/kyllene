@@ -5,6 +5,7 @@ import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Wearable
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.core.wear.watchWakeSettings
 import dev.hermeskotlin.ui.voice.watchAccent
 import dev.hermeskotlin.wearlink.WearCapabilities
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,19 @@ class WatchAccentSync(private val context: Context, private val settings: Settin
                     return@collectLatest
                 }
                 watches.forEach { relay.accent(it.id, watchAccent(accent)) }
+            }
+        }
+        // The watch's wake phrase settings, at once too, so turning it off here stops it there.
+        scope.launch {
+            settings.settings.filterNotNull().map(::watchWakeSettings).distinctUntilChanged().drop(1).collectLatest {
+                val watches = try {
+                    Wearable.getCapabilityClient(context).getCapability(WearCapabilities.WATCH, CapabilityClient.FILTER_REACHABLE).await().nodes
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return@collectLatest
+                }
+                watches.forEach { relay.wakeSettings(it.id) }
             }
         }
     }

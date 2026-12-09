@@ -280,6 +280,19 @@ class JsonRpcClient(
     suspend fun request(method: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 30_000): JsonElement =
         request(method, params, timeoutMs, null)
 
+    /**
+     * [request], for one whose leave to go can be withdrawn until it has gone. [allowed] is asked with the send lock
+     * held, as the frame is about to be written, so no other frame comes between its answer and this one: false, and
+     * the call is cancelled, nothing written. [written] runs once the socket has taken the frame, and only then is it
+     * noted in [sent]. Cancelled while the write is still under way, the socket can't say whether it took the frame
+     * just then (a send cut off as its frame is handed over still throws), so [unsure] runs instead: it may have gone.
+     */
+    suspend fun requestIfAllowed(
+        method: String, params: JsonObject, allowed: () -> Boolean, unsure: () -> Unit = {}, written: () -> Unit = {},
+    ): JsonElement = request(method, params, 30_000, null, Guard(allowed, written, unsure))
+
+    private class Guard(val allowed: () -> Boolean, val written: () -> Unit, val unsure: () -> Unit)
+
     internal suspend fun resumeAtBoundary(params: JsonObject, boundary: ResumeBoundary): JsonElement =
         request("session.resume", params, 30_000, boundary)
 
@@ -289,14 +302,16 @@ class JsonRpcClient(
     }
 
     private suspend fun request(
-        method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?,
+        method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?, guard: Guard? = null,
     ): JsonElement {
-        if (!sessionAuthority) return call(method, params, timeoutMs, boundary)
+        if (!sessionAuthority) return call(method, params, timeoutMs, boundary, guard)
         val sent = authorityRequests.prepare(method, params)
-        return call(method, sent, timeoutMs, boundary).also { authorityRequests.answered(method, sent, it) }
+        return call(method, sent, timeoutMs, boundary, guard).also { authorityRequests.answered(method, sent, it) }
     }
 
-    private suspend fun call(method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?): JsonElement {
+    private suspend fun call(
+        method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?, guard: Guard? = null,
+    ): JsonElement {
         // Nothing will answer on a link that is gone; say so now rather than after the timeout.
         closedWith?.let { throw it }
         val deferred = CompletableDeferred<JsonElement>()
@@ -318,8 +333,23 @@ class JsonRpcClient(
             if (large) largeFrames.lock()
             try {
                 // A cast, not jsonPrimitive: a request whose session_id isn't a string must still go out.
-                _sent.tryEmit(SentRequest(method, (params["session_id"] as? JsonPrimitive)?.contentOrNull, clock()))
-                sendText(frame)
+                val sent = SentRequest(method, (params["session_id"] as? JsonPrimitive)?.contentOrNull, clock())
+                if (guard == null) {
+                    _sent.tryEmit(sent)
+                    sendText(frame)
+                } else {
+                    sendMutex.withLock {
+                        if (!guard.allowed()) throw CancellationException("Withdrawn before it was sent")
+                        try {
+                            transport.send(frame)
+                        } catch (e: CancellationException) {
+                            guard.unsure()
+                            throw e
+                        }
+                        _sent.tryEmit(sent)
+                        guard.written()
+                    }
+                }
                 // withTimeout would throw a cancellation, indistinguishable from the caller being cancelled.
                 return withTimeoutOrNull(timeoutMs) { deferred.await() } ?: throw RpcTimeoutException(method)
             } finally {

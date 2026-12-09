@@ -121,4 +121,16 @@
     <string name="wear_history_page_too_large">A beszélgetés ezen oldala túl nagy az órához.</string>
     <string name="wear_history_transcript_changed">A beszélgetés megváltozott. Frissítsd a nézetet az olvasáshoz.</string>
     <string name="wear_history_rate_limited">Túl sok próbálkozás. Várj egy percet, majd próbáld újra.</string>
+    <string name="wear_background_wake">Háttérben futó ébresztőkifejezés</string>
+    <string name="wear_background_wake_detail">Ha nincs nyitva az app</string>
+    <string name="wear_always_wake">Mindig figyel</string>
+    <string name="wear_always_wake_detail">Kikapcsolt képernyőnél is; több akkut használ</string>
+    <string name="wear_charging_wake">Mindig figyel töltés közben</string>
+    <string name="wear_charging_wake_detail">Mindig, amíg töltődik</string>
+    <string name="wear_channel_wake_standby_name">Ébresztőkifejezés készenlét</string>
+    <string name="wear_channel_wake_standby_description">Akkor jelenik meg, amikor a háttérben futó ébresztőkifejezés készenlét aktív ezen az órán.</string>
+    <string name="wear_wake_standby_title">Ébresztőkifejezés készenlét</string>
+    <string name="wear_wake_standby_text">Röviden figyel, amikor a képernyő bekapcsol</string>
+    <string name="wear_wake_standby_text_sustained">Figyeli az ébresztőkifejezést, a képernyő állapotától függetlenül</string>
+    <string name="wear_wake_standby_text_unavailable">Nem tud figyelni: az eszközön futó beszédfelismerés nem érhető el</string>
 </resources>

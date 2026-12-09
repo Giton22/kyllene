@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.settings
 
+import dev.hermeskotlin.wearlink.WakeEndSilence
+
 import dev.hermeskotlin.core.bots.SidebarMode
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
@@ -135,6 +137,39 @@ data class AppSettings(
     val dictation: Boolean = true,
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
+    /**
+     * The phone's and the watch's wake phrase, each off until turned on. Heard in the device's one short window
+     * while the app is on screen, a phrase starts that device's voice: a live call where the profile has one, or one
+     * request; it's never the request itself. A switch stays with the phone it was turned on at: a restore never
+     * starts a device listening.
+     */
+    @DeviceLocal
+    val phoneWake: Boolean = false,
+    /**
+     * The phone's wake phrase also listens in its short window when the screen turns on while the app is out of sight,
+     * using an on-device recognizer and a microphone foreground service armed while the app was visible. Defaults off;
+     * toggling it never turns [phoneWake] on. Local to this phone.
+     */
+    @DeviceLocal
+    val phoneWakeBackground: Boolean = false,
+    /**
+     * With [phoneWakeBackground]'s standby on: out of sight the phone also listens with the screen off or locked, in
+     * windows of up to 30 s with a longer pause between (`PHONE_SUSTAINED_WINDOW_MS`, `PHONE_SUSTAINED_GAP_MS` in
+     * wearlink), not only as the screen turns on. Defaults off; local to this phone.
+     */
+    @DeviceLocal
+    val phoneWakeAlways: Boolean = false,
+    /** As [phoneWakeAlways], only while the phone is charging; unplugged, the standby goes back to its screen-on window. */
+    @DeviceLocal
+    val phoneWakeCharging: Boolean = false,
+    @DeviceLocal
+    val watchWake: Boolean = false,
+    /** The phrases, space-separated, as saved ([WakePhrases.normalize]); empty is none, and neither device listens. Both devices. */
+    @PhoneOnly
+    val wakePhrases: String = "",
+    /** A quiet spell this long ends a request a wake phrase started (0.5–10 s); a voice chat started by hand keeps its own pause. */
+    @PhoneOnly
+    val wakeEndSilenceMs: Int = WakeEndSilence.DEFAULT_MS,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

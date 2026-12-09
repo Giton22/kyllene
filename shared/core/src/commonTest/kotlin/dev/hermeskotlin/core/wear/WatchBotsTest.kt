@@ -48,6 +48,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertSame
 
 class WatchBotsTest {
+    private companion object {
+        const val AUTHORITY_READY =
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}"""
+    }
+
     private val roster = """{"profiles":[{"name":"assistant","display_name":"Assistant","canonical_session":{"id":"root","resolved_id":"tip"}},{"name":"hidden","ui_meta":{"hermes-bots":{"hidden":true}}}]}"""
     private class Outbox : WatchOutbox {
         val messages = mutableListOf<Pair<String, JsonObject>>()
@@ -66,9 +71,9 @@ class WatchBotsTest {
     private data class Setup(val relay: WatchRelay, val gateway: FakeGateway, val outbox: Outbox, val settings: SettingsStore)
 
     private suspend fun TestScope.setup(profiles: String = roster, store: KeyValueStore = InMemoryKeyValueStore(), liveForAll: Boolean = false,
-        words: WatchCallWords = WatchCallWords.English): Setup {
+        words: WatchCallWords = WatchCallWords.English, authority: Boolean = false): Setup {
         val gateway = FakeGateway(backgroundScope).apply {
-            ready = { FakeGateway.QUIET_READY }
+            ready = { if (authority) AUTHORITY_READY else FakeGateway.QUIET_READY }
             http = { request ->
                 if (request.url.encodedPath == "/api/audio/voice-live/status") {
                     val profile = request.url.parameters["profile"]
@@ -317,6 +322,88 @@ class WatchBotsTest {
         assertTrue(s.gateway.sent("session.resume").isEmpty())
         assertTrue(s.gateway.sent("session.create").isEmpty())
         assertTrue(s.gateway.sent("session.send").isEmpty())
+    }
+
+    @Test
+    fun aHiddenWakeForABotWithNoChatYetNeverStartsOne() = runTest {
+        val s = setup("""{"profiles":[{"name":"assistant","display_name":"Assistant"}]}""")
+        val scope = WatchScope(FakeGateway.URL.value, "assistant")
+        // Recorded on a hidden wake: the bot has no chat yet, so nothing is started and the watch is told.
+        s.relay.ask("watch", ask("assistant").copy(id = "wake", text = "", chatId = null, audioType = "audio/wav", scope = scope, backgroundWake = true), ByteArray(32))
+        until {
+            s.outbox.messages.any {
+                it.first == WearPaths.REPLY && it.second["askId"]?.jsonPrimitive?.content == "wake" && it.second["phase"]?.jsonPrimitive?.content == "Failed"
+            }
+        }
+        // A live call on a hidden wake: the same.
+        assertIs<CallChat.Failed>(s.relay.chatForCall(null, "assistant", node = "watch", scope = scope, backgroundWake = true))
+        assertTrue(s.gateway.sent("session.create").isEmpty(), "a hidden wake never starts the bot's chat")
+        assertTrue(s.gateway.sent("session.resume").isEmpty())
+        // Asked for by hand, the bot's chat is started as ever.
+        s.relay.ask("watch", ask("assistant"))
+        until { s.gateway.sent("session.create").isNotEmpty() }
+    }
+
+    @Test
+    fun aHiddenWakeToAChatTheGatewayNoLongerHasSendsNothingAndCallsNothing() = runTest {
+        val s = setup()
+        val answer = s.gateway.answer
+        // The watch's chat was deleted elsewhere: the gateway won't attach it.
+        s.gateway.answer = { call -> if (call.method == "session.resume") "error:404" else answer(call) }
+        val scope = WatchScope(FakeGateway.URL.value)
+        s.relay.ask("watch", WatchAsk("wake", "hello", "gone", speak = false, scope = scope, backgroundWake = true))
+        until {
+            s.outbox.messages.any {
+                it.first == WearPaths.REPLY && it.second["askId"]?.jsonPrimitive?.content == "wake" && it.second["phase"]?.jsonPrimitive?.content == "Failed"
+            }
+        }
+        assertIs<CallChat.Failed>(s.relay.chatForCall("gone", scope = scope, backgroundWake = true))
+        assertTrue(s.gateway.sent("prompt.submit").isEmpty(), "nothing is sent to a chat that's gone")
+        assertTrue(s.gateway.sent("session.create").isEmpty(), "nor is one made in its place")
+    }
+
+    /** A turn's event on the session authority, which names the admission the turn runs. */
+    private fun turnEvent(type: String, admission: String, payload: String = "{}") =
+        """{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"runtime","admission_id":"$admission","payload":$payload}}"""
+
+    @Test
+    fun aHiddenWakeReadsOnlyItsOwnTurnOnTheSessionAuthority() = runTest {
+        val s = setup(authority = true)
+        val speakRequests = mutableListOf<String>()
+        val http = s.gateway.http
+        s.gateway.http = { request ->
+            if (request.url.encodedPath == "/api/audio/speak") speakRequests += request.url.encodedPath
+            http(request)
+        }
+        var turn = "adm-other"
+        val answer = s.gateway.answer
+        s.gateway.answer = { call ->
+            if (call.method == "prompt.submit") {
+                val started = turn
+                backgroundScope.launch {
+                    delay(100)
+                    call.socket.push(turnEvent("message.start", started))
+                    call.socket.push(turnEvent("message.complete", started, """{"text":"Words.","status":"complete"}"""))
+                }
+                """{"status":"queued","admission_id":"adm-wake"}"""
+            } else answer(call)
+        }
+        fun phase(id: String) = s.outbox.messages.lastOrNull {
+            it.first == WearPaths.REPLY && it.second["askId"]?.jsonPrimitive?.content == id
+        }?.second?.get("phase")?.jsonPrimitive?.content
+        val scope = WatchScope(FakeGateway.URL.value)
+        // Another client's turn starts after the hidden wake's request went out: its words aren't this request's reply.
+        s.relay.ask("watch", WatchAsk("wake", "hello", "ordinary", speak = true, scope = scope, backgroundWake = true))
+        until { phase("wake") == "Failed" || phase("wake") == "Done" }
+        assertEquals("Failed", phase("wake"))
+        assertTrue(speakRequests.isEmpty(), "nothing of the other turn is voiced")
+        // Its own turn is read as ever.
+        turn = "adm-wake"
+        s.relay.ask("watch", WatchAsk("wake2", "hello", "ordinary", speak = false, scope = scope, backgroundWake = true))
+        until { phase("wake2") == "Failed" || phase("wake2") == "Done" }
+        assertEquals("Done", phase("wake2"))
+        val done = s.outbox.messages.last { it.first == WearPaths.REPLY && it.second["askId"]?.jsonPrimitive?.content == "wake2" }.second
+        assertEquals("Words.", done["text"]?.jsonPrimitive?.content)
     }
 
     @Test

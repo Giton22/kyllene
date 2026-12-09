@@ -1,0 +1,366 @@
+package dev.hermeskotlin.wearlink
+
+import kotlinx.coroutines.CancellationException
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+
+/*
+ * A wake phrase on the phone and on the watch, heard by the device's own speech recognizer in one
+ * short window while the app is on screen. Hearing one of the phrases starts a live call (Live on) or one request (Live
+ * off), as the device's own button does; it is only a start: words said after it aren't taken as the request. The
+ * phrase is matched once the utterance it opens has ended (the recognizer's final hypothesis), so the request's
+ * recording opens after it and only what's said then is the request. What both
+ * apps share is here: the phrases and how they match, the watch's settings as the phone sends them, the claim that keeps
+ * one utterance from starting on both devices, and the listening loop over a platform recognizer. The app passes
+ * nothing heard on: the recognizer's text is only matched here. Where the recognizer itself runs is the platform's
+ * (AndroidWakeRecognizer).
+ */
+
+/** The phrases as typed in Settings: space-separated, with these limits. None is built in: nothing typed, nothing heard. */
+object WakePhrases {
+    const val MAX_PHRASES = 24
+    const val MAX_PHRASE_CHARS = 40
+    const val MAX_TOTAL_CHARS = 240
+
+    /** A greeting that may come first: "hey <phrase>", "안녕, <phrase>". */
+    val GREETINGS = setOf("hey", "hi", "hello", "ok", "okay", "안녕", "저기")
+
+    /**
+     * [typed] as phrases: split on spaces, each cut to [MAX_PHRASE_CHARS], repeats dropped, at most [MAX_PHRASES] and
+     * [MAX_TOTAL_CHARS] in all (what doesn't fit is left off). `*` matches inside a word, so one that is nothing else
+     * (or punctuation) once cut isn't a phrase: it would take any word. Saved or restored, the phrases are read through
+     * this. Empty: no phrase, so the wake phrase never listens.
+     */
+    fun parse(typed: String): List<String> {
+        val words = typed.trim().split(WHITESPACE).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return emptyList()
+        val out = mutableListOf<String>()
+        var total = 0
+        for (word in words) {
+            val phrase = word.take(MAX_PHRASE_CHARS)
+            if (phrase.none { it != '*' && it !in PUNCTUATION }) continue
+            if (out.any { it.equals(phrase, ignoreCase = true) }) continue
+            if (out.size == MAX_PHRASES || total + phrase.length > MAX_TOTAL_CHARS) break
+            out += phrase
+            total += phrase.length
+        }
+        return out
+    }
+
+    /** What's saved: the phrases [parse] keeps, joined; empty stays empty (no phrase). */
+    fun normalize(typed: String): String = if (typed.isBlank()) "" else parse(typed).joinToString(" ")
+
+    /**
+     * Whether [said] starts with one of [phrases] (or with one greeting and then a phrase). Word by word, case aside,
+     * punctuation around a word ignored; `*` stands for any characters inside one word. Only a start: a phrase later
+     * in the sentence doesn't count.
+     */
+    fun matches(said: String, phrases: List<String>): Boolean {
+        val words = said.split(WHITESPACE).map { it.trim(*PUNCTUATION).lowercase() }.filter { it.isNotEmpty() }
+        if (words.isEmpty()) return false
+        val patterns = phrases.map(::pattern)
+        if (patterns.any { it.matches(words[0]) }) return true
+        return words.size > 1 && words[0] in GREETINGS && patterns.any { it.matches(words[1]) }
+    }
+
+    /** Whether any phrase is Korean, so the recognizer is asked for Korean. */
+    fun korean(phrases: List<String>): Boolean = phrases.any { phrase -> phrase.any { it in '가'..'힣' || it in 'ㄱ'..'ㆎ' } }
+
+    private fun pattern(phrase: String): Regex = Regex(
+        phrase.lowercase().trim(*PUNCTUATION).split('*').joinToString("[^\\s]*") { Regex.escape(it) },
+    )
+
+    private val WHITESPACE = Regex("\\s+")
+    private val PUNCTUATION = charArrayOf(',', '.', '!', '?', '~', '…', '"', '\'', '“', '”', '‘', '’', '(', ')', ':', ';', '、', '。', '！', '？')
+}
+
+/** How long a quiet spell ends a request a wake word started: 0.5 to 10 seconds in 0.5 steps, 2.0 by default. */
+object WakeEndSilence {
+    const val DEFAULT_MS = 2_000
+    const val MIN_MS = 500
+    const val MAX_MS = 10_000
+    const val STEP_MS = 500
+
+    fun clamp(ms: Int): Int = ((ms.coerceIn(MIN_MS, MAX_MS) + STEP_MS / 2) / STEP_MS * STEP_MS).coerceIn(MIN_MS, MAX_MS)
+
+    /** Every value Settings offers. */
+    val choices: List<Int> = (MIN_MS..MAX_MS step STEP_MS).toList()
+}
+
+/** With nothing said this long after the wake word, nothing is sent. */
+const val WAKE_IDLE_MS = 8_000L
+
+/** The one window: on the watch after the screen turns on with the app showing, on the phone as a chat comes on screen. */
+const val WAKE_SCREEN_WINDOW_MS = 5_000L
+
+/**
+ * The phone's standard standby, its older out-of-app policy, which Always listen (or while charging) keeps to while
+ * Battery Saver is on and the phone isn't charging: out of sight it listens in windows this long, the screen on or off,
+ * with [PHONE_SUSTAINED_GAP_MS] between them (the screen turning on cuts a pause short). Not continuous: a phrase said
+ * in a pause isn't heard. Otherwise those options listen continuously.
+ */
+const val PHONE_SUSTAINED_WINDOW_MS = 30_000L
+
+/** The pause between the phone's standard standby windows: longer than the window, for the battery. */
+const val PHONE_SUSTAINED_GAP_MS = 60_000L
+
+/** After a reply played, the wake word waits this long, so the reply's end isn't heard as the phrase. */
+const val WAKE_PLAYBACK_COOLDOWN_MS = 4_000L
+
+/** A claim stands this long: the other device hearing the same words then is turned down. */
+const val WAKE_CLAIM_TTL_MS = 10_000L
+
+/** The watch waits this long for the phone's answer to its claim. */
+const val WAKE_CLAIM_TIMEOUT_MS = 2_500L
+
+/** A claim the watch won holds at the phone until the watch says what it started is over, or this long at most. */
+const val WAKE_CLAIM_OPEN_MAX_MS = 60_000L
+
+/** Withdrawn claims remembered, in case one comes after its withdrawal. */
+private const val WITHDRAWN_KEPT = 8
+
+
+/**
+ * The watch's wake word settings, as the phone keeps them and sends them ([PhoneStatus.wake]). Null there means the
+ * phone said nothing (an older phone, or a status without them): the watch keeps what it has.
+ */
+@Serializable
+data class WatchWakeSettings(
+    val enabled: Boolean = false,
+    /** As typed ([WakePhrases.normalize]); empty is no phrase, and the watch doesn't listen. */
+    val phrases: String = "",
+    val endSilenceMs: Int = WakeEndSilence.DEFAULT_MS,
+)
+
+/**
+ * Watch → phone: the wake word was heard on the watch; may it start? Phone → watch: the same [id], [granted] or not. The
+ * phone grants the first claim among those heard within [WAKE_CLAIM_TTL_MS] of each other, its own included, and turns
+ * the others down.
+ */
+@Serializable
+data class WakeClaim(
+    val id: String,
+    val granted: Boolean? = null,
+    /** How long before the claim was sent its phrase was heard: the claim is for that utterance, however late it comes. */
+    val ageMs: Long = 0,
+    /** Watch → phone: it got no answer in time and didn't start, so the claim [id] no longer holds. Not answered. */
+    val withdrawn: Boolean = false,
+    /**
+     * Watch → phone: what the claim [id] started is over. It still stands for [WAKE_CLAIM_TTL_MS] from when its phrase
+     * was heard, so the same words heard late on the phone aren't a second start. Not answered.
+     */
+    val over: Boolean = false,
+)
+
+/**
+ * The first claim of the last [WAKE_CLAIM_TTL_MS] wins; the same claim asked again gets the same answer. On the phone,
+ * for its own wake word and the watch's alike. A claim also holds for as long as what it started is going
+ * ([stillGoing], asked with the held claim's id): one voice at a time across the two devices, and an utterance heard
+ * late on the other device isn't a second start. A claim [withdraw]n (its device gave up and didn't start) no longer
+ * holds. [now]: a monotonic clock in milliseconds.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, private val now: () -> Long) {
+    // Asked from the phone's main thread and the relay's coroutines alike: one compare-and-set decides.
+    private val holder = AtomicReference<Pair<String, Long>?>(null)
+
+    fun claim(id: String, ageMs: Long = 0): Boolean {
+        while (true) {
+            // When its phrase was heard, not when the claim came: a claim that was a while coming is for that utterance.
+            val t = now() - ageMs.coerceAtLeast(0)
+            if (id in withdrawnIds.load()) return false
+            val current = holder.load()
+            if (current != null) {
+                if (current.first == id) return true
+                // The same utterance as the one held, or one heard before it, or the start it won still going: the first stands.
+                if (t - current.second < WAKE_CLAIM_TTL_MS || stillGoing(current.first)) return false
+            }
+            if (holder.compareAndSet(current, id to t)) return true
+        }
+    }
+
+    // Claims withdrawn before they came (messages can pass each other): turned down, not held, when they do.
+    private val withdrawnIds = AtomicReference<List<String>>(emptyList())
+
+    /**
+     * The claim [id] came to nothing (its device gave up waiting, or didn't start): the next one isn't turned down for
+     * it, the same words heard on the other device included. Withdrawn before it came, it isn't granted when it does.
+     */
+    fun withdraw(id: String) {
+        while (true) {
+            val ids = withdrawnIds.load()
+            if (withdrawnIds.compareAndSet(ids, (ids + id).takeLast(WITHDRAWN_KEPT))) break
+        }
+        val current = holder.load()
+        if (current?.first == id) holder.compareAndSet(current, null)
+    }
+}
+
+/** How one recognizer session ended. */
+sealed interface WakeSessionEnd {
+    /** It ended by itself (heard nothing it could make out, or a sentence that wasn't a phrase). */
+    data object Quiet : WakeSessionEnd
+
+    /** It failed; worth trying again after a while. */
+    data class Failed(val code: Int) : WakeSessionEnd
+
+    /** It can't run here at all (no recognizer, not the language, no permission): don't try again. */
+    data class Unavailable(val why: String) : WakeSessionEnd
+}
+
+/**
+ * The platform's speech recognizer, one session at a time: [onReady] once it actually listens, [onText] for each
+ * hypothesis it settles on (on Android the final one, once the utterance has ended), then it returns how it ended. Cancelling stops the recognizer and releases the
+ * microphone; nothing it says after that is passed on.
+ */
+fun interface WakeRecognizer {
+    suspend fun session(onReady: () -> Unit, onText: (String) -> Unit): WakeSessionEnd
+}
+
+/** How a listening window ended. */
+enum class WakeWindowEnd { Matched, TimedOut, Unavailable }
+
+/**
+ * Listening in windows over [recognizer]: a window renews sessions that end early until a phrase is heard, the window
+ * is up, or the recognizer can't run. Sessions that fail wait before the next, longer each time (to a minute), so a
+ * broken recognizer never spins; quiet ones that end at once wait too. [now] is a monotonic clock in milliseconds.
+ */
+class WakeLoop(
+    private val recognizer: WakeRecognizer,
+    private val phrases: () -> List<String>,
+    private val now: () -> Long,
+) {
+    private var backoffMs = 0L
+    /** Sessions in a row that failed without one listening in between. */
+    private var failures = 0
+
+    /** Why the recognizer can't run, once it said so; null while it can. */
+    var unavailable: String? = null
+        private set
+
+    /**
+     * Listens up to [windowMs] (or for good: [Long.MAX_VALUE]). [onReady] when the recognizer first actually listens in
+     * this window; [onSessionReady] each time a session does (after a run of failures, only once that session has kept
+     * listening for [HEALTHY_MS] or ended normally). [onFailing] once [FAILING_AFTER] sessions in a row have failed,
+     * whether or not they said they were ready first: it isn't listening, though it keeps trying. A session that
+     * listened and ended at once (a short final result) is followed by the next at once. Returns how it ended; the
+     * recognizer is let go either way.
+     */
+    suspend fun window(
+        windowMs: Long,
+        onFailing: () -> Unit = {},
+        onSessionReady: () -> Unit = {},
+        onReady: () -> Unit = {},
+    ): WakeWindowEnd {
+        var ready = false
+        // A wait grown in earlier windows never fills this one: a short window still tries, after a short pause.
+        if (windowMs != Long.MAX_VALUE) backoffMs = backoffMs.coerceAtMost(MIN_BACKOFF_MS)
+        val end = withTimeoutOrNull(windowMs) {
+            var outcome: WakeWindowEnd? = null
+            while (outcome == null) {
+                if (backoffMs > 0) delay(backoffMs)
+                var matched = false
+                var listened = false
+                val started = now()
+                // Heard: the session is cancelled at once (the recognizer lets go of the microphone), not left to run on.
+                val result = coroutineScope {
+                    val sessionScope = this
+                    val heard = CompletableDeferred<Unit>()
+                    var healthy: Job? = null
+                    val session = async {
+                        try {
+                            recognizer.session(
+                                onReady = {
+                                    listened = true
+                                    // After a run of failures, ready alone doesn't show it listens: one that fails at once
+                                    // after saying so still counts as failing.
+                                    if (failures < FAILING_AFTER) {
+                                        onSessionReady()
+                                    } else if (healthy == null) {
+                                        healthy = sessionScope.launch {
+                                            delay(HEALTHY_MS)
+                                            failures = 0
+                                            onSessionReady()
+                                        }
+                                    }
+                                    if (!ready) { ready = true; onReady() }
+                                },
+                                onText = { text ->
+                                    if (!matched && WakePhrases.matches(text, phrases())) {
+                                        matched = true
+                                        heard.complete(Unit)
+                                    }
+                                },
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            WakeSessionEnd.Failed(-1)
+                        }
+                    }
+                    val stopper = launch {
+                        heard.await()
+                        session.cancel()
+                    }
+                    try {
+                        session.await()
+                    } catch (e: CancellationException) {
+                        if (!matched || !isActive) throw e
+                        WakeSessionEnd.Quiet
+                    } finally {
+                        stopper.cancel()
+                        healthy?.cancel()
+                    }
+                }
+                when {
+                    matched -> {
+                        backoffMs = 0
+                        // Heard the phrase: it listens, whatever it said before.
+                        if (failures >= FAILING_AFTER) onSessionReady()
+                        failures = 0
+                        outcome = WakeWindowEnd.Matched
+                    }
+                    result is WakeSessionEnd.Unavailable -> {
+                        unavailable = result.why
+                        outcome = WakeWindowEnd.Unavailable
+                    }
+                    result is WakeSessionEnd.Failed -> {
+                        backoffMs = (backoffMs * 2).coerceIn(MIN_BACKOFF_MS, MAX_BACKOFF_MS)
+                        if (++failures == FAILING_AFTER) onFailing()
+                    }
+                    else -> {
+                        // One that listened and ended (even at once, on a short final result) is followed directly; one
+                        // that ended at once without listening waits a little, so a broken recognizer never spins.
+                        backoffMs = if (now() - started < MIN_SESSION_MS && !listened) MIN_BACKOFF_MS else 0
+                        if (listened) {
+                            if (failures >= FAILING_AFTER) onSessionReady()
+                            failures = 0
+                        }
+                    }
+                }
+            }
+            outcome
+        }
+        return end ?: WakeWindowEnd.TimedOut
+    }
+
+    companion object {
+        /** A session shorter than this, or a failure, waits at least [MIN_BACKOFF_MS] before the next. */
+        const val MIN_SESSION_MS = 1_000L
+        const val MIN_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 60_000L
+        /** This many failed sessions in a row, with none listening between, and it says it isn't listening. */
+        const val FAILING_AFTER = 3
+        /** After a run of failures, a session that keeps listening this long shows the recognizer is back. */
+        const val HEALTHY_MS = 2_000L
+    }
+}

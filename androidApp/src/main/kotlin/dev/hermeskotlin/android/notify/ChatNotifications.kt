@@ -16,12 +16,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import androidx.core.os.HandlerCompat
+import android.os.SystemClock
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import dev.hermeskotlin.android.wake.StandbyWords
 import dev.hermeskotlin.core.bots.Bot
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -151,6 +152,9 @@ class ChatNotifications(
     ) {
         /** The ring-out's token: Android matches it by identity, and request ids come back as copies from intents. */
         internal val timer = Any()
+
+        /** When it rings out, or a watch's reservation of it ends, on the main looper's clock. */
+        internal var ringsOutAt = 0L
     }
 
     private val _ringing = MutableStateFlow<Map<String, Ringing>>(emptyMap())
@@ -360,6 +364,32 @@ class ChatNotifications(
         .build()
 
     /**
+     * The ongoing notification while background wake phrase standby is armed ([PhoneWakeService]): tap to open, or
+     * [stop]. Swiped away (Android 14 lets an ongoing one go), [dismissed] runs: standby doesn't listen unseen. It says
+     * how it listens ([words]): at screen-on, all along, in the standard standby's windows, or that it can't.
+     */
+    fun wakeStandby(stop: PendingIntent, dismissed: PendingIntent? = null, words: StandbyWords = StandbyWords.ScreenOn): Notification = base(CHANNEL_VOICE)
+        .apply { if (dismissed != null) setDeleteIntent(dismissed) }
+        .setContentTitle(str(R.string.notification_wake_standby_title))
+        .setContentText(
+            str(
+                when (words) {
+                    StandbyWords.ScreenOn -> R.string.notification_wake_standby_text
+                    StandbyWords.Continuous -> R.string.notification_wake_standby_text_always
+                    StandbyWords.Windows -> R.string.notification_wake_standby_text_sustained
+                    StandbyWords.CantListen -> R.string.notification_wake_standby_text_unavailable
+                },
+            ),
+        )
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setOngoing(true)
+        .setAutoCancel(false)
+        .setSilent(true)
+        .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        .addAction(0, str(R.string.notification_wake_standby_stop), stop)
+        .build()
+
+    /**
      * The ongoing notification of a reply read aloud kept up like music ([ReadAloudService]): a media notification of
      * [session], so the lock screen shows it with Pause or Resume ([toggle]) and [stop]. It says nothing of the reply.
      */
@@ -507,7 +537,8 @@ class ChatNotifications(
         // unless the watch doesn't say it rings ([showOnWatch]).
         val watchRings = alsoRings?.ring(call) == true
         manager.notify(call.id, CALL_ID, callNotification(call, localOnly = watchRings))
-        HandlerCompat.postDelayed(main, { rangOut(call.id) }, call.timer, RING_MS)
+        call.ringsOutAt = SystemClock.uptimeMillis() + RING_MS
+        main.postAtTime({ rangOut(call.id) }, call.timer, call.ringsOutAt)
         return true
     }
 
@@ -624,21 +655,40 @@ class ChatNotifications(
         call.agent?.end(CallOutcome.Declined)
     }
 
-    /** On main, reserves the ring for the watch without reporting that voice connected. */
+    /**
+     * On main, reserves the ring for the watch without reporting that voice connected. The ring's own time still
+     * ends the reservation, but never sooner than [CLAIM_SETUP_MS] from now: a watch that answered just before the
+     * ring ran out still gets its call's offer here. One that answers after that time, with only the ring-out still
+     * to run, is too late: the ring is over.
+     */
     fun claimScopedOnWatch(requestId: String, node: String) {
         val ring = _ringing.value[requestId] ?: return
         if (ring.scope == null || ring.agent?.isPending != true) return
+        val now = SystemClock.uptimeMillis()
+        if (now >= ring.ringsOutAt) return rangOut(requestId)
         watchClaims[requestId] = WatchClaim(node, ring)
         stopRinging(requestId, keepTimeout = true)
+        if (ring.ringsOutAt - now < CLAIM_SETUP_MS) {
+            ring.ringsOutAt = now + CLAIM_SETUP_MS
+            main.removeCallbacksAndMessages(ring.timer)
+            main.postAtTime({ rangOut(requestId) }, ring.timer, ring.ringsOutAt)
+        }
     }
 
-    /** On main, accepts only the reserved watch or a rung watch whose offer overtook its claim. */
+    /**
+     * On main, accepts only the reserved watch or a rung watch whose offer overtook its claim. An offer that comes
+     * once the ring's or the reservation's time is up is too late, though its ring-out has yet to run.
+     */
     fun pickUpScopedOnWatch(requestId: String, node: String, chatId: String?, owner: WatchScope?, mayClaim: Boolean): AgentCall? {
         val claim = watchClaims[requestId]
         val ring = if (claim != null) claim.takeIf { it.node == node }?.ring
             else _ringing.value[requestId].takeIf { mayClaim }
         val agent = ring?.agent ?: return null
         if (!agent.isPending || owner == null || ring.scope != owner || ring.storedSessionId != chatId) return null
+        if (SystemClock.uptimeMillis() >= ring.ringsOutAt) {
+            rangOut(requestId)
+            return null
+        }
         if (claim != null) removeWatchClaim(requestId) else stopRinging(requestId)
         return agent
     }
@@ -995,7 +1045,9 @@ class ChatNotifications(
         unreadBotMessages.clear()
         unreadRoomLines.clear()
         // A call stays: Herald starting behind its full screen isn't the user looking ([hangUp] is).
-        manager.activeNotifications.filter { it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID }.forEach { manager.cancel(it.tag, it.id) }
+        manager.activeNotifications.filter {
+            it.id != WORKING_ID && it.id != VOICE_ID && it.id != READ_ALOUD_ID && it.id != CALL_ID && it.id != WAKE_STANDBY_ID
+        }.forEach { manager.cancel(it.tag, it.id) }
     }
 
     /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */
@@ -1054,12 +1106,19 @@ class ChatNotifications(
         const val CALL_ID = 9
         const val READ_ALOUD_ID = 10
         const val SIGN_IN_ID = 11
+        const val WAKE_STANDBY_ID = 12
 
         /** On an Answer's launch intent: the request whose call was answered. */
         const val EXTRA_ANSWERED_CALL = "answered_call"
 
         /** How long a call rings before it becomes the usual notification. */
         const val RING_MS = 45_000L
+
+        /**
+         * The least a watch that answered has to start its call, whatever was left of [RING_MS]: it checks the
+         * phone's profile, takes its microphone and makes its offer first.
+         */
+        const val CLAIM_SETUP_MS = 15_000L
 
         /** On the launch intent of a room's notification: the hosted room's id (its name in [EXTRA_OPEN_TITLE]). */
         const val EXTRA_OPEN_ROOM = "open_room"
@@ -1079,6 +1138,9 @@ class ChatNotifications(
         private const val CHANNEL_REPLIES = "replies"
         private const val CHANNEL_BOTS = "bots"
         private const val CHANNEL_VOICE = "voice"
+
+        /** The channel the wake phrase standby notification ([wakeStandby]) posts in. */
+        internal const val WAKE_STANDBY_CHANNEL = CHANNEL_VOICE
         private const val CHANNEL_INBOX = "inbox"
         private const val CHANNEL_INBOX_FAILED = "inbox_failed"
 

@@ -84,4 +84,23 @@
     <string name="call_thinking">Réflexion</string>
     <string name="call_working">Au travail : %1$s</string>
     <string name="call_speaking">Parle</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Phrase d'activation sur le téléphone</string>
+    <string name="settings_phone_wake_detail">Quand l'app est à l'écran avec un chat ouvert, le téléphone peut écouter jusqu'à 5 secondes lorsque l'app s'affiche ou que l'écran s'allume, avec la reconnaissance vocale de ce téléphone. Quand l'app n'est pas à l'écran, il n'écoute que si l'option « Phrase d'activation en arrière-plan » est activée, et écran éteint seulement si « Toujours écouter » ou « Toujours écouter pendant la charge » l'est aussi ; l'écoute en arrière-plan n'utilise que la reconnaissance sur l'appareil d'Android. Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_phone_wake_background">Phrase d'activation en arrière-plan</string>
+    <string name="settings_phone_wake_background_detail">Quand l'option « Phrase d'activation sur le téléphone » est activée, le téléphone peut aussi écouter jusqu'à 5 secondes quand l'écran s'allume alors que l'app n'est pas à l'écran et que le téléphone est déverrouillé, uniquement avec la reconnaissance sur l'appareil d'Android. L'app demande la veille tant qu'elle est à l'écran et affiche une notification quand la veille commence.</string>
+    <string name="settings_phone_wake_always">Toujours écouter</string>
+    <string name="settings_phone_wake_always_detail">Quand « Phrase d'activation en arrière-plan » est activée, le téléphone écoute aussi en continu quand l'app n'est pas à l'écran, écran éteint ou téléphone verrouillé : avec la reconnaissance vocale d'Android sur l'appareil, session après session, sous la notification de veille avec Arrêter. Avec l'Économiseur de batterie activé et le téléphone débranché, il écoute jusqu'à 30 secondes à la fois, avec une pause d'une minute entre deux (allumer l'écran met fin à la pause), si bien qu'une phrase dite pendant une pause n'est pas entendue. Consomme plus de batterie.</string>
+    <string name="settings_phone_wake_charging">Toujours écouter pendant la charge</string>
+    <string name="settings_phone_wake_charging_detail">Comme « Toujours écouter », seulement quand le téléphone est en charge. Débranché, il écoute de nouveau quand l'écran s'allume, sauf si « Toujours écouter » est activée.</string>
+    <string name="settings_watch_wake">Phrase d'activation sur la montre</string>
+    <string name="settings_watch_wake_detail">Tant que l'app de la montre est à l'écran, la montre peut écouter pendant les 5 premières secondes après l'allumage de son écran, avec la reconnaissance vocale de la montre. Quand l'app n'est pas à l'écran, elle n'écoute que si l'option « Phrase d'activation en arrière-plan » est activée sur la montre ; l'écoute en arrière-plan n'utilise que la reconnaissance sur l'appareil d'Android. Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_wake_phrases">Phrases d'activation</string>
+    <string name="settings_wake_phrases_detail">Séparées par des espaces ; * remplace des caractères dans un mot. Vide, ni le téléphone ni la montre n'écoutent, même interrupteur activé.</string>
+    <string name="settings_wake_save">Enregistrer les phrases</string>
+    <string name="settings_wake_end">Fin après un silence</string>
+    <string name="settings_wake_end_detail">Seulement pour les demandes lancées par une phrase d'activation.</string>
+    <string name="settings_wake_seconds">%1$s secondes</string>
+    <string name="settings_wake_state_no_microphone">Autorisez le micro pour activer la phrase d'activation du téléphone.</string>
+    <string name="settings_wake_state_no_notifications">Autorisez les notifications pour activer la phrase d'activation en arrière-plan.</string>
 </resources>

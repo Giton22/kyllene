@@ -90,4 +90,23 @@
     <string name="call_thinking">Thinking</string>
     <string name="call_working">Working: %1$s</string>
     <string name="call_speaking">Speaking</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Phone wake phrase</string>
+    <string name="settings_phone_wake_detail">With the app in view and a chat open, the phone can listen for up to 5 seconds when the app comes on screen or the screen turns on, using this phone's speech recognition. With the app out of view it listens only when “Background wake phrase” is on, and with the screen off only when “Always listen” or “Always listen while charging” is on too; background listening uses Android's on-device recognizer only. With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_phone_wake_background">Background wake phrase</string>
+    <string name="settings_phone_wake_background_detail">With “Phone wake phrase” on, the phone can also listen for up to 5 seconds when the screen turns on with the app out of view and the phone unlocked, only with Android's on-device recognizer. The app requests standby while it's in view and posts a notification when standby starts.</string>
+    <string name="settings_phone_wake_always">Always listen</string>
+    <string name="settings_phone_wake_always_detail">With “Background wake phrase” on, the phone also listens all along with the app out of view while the screen is off or the phone is locked: Android's on-device recognizer, session after session, under the standby notification with Stop. With Battery Saver on and the phone unplugged, it listens up to 30 seconds at a time with a one-minute pause between (turning the screen on ends a pause), so a phrase said in a pause isn't heard. Uses more battery.</string>
+    <string name="settings_phone_wake_charging">Always listen while charging</string>
+    <string name="settings_phone_wake_charging_detail">As “Always listen”, only while the phone is charging. Unplugged, it goes back to listening when the screen turns on, unless “Always listen” is on.</string>
+    <string name="settings_watch_wake">Watch wake phrase</string>
+    <string name="settings_watch_wake_detail">While the watch app is in view, the watch can listen during the first 5 seconds after its screen turns on, using the watch's speech recognition. With the app out of view it listens only when “Background wake phrase” is on on the watch; background listening uses Android's on-device recognizer only. With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline.</string>
+    <string name="settings_wake_phrases">Wake phrases</string>
+    <string name="settings_wake_phrases_detail">Separated by spaces; * matches inside a word. Left blank, neither the phone nor the watch listens, even with its switch on.</string>
+    <string name="settings_wake_save">Save phrases</string>
+    <string name="settings_wake_end">End after silence</string>
+    <string name="settings_wake_end_detail">Only for requests a wake phrase started.</string>
+    <string name="settings_wake_seconds">%1$s seconds</string>
+    <string name="settings_wake_state_no_microphone">Allow the microphone to turn on the phone wake phrase.</string>
+    <string name="settings_wake_state_no_notifications">Allow notifications to turn on background wake phrase.</string>
 </resources>

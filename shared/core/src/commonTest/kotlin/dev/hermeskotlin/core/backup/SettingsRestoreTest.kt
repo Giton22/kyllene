@@ -83,6 +83,42 @@ class SettingsRestoreTest {
     }
 
     @Test
+    fun aWakeSwitchStaysWithItsPhoneAndThePhrasesComeOnlyFromAPhone() = runTest {
+        val install = TestInstall(this)
+        install.current()
+        install.settings.update {
+            it.copy(
+                phoneWake = true, phoneWakeBackground = true, phoneWakeAlways = true, phoneWakeCharging = true, watchWake = true,
+                wakePhrases = "juniper", wakeEndSilenceMs = 3000,
+            )
+        }
+        val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
+        assertFalse("phoneWake" in written)
+        assertFalse("phoneWakeBackground" in written)
+        assertFalse("phoneWakeAlways" in written)
+        assertFalse("phoneWakeCharging" in written)
+        assertFalse("watchWake" in written)
+        assertTrue("wakePhrases" in written && "wakeEndSilenceMs" in written)
+
+        // Another phone's backup with wake on doesn't start this phone or its watch listening; its phrases do come over.
+        val on = """{"phoneWake":true,"phoneWakeBackground":true,"phoneWakeAlways":true,"phoneWakeCharging":true,"watchWake":true,""" +
+            """"wakePhrases":"juniper","wakeEndSilenceMs":3000}"""
+        val restored = plan(AppSettings(), on, fromPhone = true).settings
+        assertEquals(AppSettings(wakePhrases = "juniper", wakeEndSilenceMs = 3000), restored)
+        assertFalse(restored.phoneWakeBackground)
+        assertFalse(restored.phoneWakeAlways)
+        assertFalse(restored.phoneWakeCharging)
+
+        // A desktop writes the defaults for all seven, and none of them reaches the phone.
+        val here = AppSettings(
+            phoneWake = true, phoneWakeBackground = true, phoneWakeAlways = true, phoneWakeCharging = true, watchWake = true,
+            wakePhrases = "juniper", wakeEndSilenceMs = 3000,
+        )
+        val desktop = HermesJson.encodeToString(AppSettings.serializer(), AppSettings())
+        assertEquals(here, plan(here, desktop, fromPhone = false).settings)
+    }
+
+    @Test
     fun appLockIsOnlyTurnedOnWithAScreenLock() {
         val with = plan(AppSettings(), """{"appLock":true}""", hasScreenLock = true)
         assertTrue(with.settings.appLock)

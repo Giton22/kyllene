@@ -121,4 +121,16 @@
     <string name="wear_history_page_too_large">Diese Seite der Unterhaltung ist zu groß für die Uhr.</string>
     <string name="wear_history_transcript_changed">Die Unterhaltung hat sich geändert. Aktualisiere die Ansicht, um sie weiterzulesen.</string>
     <string name="wear_history_rate_limited">Zu viele Versuche. Warte eine Minute und versuche es erneut.</string>
+    <string name="wear_background_wake">Aktivierungswort im Hintergrund</string>
+    <string name="wear_background_wake_detail">Wenn App nicht offen</string>
+    <string name="wear_always_wake">Immer zuhören</string>
+    <string name="wear_always_wake_detail">Auch bei Display aus; braucht mehr Akku</string>
+    <string name="wear_charging_wake">Beim Laden immer zuhören</string>
+    <string name="wear_charging_wake_detail">Immer, solange sie lädt</string>
+    <string name="wear_channel_wake_standby_name">Aktivierungswort-Bereitschaft</string>
+    <string name="wear_channel_wake_standby_description">Wird angezeigt, solange das Aktivierungswort im Hintergrund auf dieser Uhr bereit ist.</string>
+    <string name="wear_wake_standby_title">Aktivierungswort-Bereitschaft</string>
+    <string name="wear_wake_standby_text">Hört kurz zu, wenn der Bildschirm angeht</string>
+    <string name="wear_wake_standby_text_sustained">Hört auf das Aktivierungswort, Display an oder aus</string>
+    <string name="wear_wake_standby_text_unavailable">Kann nicht zuhören: Spracherkennung auf dem Gerät ist nicht verfügbar</string>
 </resources>

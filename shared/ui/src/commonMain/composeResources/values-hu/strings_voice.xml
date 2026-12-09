@@ -84,4 +84,23 @@
     <string name="call_thinking">Gondolkodik</string>
     <string name="call_working">Dolgozik: %1$s</string>
     <string name="call_speaking">Beszél</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Ébresztőkifejezés a telefonon</string>
+    <string name="settings_phone_wake_detail">Amikor az alkalmazás a képernyőn van, és egy csevegés nyitva van, a telefon legfeljebb 5 másodpercig figyelhet, amikor az alkalmazás megjelenik a képernyőn vagy a képernyő bekapcsol, a telefon beszédfelismerésével. Amikor az alkalmazás nincs a képernyőn, csak akkor figyel, ha a „Háttérben futó ébresztőkifejezés” be van kapcsolva, kikapcsolt képernyővel pedig csak akkor, ha a „Mindig figyel” vagy a „Mindig figyel töltés közben” is be van kapcsolva; a háttérben való figyelés csak az Android eszközön futó felismerőjét használja. Amikor az alkalmazás a képernyőn van, az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
+    <string name="settings_phone_wake_background">Háttérben futó ébresztőkifejezés</string>
+    <string name="settings_phone_wake_background_detail">Ha az „Ébresztőkifejezés a telefonon” be van kapcsolva, a telefon legfeljebb 5 másodpercig akkor is figyelhet, amikor a képernyő bekapcsol, miközben az alkalmazás nincs a képernyőn, és a telefon fel van oldva, csak az Android eszközön futó felismerőjével. Az alkalmazás akkor kéri a készenlétet, amikor a képernyőn van, és értesítést jelenít meg, amikor a készenlét elindul.</string>
+    <string name="settings_phone_wake_always">Mindig figyel</string>
+    <string name="settings_phone_wake_always_detail">Ha a „Háttérben futó ébresztőkifejezés” be van kapcsolva, a telefon folyamatosan figyel akkor is, amikor az alkalmazás nincs a képernyőn, a képernyő ki van kapcsolva vagy a telefon zárolva van: az Android eszközön futó felismerőjével, munkamenetről munkamenetre, a Leállítás gombot tartalmazó készenléti értesítés mellett. Bekapcsolt Akkumulátorkímélővel és töltő nélkül egyszerre legfeljebb 30 másodpercig figyel, közte egyperces szünettel (a képernyő bekapcsolása véget vet a szünetnek), így a szünetben kimondott kifejezést nem hallja. Több akkumulátort használ.</string>
+    <string name="settings_phone_wake_charging">Mindig figyel töltés közben</string>
+    <string name="settings_phone_wake_charging_detail">Mint a „Mindig figyel”, de csak amíg a telefon töltődik. Töltő nélkül újra akkor figyel, amikor a képernyő bekapcsol, hacsak a „Mindig figyel” nincs bekapcsolva.</string>
+    <string name="settings_watch_wake">Ébresztőkifejezés az órán</string>
+    <string name="settings_watch_wake_detail">Amíg az óra alkalmazása a képernyőn van, az óra a képernyője bekapcsolása utáni első 5 másodpercben figyelhet, az óra beszédfelismerésével. Amikor az alkalmazás nincs a képernyőn, csak akkor figyel, ha az órán a „Háttérben futó ébresztőkifejezés” be van kapcsolva; a háttérben való figyelés csak az Android eszközön futó felismerőjét használja. Amikor az alkalmazás a képernyőn van, az Android eszközön futó felismerője nélkül az eszköz felismerőszolgáltatása működik, amely a hálózatot is használhatja: az offline működés nem garantált.</string>
+    <string name="settings_wake_phrases">Ébresztőkifejezések</string>
+    <string name="settings_wake_phrases_detail">Szóközzel elválasztva; a * egy szón belüli karaktereket helyettesít. Üresen sem a telefon, sem az óra nem figyel, akkor sem, ha a kapcsolója be van kapcsolva.</string>
+    <string name="settings_wake_save">Kifejezések mentése</string>
+    <string name="settings_wake_end">Vége csend után</string>
+    <string name="settings_wake_end_detail">Csak ébresztőkifejezéssel indított kérésekhez.</string>
+    <string name="settings_wake_seconds">%1$s másodperc</string>
+    <string name="settings_wake_state_no_microphone">Engedélyezd a mikrofont a telefon ébresztőkifejezésének bekapcsolásához.</string>
+    <string name="settings_wake_state_no_notifications">Engedélyezd az értesítéseket a háttérben futó ébresztőkifejezés bekapcsolásához.</string>
 </resources>

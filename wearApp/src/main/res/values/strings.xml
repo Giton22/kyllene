@@ -136,4 +136,16 @@
     <string name="wear_history_page_too_large">This conversation page is too large for the watch.</string>
     <string name="wear_history_transcript_changed">The conversation changed. Refresh to read it again.</string>
     <string name="wear_history_rate_limited">Too many attempts. Wait a minute and try again.</string>
+    <string name="wear_background_wake">Background wake phrase</string>
+    <string name="wear_background_wake_detail">When app isn’t open</string>
+    <string name="wear_always_wake">Always listen</string>
+    <string name="wear_always_wake_detail">Screen off too; uses more battery</string>
+    <string name="wear_charging_wake">Always listen while charging</string>
+    <string name="wear_charging_wake_detail">Always, while it charges</string>
+    <string name="wear_channel_wake_standby_name">Wake phrase standby</string>
+    <string name="wear_channel_wake_standby_description">Shows while background wake phrase standby is armed on this watch.</string>
+    <string name="wear_wake_standby_title">Wake phrase standby</string>
+    <string name="wear_wake_standby_text">Listening briefly when the screen turns on</string>
+    <string name="wear_wake_standby_text_sustained">Listening for the wake phrase, screen on or off</string>
+    <string name="wear_wake_standby_text_unavailable">Can’t listen: on-device speech recognition isn’t available</string>
 </resources>

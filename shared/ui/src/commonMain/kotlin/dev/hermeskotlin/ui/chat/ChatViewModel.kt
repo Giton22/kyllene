@@ -827,11 +827,12 @@ class ChatViewModel(
         if (draft.start == DraftStart.Typing) viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
     }
 
-    fun startVoiceChat(ringback: Boolean = false) {
+    /** [wakeEndMs]: the wake phrase started it, for one request whose recording ends on that quiet spell. */
+    fun startVoiceChat(ringback: Boolean = false, wakeEndMs: Int? = null) {
         val chat = session.value ?: return
         val target = target ?: return
         val pause = (settings.settings.value ?: AppSettings()).voicePause
-        voice.startChat(chat, target.gateway.gatewayUrl, target.profile, pause.millis, ringback = ringback)
+        voice.startChat(chat, target.gateway.gatewayUrl, target.profile, pause.millis, ringback = ringback, wakeEndMs = wakeEndMs)
     }
 
     /** Starts dictating into the composer, or finishes the dictation in progress. */
