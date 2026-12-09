@@ -2,6 +2,7 @@ package dev.hermeskotlin.android.push
 
 import android.util.Log
 import dev.hermeskotlin.android.notify.AppVisibility
+import dev.hermeskotlin.android.notify.BatterySaver
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.core.bots.Bot
@@ -39,7 +40,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * Listens on this phone's ntfy topic while "Notifications anywhere" is on, and turns what the gateway's
  * herald-push plugin sends into the same bot notifications the direct connection posts. Works off the
  * gateway's network: the topic is reached over the public internet. Nothing is shown unless its signature
- * verifies against a gateway key pinned at registration, it decrypts, and it is fresh and new.
+ * verifies against a gateway key pinned at registration, it decrypts, and it is fresh and new. While Battery Saver is
+ * on (and the user left "Run in Battery Saver" off) it doesn't listen; it reads what it missed when Battery Saver ends.
  */
 class PushListener(
     private val store: PushStore,
@@ -52,6 +54,7 @@ class PushListener(
     private val gateways: GatewayRepository,
     private val phoneTools: PhoneToolsBridge,
     private val inbox: InboxStore,
+    private val saver: BatterySaver,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val guard = PushGuard(PushMessage.MAX_AGE_G2P_SECONDS) { System.currentTimeMillis() / 1000 }
@@ -59,7 +62,8 @@ class PushListener(
     fun start() {
         scope.launch {
             withContext(Dispatchers.IO) { guard.remember(store.seen) }
-            combine(settings.settings, store.changes) { prefs, _ -> prefs?.pushAnywhere == true && store.gateway() != null }
+            // Battery Saver pauses the stream, not the registration; the topic's backlog is read when it ends.
+            combine(settings.settings, store.changes, saver.paused) { prefs, _, paused -> prefs?.pushAnywhere == true && !paused && store.gateway() != null }
                 .distinctUntilChanged()
                 .collectLatest { listen -> if (listen) listen() }
         }

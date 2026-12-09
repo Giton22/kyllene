@@ -144,6 +144,12 @@ data class AppSettings(
      * The one thing that keeps Herald up in the background, with a quiet notification.
      */
     val pushAnywhere: Boolean = false,
+    /**
+     * Notifications anywhere keeps working while Android's Battery Saver is on. Off (the default), it pauses while
+     * Herald is out of sight and picks up again when Battery Saver ends or Herald is opened: the registration and the
+     * Inbox subscriptions stay as they are (see [pausedByBatterySaver]).
+     */
+    val pushInBatterySaver: Boolean = false,
     val liveUpdates: Boolean = false,
     /** The agent may use tools on this phone ([phoneToolsOn]); off, none of them, whatever their own switches say. */
     val phoneTools: Boolean = false,

@@ -323,4 +323,86 @@ class GatewayConnectionTest {
         assertEquals(2, opens)
         connection.stop()
     }
+
+    private fun socketsThatAreOpened(opened: MutableList<FakeTransport>): suspend (GatewayUrl, String) -> FakeTransport =
+        { _, _ -> FakeTransport().also { opened += it; it.push(FakeTransport.READY) } }
+
+    @Test
+    fun aPausedConnectionClosesTheSocketAndOpensItAgainWhenResumed() = runTest {
+        val opened = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), socketsThatAreOpened(opened), backgroundScope)
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+
+        connection.setPaused(true)
+        assertEquals(ConnectionState.Idle, connection.state.value)
+        assertEquals(1, opened.size)
+
+        connection.setPaused(false)
+        val connected = assertIs<ConnectionState.Connected>(connection.state.first { it is ConnectionState.Connected })
+        assertEquals(url, connected.gateway)
+        assertEquals(2, opened.size)
+        connection.stop()
+    }
+
+    @Test
+    fun pausingAConnectionThatWasNeverStartedDoesNothing() = runTest {
+        val opened = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), socketsThatAreOpened(opened), backgroundScope)
+
+        connection.setPaused(true)
+        connection.setPaused(false)
+
+        assertEquals(ConnectionState.Idle, connection.state.value)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    fun stoppingAPausedConnectionForgetsTheGateway() = runTest {
+        val opened = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), socketsThatAreOpened(opened), backgroundScope)
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        connection.setPaused(true)
+
+        // Signing out, say: nothing may reopen the socket when the pause ends.
+        connection.stop()
+        connection.setPaused(false)
+
+        assertEquals(ConnectionState.Idle, connection.state.value)
+        assertEquals(1, opened.size)
+    }
+
+    @Test
+    fun startingAPausedConnectionConnectsAndTheEndOfThePauseOpensNothingMore() = runTest {
+        val opened = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), socketsThatAreOpened(opened), backgroundScope)
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        connection.setPaused(true)
+
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        connection.setPaused(false)
+
+        assertIs<ConnectionState.Connected>(connection.state.value)
+        assertEquals(2, opened.size)
+        connection.stop()
+    }
+
+    @Test
+    fun pausingTwiceKeepsTheGatewayToResume() = runTest {
+        val opened = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), socketsThatAreOpened(opened), backgroundScope)
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+
+        connection.setPaused(true)
+        connection.setPaused(true)
+        connection.setPaused(false)
+
+        assertIs<ConnectionState.Connected>(connection.state.first { it is ConnectionState.Connected })
+        assertEquals(2, opened.size)
+        connection.stop()
+    }
 }

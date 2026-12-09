@@ -31,6 +31,7 @@
     <string name="notification_connected">Kapcsolódva a Hermeshez</string>
     <string name="notification_reconnecting">Újrakapcsolódás a Hermeshez…</string>
     <string name="notification_push_anywhere">A bot üzenetek az Értesítések bárhol funkción keresztül érnek el</string>
+    <string name="notification_paused_battery_saver">Szüneteltetve Akkumulátorkímélő módban</string>
     <string name="notification_not_connected">Nincs kapcsolat a Hermesszel</string>
     <string name="notification_turn_off">Kikapcsolás</string>
 

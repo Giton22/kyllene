@@ -31,6 +31,7 @@
     <string name="notification_connected">Conectada a Hermes</string>
     <string name="notification_reconnecting">Reconectando con Hermes…</string>
     <string name="notification_push_anywhere">Los mensajes de bots te llegan por Notificaciones en cualquier lugar</string>
+    <string name="notification_paused_battery_saver">En pausa por el ahorro de batería</string>
     <string name="notification_not_connected">Sin conexión con Hermes</string>
     <string name="notification_turn_off">Desactivar</string>
 
