@@ -14,6 +14,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
+internal class BotReplyThreadsAtCapacity(val existing: BotReplyThreads) : IllegalStateException("The bot profile has no room for another reply thread link.")
+
 /** Profile metadata shared by Kyllene clients, independent of the prompt sent to Hermes. */
 class BotReplyThreadsApi(private val connection: GatewayConnection) {
     suspend fun read(gateway: GatewayUrl, profile: String): BotReplyThreads? =
@@ -25,8 +27,14 @@ class BotReplyThreadsApi(private val connection: GatewayConnection) {
             val stored = client.read(profile) ?: throw RpcException(0, "This gateway can't sync message threads.")
             val updated = stored.threads.withTurn(root, user, answer)
             if (updated === stored.threads) return updated
+            val metadata = updated.toMetadata()
+            // Hermes uses Python's json.dumps with a space after each colon and comma. The index contains only ASCII row IDs.
+            val compact = buildJsonObject { put(KEY, metadata) }.toString()
+            if (compact.length + compact.count { it == ':' || it == ',' } > HERMES_UI_META_LIMIT) {
+                throw BotReplyThreadsAtCapacity(stored.threads)
+            }
             if (client !== client(gateway)) throw RpcException(0, "The gateway connection changed.")
-            if (client.writeUiMeta(profile, KEY, updated.toMetadata(), stored.revision, refused = "Couldn't sync the message thread.")) {
+            if (client.writeUiMeta(profile, KEY, metadata, stored.revision, refused = "Couldn't sync the message thread.")) {
                 return updated
             }
         }
@@ -49,6 +57,7 @@ class BotReplyThreadsApi(private val connection: GatewayConnection) {
 
     companion object {
         private const val KEY = "herald-bot-reply-threads"
+        private const val HERMES_UI_META_LIMIT = 65_536
 
         internal fun fromProfile(bot: Bot): BotReplyThreads? =
             bot.uiMetaRevisions?.let { BotReplyThreads.fromMetadata(bot.uiMeta?.get(KEY)) }

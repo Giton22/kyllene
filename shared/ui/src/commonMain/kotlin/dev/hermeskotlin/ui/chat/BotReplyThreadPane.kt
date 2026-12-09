@@ -66,6 +66,7 @@ internal fun BotReplyThreadPane(
     val scope = rememberCoroutineScope()
     val focus = remember(root) { FocusRequester() }
     val messages = remember(state.messages, state.replyThreads, root) { state.replyThreadMessages(root) }
+    val lastReply = remember(state.messages) { state.messages.lastReplyKey() }
     val list = rememberLazyListState()
     val canSend = connected && draft.text.isNotBlank() && messages.isNotEmpty() && state.inputRequests.isEmpty()
     val send = {
@@ -109,7 +110,9 @@ internal fun BotReplyThreadPane(
                 items(messages, key = { it.key }) { message ->
                     when (message) {
                         is ChatMessage.User -> UserBubble(message, actions, connected, "", null, null, editing = false)
-                        is ChatMessage.Assistant -> AssistantReply(message, onBranch = null, onRegenerate = null, last = true)
+                        is ChatMessage.Assistant -> AssistantReply(
+                            message, onBranch = null, onRegenerate = null, last = message.key == lastReply,
+                        )
                         else -> Unit
                     }
                 }

@@ -791,11 +791,18 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     // A later step with no reaction of its own (a goal's continuation, say) leaves the reply on the
                     // row that holds the user's reaction, so it still shows and a tap changes that one.
                     val keepTarget = reactionRow == null || (row.userReaction == null && previous.userReaction != null)
+                    // Keep a textual row as the anchor when a later tool step joins the bubble.
+                    val threadRow = if (reactionRow == null && previous.reactionRowId != null) previous.storedReplyRowId
+                        else storedReplyRowId ?: previous.storedReplyRowId
+                    val otherRow = (if (threadRow == storedReplyRowId) previous.storedReplyRowId else storedReplyRowId)
+                        ?.takeUnless { it == threadRow }
                     messages[messages.lastIndex] = previous.copy(
                         text = listOf(previous.text, text).filter { it.isNotEmpty() }.joinToString("\n\n"),
                         reasoning = listOf(previous.reasoning, reasoning).filter { it.isNotEmpty() }.joinToString("\n\n"),
                         reactionRowId = if (keepTarget) previous.reactionRowId else reactionRow,
-                        storedReplyRowId = storedReplyRowId ?: previous.storedReplyRowId,
+                        storedReplyRowId = threadRow,
+                        otherStoredReplyRows = otherRow?.let { previous.otherStoredReplyRows + it }
+                            ?: previous.otherStoredReplyRows,
                         userReaction = if (keepTarget) previous.userReaction else row.userReaction,
                         commentary = (previous.commentary + commentary).distinctCommentary(),
                         tools = previous.tools + tools,

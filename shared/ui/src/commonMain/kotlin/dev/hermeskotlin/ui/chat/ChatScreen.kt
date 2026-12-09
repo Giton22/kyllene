@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.mutableStateMapOf
+import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.hasRunningReplyThread
 import dev.hermeskotlin.core.chat.replyThreadCount
 import dev.hermeskotlin.core.chat.replyThreadMessages
@@ -562,9 +563,6 @@ fun ChatScreen(
         }
         content
     }
-    ShortcutHandler(enabled = keysEnabled && isDesktop && threadPane != null && !dialogOpen) { shortcut ->
-        (shortcut == Shortcut.Escape).also { if (it) replyThread = null }
-    }
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
@@ -795,7 +793,8 @@ fun ChatScreen(
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
-        keysEnabled = keysEnabled && !dialogOpen && threadPane == null,
+        keysEnabled = keysEnabled && !dialogOpen && (isDesktop || threadPane == null),
+        onCloseReplyThread = if (isDesktop && threadPane != null) ({ replyThread = null }) else null,
         onOpenReplyThread = if (ownsTranscript && target.bot != null && state.replyThreads != null) {
             { id ->
                 if (docked) previewing = null
@@ -912,6 +911,7 @@ internal fun ChatView(
     titleFace: (@Composable () -> Unit)? = null,
     state: ChatState,
     onOpenReplyThread: ((Long) -> Unit)? = null,
+    onCloseReplyThread: (() -> Unit)? = null,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
     agentScreenChat: String? = state.storedSessionId,
@@ -999,6 +999,9 @@ internal fun ChatView(
     onOpenToolDetails: () -> Unit = {},
     onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
+    ShortcutHandler(enabled = keysEnabled && onCloseReplyThread != null) { shortcut ->
+        (shortcut == Shortcut.Escape).also { if (it) onCloseReplyThread?.invoke() }
+    }
     val composerFocus = remember { FocusRequester() }
     var focusComment by remember { mutableStateOf<Long?>(null) }
     val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
@@ -1311,6 +1314,7 @@ internal fun ChatView(
                     }
                     // Esc stops the reply, as its Stop does; with none running it leaves an edit.
                     Shortcut.Escape -> when {
+                        onCloseReplyThread != null -> false
                         findOpen -> true.also {
                             findOpen = false
                             findClosed++
@@ -1430,6 +1434,7 @@ internal fun ChatView(
                                     found = found,
                                     gatewayCards = gatewayCards,
                                     onOpenReplyThread = onOpenReplyThread,
+                                    replyThreads = state.replyThreads,
                                     replyThreadCount = state::replyThreadCount,
                                 )
                             }
@@ -2241,6 +2246,10 @@ internal fun openingPlace(messages: List<ChatMessage>, saved: TranscriptViewport
     else ListPlace(messages.lastIndex.coerceAtLeast(0), LIST_END, pinned = true)
 }
 
+internal fun List<ChatMessage>.lastReplyKey(): String? = lastOrNull {
+    it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
+}?.key
+
 @Composable
 private fun Messages(
     messages: List<ChatMessage>,
@@ -2278,13 +2287,12 @@ private fun Messages(
     found: String? = null,
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
     onOpenReplyThread: ((Long) -> Unit)? = null,
+    replyThreads: BotReplyThreads? = null,
     replyThreadCount: (Long) -> Int = { 0 },
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
     val lastPrompt = transcript.lastOrNull { it is ChatMessage.User }?.key
-    val lastReply = messages.lastOrNull {
-        it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
-    }?.key
+    val lastReply = remember(transcript) { transcript.lastReplyKey() }
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
     // The rewind rules read only the messages; a queued edit, the admissions the gateway can replace too.
@@ -2514,7 +2522,7 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                val threadRow = message.replyThreadRowId()?.takeIf { onOpenReplyThread != null }
+                val threadRow = message.replyThreadRowId(replyThreads)?.takeIf { onOpenReplyThread != null }
                 val openThread: (() -> Unit)? = threadRow?.let { row -> { onOpenReplyThread?.invoke(row) } }
                 Column {
                     // The line marking where the new messages start sits on top of the first of them.
@@ -3206,7 +3214,7 @@ internal fun bubbleGlow(color: Color) = Shadow(radius = 18.dp, color = color.cop
 private fun DeliveryMark(check: SendCheck) {
     val (icon, tint, soft) = when (check) {
         SendCheck.NotReceived -> Triple(Lucide.CircleAlert, danger, dangerSoft)
-        SendCheck.Unknown, SendCheck.Checking -> Triple(Lucide.Clock, warning, warningSoft)
+        SendCheck.Unknown, SendCheck.UnconfirmedThread, SendCheck.Checking -> Triple(Lucide.Clock, warning, warningSoft)
     }
     Box(Modifier.size(22.dp).background(Theme[colors][soft], CircleShape), contentAlignment = Alignment.Center) {
         UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][tint], modifier = Modifier.size(13.dp))
@@ -3216,7 +3224,7 @@ private fun DeliveryMark(check: SendCheck) {
 /** What's said under a prompt whose delivery is in doubt. */
 internal fun deliveryLabel(check: SendCheck): StringResource = when (check) {
     SendCheck.Checking -> Res.string.chat_delivery_checking
-    SendCheck.Unknown -> Res.string.chat_delivery_unknown
+    SendCheck.Unknown, SendCheck.UnconfirmedThread -> Res.string.chat_delivery_unknown
     SendCheck.NotReceived -> Res.string.chat_delivery_not_received
 }
 
@@ -3243,6 +3251,9 @@ private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions
             SendCheck.Unknown -> {
                 DeliveryChip(stringResource(Res.string.common_check), Lucide.SearchCheck, description = stringResource(Res.string.chat_check_delivery), onClick = { actions.checkDelivery(key) })
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { confirmResend = true })
+            }
+            SendCheck.UnconfirmedThread -> {
+                DeliveryChip(stringResource(Res.string.chat_dismiss), Lucide.X, onClick = { actions.dismissUnconfirmedSend(key) })
             }
             SendCheck.NotReceived -> {
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { actions.resend(key) })

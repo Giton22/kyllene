@@ -59,6 +59,9 @@ enum class SendCheck {
     /** The transcript couldn't tell: it may be running, so it shouldn't simply be sent again. */
     Unknown,
 
+    /** The standalone gateway did not return an identifier that could verify this send. */
+    UnconfirmedThread,
+
     /** The gateway rejected the prompt or a transcript check found it missing, so it's safe to resend. */
     NotReceived,
 }
@@ -101,7 +104,6 @@ internal class UnsettledPrompt(
     val copiesBefore: Int = 0,
     /** Went by `session.steer`: the agent reads it into the turn, so no user row of the transcript shows it. */
     val steer: Boolean = false,
-    val identityUnknown: Boolean = false,
 )
 
 internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
@@ -182,8 +184,10 @@ sealed interface ChatMessage {
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
         val replyThreadRoot: Long? = null,
-        /** The last stored assistant row represented by this bubble, including tool-only replies. */
+        /** The preferred stable thread row, including a stored fallback for tool-only replies. */
         internal val storedReplyRowId: Long? = reactionRowId,
+        /** Earlier and later assistant steps merged into this bubble can already have saved thread links. */
+        internal val otherStoredReplyRows: List<Long> = emptyList(),
     ) : ChatMessage
 
     /**

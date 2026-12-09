@@ -1653,6 +1653,10 @@ class ChatViewModel(
         session.value?.takeBack(key)?.let(::giveBack)
     }
 
+    override fun dismissUnconfirmedSend(key: String) {
+        session.value?.dismissUnconfirmedSend(key)
+    }
+
     /**
      * Puts [text] back in the composer, ahead of anything typed since, which stays. Comments it carries go
      * back to the tray as cards, not as their markup.

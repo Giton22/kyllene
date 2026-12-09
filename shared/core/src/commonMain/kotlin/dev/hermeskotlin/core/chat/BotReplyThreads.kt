@@ -25,6 +25,7 @@ class BotReplyThreads private constructor(private val threads: Map<Long, Map<Lon
     }
 
     fun rootOf(member: Long): Long? = rootsByMember[member]
+    internal fun hasRoot(root: Long): Boolean = threads[root]?.isNotEmpty() == true
     internal fun answerOf(root: Long, user: Long): Long? = threads[root]?.get(user)
 
     fun withTurn(root: Long, user: Long, answer: Long?): BotReplyThreads {
@@ -79,6 +80,18 @@ fun ChatMessage.replyThreadRowId(): Long? = when (this) {
     else -> null
 }
 
+private fun ChatMessage.otherReplyThreadRows(): List<Long> =
+    if (this is ChatMessage.Assistant && !streaming) otherStoredReplyRows else emptyList()
+
+fun ChatMessage.replyThreadRowId(links: BotReplyThreads?): Long? {
+    val row = replyThreadRowId()
+    if (links == null || row?.let(links::hasRoot) == true) return row
+    return otherReplyThreadRows().firstOrNull(links::hasRoot) ?: row
+}
+
+internal fun ChatMessage.hasReplyThreadRow(row: Long): Boolean =
+    row == replyThreadRowId() || row in otherReplyThreadRows()
+
 private fun ChatMessage.localThreadRoot(): Long? = when (this) {
     is ChatMessage.User -> replyThreadRoot
     is ChatMessage.Assistant -> replyThreadRoot
@@ -86,7 +99,9 @@ private fun ChatMessage.localThreadRoot(): Long? = when (this) {
 }
 
 fun ChatMessage.replyThreadRoot(links: BotReplyThreads?): Long? =
-    replyThreadRowId()?.let { links?.rootOf(it) } ?: localThreadRoot()
+    links?.let { links ->
+        replyThreadRowId()?.let(links::rootOf) ?: otherReplyThreadRows().firstNotNullOfOrNull(links::rootOf)
+    } ?: localThreadRoot()
 
 fun ChatState.hasRunningReplyThread(): Boolean {
     if (!running) return false
@@ -99,15 +114,20 @@ fun ChatState.hasRunningReplyThread(): Boolean {
 
 /** Projects the normal transcript into either the main chat or a thread. */
 fun ChatState.replyThreadMessages(root: Long?): List<ChatMessage> {
-    if (root != null) return messages.filter { it.replyThreadRowId() == root || it.replyThreadRoot(replyThreads) == root }
-    val loaded = messages.mapNotNullTo(mutableSetOf()) { it.replyThreadRowId() }
+    if (root != null) return messages.filter { it.hasReplyThreadRow(root) || it.replyThreadRoot(replyThreads) == root }
+    val loaded = buildSet {
+        messages.forEach { message ->
+            message.replyThreadRowId()?.let(::add)
+            addAll(message.otherReplyThreadRows())
+        }
+    }
     return messages.filter { message -> message.replyThreadRoot(replyThreads) !in loaded }
 }
 
 /** Counts replies with synced row IDs even when history has only loaded the root's page. */
 fun ChatState.replyThreadCount(root: Long): Int {
     val synced = replyThreads?.membersOf(root).orEmpty()
-    if (messages.any { it.replyThreadRowId() == root } && historyRead) {
+    if (messages.any { it.hasReplyThreadRow(root) } && historyRead) {
         return messages.count { it.replyThreadRoot(replyThreads) == root }
     }
     return synced.size + messages.count { it.localThreadRoot() == root && it.replyThreadRowId() !in synced }

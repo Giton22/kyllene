@@ -10,7 +10,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.TurnOutcome
-import dev.hermeskotlin.core.chat.replyThreadRowId
+import dev.hermeskotlin.core.chat.hasReplyThreadRow
 import dev.hermeskotlin.core.chat.toolInProgress
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -688,19 +688,21 @@ class WatchRelay(
                 session.state.first { state ->
                     val user = state.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.submissionId == submission }
                     (standaloneRow ?: user?.agentReactionRowId)?.let { state.replyThreads?.rootOf(it) == root } == true ||
+                        state.unconfirmedThreadNoticeKey == submission ||
                         (standaloneRow != null && state.unconfirmedStandaloneThreadRow == standaloneRow)
                 }
             }
             if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
             session.refreshReplyThreads(retry = true)
-            if (standaloneRow != null && settled.replyThreads?.rootOf(standaloneRow) != root) {
+            val latest = session.state.value
+            val user = standaloneRow ?: (latest.messages + settled.messages).filterIsInstance<ChatMessage.User>()
+                .firstNotNullOfOrNull { message -> message.agentReactionRowId.takeIf { message.submissionId == submission } }
+            if (user == null || latest.unconfirmedThreadNoticeKey == submission || latest.replyThreads?.rootOf(user) != root) {
                 return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
             }
-            val user = standaloneRow ?: settled.messages.filterIsInstance<ChatMessage.User>()
-                .firstOrNull { it.submissionId == submission }?.agentReactionRowId
-            val answerRow = user?.let { settled.replyThreads?.answerOf(root, it) }
+            val answerRow = latest.replyThreads.answerOf(root, user)
             val reply = answerRow?.let { id ->
-                settled.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.replyThreadRowId() == id }
+                latest.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.hasReplyThreadRow(id) }
             }
             return tell(last.copy(
                 phase = ReplyPhase.Done, text = clipForWatch(reply?.text.orEmpty()),
