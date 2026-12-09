@@ -125,6 +125,7 @@ import dev.hermeskotlin.designsystem.components.commitComposingOnEnter
 import dev.hermeskotlin.ui.chat.DictationButton
 import dev.hermeskotlin.ui.chat.DockShadow
 import dev.hermeskotlin.ui.chat.InputRequestPanel
+import dev.hermeskotlin.ui.KeepScreenOn
 import dev.hermeskotlin.ui.chat.ProvideReplySpeaker
 import dev.hermeskotlin.ui.chat.ReplyHeader
 import dev.hermeskotlin.ui.chat.SendButton
@@ -266,6 +267,10 @@ private fun Card(
     val dictation by model.voice.dictation.collectAsState()
     val shows by model.shows.collectAsState()
     val speaker by model.speaker.collectAsState()
+    // Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what
+    // was being said is lost. It stays on while the panel listens and while the answer is being written, unless the
+    // connection is gone, which can leave a turn marked running.
+    KeepScreenOn(dictation.active || chat.running && connection is ConnectionState.Connected)
 
     // Calling the assistant up is asking to talk: listen straight away, on every call-up, when the app may.
     if (phase == AssistantPhase.Ready) {
