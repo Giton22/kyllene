@@ -132,9 +132,9 @@ class ChatSession(
     private val standaloneThreadRoots = MutableStateFlow<Map<Long, Long>>(emptyMap())
     private val standaloneEarlyReceipts = MutableStateFlow<List<GatewayEvent>?>(null)
     val replyThreadRunning: Boolean get() = _state.value.hasRunningReplyThread() ||
-        (_state.value.running && _state.value.messages.any {
+        (_state.value.running && (standaloneEarlyReceipts.value != null || _state.value.messages.any {
             it is ChatMessage.User && it.replyThreadRoot != null && it.agentReactionRowId in standaloneThreadRoots.value
-        })
+        }))
     private val unsavedThreadTurns = MutableStateFlow<Map<String, BotReplyThreadTurn>>(emptyMap())
 
     /** Refreshes links from other clients. Pending links are retried without resending the prompt. */
