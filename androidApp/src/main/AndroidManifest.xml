@@ -355,6 +355,15 @@
             android:name=".notify.NotificationActionReceiver"
             android:exported="false" />
 
+        <!--
+            A gateway tapped on the home-screen widget comes in here (HomeWidget.gatewayAsked). Not exported: only
+            the widget's own PendingIntent can start it, so no other app can switch the gateway.
+        -->
+        <activity-alias
+            android:name=".WidgetGatewaySwitch"
+            android:exported="false"
+            android:targetActivity=".HeraldActivity" />
+
         <!-- The home-screen widget: New chat, Dictate, Call Hermes and the gateways to switch to (HomeWidget). -->
         <receiver
             android:name=".widget.HomeWidget"

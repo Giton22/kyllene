@@ -173,9 +173,10 @@ class HeraldActivity : FragmentActivity() {
      * names (a new chat, a stored one, a bot); a gateway on the home-screen widget switches to that gateway.
      */
     private fun openLinkedChat(intent: Intent) {
-        intent.getStringExtra(HomeWidget.EXTRA_OPEN_GATEWAY)?.let {
+        HomeWidget.gatewayAsked(intent)?.let {
             links.openGateway(it)
-            intent.removeExtra(HomeWidget.EXTRA_OPEN_GATEWAY)
+            // Handled once, as below.
+            intent.data = null
             return
         }
         val bot = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_BOT)

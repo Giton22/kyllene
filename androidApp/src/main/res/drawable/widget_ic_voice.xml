@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher shortcut's icon for the widget (HomeWidget): its glyph on a brand-blue circle, 40dp, as a widget's text can carry it. -->
+<!-- The launcher shortcut's icon for the widget (HomeWidget): its glyph on a brand-blue circle, 40dp. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:width="40dp"

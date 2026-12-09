@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     The home-screen widget (HomeWidget): the saved gateways to switch to, shown with more than one saved, over
-    New chat, Dictate and Call Hermes on the gateway in use. Plain views only, as RemoteViews allows: the launcher
-    draws them, never AppCompat, so its drawableTopCompat wouldn't show (hence the ignore), and the icons are in the
-    XML for the widget picker's preview to have them.
+    New chat, Dictate and Call Hermes on the gateway in use. Plain views only, as RemoteViews allows. HomeWidget
+    shows as much of it as the widget's height has room for (widgetFit): a row of gateways or both, and the actions'
+    labels. An action is an image over its label, not one TextView with a drawable, so that the label can go on its
+    own (hence the ignore). The icons are in the XML for the widget picker's preview to have them.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -14,7 +15,7 @@
     android:gravity="center_vertical"
     android:orientation="vertical"
     android:padding="10dp"
-    tools:ignore="UseCompatTextViewDrawableXml">
+    tools:ignore="UseCompoundDrawables">
 
     <LinearLayout
         android:id="@+id/widget_gateways"
@@ -44,7 +45,7 @@
         android:id="@+id/widget_gateways_more"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="6dp"
         android:orientation="horizontal"
         android:visibility="gone">
 
@@ -68,25 +69,52 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal">
 
-        <TextView
+        <LinearLayout
             android:id="@+id/widget_new_chat"
             style="@style/HomeWidgetAction"
-            android:drawableTop="@drawable/widget_ic_new_chat"
-            android:contentDescription="@string/shortcut_new_chat"
-            android:text="@string/shortcut_new_chat" />
+            android:contentDescription="@string/shortcut_new_chat">
 
-        <TextView
+            <ImageView
+                style="@style/HomeWidgetActionIcon"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_ic_new_chat" />
+
+            <TextView
+                android:id="@+id/widget_new_chat_label"
+                style="@style/HomeWidgetActionLabel"
+                android:text="@string/shortcut_new_chat" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/widget_dictate"
             style="@style/HomeWidgetAction"
-            android:drawableTop="@drawable/widget_ic_voice"
-            android:contentDescription="@string/shortcut_voice"
-            android:text="@string/shortcut_voice_short" />
+            android:contentDescription="@string/shortcut_voice">
 
-        <TextView
+            <ImageView
+                style="@style/HomeWidgetActionIcon"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_ic_voice" />
+
+            <TextView
+                android:id="@+id/widget_dictate_label"
+                style="@style/HomeWidgetActionLabel"
+                android:text="@string/shortcut_voice_short" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/widget_call"
             style="@style/HomeWidgetAction"
-            android:drawableTop="@drawable/widget_ic_call"
-            android:contentDescription="@string/shortcut_voice_chat"
-            android:text="@string/shortcut_voice_chat" />
+            android:contentDescription="@string/shortcut_voice_chat">
+
+            <ImageView
+                style="@style/HomeWidgetActionIcon"
+                android:contentDescription="@null"
+                android:src="@drawable/widget_ic_call" />
+
+            <TextView
+                android:id="@+id/widget_call_label"
+                style="@style/HomeWidgetActionLabel"
+                android:text="@string/shortcut_voice_chat" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>
