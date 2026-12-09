@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
+import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
@@ -305,6 +306,8 @@ class SessionsViewModel(
     private val inFlightBulkIds = mutableSetOf<String>()
     /** Chats marked read or unread that the gateway hasn't answered for yet; another tap on one meanwhile does nothing. */
     private val markingRead = mutableSetOf<String>()
+    /** Chats currently being moved to another project, preventing duplicate or racing move calls. */
+    private val movingIds = mutableSetOf<String>()
 
     /** When the rows showing were saved on the device (epoch ms); null once the gateway's list replaced them. */
     private var savedShownAt: Long? = null
@@ -443,6 +446,53 @@ class SessionsViewModel(
             // Put the old name back here: the tree below isn't asked while the gateway is away.
             if (error != null) _state.update { it.withProjectLabel(project.id, project.label, unless = label).copy(message = error) }
             if (bound.value == scope) loadProjects(force = true)
+        }
+    }
+
+    /**
+     * Moves [session] to [project] (`session.mutate` `workspace` on a session authority, `session.workspace.move` on
+     * legacy gateways): projects group chats by the folder they work in, so the gateway re-homes the chat to this
+     * one's and it leaves the project it was in. A chat whose turn is running cannot move (its turn's folder was fixed
+     * when it started), so it goes once it stops.
+     */
+    fun moveToProject(session: SessionSummary, project: Project) {
+        val cwd = project.path ?: return
+        val scope = bound.value
+        if (!movingIds.add(session.id)) return
+        viewModelScope.launch {
+            try {
+                val error = try {
+                    projectsApi.moveSession(scope?.second, session.id, cwd)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RpcException) {
+                    when {
+                        e.reason == SESSION_BUSY -> said(Res.string.sessions_move_running)
+                        e.reason != null && e.message == e.reason -> said(Res.string.sessions_move_failed)
+                        else -> saidOr(e.message, said(Res.string.sessions_move_failed))
+                    }
+                } catch (e: Exception) {
+                    saidOr(e.message, said(Res.string.sessions_move_failed))
+                }
+                if (bound.value != scope) return@launch
+                if (error != null) {
+                    _state.update { it.copy(message = error) }
+                    return@launch
+                }
+                _state.update { state ->
+                    state.copy(
+                        searchResults = state.searchResults?.map { row ->
+                            if (row.id == session.id) row.copy(cwd = cwd) else row
+                        },
+                    )
+                }
+                // No event says a chat changed projects: ask for the tree once, and reload the list quietly.
+                load(refresh = false, forceProjects = true)
+                if (_state.value.filter != SessionListFilter.Recent) loadProjects(force = true)
+            } finally {
+                movingIds -= session.id
+            }
         }
     }
 
@@ -1180,7 +1230,7 @@ class SessionsViewModel(
         }
     }
 
-    private fun load(refresh: Boolean) {
+    private fun load(refresh: Boolean, forceProjects: Boolean = refresh) {
         val url = gateway?.gatewayUrl ?: return
         val profile = profile
         val filter = _state.value.filter
@@ -1188,7 +1238,7 @@ class SessionsViewModel(
         loadJob?.cancel()
         _state.update { (if (refresh) it.copy(refreshing = true) else it.copy(loading = it.sessions.isEmpty())).copy(loadingMore = false) }
         // Pull to refresh asks at once; a change from the gateway waits its turn.
-        if (filter == SessionListFilter.Recent) loadProjects(force = refresh)
+        if (filter == SessionListFilter.Recent) loadProjects(force = forceProjects)
         loadJob = viewModelScope.launch {
             // Nothing showing yet: the list as last read, while the gateway is asked.
             val saved = if (_state.value.sessions.isEmpty()) cache?.savedList(url, profile, filter) else null
@@ -1307,6 +1357,9 @@ class SessionsViewModel(
     private companion object {
         val REFRESH_EVENTS = setOf("sessions.changed", "session.title")
         const val MIN_QUERY = 2
+
+        /** The gateway's reason (`data.reason`) for refusing a workspace move whose chat has a turn running. */
+        const val SESSION_BUSY = "session_busy"
 
         /** Brief gaps (a screen rotating) keep the statuses collected. */
         const val STOP_AFTER_MS = 5_000L

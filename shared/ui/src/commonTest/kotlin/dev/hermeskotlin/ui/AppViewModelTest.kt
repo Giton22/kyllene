@@ -2,6 +2,12 @@ package dev.hermeskotlin.ui
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.backup.BackupCipher
+import dev.hermeskotlin.core.backup.BackupCodec
+import dev.hermeskotlin.core.backup.BackupDevice
+import dev.hermeskotlin.core.backup.BackupHeader
+import dev.hermeskotlin.core.backup.BackupInstall
+import dev.hermeskotlin.core.backup.GatewayBackups
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.BotChatBackend
 import dev.hermeskotlin.core.bots.BotChats
@@ -132,6 +138,7 @@ class AppViewModelTest {
             MockEngineConfig().apply {
                 dispatcher = this@AppViewModelTest.dispatcher
                 addHandler { request ->
+                    if (request.url.encodedPath == "/api/files") fileListings += request.url.host
                     if (request.url.encodedPath.endsWith("ws-ticket")) {
                         if (request.url.host in unreachable) throw ConnectTimeoutException("Connect timeout has expired [url=${request.url}]")
                         if (botTransport == null) awaitCancellation()
@@ -147,6 +154,25 @@ class AppViewModelTest {
         cookies,
     )
     private val auth = AuthApi(client, cookies)
+
+    /** The hosts whose managed files were asked for, which is how a gateway's backups are looked up. */
+    private val fileListings = mutableListOf<String>()
+
+    /** The gateways' backups over the same client; no file is ever read here, so its cipher has nothing to do. */
+    private val backups = GatewayBackups(
+        client,
+        SessionsApi(client).uploads,
+        store,
+        BackupCodec(
+            object : BackupCipher {
+                override fun seal(plain: ByteArray, passphrase: String, header: BackupHeader) = error("nothing is sealed here")
+                override fun open(ciphertext: ByteArray, passphrase: String, header: BackupHeader) = error("nothing is opened here")
+            },
+        ),
+        BackupInstall(store),
+        BackupDevice("android", "1.42.0", { "Test Phone" }) { "2026-12-04-1015" },
+        work = dispatcher,
+    )
     private lateinit var callSettings: SettingsStore
     private var sessionStatus = HttpStatusCode.OK
     private var sessionGate: CompletableDeferred<Unit>? = null
@@ -167,7 +193,7 @@ class AppViewModelTest {
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, failover = failover, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs)
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
@@ -1340,6 +1366,70 @@ class AppViewModelTest {
         app.switchProfile("work", fresh = true)
         val work = (app.route.first { it is Route.Chat && it.target.profile == "work" } as Route.Chat).target
         assertNull(work.storedSessionId)
+    }
+
+    @Test
+    fun aGatewaysBackupIsLookedForAfterASignIn() = runTest {
+        val app = viewModel()
+        assertEquals(Route.Connect(), app.route.first { it !is Route.Loading })
+        assertTrue(fileListings.isEmpty())
+
+        signedIn(home)
+        app.onSignedIn(home)
+        app.awaitChat(home)
+        assertEquals(listOf(home.gatewayUrl.host), fileListings.distinct())
+    }
+
+    @Test
+    fun aGatewaysBackupIsNotLookedForOnLaunchOrOnASwitchToAGatewayStillSignedInTo() = runTest {
+        gateways.save(work)
+        gateways.save(home)
+        signedIn(home)
+        signedIn(work)
+
+        // Launch: the gateway in use opens with the sign-in it has.
+        val app = viewModel()
+        app.awaitChat(home)
+        app.switchGateway(work)
+        app.awaitChat(work)
+        app.switchGateway(home)
+        app.awaitChat(home)
+        assertTrue(fileListings.isEmpty(), "asked $fileListings")
+
+        // The same app does look once there's a sign-in, so the silence above isn't the fixture's.
+        app.onSignedIn(work)
+        app.awaitChat(work)
+        assertEquals(listOf(work.gatewayUrl.host), fileListings.distinct())
+    }
+
+    @Test
+    fun aBackupRestoredOnTheConnectPageMovesOnToItsGatewaysSignIn() = runTest {
+        val app = viewModel()
+        assertEquals(Route.Connect(), app.route.first { it !is Route.Loading })
+
+        // A backup with no gateways in it leaves the connect page where it is.
+        app.onBackupRestored()
+        assertEquals(Route.Connect(), app.route.value)
+
+        // As a restore saves them: signed out.
+        val restored = gateways.save(SavedGateway("https://gateway.test"))
+        app.onBackupRestored()
+        val signIn = app.route.first { it is Route.SignIn } as Route.SignIn
+        assertEquals(restored.url, signIn.gateway.url)
+        assertFalse(signIn.adding)
+    }
+
+    @Test
+    fun aBackupRestoredWhileAddingAGatewayKeepsTheUserWhereTheyAre() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val app = viewModel()
+        app.awaitChat(home)
+        app.addGateway()
+        assertEquals(Route.Connect(canCancel = true), app.route.first { it is Route.Connect })
+
+        app.onBackupRestored()
+        assertEquals(Route.Connect(canCancel = true), app.route.value)
     }
 
     // Two addresses saved for one machine: a tailnet name, in use, and its local network address.

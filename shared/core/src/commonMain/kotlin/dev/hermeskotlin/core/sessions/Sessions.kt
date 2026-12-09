@@ -240,6 +240,9 @@ data class SessionMessage(
 data class StoredToolCall(val id: String?, val name: String, val arguments: JsonElement?)
 
 @Serializable
+data class CallSession(@SerialName("session_id") val sessionId: String, val profile: String)
+
+@Serializable
 data class SessionMessagesPage(
     @SerialName("session_id") val sessionId: String,
     val messages: List<SessionMessage> = emptyList(),

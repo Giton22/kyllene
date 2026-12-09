@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.forRoster
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
@@ -350,7 +351,7 @@ class WatchRelay(
      * The watch's chat [chatId] (null: a new one) for a live call from the watch, once the gateway is connected and
      * its history loaded (the call opens with it); else what went wrong, for the watch to say.
      */
-    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null): CallChat {
+    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null, incoming: Boolean = false): CallChat {
         val saved = gateways.current()
         if (saved == null || !auth.hasStoredSession(saved.gatewayUrl) || connection.state.value is ConnectionState.SessionExpired) {
             return failCall(WatchCallLine.SignedOut)
@@ -367,18 +368,32 @@ class WatchRelay(
                 scope != null && scope != default.resolved.scope)) {
             return failCall(WatchCallLine.TargetChanged)
         }
-        val profile = if (default != null) default.profile else if (scope != null) scope.profile else botProfile ?: profiles.get(gateway)
+        val callerProfile = scope?.profile?.takeIf { incoming }
+        val profile = when {
+            default != null -> default.profile
+            scope != null && (!incoming || callerProfile != null) -> scope.profile
+            else -> botProfile ?: profiles.get(gateway)
+        }
         connection.start(gateway)
-        if (withTimeoutOrNull(CONNECT_MS) { connection.state.first { it is ConnectionState.Connected } } == null) {
+        if (withTimeoutOrNull(CONNECT_MS) { connection.state.first { it is ConnectionState.Connected && it.gateway == gateway } } == null) {
             connection.retry()
             return failCall(WatchCallLine.Unreachable)
         }
-        val session = turnLock.withLock {
+        val incomingChatId = if (callerProfile != null && chatId != null) {
+            val target = withTimeoutOrNull(CONNECT_MS) { sessions.callSession(gateway, chatId, callerProfile) }
+            (target as? ApiResult.Success)?.value?.takeIf { it.profile == callerProfile }?.sessionId
+                ?: return failCall(WatchCallLine.IncomingChatUnavailable)
+        } else {
+            chatId
+        }
+        val (session, created) = turnLock.withLock {
             // Another call on, from the phone or the watch: one chat is held at a time, and taking it would cut that
             // call off mid-word. (Each call is counted before it gets here, this one too.)
             if (calls.load() > 1) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
-            val storedId = try { if (botProfile == null) chatId else openBot(botProfile) } catch (e: CancellationException) {
+            val storedId = try {
+                if (botProfile != null) openBot(botProfile) else incomingChatId
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
                 return failCall(e.line)
@@ -387,10 +402,34 @@ class WatchRelay(
             }
             // A call takes over from an ask still being answered: one voice at a time.
             turn?.cancelAndJoin()
-            sessionFor(gateway, profile, storedId)
+            if (scope != null && gateways.current()?.gatewayUrl != gateway) return failCall(WatchCallLine.ConversationChanged)
+            val previous = _session.value
+            val selected = sessionFor(gateway, profile, storedId)
+            selected to (selected !== previous)
         }
-        withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
+        val existingCaller = callerProfile != null && chatId != null
+        val ready = withTimeoutOrNull(CONNECT_MS) {
+            if (existingCaller && !created && session.state.value.attachment is Attachment.Failed) {
+                if (!session.retryAttach()) return@withTimeoutOrNull null
+            }
+            session.state.first {
+                if (existingCaller) {
+                    it.attachment is Attachment.Failed || it.historyLoaded && it.attachment is Attachment.Attached
+                } else {
+                    it.historyLoaded
+                }
+            }
+        }
         if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
+        val failure = when {
+            scope != null && gateways.current()?.gatewayUrl != gateway -> WatchCallLine.ConversationChanged
+            existingCaller && (ready == null || ready.attachment is Attachment.Failed) -> WatchCallLine.IncomingChatUnavailable
+            else -> null
+        }
+        if (failure != null) {
+            if (created) turnLock.withLock { if (_session.value === session) closeSession(session) }
+            return failCall(failure)
+        }
         return CallChat.Ready(session, gateway, profile)
     }
 
