@@ -66,9 +66,7 @@ class WatchTranscriptReader(
                     if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
                     val bot = bots.roster().bots.firstOrNull { it.name == request.botProfile }
                         ?: return@withTimeoutOrNull failed(HistoryFailure.BotUnavailable)
-                    if ((ready as? ConnectionState.Connected)?.client?.sessionAuthority == true) {
-                        replyThreads = BotReplyThreadsApi.fromProfile(bot)
-                    }
+                    replyThreads = BotReplyThreadsApi.fromProfile(bot)
                     bot.canonicalSession?.openId ?: return@withTimeoutOrNull failed(HistoryFailure.NoBotHistory)
                 } else request.chatId?.takeIf { it.isNotBlank() }
                     ?: return@withTimeoutOrNull failed(HistoryFailure.ChooseChat)

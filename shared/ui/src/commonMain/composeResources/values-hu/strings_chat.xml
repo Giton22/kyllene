@@ -648,4 +648,5 @@
     <string name="chat_view_reply_thread">Szál megnyitása (%1$d)</string>
     <string name="chat_reply_thread">Szál</string>
     <string name="chat_reply_thread_sync_failed">Az üzenet elküldve. Szinkronizáld újra a szálat.</string>
+    <string name="chat_reply_thread_link_unconfirmed">A szálhoz kapcsolás nem volt megerősíthető. A választ a bot csevegésében keresd.</string>
 </resources>

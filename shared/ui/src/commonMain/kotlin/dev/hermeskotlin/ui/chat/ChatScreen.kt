@@ -570,6 +570,10 @@ fun ChatScreen(
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
     }
     var notice by remember { mutableStateOf<String?>(null) }
+    val unconfirmedThread = stringResource(Res.string.chat_reply_thread_link_unconfirmed)
+    LaunchedEffect(state.unconfirmedThreadNoticeKey, threadPane != null) {
+        if (state.unconfirmedThreadNoticeKey != null && threadPane == null) notice = unconfirmedThread
+    }
     // The notices below are set from callbacks, outside composition, so their words are read here first.
     val voiceNeedsMic = stringResource(Res.string.chat_notice_voice_mic)
     val dictationNeedsMic = stringResource(Res.string.chat_notice_dictation_mic)

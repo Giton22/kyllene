@@ -676,19 +676,28 @@ class WatchRelay(
         }
         if (root != null) {
             val (outcome, submission) = session.submitWatchReplyInThread(text, root)
-            if (outcome == dev.hermeskotlin.core.chat.SendOutcome.NotSent || submission == null) {
+            if (outcome == dev.hermeskotlin.core.chat.SendOutcome.NotSent) {
                 return fail(session.state.value.error ?: "Couldn't send that.")
             }
+            if (submission == null) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = "Check Bot Chat for the message. Its thread link couldn't be confirmed."))
+            }
+            val standaloneRow = submission.takeIf { it.startsWith("row:") }?.substringAfter(':')?.toLongOrNull()
             tell(last.copy(phase = ReplyPhase.Working))
             val settled = withTimeoutOrNull(300_000) {
                 session.state.first { state ->
                     val user = state.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.submissionId == submission }
-                    user?.agentReactionRowId?.let { state.replyThreads?.rootOf(it) == root } == true
+                    (standaloneRow ?: user?.agentReactionRowId)?.let { state.replyThreads?.rootOf(it) == root } == true ||
+                        (standaloneRow != null && state.unconfirmedStandaloneThreadRow == standaloneRow)
                 }
             }
             if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = "Refresh the conversation to check for the reply."))
             session.refreshReplyThreads(retry = true)
-            val user = settled.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.submissionId == submission }?.agentReactionRowId
+            if (standaloneRow != null && settled.replyThreads?.rootOf(standaloneRow) != root) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = "Check Bot Chat for the reply. Its thread link couldn't be confirmed."))
+            }
+            val user = standaloneRow ?: settled.messages.filterIsInstance<ChatMessage.User>()
+                .firstOrNull { it.submissionId == submission }?.agentReactionRowId
             val answerRow = user?.let { settled.replyThreads?.answerOf(root, it) }
             val reply = answerRow?.let { id ->
                 settled.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.replyThreadRowId() == id }

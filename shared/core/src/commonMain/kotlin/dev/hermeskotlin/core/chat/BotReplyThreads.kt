@@ -57,6 +57,8 @@ class BotReplyThreads private constructor(private val threads: Map<Long, Map<Lon
     }
 }
 
+internal fun standaloneReplyThreadKey(row: Long): String = "row:$row"
+
 internal data class BotReplyThreadTurn(val submission: String, val root: Long, val user: Long, val answer: Long?)
 
 internal fun GatewayEvent.botReplyThreadTurn(threadsBySubmission: Map<String, Long>): BotReplyThreadTurn? {

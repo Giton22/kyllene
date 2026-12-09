@@ -648,4 +648,5 @@
     <string name="chat_view_reply_thread">Ver hilo (%1$d)</string>
     <string name="chat_reply_thread">Hilo</string>
     <string name="chat_reply_thread_sync_failed">El mensaje se envió. Vuelve a sincronizar el hilo.</string>
+    <string name="chat_reply_thread_link_unconfirmed">No se pudo confirmar el enlace del hilo. Busca la respuesta en el chat del bot.</string>
 </resources>

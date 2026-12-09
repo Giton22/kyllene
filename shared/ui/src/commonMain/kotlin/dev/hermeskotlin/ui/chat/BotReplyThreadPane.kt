@@ -121,6 +121,9 @@ internal fun BotReplyThreadPane(
             (state.error ?: state.refused?.detail)?.let {
                 Text(it, style = Theme[typography][bodySmall])
             }
+            if (state.unconfirmedThreadNoticeKey != null) {
+                Text(stringResource(Res.string.chat_reply_thread_link_unconfirmed), style = Theme[typography][bodySmall])
+            }
             if (state.replyThreadSyncNeeded) {
                 Text(stringResource(Res.string.chat_reply_thread_sync_failed), style = Theme[typography][bodySmall])
                 Button(stringResource(Res.string.chat_try_again), onClick = { scope.launch { onRetrySync() } }, variant = ButtonVariant.Secondary)

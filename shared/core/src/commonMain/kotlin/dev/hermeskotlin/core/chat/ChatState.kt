@@ -101,6 +101,7 @@ internal class UnsettledPrompt(
     val copiesBefore: Int = 0,
     /** Went by `session.steer`: the agent reads it into the turn, so no user row of the transcript shows it. */
     val steer: Boolean = false,
+    val identityUnknown: Boolean = false,
 )
 
 internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
@@ -247,6 +248,8 @@ data class ChatState(
     val storedSessionId: String? = null,
     val replyThreads: BotReplyThreads? = null,
     val replyThreadSyncNeeded: Boolean = false,
+    val unconfirmedThreadNoticeKey: String? = null,
+    val unconfirmedStandaloneThreadRow: Long? = null,
     val title: String? = null,
     val model: String? = null,
     /** Provider slug of [model]. */

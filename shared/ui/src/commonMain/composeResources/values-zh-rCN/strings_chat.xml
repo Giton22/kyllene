@@ -630,4 +630,5 @@
     <string name="chat_view_reply_thread">查看线程（%1$d）</string>
     <string name="chat_reply_thread">线程</string>
     <string name="chat_reply_thread_sync_failed">消息已发送。请重新同步线程。</string>
+    <string name="chat_reply_thread_link_unconfirmed">无法确认消息是否已关联到讨论串。请在机器人聊天中查看回复。</string>
 </resources>

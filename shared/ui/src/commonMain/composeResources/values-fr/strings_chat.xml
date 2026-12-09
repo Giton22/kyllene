@@ -648,4 +648,5 @@
     <string name="chat_view_reply_thread">Voir le fil (%1$d)</string>
     <string name="chat_reply_thread">Fil</string>
     <string name="chat_reply_thread_sync_failed">Le message a été envoyé. Synchronisez à nouveau le fil.</string>
+    <string name="chat_reply_thread_link_unconfirmed">Le lien avec le fil n’a pas pu être confirmé. Consultez la conversation du bot pour voir la réponse.</string>
 </resources>
