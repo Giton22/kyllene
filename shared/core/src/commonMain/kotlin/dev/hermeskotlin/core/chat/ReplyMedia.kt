@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.media.GatewayFile
+import dev.hermeskotlin.core.plugins.GENUI_BOARD_ID_PATTERN
 
 /**
  * A picture or file a reply points at: a Markdown image (`![alt](src)`) or a `MEDIA:<path>` delivery
@@ -67,9 +68,24 @@ private const val CODE_MASK = ''
 // Braces and brackets are escaped everywhere: Android's ICU regex rejects a bare `}` that the JVM allows.
 private val PREVIEW_DIRECTIVE = Regex("""(?m)^[ \t]*::preview\{[^\}]*?file="([^"]+)"[^\}]*\}[ \t]*$""")
 
+/** A board directive must be on its own line, outside Markdown code and quotes. */
+private val GENUI_DIRECTIVE = Regex("""(?m)^ {0,3}::blocks\{id="($GENUI_BOARD_ID_PATTERN)"\}[ \t]*$""")
+
 private val TRAILING_SPACE = Regex("""(?m)[ \t]+$""")
 
 private val BLANK_LINES = Regex("""\n{3,}""")
+
+/** Splits GenUI board references from display text without changing the stored reply. */
+fun extractGenUiBoards(text: String): Pair<String, List<String>> {
+    if ("::blocks" !in text) return text to emptyList()
+    val boards = mutableListOf<String>()
+    val display = GENUI_DIRECTIVE.replaceOutsideCode(text.replace("\r\n", "\n")) { groups ->
+        boards += groups[1]
+        ""
+    }
+    if (boards.isEmpty()) return text to emptyList()
+    return BLANK_LINES.replaceOutsideCode(display) { "\n\n" }.trim('\n') to boards.distinct()
+}
 
 private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg")
 

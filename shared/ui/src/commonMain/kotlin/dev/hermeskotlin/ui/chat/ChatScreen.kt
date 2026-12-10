@@ -306,6 +306,7 @@ import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
 import dev.hermeskotlin.core.chat.asMedia
+import dev.hermeskotlin.core.chat.extractGenUiBoards
 import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
@@ -3316,6 +3317,15 @@ internal fun AssistantReply(
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
     val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
+    val widgetFiles = LocalWidgetFiles.current
+    val loadGenUi = widgetFiles?.loadGenUi
+    val showGenUi = loadGenUi != null && !message.streaming
+    val (withoutBoards, boards) = remember(message.text, showGenUi) {
+        if (showGenUi) extractGenUiBoards(message.text) else message.text to emptyList()
+    }
+    val displayText = if (boards.isEmpty()) text else remember(withoutBoards, generated, unservable) {
+        extractReplyMedia(withoutBoards, generated + unservable).first
+    }
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
@@ -3373,19 +3383,19 @@ internal fun AssistantReply(
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
         message.tools.filter { it.name == MESSAGE_AGENT_TOOL }.forEach { MessagedLine(it) }
-        if (text.isNotBlank()) {
+        if (displayText.isNotBlank()) {
             // Named the way the agent will know it: the newest reply, or an older one by its first words.
-            val source = remember(message.key, text, last) {
+            val source = remember(message.key, displayText, last) {
                 CommentSource(
                     messageKey = message.key,
-                    label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(text)}”",
-                    markdown = text,
+                    label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(displayText)}”",
+                    markdown = displayText,
                 )
             }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
-                    remember(text) { linkFileUris(text) },
+                    remember(displayText) { linkFileUris(displayText) },
                     modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
                     streaming = message.streaming,
                 )
@@ -3400,6 +3410,13 @@ internal fun AssistantReply(
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
         if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key)
+        if (loadGenUi != null) {
+            boards.forEach { boardId ->
+                key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
+                    GenUiBoard(boardId, loadGenUi)
+                }
+            }
+        }
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
