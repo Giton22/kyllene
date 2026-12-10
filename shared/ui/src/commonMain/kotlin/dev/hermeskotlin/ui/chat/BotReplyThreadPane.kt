@@ -114,6 +114,7 @@ internal fun BotReplyThreadPane(
                         is ChatMessage.User -> UserBubble(message, actions, connected, "", null, null, editing = false)
                         is ChatMessage.Assistant -> AssistantReply(
                             message, onBranch = null, onRegenerate = null, last = message.key == lastReply,
+                            showLiveTools = !docked,
                         )
                         else -> Unit
                     }

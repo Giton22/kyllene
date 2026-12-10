@@ -1224,12 +1224,12 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val runningThread = remember(state.messages, state.running, findOpen, onOpenReplyThread != null) {
-                if (onOpenReplyThread != null && !findOpen) state.runningReplyThread() else null
+            val runningThreadReplyKey = remember(state.messages, state.running, findOpen, onOpenReplyThread != null) {
+                if (onOpenReplyThread != null && !findOpen) state.runningReplyThread()?.first else null
             }
-            val listed = remember(state.messages, state.replyThreads, showReasoning, findOpen, onOpenReplyThread != null, runningThread) {
+            val listed = remember(state.messages, state.replyThreads, showReasoning, findOpen, onOpenReplyThread != null, runningThreadReplyKey) {
                 val shown = if (onOpenReplyThread != null && !findOpen) {
-                    state.replyThreadMessages(root = null, runningTimelineKey = runningThread?.first)
+                    state.replyThreadMessages(root = null, runningTimelineKey = runningThreadReplyKey)
                 } else state.messages
                 shown.withoutBlankReplies(showReasoning)
             }
@@ -1441,7 +1441,7 @@ internal fun ChatView(
                                     gatewayCards = gatewayCards,
                                     onOpenReplyThread = onOpenReplyThread,
                                     replyThreads = state.replyThreads,
-                                    runningThread = runningThread,
+                                    runningThreadReplyKey = runningThreadReplyKey,
                                     replyThreadCount = state::replyThreadCount,
                                 )
                             }
@@ -2295,7 +2295,7 @@ private fun Messages(
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
     onOpenReplyThread: ((Long) -> Unit)? = null,
     replyThreads: BotReplyThreads? = null,
-    runningThread: Pair<String, Long>? = null,
+    runningThreadReplyKey: String? = null,
     replyThreadCount: (Long) -> Int = { 0 },
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
@@ -2591,17 +2591,9 @@ private fun Messages(
                             editing = editing == message.key,
                             onOpenReplyThread = openThread,
                         )
-                        is ChatMessage.Assistant -> if (runningThread?.first == message.key && onOpenReplyThread != null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Button(
-                                    stringResource(Res.string.chat_running_in_thread),
-                                    onClick = { onOpenReplyThread(runningThread.second) },
-                                    variant = ButtonVariant.Secondary,
-                                    leadingIcon = Lucide.MessageSquare,
-                                )
-                                if (LocalAppSettings.current.showToolActivity) {
-                                    LiveSteps(message.tools.filter { it.name != MESSAGE_AGENT_TOOL }, message.key)
-                                }
+                        is ChatMessage.Assistant -> if (runningThreadReplyKey == message.key) {
+                            if (LocalAppSettings.current.showToolActivity) {
+                                LiveSteps(message.tools.filter { it.name != MESSAGE_AGENT_TOOL }, message.key)
                             }
                         } else {
                             val reply = @Composable {
@@ -3443,12 +3435,13 @@ internal fun AssistantReply(
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
     onOpenReplyThread: (() -> Unit)? = null,
+    showLiveTools: Boolean = true,
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
     // Messages to other bots get their own line below, so they aren't listed again among the tools.
     val listedTools = message.tools.filter { it.name != MESSAGE_AGENT_TOOL }
-    val showTools = settings.showToolActivity && listedTools.isNotEmpty()
+    val showTools = settings.showToolActivity && listedTools.isNotEmpty() && (!message.streaming || showLiveTools)
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
