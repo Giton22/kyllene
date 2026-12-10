@@ -112,6 +112,7 @@ class HeraldWearAssistSession(context: Context) :
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        app.wake.assistShown(this)
         showsLast.value = context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true
         // The screen stays on while Herald listens and answers, as on the talk screen.
         setKeepAwake(true)
@@ -124,6 +125,7 @@ class HeraldWearAssistSession(context: Context) :
         super.onHide()
         setKeepAwake(false)
         stopRecording()
+        app.wake.assistHidden(this)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
     }
 
@@ -131,6 +133,7 @@ class HeraldWearAssistSession(context: Context) :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         stopRecording()
         work.cancel()
+        app.wake.assistHidden(this)
         store.clear()
         super.onDestroy()
     }
@@ -156,22 +159,35 @@ class HeraldWearAssistSession(context: Context) :
             listening.value = Listening(error = NEEDS_MICROPHONE)
             return
         }
-        // Nothing of the last reply may play while the microphone is open.
-        app.link.quiet()
         // The microphone opens only once the phone answers, so the panel doesn't say it hears before it does.
         listening.value = Listening(waiting = true)
         // A recording just cancelled may still be letting go of the microphone; its end must not reset this one.
         val previous = recording
         recording = work.launch {
             previous?.join()
-            // As the talk screen does: the phone's profile first, and the ask only goes to the chat it was made in.
-            if (!app.link.synchronizeProfile()) {
-                listening.value = Listening(error = WatchLink.NO_HERALD)
+            val lease = app.wake.acquireForegroundMic()
+            if (lease == null) {
+                listening.value = Listening()
                 return@launch
             }
-            recordAsk(listening, app.link.profileReset.value, { app.link.profileReset.value }, recorder::record) { audio ->
-                showsLast.value = true
-                app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+            try {
+                if (!app.wake.allowed() || app.link.call.value?.active == true) {
+                    listening.value = Listening()
+                    return@launch
+                }
+                // Explicit user input retains its existing reply-silencing behavior.
+                app.link.quiet()
+                // As the talk screen does: the phone's profile first, and the ask only goes to the chat it was made in.
+                if (!app.link.synchronizeProfile()) {
+                    listening.value = Listening(error = WatchLink.NO_HERALD)
+                    return@launch
+                }
+                recordAsk(listening, app.link.profileReset.value, { app.link.profileReset.value }, recorder::record) { audio ->
+                    showsLast.value = true
+                    app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+                }
+            } finally {
+                lease.close()
             }
         }
     }
@@ -179,7 +195,6 @@ class HeraldWearAssistSession(context: Context) :
     /** Leaving the screen takes the microphone with it; a recording never outlives the session. */
     private fun stopRecording() {
         recording?.cancel()
-        recording = null
         if (listening.value.recording || listening.value.waiting) listening.value = Listening()
     }
 

@@ -187,6 +187,9 @@ class ChatSession(
     @kotlin.concurrent.Volatile
     private var attachSuccessSeq = 0L
 
+    /** How often this session has attached: the same as when it was noted, it is still on the link it was on then. */
+    val attaches: Long get() = attachSuccessSeq
+
     /** A [rewind] cut the transcript; the stored rows replace the live copy once its turn ends. */
     private var rewound = false
 
@@ -311,6 +314,21 @@ class ChatSession(
     ): Boolean = submit(text, attachments, display, queue) == SendOutcome.Sent
 
     /**
+     * [send] for the request a wake phrase started, whose leave to be sent can be withdrawn until it has gone.
+     * [allowed] is asked last, as the `prompt.submit` frame is about to be written, and [gone] runs once the socket
+     * has taken it ([JsonRpcClient.requestIfAllowed]). Refused, or cancelled before it has gone, the send is cancelled:
+     * nothing is sent and nothing of it stays in the chat. With another prompt still going out it isn't queued behind
+     * that one, whose reply would be taken for its own: it's cancelled the same way. Text only, so nothing queued for
+     * it is left behind. Sent, [admitted] has the session authority's `admission_id` for it (null elsewhere), which its
+     * turn's events carry.
+     */
+    suspend fun sendIfAllowed(text: String, allowed: () -> Boolean, admitted: (String?) -> Unit = {}, gone: () -> Unit = {}): Boolean =
+        submitPrompt(
+            text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(), beforeDispatch = allowed, dispatched = gone,
+            admitted = admitted,
+        ) == SendOutcome.Sent
+
+    /**
      * [send], telling a prompt that's gone apart from one whose bubble stays [SendOutcome.Unsettled].
      *
      * A [voiceLive] prompt is a GPT-Live delegation: the gateway adds a note that the text was spoken and the
@@ -425,6 +443,9 @@ class ChatSession(
         resent: List<Pair<String, ShownAttachment>>,
         resentImages: List<Pair<StagedImage, ShownAttachment>> = emptyList(),
         keepRejected: Boolean = false,
+        beforeDispatch: (() -> Boolean)? = null,
+        dispatched: () -> Unit = {},
+        admitted: (String?) -> Unit = {},
     ): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty() && resent.isEmpty() && resentImages.isEmpty()) return SendOutcome.NotSent
@@ -454,6 +475,11 @@ class ChatSession(
         // prompt.submit, so another send in between (while a large file goes up) would take them. Held
         // until this one is settled, so the next one sees whether a turn is running.
         val waited = !sendMutex.tryLock()
+        if (waited && beforeDispatch != null) {
+            // [sendIfAllowed]'s prompt doesn't wait behind another: its bubble goes, as below.
+            _state.update { it.copy(messages = it.messages.filterNot { message -> message.key == key }) }
+            throw CancellationException("Another prompt was going out")
+        }
         if (waited) sendMutex.lock()
         // Sent while nothing ran, then held behind a prompt that started a turn: it runs after that turn,
         // as it would have alone, rather than going in as a correction to a turn it wasn't meant for.
@@ -472,6 +498,8 @@ class ChatSession(
         val promptsBefore = _state.value.takeIf { it.historyRead }
             ?.messages?.count { it is ChatMessage.User && !it.pending && it.check == null }
         var submitted = false
+        // [sendIfAllowed]'s prompt was cut off while the socket was taking it: whether it went can't be told.
+        var mayHaveGone = false
         // The files' references in the workspace, each with its card, kept for a resend.
         val files = resent.toMutableList()
         // Staged images (path + mime) for session-authority prompt.submit `attachments`, kept for a resend.
@@ -493,9 +521,19 @@ class ChatSession(
             if (submissionId != null) {
                 _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(submissionId = submissionId) }) }
             }
-            submitted = true
-            val result = client.request(
-                "prompt.submit",
+            // [sendIfAllowed]'s prompt has gone once the socket has taken its frame, not before.
+            submitted = beforeDispatch == null
+            val submit: suspend (JsonObject) -> JsonElement = if (beforeDispatch == null) {
+                { params -> client.request("prompt.submit", params) }
+            } else {
+                { params ->
+                    client.requestIfAllowed("prompt.submit", params, beforeDispatch, unsure = { mayHaveGone = true }) {
+                        submitted = true
+                        dispatched()
+                    }
+                }
+            }
+            val result = submit(
                 buildJsonObject {
                     put("session_id", runtimeId)
                     submissionId?.let { put("submission_id", it) }
@@ -553,8 +591,26 @@ class ChatSession(
                 // What streamed before the correction stays above it; the rest of the turn continues below.
                 if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
             }
+            admitted(admissionId)
             SendOutcome.Sent
         } catch (e: CancellationException) {
+            // A prompt of [sendIfAllowed] that never went out leaves nothing behind: no bubble, no turn expected. One
+            // cut off while the socket was taking it may have gone: its bubble stays, marked, as for any prompt whose
+            // arrival can't be told, and the transcript settles it.
+            if (!submitted && beforeDispatch != null) {
+                ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
+                if (mayHaveGone) {
+                    unsettled[key] = UnsettledPrompt(text, display, startsTurn, files.toList(), stagedImages.toList(), keepRejected, copiesBefore)
+                    _state.update { state ->
+                        state.copy(
+                            error = LOST_WHILE_SENDING,
+                            messages = state.messages.updateUser(key) { it.copy(pending = false, check = SendCheck.Unknown) },
+                        )
+                    }
+                } else {
+                    _state.update { it.copy(messages = it.messages.filterNot { message -> message.key == key }) }
+                }
+            }
             throw e
         } catch (e: Exception) {
             ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
@@ -2791,6 +2847,10 @@ class ChatSession(
         cwd = folder
         return true
     }
+
+    /** The gateway has a row for it: attaching resumes it, and never makes a new one. */
+    val resumable: Boolean
+        get() = rowExists
 
     /** Not made on the gateway yet, nor being made: [startIn] can still move it. */
     val unstarted: Boolean

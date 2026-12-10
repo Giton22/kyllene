@@ -379,6 +379,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Keeps background wake phrase standby armed while the app is out of sight; started only while visible. -->
+        <service
+            android:name=".wake.PhoneWakeService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <!-- Keeps the app answering the browser's return to it (on 127.0.0.1) while a sign-in in the browser waits. -->
         <service
             android:name=".notify.SignInService"

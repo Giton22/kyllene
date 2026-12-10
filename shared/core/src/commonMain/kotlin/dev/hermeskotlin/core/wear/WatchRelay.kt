@@ -22,6 +22,12 @@ import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
+import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.wearlink.WAKE_CLAIM_TIMEOUT_MS
+import dev.hermeskotlin.wearlink.WakeClaim
+import dev.hermeskotlin.wearlink.WakeClaims
+import dev.hermeskotlin.wearlink.WakeEndSilence
+import dev.hermeskotlin.wearlink.WatchWakeSettings
 import dev.hermeskotlin.wearlink.DefaultCallTarget
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.voice.AudioApi
@@ -52,7 +58,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -161,7 +169,7 @@ class WatchRelay(
     private var sessionGateway: GatewayUrl? = null
     private var sessionProfile: String? = null
     private var sessionScope: CoroutineScope? = null
-    private var turn: Job? = null
+    @kotlin.concurrent.Volatile private var turn: Job? = null
     private var turnAskId: String? = null
     private val turnLock = Mutex()
     private var heldChat: String? = null
@@ -182,27 +190,53 @@ class WatchRelay(
         }
     }
 
+    /** Called under turnLock: a retired UI is not proof the prior work or its media has finished. */
+    private fun hasIncumbentTurn(): Boolean = turn?.isCompleted == false || phoneTurns.load() > 0 ||
+        _session.value?.state?.value?.running == true
+
     /** A typed or transcribed ask from the watch [node]; [recording] is its audio when it was spoken. */
     fun ask(node: String, ask: WatchAsk, recording: ByteArray? = null) {
         // Busy at once, before the caller returns: that is when Android still lets the app keep itself up.
         asking = true
         scope.launch {
-            turnLock.withLock {
+            val refusal = turnLock.withLock {
+                if ((ask.backgroundWake || ask.wakeClaim != null) && turnAskId == ask.id && turn?.isActive == true) {
+                    return@withLock null
+                }
+                if (ask.backgroundWake && (hasIncumbentTurn() || calls.load() > 0)) {
+                    ask.wakeClaim?.let { refuseWakeStart(node, it) }
+                    if (turn?.isCompleted != false) asking = false
+                    return@withLock "Another request or call is already active."
+                }
+                val grant = ask.wakeClaim?.let { takeWakeStart(node, it, ask.chatId, ask.botProfile, ask.scope) }
+                if (ask.wakeClaim != null && (grant == null || !wakeGrantStillReady(grant))) {
+                    grant?.let(wakeClaims::closeWatch)
+                    if (turn?.isCompleted != false) asking = false
+                    return@withLock words.say(WatchCallLine.ConversationChanged)
+                }
                 // Joined, so the old turn's last update can't land after the new one's first.
-                turn?.cancelAndJoin()
+                if (!ask.backgroundWake) turn?.cancelAndJoin()
                 releaseLater?.cancel()
                 turnAskId = ask.id
                 asking = true
                 turn = scope.launch {
                     try {
-                        answer(node, ask, recording)
+                        answer(node, ask, recording, grant)
                     } finally {
                         if (turnAskId == ask.id) {
                             asking = false
                             releaseHeldChatLater()
                         }
                     }
+                }.also { job ->
+                    if (grant != null) job.invokeOnCompletion { wakeClaims.closeWatch(grant) }
                 }
+                null
+            }
+            if (refusal != null) {
+                val reply = ReplyUpdate(ask.id, ReplyPhase.Failed, chatId = ask.chatId, seq = 1, scope = ask.scope,
+                    error = refusal)
+                outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(reply))
             }
         }
     }
@@ -300,7 +334,112 @@ class WatchRelay(
         return PhoneStatus(signedIn, signedIn && reachable, failed = signedIn && state is ConnectionState.Failed,
             liveVoice = live, botChats = true, history = true, botProfile = botProfile, defaultCalls = true, profileSync = true,
             activeScope = gateway?.let { WatchScope(it.value, profiles.get(it)) },
-            scope = gateway?.let { WatchScope(it.value, profile) }) to gateway
+            scope = gateway?.let { WatchScope(it.value, profile) },
+            safeBackgroundWake = true, backgroundWakeBusy = busy.value,
+            // The watch's wake phrase settings; not loaded yet, nothing is said, and the watch keeps its own.
+            wake = settings.settings.value?.let(::watchWakeSettings)) to gateway
+    }
+
+    /** The phone's own voice is going (a wake phrase's start, or Voice started by hand); set by the phone's wake phrase. */
+    var phoneVoiceGoing: () -> Boolean = { false }
+
+    /** The clock wake phrase claims are judged by: monotonic milliseconds (a test's own, in tests). */
+    internal var claimClock: () -> Long = monotonicMillis()
+
+    /**
+     * One wake phrase start per utterance, the phone's own and the watch's ([WakeClaims]); a claim holds while what it
+     * started goes on: the phone's voice for the phone's, a call or request from the watch for the watch's.
+     */
+    val wakeClaims = WakeClaims(
+        stillGoing = { id -> if (id.startsWith(PHONE_CLAIM_PREFIX)) phoneVoiceGoing() else calls.load() > 0 || turn?.isCompleted == false },
+        now = { claimClock() },
+    )
+
+    /**
+     * Answers the watch [node]'s [claim] to start on its wake phrase: judged by when it came here, and granted only with
+     * the phone's own voice off and for a chat the watch can start in ([wakeTarget]), checked before it's claimed.
+     */
+    fun wakeClaim(node: String, claim: WakeClaim) {
+        if (claim.withdrawn || claim.over) {
+            wakeClaims.closeWatch(node) { it == claim.id }
+            // Over, it still stands for the rest of its time: the same words heard late here aren't a second start.
+            if (claim.withdrawn) wakeClaims.withdraw(claim.id, node)
+            return
+        }
+        val epoch = wakeClaims.watchEpoch(node)
+        val came = claimClock()
+        // A new claim from the watch that has one open: what that one started is over there, its word of it lost.
+        wakeClaims.closeWatch(node) { it != claim.id }
+        scope.launch {
+            // Phone Voice going (started by hand, say): the watch doesn't start beside it, whatever claim is held.
+            val chat = wakeTarget(claim.chatId, claim.botProfile, claim.scope)
+            val granted = chat != null && !phoneVoiceGoing() && wakeClaims.claimWatch(node, claim, chat, came, epoch)
+            outbox.sendSafely(node, WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(claim.id, granted)))
+        }
+    }
+
+    /**
+     * Watch [node] dropped out of the watches the phone can reach: a claim it holds open is let go, as its word that what
+     * it started is over may have been lost with the link.
+     */
+    fun watchGone(node: String) {
+        wakeClaims.watchGone(node)
+    }
+
+    /** Closes the grant for a captured request or call that cannot start, preserving its dedup time. */
+    fun refuseWakeStart(node: String, id: String) {
+        wakeClaims.takeWatch(node, id)?.let(wakeClaims::closeWatch)
+    }
+
+    private fun takeWakeStart(node: String?, id: String, chatId: String?, botProfile: String?, scope: WatchScope?): WakeClaims.WatchGrant? {
+        val grant = node?.let { wakeClaims.takeWatch(it, id) } ?: return null
+        val claim = grant.claim
+        if (!phoneVoiceGoing() && chatId == claim.chatId && botProfile == claim.botProfile && scope == claim.scope) return grant
+        wakeClaims.closeWatch(grant)
+        return null
+    }
+
+    private suspend fun wakeGrantStillReady(grant: WakeClaims.WatchGrant): Boolean =
+        wakeTargetStillReady(grant) && wakeClaims.isOpen(grant)
+
+    private suspend fun wakeTargetStillReady(grant: WakeClaims.WatchGrant): Boolean {
+        val claim = grant.claim
+        return wakeTarget(claim.chatId, claim.botProfile, claim.scope) == grant.chatId
+    }
+
+    /** Checks that a wake call can still start in the chat it opened. */
+    suspend fun wakeCallStillReady(chat: CallChat.Ready): Boolean =
+        chat.wakeGrant?.let { wakeTargetStillReady(it) } ?: true
+
+    /**
+     * The chat the watch's wake can start in, the one selected there as the phrase was heard: on
+     * the gateway and profile signed in here, and still there (a bot's, still the bot's chat). Never makes one. Null
+     * when it can't be confirmed within the watch's wait for the answer.
+     */
+    private suspend fun wakeTarget(chatId: String?, bot: String?, scope: WatchScope?): String? = withTimeoutOrNull(WAKE_CLAIM_TIMEOUT_MS) {
+        val saved = gateways.current() ?: return@withTimeoutOrNull null
+        val gateway = saved.gatewayUrl
+        if (!auth.hasStoredSession(gateway) || connection.state.value is ConnectionState.SessionExpired) return@withTimeoutOrNull null
+        if (!verifiedBackgroundScope(gateway, scope, chatId, bot)) return@withTimeoutOrNull null
+        if (bot == null) {
+            return@withTimeoutOrNull chatId?.takeIf {
+                sessions.messages(gateway, it, limit = 1, profile = scope?.profile) is ApiResult.Success
+            }
+        }
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected && it.gateway == gateway }
+        try {
+            openBot(bot, create = false, selected = chatId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Tells the watch [node] how the phone stands unasked, for its wake phrase settings changed here. */
+    fun wakeSettings(node: String) {
+        scope.launch { outbox.sendSafely(node, WearPaths.STATUS, WearJson.encode(currentStatus(null, null).first)) }
     }
 
     /** Whether [gateway]'s live voice was asked lately: the watch asks how the phone stands often, the gateway every few minutes. */
@@ -351,12 +490,29 @@ class WatchRelay(
      * The watch's chat [chatId] (null: a new one) for a live call from the watch, once the gateway is connected and
      * its history loaded (the call opens with it); else what went wrong, for the watch to say.
      */
-    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null, incoming: Boolean = false): CallChat {
+    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null, incoming: Boolean = false, backgroundWake: Boolean = false, wakeClaim: String? = null): CallChat {
+        val grant = wakeClaim?.let {
+            takeWakeStart(node, it, chatId, botProfile, scope) ?: return failCall(WatchCallLine.ConversationChanged)
+        }
+        var ready = false
+        try {
+            return openCallChat(chatId, botProfile, defaultRequestId, node, scope, incoming, backgroundWake, grant)
+                .also { ready = it is CallChat.Ready }
+        } finally {
+            if (!ready && grant != null) wakeClaims.closeWatch(grant)
+        }
+    }
+
+    private suspend fun openCallChat(chatId: String?, botProfile: String?, defaultRequestId: String?, node: String?,
+        scope: WatchScope?, incoming: Boolean, backgroundWake: Boolean, grant: WakeClaims.WatchGrant?): CallChat {
         val saved = gateways.current()
         if (saved == null || !auth.hasStoredSession(saved.gatewayUrl) || connection.state.value is ConnectionState.SessionExpired) {
             return failCall(WatchCallLine.SignedOut)
         }
         val gateway = saved.gatewayUrl
+        if (backgroundWake && !verifiedBackgroundScope(gateway, scope, chatId, botProfile)) {
+            return failCall(WatchCallLine.ConversationChanged)
+        }
         if (scope != null && (scope.gateway != gateway.value || botProfile != null && scope.profile != botProfile)) {
             return failCall(WatchCallLine.ConversationChanged)
         }
@@ -389,10 +545,17 @@ class WatchRelay(
         val (session, created) = turnLock.withLock {
             // Another call on, from the phone or the watch: one chat is held at a time, and taking it would cut that
             // call off mid-word. (Each call is counted before it gets here, this one too.)
-            if (calls.load() > 1) return failCall(WatchCallLine.OnAnotherCall)
+            if (calls.load() > 1 || backgroundWake && hasIncumbentTurn()) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
             val storedId = try {
-                if (botProfile != null) openBot(botProfile) else incomingChatId
+                when {
+                    grant != null -> {
+                        if (!wakeGrantStillReady(grant)) return failCall(WatchCallLine.ConversationChanged)
+                        grant.chatId
+                    }
+                    botProfile != null -> openBot(botProfile, create = !backgroundWake, selected = chatId)
+                    else -> incomingChatId
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
@@ -400,9 +563,15 @@ class WatchRelay(
             } catch (e: Exception) {
                 return CallChat.Failed(e.message ?: words.say(WatchCallLine.BotChatFailed))
             }
-            // A call takes over from an ask still being answered: one voice at a time.
-            turn?.cancelAndJoin()
+            // Only an explicit input is allowed to take over from a request still being answered.
+            if (backgroundWake) {
+                if (hasIncumbentTurn()) return failCall(WatchCallLine.OnAnotherCall)
+                if (gateways.current()?.gatewayUrl != gateway || !verifiedBackgroundScope(gateway, scope, chatId, botProfile)) {
+                    return failCall(WatchCallLine.ConversationChanged)
+                }
+            } else turn?.cancelAndJoin()
             if (scope != null && gateways.current()?.gatewayUrl != gateway) return failCall(WatchCallLine.ConversationChanged)
+            if (grant != null && !wakeStillOpen(grant, gateway)) return failCall(WatchCallLine.ConversationChanged)
             val previous = _session.value
             val selected = sessionFor(gateway, profile, storedId)
             selected to (selected !== previous)
@@ -413,7 +582,8 @@ class WatchRelay(
                 if (!session.retryAttach()) return@withTimeoutOrNull null
             }
             session.state.first {
-                if (existingCaller) {
+                // A wake's call goes only into a chat the gateway still has: attached, not one that's gone.
+                if (existingCaller || backgroundWake || grant != null) {
                     it.attachment is Attachment.Failed || it.historyLoaded && it.attachment is Attachment.Attached
                 } else {
                     it.historyLoaded
@@ -424,13 +594,15 @@ class WatchRelay(
         val failure = when {
             scope != null && gateways.current()?.gatewayUrl != gateway -> WatchCallLine.ConversationChanged
             existingCaller && (ready == null || ready.attachment is Attachment.Failed) -> WatchCallLine.IncomingChatUnavailable
+            backgroundWake && ready?.attachment !is Attachment.Attached -> WatchCallLine.ConversationChanged
+            grant != null && (ready?.attachment !is Attachment.Attached || !wakeStillOpen(grant, gateway)) -> WatchCallLine.ConversationChanged
             else -> null
         }
         if (failure != null) {
             if (created) turnLock.withLock { if (_session.value === session) closeSession(session) }
             return failCall(failure)
         }
-        return CallChat.Ready(session, gateway, profile)
+        return CallChat.Ready(session, gateway, profile, grant)
     }
 
     suspend fun callPicture(chat: CallChat.Ready): ByteArray? = withTimeoutOrNull(3_000) {
@@ -531,7 +703,8 @@ class WatchRelay(
         scope.launch { turnLock.withLock { if (heldChat != storedId) holdChat(storedId) } }
     }
 
-    fun callEnded() {
+    fun callEnded(chat: CallChat.Ready? = null) {
+        chat?.wakeGrant?.let(wakeClaims::closeWatch)
         val left = calls.updateAndFetch { (it - 1).coerceAtLeast(0) }
         refreshBusy()
         if (left == 0) scope.launch { turnLock.withLock { releaseHeldChatLater() } }
@@ -599,10 +772,18 @@ class WatchRelay(
         return ChatList(chats, if (result is ApiResult.Success) null else result.errorMessage ?: "Couldn't read your chats.", rows, botError, scope = WatchScope(saved.gatewayUrl.value, profile))
     }
 
-    private suspend fun openBot(profile: String): String {
+    /**
+     * [profile]'s chat; with [create] false (a wake) only one that exists already, never a new one, and with [selected]
+     * (the chat the watch has for the bot) only that one, not another the bot's chat has become.
+     */
+    private suspend fun openBot(profile: String, create: Boolean = true, selected: String? = null): String {
         val roster = bots.roster().bots
         botChats.note(roster)
         val bot = roster.firstOrNull { it.name == profile } ?: throw CallRefused(WatchCallLine.BotUnavailable)
+        if (!create) {
+            return botChats.existing(bot)?.takeIf { selected == null || it == selected }
+                ?: throw CallRefused(WatchCallLine.ConversationChanged)
+        }
         return botChats.open(bot)
     }
 
@@ -612,7 +793,21 @@ class WatchRelay(
         scope.cancel()
     }
 
-    private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?) {
+    private suspend fun verifiedBackgroundScope(gateway: GatewayUrl, scope: WatchScope?, chatId: String?, bot: String?): Boolean {
+        if (scope == null || scope.gateway != gateway.value) return false
+        return if (bot == null) !chatId.isNullOrBlank() && scope.profile == profiles.get(gateway)
+        else bot.isNotBlank() && scope.profile == bot
+    }
+
+    private suspend fun wakeStillOpen(grant: WakeClaims.WatchGrant, gateway: GatewayUrl): Boolean =
+        wakeScopeStillMatches(grant, gateway) && wakeClaims.isOpen(grant)
+
+    private suspend fun wakeScopeStillMatches(grant: WakeClaims.WatchGrant, gateway: GatewayUrl): Boolean {
+        val claim = grant.claim
+        return gateways.current()?.gatewayUrl == gateway && verifiedBackgroundScope(gateway, claim.scope, claim.chatId, claim.botProfile)
+    }
+
+    private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?, grant: WakeClaims.WatchGrant?) {
         var seq = 0
         var last = ReplyUpdate(ask.id, ReplyPhase.Sending, chatId = ask.chatId)
         suspend fun tell(update: ReplyUpdate) {
@@ -628,21 +823,27 @@ class WatchRelay(
         val gateway = saved.gatewayUrl
         val botProfile = ask.botProfile
         val owner = ask.scope
+        if (ask.backgroundWake && !verifiedBackgroundScope(gateway, owner, ask.chatId, botProfile)) {
+            return fail(words.say(WatchCallLine.ConversationChanged))
+        }
         if (owner != null && (owner.gateway != gateway.value || botProfile != null && owner.profile != botProfile)) {
             return fail("Conversation changed. Choose it again on your watch.")
         }
         val profile = if (owner != null) owner.profile else botProfile ?: profiles.get(gateway)
         last = last.copy(scope = WatchScope(gateway.value, profile))
+        if (grant != null && !wakeScopeStillMatches(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
         connection.start(gateway)
 
-        val storedId = if (botProfile == null) ask.chatId else try {
+        val storedId = if (grant != null) grant.chatId else if (botProfile == null) ask.chatId else try {
             if (withTimeoutOrNull(CONNECT_MS) { connection.state.first { it is ConnectionState.Connected } } == null) {
                 connection.retry()
                 return fail("Kyllene can't reach your gateway right now.")
             }
-            openBot(botProfile)
+            openBot(botProfile, create = !ask.backgroundWake, selected = ask.chatId)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: CallRefused) {
+            return fail(words.say(e.line))
         } catch (e: Exception) {
             return fail(e.message ?: "Couldn't open the bot's conversation.")
         }
@@ -665,11 +866,44 @@ class WatchRelay(
             connection.retry()
             return fail("Kyllene can't reach your gateway right now.")
         }
+        if (grant != null && !wakeScopeStillMatches(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
         val session = sessionFor(gateway, profile, storedId)
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
-        withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
+        // A wake goes only to a chat the gateway still has: attached, not one deleted meanwhile.
+        val existingWake = ask.backgroundWake || grant != null
+        val loaded = withTimeoutOrNull(CONNECT_MS) {
+            session.state.first {
+                if (existingWake) it.attachment is Attachment.Failed || it.historyLoaded && it.attachment is Attachment.Attached
+                else it.historyLoaded
+            }
+        }
+        if ((existingWake && loaded?.attachment !is Attachment.Attached) || (grant != null && !wakeScopeStillMatches(grant, gateway))) {
+            return fail(words.say(WatchCallLine.ConversationChanged))
+        }
+        if (ask.backgroundWake && (calls.load() > 0 || phoneTurns.load() > 0 || session.state.value.running ||
+                gateways.current()?.gatewayUrl != gateway || !verifiedBackgroundScope(gateway, owner, ask.chatId, botProfile))) {
+            return fail("The conversation is busy or has changed.")
+        }
+        if (grant != null && !wakeTargetStillReady(grant)) return fail(words.say(WatchCallLine.ConversationChanged))
         storedId?.let(::holdChat)
-        if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
+        // A hidden wake's request: the turns started as it goes out, and its own admission (the session authority's), so
+        // another turn that starts after it isn't read out as its reply.
+        var startedBefore: List<String> = emptyList()
+        var ownAdmission: String? = null
+        val sent = if (!ask.backgroundWake) session.send(text) else try {
+            session.sendIfAllowed(
+                text,
+                allowed = {
+                    startedBefore = session.state.value.startedAdmissions
+                    !session.state.value.running
+                },
+                admitted = { ownAdmission = it },
+            )
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            return fail(words.say(WatchCallLine.ConversationChanged))
+        }
+        if (!sent) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
 
         // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
@@ -690,15 +924,20 @@ class WatchRelay(
                 delay(UPDATE_EVERY_MS)
             }
         }
-        try {
+        val ended = try {
             withTimeoutOrNull(TURN_START_MS) { session.state.first { it.running } }
             session.state.first { !it.running }
         } finally {
             withContext(NonCancellable) { streaming.cancelAndJoin() }
         }
 
-        val state = session.state.value
+        // A hidden wake's reply is read from the chat as its turn ended: a turn that starts after that isn't in it.
+        val state = if (ask.backgroundWake) ended else session.state.value
         state.storedSessionId?.let(::holdChat)
+        val own = ownAdmission
+        if (own != null && state.startedAdmissions.any { it != own && it !in startedBefore }) {
+            return fail(words.say(WatchCallLine.ConversationChanged))
+        }
         val reply = replyAfter(state)
         val done = last.copy(
             chatId = state.storedSessionId ?: last.chatId,
@@ -799,6 +1038,8 @@ class WatchRelay(
     }
 
     companion object {
+        /** The phone's own wake phrase claims are named with this ([wakeClaims]). */
+        const val PHONE_CLAIM_PREFIX = "phone-"
         val SIGNED_OUT = WatchCallLine.SignedOut.english
         const val NOTHING_HEARD = "I didn't catch that."
         private const val CHAT_LIST_SIZE = 15
@@ -816,7 +1057,8 @@ class WatchRelay(
 
 /** The watch's chat for a live call: [Ready] with what the call runs in, or [Failed] with why not. */
 sealed interface CallChat {
-    data class Ready(val session: ChatSession, val gateway: GatewayUrl, val profile: String?) : CallChat
+    data class Ready(val session: ChatSession, val gateway: GatewayUrl, val profile: String?,
+        internal val wakeGrant: WakeClaims.WatchGrant? = null) : CallChat
     data class Failed(val message: String) : CallChat
 }
 
@@ -882,4 +1124,17 @@ private inline fun safely(block: () -> Boolean): Boolean = try {
     throw e
 } catch (_: Exception) {
     false
+}
+
+/** The watch's wake phrase settings, from the phone's. */
+fun watchWakeSettings(s: AppSettings): WatchWakeSettings = WatchWakeSettings(
+    enabled = s.watchWake,
+    phrases = s.wakePhrases,
+    endSilenceMs = WakeEndSilence.clamp(s.wakeEndSilenceMs),
+)
+
+/** A monotonic clock in milliseconds from now. */
+internal fun monotonicMillis(): () -> Long {
+    val origin = kotlin.time.TimeSource.Monotonic.markNow()
+    return { origin.elapsedNow().inWholeMilliseconds }
 }

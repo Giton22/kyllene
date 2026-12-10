@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.annotation.RequiresPermission
+import dev.hermeskotlin.wearlink.WATCH_RECORDING_MAX_MS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -26,9 +27,12 @@ class WatchRecorder {
 
     @Volatile private var finishRequested = false
 
-    /** The recording as WAV, or null when nothing was said. [onLevel] gets the input level, 0..1. */
+    /**
+     * The recording as WAV, or null when nothing was said. [onLevel] gets the input level, 0..1. [silenceMs] is the
+     * quiet spell after speech that ends it (a wake-started request uses its setting's); the ask's own stays as it was.
+     */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    suspend fun record(onLevel: (Float) -> Unit): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun record(onLevel: (Float) -> Unit, silenceMs: Long = SILENCE_MS): ByteArray? = withContext(Dispatchers.IO) {
         finishRequested = false
         val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val record = AudioRecord(
@@ -75,12 +79,12 @@ class WatchRecorder {
                     quietSince = -1
                 } else if (heard && level < maxOf(SPEECH_LEVEL * 0.8f, noise * 1.6f)) {
                     if (quietSince < 0) quietSince = elapsed
-                    if (elapsed - quietSince >= SILENCE_MS) break
+                    if (elapsed - quietSince >= silenceMs) break
                 } else {
                     quietSince = -1
                 }
                 if (!heard && elapsed >= IDLE_MS) break
-                if (elapsed >= MAX_MS) break
+                if (elapsed >= WATCH_RECORDING_MAX_MS) break
             }
         } finally {
             runCatching { record.stop() }
@@ -121,6 +125,5 @@ class WatchRecorder {
         private const val SPEECH_LEVEL = 0.025f
         private const val SILENCE_MS = 1_250L
         private const val IDLE_MS = 8_000L
-        private const val MAX_MS = 60_000L
     }
 }

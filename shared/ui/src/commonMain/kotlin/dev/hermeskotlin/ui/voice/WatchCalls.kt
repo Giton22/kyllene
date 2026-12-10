@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.phone.liveOpener
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.wear.CallChat
+import dev.hermeskotlin.core.wear.WatchCallLine
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.core.wear.contextPercentOf
@@ -38,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -70,6 +72,7 @@ class WatchCalls(
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + serial)
     private var running: Job? = null
     private var call: WatchHeldCall? = null
+    private val starts = MutableStateFlow<Set<WatchHeldCall>>(emptySet())
 
     /** The watch [node] starts a call. Busy at once, before the caller returns, so the app may keep itself up. */
     fun start(node: String, start: CallStart, agent: AgentCall? = null) {
@@ -81,10 +84,32 @@ class WatchCalls(
             }
             return
         }
-        relay.callStarted()
-        scope.launch {
+        val wake = start.backgroundWake || start.wakeClaim != null
+        val held = WatchHeldCall(start.id, node, start.offerSdp)
+        // Reserve the start before counting it, including while it waits for the call dispatcher.
+        while (true) {
+            val before = starts.value
+            if (wake && before.any { it.id == start.id && it.node == node }) return
+            held.reservedWakeClaim = start.wakeClaim?.takeUnless { claim ->
+                before.any { it.node == node && it.reservedWakeClaim == claim }
+            }
+            if (starts.compareAndSet(before, before + held)) break
+        }
+        val claimAlreadyReserved = start.wakeClaim != null && held.reservedWakeClaim == null
+        // Keep the owning call's setup free to proceed while the refusal is being sent.
+        if (!claimAlreadyReserved) relay.callStarted()
+        scope.launch(start = CoroutineStart.ATOMIC) {
             val previous = running
-            val held = WatchHeldCall(start.id, node, start.offerSdp)
+            if (claimAlreadyReserved || wake && previous?.isCompleted == false) {
+                try {
+                    held.reservedWakeClaim?.let { relay.refuseWakeStart(node, it) }
+                    val refused = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = CatalogueWatchCallWords.say(WatchCallLine.OnAnotherCall))
+                    outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(refused))
+                } finally {
+                    finish(held, counted = !claimAlreadyReserved)
+                }
+                return@launch
+            }
             // Before waiting on the last call: the watch's events and hang-up for this one find it meanwhile.
             call = held
             // Atomic, so it runs even when cancelled at once, and the call it counted is always let go.
@@ -97,9 +122,17 @@ class WatchCalls(
                     if (call === held) call = null
                 }
             }
-            job.invokeOnCompletion { relay.callEnded() }
+            job.invokeOnCompletion {
+                if (held.chat == null) held.reservedWakeClaim?.let { relay.refuseWakeStart(node, it) }
+                finish(held)
+            }
             running = job
         }
+    }
+
+    private fun finish(held: WatchHeldCall, counted: Boolean = true) {
+        if (counted) relay.callEnded(held.chat)
+        starts.update { it - held }
     }
 
     /**
@@ -138,9 +171,16 @@ class WatchCalls(
 
         tell(last)
         if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
-        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null)) {
+        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope,
+            incoming = agent != null, backgroundWake = start.backgroundWake, wakeClaim = start.wakeClaim)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
+        }
+        held.chat = chat
+        suspend fun checkWakeCall() {
+            if (start.wakeClaim == null) return
+            if (!relay.wakeCallStillReady(chat)) error(getString(Res.string.watch_call_conversation_changed))
+            if (held.over) error(getString(Res.string.watch_call_lost))
         }
         if (held.over) return
         val callScope = WatchScope(chat.gateway.value, chat.profile)
@@ -222,8 +262,12 @@ class WatchCalls(
                         error(getString(Res.string.watch_call_target_changed))
                     }
                     if (agent?.isPending == false) error(getString(Res.string.watch_call_lost))
+                    checkWakeCall()
                     when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
-                        is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
+                        is ApiResult.Success -> {
+                            checkWakeCall()
+                            result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
+                        }
                         else -> error(liveFailure(result))
                     }
                 }
@@ -242,7 +286,9 @@ class WatchCalls(
     }
 
     /** The watch's call as [LiveConversation] sees it: the model's events come from the watch, and go back to it. */
-    private inner class WatchHeldCall(val id: String, private val node: String, private val offer: String) : LiveCall {
+    private inner class WatchHeldCall(val id: String, val node: String, private val offer: String) : LiveCall {
+        var reservedWakeClaim: String? = null
+        var chat: CallChat.Ready? = null
         var onAnswer: (suspend (String) -> Unit)? = null
 
         /** Hung up on the watch. */

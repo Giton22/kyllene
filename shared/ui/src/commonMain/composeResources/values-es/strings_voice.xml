@@ -84,4 +84,23 @@
     <string name="call_thinking">Pensando</string>
     <string name="call_working">Trabajando: %1$s</string>
     <string name="call_speaking">Hablando</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Frase de activación en el teléfono</string>
+    <string name="settings_phone_wake_detail">Con la app en pantalla y un chat abierto, el teléfono puede escuchar hasta 5 segundos cuando la app aparece en pantalla o la pantalla se enciende, con el reconocimiento de voz de este teléfono. Cuando la app no está en pantalla, solo escucha si la opción «Frase de activación en segundo plano» está activada, y con la pantalla apagada solo si además está activada «Escuchar siempre» o «Escuchar siempre mientras se carga»; la escucha en segundo plano usa solo el reconocedor en el dispositivo de Android. Con la app en pantalla, sin el reconocedor en el dispositivo de Android se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.</string>
+    <string name="settings_phone_wake_background">Frase de activación en segundo plano</string>
+    <string name="settings_phone_wake_background_detail">Con la opción «Frase de activación en el teléfono» activada, el teléfono también puede escuchar hasta 5 segundos cuando la pantalla se enciende mientras la app no está en pantalla y el teléfono está desbloqueado, solo con el reconocedor en el dispositivo de Android. La app solicita la espera mientras está en pantalla y muestra una notificación cuando la espera empieza.</string>
+    <string name="settings_phone_wake_always">Escuchar siempre</string>
+    <string name="settings_phone_wake_always_detail">Con «Frase de activación en segundo plano» activada, el teléfono también escucha todo el tiempo con la app fuera de la vista mientras la pantalla está apagada o el teléfono bloqueado: con el reconocedor en el dispositivo de Android, sesión tras sesión, bajo la notificación de espera con Detener. Con Ahorro de batería activado y el teléfono desenchufado, escucha hasta 30 segundos cada vez, con una pausa de un minuto entre medias (al encender la pantalla, la pausa termina), así que una frase dicha durante una pausa no se oye. Gasta más batería.</string>
+    <string name="settings_phone_wake_charging">Escuchar siempre mientras se carga</string>
+    <string name="settings_phone_wake_charging_detail">Como «Escuchar siempre», solo mientras el teléfono se carga. Desenchufado, vuelve a escuchar al encenderse la pantalla, salvo que «Escuchar siempre» esté activada.</string>
+    <string name="settings_watch_wake">Frase de activación en el reloj</string>
+    <string name="settings_watch_wake_detail">Mientras la app del reloj está en pantalla, el reloj puede escuchar durante los primeros 5 segundos después de encenderse su pantalla, con el reconocimiento de voz del reloj. Cuando la app no está en pantalla, solo escucha si la opción «Frase de activación en segundo plano» está activada en el reloj; la escucha en segundo plano usa solo el reconocedor en el dispositivo de Android. Con la app en pantalla, sin el reconocedor en el dispositivo de Android se usa el servicio de reconocimiento del dispositivo, que puede usar la red: no se garantiza que funcione sin conexión.</string>
+    <string name="settings_wake_phrases">Frases de activación</string>
+    <string name="settings_wake_phrases_detail">Separadas por espacios; * equivale a caracteres dentro de una palabra. Si lo dejas vacío, ni el teléfono ni el reloj escuchan, aunque su interruptor esté activado.</string>
+    <string name="settings_wake_save">Guardar frases</string>
+    <string name="settings_wake_end">Terminar tras silencio</string>
+    <string name="settings_wake_end_detail">Solo para solicitudes que inició una frase de activación.</string>
+    <string name="settings_wake_seconds">%1$s segundos</string>
+    <string name="settings_wake_state_no_microphone">Permite el micrófono para activar la frase de activación del teléfono.</string>
+    <string name="settings_wake_state_no_notifications">Permite las notificaciones para activar la frase de activación en segundo plano.</string>
 </resources>

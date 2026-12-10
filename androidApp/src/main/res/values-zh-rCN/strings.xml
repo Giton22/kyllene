@@ -177,4 +177,10 @@
     <string name="notification_live_waiting">需要你处理</string>
     <string name="notification_live_open">打开</string>
     <string name="notification_live_review">在聊天中查看</string>
+    <string name="notification_wake_standby_title">唤醒词待机</string>
+    <string name="notification_wake_standby_text">屏幕亮起时短暂聆听</string>
+    <string name="notification_wake_standby_text_sustained">省电模式：每次最多聆听 30 秒，中间停顿一分钟</string>
+    <string name="notification_wake_standby_text_always">正在聆听唤醒词，屏幕亮起或熄灭均可</string>
+    <string name="notification_wake_standby_text_unavailable">无法聆听：设备端语音识别不可用</string>
+    <string name="notification_wake_standby_stop">停止</string>
 </resources>

@@ -121,4 +121,16 @@
     <string name="wear_history_page_too_large">Esta página de la conversación es demasiado grande para el reloj.</string>
     <string name="wear_history_transcript_changed">La conversación cambió. Actualízala para volver a leerla.</string>
     <string name="wear_history_rate_limited">Demasiados intentos. Espera un minuto e inténtalo de nuevo.</string>
+    <string name="wear_background_wake">Frase de activación en segundo plano</string>
+    <string name="wear_background_wake_detail">Sin la app abierta</string>
+    <string name="wear_always_wake">Escuchar siempre</string>
+    <string name="wear_always_wake_detail">También con pantalla apagada; gasta más batería</string>
+    <string name="wear_charging_wake">Escuchar siempre al cargar</string>
+    <string name="wear_charging_wake_detail">Siempre, mientras carga</string>
+    <string name="wear_channel_wake_standby_name">Frase de activación en espera</string>
+    <string name="wear_channel_wake_standby_description">Se muestra mientras la espera de la frase de activación está activa en este reloj.</string>
+    <string name="wear_wake_standby_title">Frase de activación en espera</string>
+    <string name="wear_wake_standby_text">Escucha brevemente al encenderse la pantalla</string>
+    <string name="wear_wake_standby_text_sustained">Escucha la frase de activación, con la pantalla encendida o apagada</string>
+    <string name="wear_wake_standby_text_unavailable">No puede escuchar: el reconocimiento de voz en el dispositivo no está disponible</string>
 </resources>

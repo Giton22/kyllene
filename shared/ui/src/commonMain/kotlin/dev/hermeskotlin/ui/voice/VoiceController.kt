@@ -1,5 +1,9 @@
 package dev.hermeskotlin.ui.voice
 
+import kotlinx.coroutines.flow.combine
+import dev.hermeskotlin.wearlink.WAKE_IDLE_MS
+import dev.hermeskotlin.wearlink.WakeEndSilence
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
@@ -151,6 +155,12 @@ class VoiceController(
     private val deviceLock: DeviceLock = DeviceLock.None,
     /** Holds Read aloud up while Herald is out of sight; without it, leaving the app stops the reading. */
     private val readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    private val ownsKeepAlive: Boolean = false,
+    private val beforeWakeCapture: (() -> Boolean)? = null,
+    private val beforeWakePrompt: (() -> Boolean)? = null,
+    private val onWakePromptSent: () -> Unit = {},
+    private val beforeWakeLive: (() -> Boolean)? = null,
+    private val onWakeLiveStarted: () -> Unit = {},
     private val liveCalls: LiveCalls? = null,
 ) {
     private val _chat = MutableStateFlow(VoiceChatState())
@@ -175,6 +185,74 @@ class VoiceController(
             stopReading()
         }
         scope.coroutineContext[Job]?.invokeOnCompletion { quiet() }
+        // Whether this controller has the microphone or the speaker, for the wake phrase, which listens only while
+        // every voice on the phone is idle.
+        scope.launch {
+            combine(_chat, _reading, _dictation) { chat, reading, dictation ->
+                chat.phase != VoicePhase.Off || reading.key != null || dictation.active
+            }.collect { VoiceMedia.report(this@VoiceController, it) }
+        }
+        VoiceMedia.probe(this) { _chat.value.phase != VoicePhase.Off || _reading.value.key != null || _dictation.value.active }
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            VoiceMedia.report(this@VoiceController, false)
+            VoiceMedia.probe(this@VoiceController, null)
+        }
+    }
+
+    /**
+     * The wake phrase started the chat running ([startChat]): it is one request, recorded until this quiet spell, and
+     * is over with its reply or with anything else that comes up. Null in a chat started any other way.
+     */
+    private var wakeEndMs: Long? = null
+    /** The wake phrase's chat has opened its microphone, which it does once. */
+    private var wakeRecorded = false
+    /** The link the wake phrase's request went out on ([ChatSession.attaches] as it did); null until it has. */
+    private var wakeLink: Long? = null
+    /** The wake phrase's request is settled as sent: from here its chat goes on only on [wakeLink]. */
+    private var wakeSent = false
+    /** The session authority's admission for the wake phrase's request; null until sent, and on other gateways. */
+    private var wakeAdmission: String? = null
+    /** The admissions that had started as the wake phrase's request went out: none of them is its turn. */
+    private var wakeStartedBefore: List<String> = emptyList()
+    /** The wake phrase's chat as it last stood with its own turn the only one since its request: its reply, whole once over. */
+    private var wakeOwnState: ChatState? = null
+
+    /** [session] is still attached on the link the wake phrase's request went out on. */
+    private fun onWakeLink(session: ChatSession, state: ChatState) =
+        state.attachment is Attachment.Attached && session.attaches == wakeLink
+
+    /**
+     * Another turn than the wake phrase's own started since its request went out (the session authority names each
+     * turn's admission). Before its own, that turn's words would be taken for its reply. [after]: one that started
+     * after its own counts too, for choosing the reply's text; while that reply plays, a later turn doesn't end it.
+     */
+    private fun foreignWakeTurn(state: ChatState, after: Boolean = false): Boolean {
+        val own = wakeAdmission ?: return false
+        val since = state.startedAdmissions.filter { it !in wakeStartedBefore }
+        return if (after) since.any { it != own } else since.firstOrNull()?.let { it != own } == true
+    }
+
+    /** [state] is the wake phrase's chat's after its request went out, and isn't its own: another link, or another turn. */
+    private fun offWakeLink(session: ChatSession, state: ChatState, after: Boolean = false) =
+        wakeEndMs != null && wakeSent && (!onWakeLink(session, state) || foreignWakeTurn(state, after))
+
+    /** Notes [state] while it's the wake phrase's own turn's alone (on the session authority), for [wakeReplyState]. */
+    private fun noteWakeState(session: ChatSession, state: ChatState) {
+        val own = wakeAdmission ?: return
+        if (wakeEndMs != null && wakeSent && own in state.startedAdmissions && !offWakeLink(session, state, after = true)) {
+            wakeOwnState = state
+        }
+    }
+
+    /**
+     * What the wake phrase's reply is read from, given the chat as it is: that, while no other turn has started since
+     * its request went out; with one started after its own, its own as it stood once over before that one started (a
+     * later turn doesn't silence a reply already whole); otherwise null, and nothing is read.
+     */
+    private fun wakeReplyState(session: ChatSession, state: ChatState): ChatState? = when {
+        !offWakeLink(session, state, after = true) -> state
+        offWakeLink(session, state) -> null
+        else -> wakeOwnState?.takeIf { !it.running }
     }
     private var speechJob: Job? = null
     /** The gateway whose speech socket couldn't open in this chat; its replies are read out once they're done. */
@@ -239,8 +317,22 @@ class VoiceController(
         pauseMs: Long = VoiceActivity().silenceMs,
         opener: CallReason? = null,
         ringback: Boolean = false,
+        /**
+         * The wake phrase started this chat: it records one request, which ends on this quiet spell, voices its reply
+         * and is over. Null: a chat as ever. Every start sets it, so none is left over from before.
+         */
+        wakeEndMs: Int? = null,
     ) {
         if (chatJob?.isActive == true) return
+        this.wakeEndMs = wakeEndMs?.let { WakeEndSilence.clamp(it).toLong() }
+        wakeRecorded = false
+        wakeLink = null
+        wakeSent = false
+        wakeAdmission = null
+        wakeStartedBefore = emptyList()
+        wakeOwnState = null
+        // One request, as the wake phrase asked; a chat started by hand goes on until it's ended.
+        val once = wakeEndMs != null
         cancelDictation()
         // The voice chat has the speaker now.
         stopReading()
@@ -279,7 +371,7 @@ class VoiceController(
                     return@launch
                 }
                 ringing?.cancelAndJoin()
-                converseChained(session, gateway, profile, pauseMs, opener, talkOver)
+                converseChained(session, gateway, profile, pauseMs, opener, talkOver, once)
             } finally {
                 ringing?.cancel()
 
@@ -318,7 +410,7 @@ class VoiceController(
             if (chatJob === job || chatJob == null) held = false
             // The call service is one for all: up while a chat is on, here or on another screen, and let go once none
             // is, by whichever ends last, whether or not it's still this screen's newest.
-            if (!VoiceChats.on) keepAlive?.release()
+            if (ownsKeepAlive || !VoiceChats.on) keepAlive?.release()
         }
         job.start()
     }
@@ -331,14 +423,16 @@ class VoiceController(
         pauseMs: Long,
         opener: CallReason?,
         settings: Deferred<BargeInSettings>,
+        /** The wake phrase started it: one request and its reply, with the microphone shut over the reply. */
+        once: Boolean = false,
     ) = coroutineScope {
         // Only talk-over needs call audio, for its echo cancelling. The route is settled before the first listen or
         // the opener, since changing it under a recording or a voice clips them. A gateway that can't say has
         // talk-over on, so it gets call audio.
-        val closeAudio: () -> Unit = if (settings.await().enabled) player.chainedChatAudio() else ({})
+        val closeAudio: () -> Unit = if (!once && settings.await().enabled) player.chainedChatAudio() else ({})
         chainedAudio = closeAudio
         appScope.launch { audio.ttsLease(gateway, active = true, profile) }
-        bargeIn = settings
+        bargeIn = settings.takeUnless { once }
         cantListenOver = false
         val running = coroutineContext.job
         chained = running
@@ -353,6 +447,16 @@ class VoiceController(
                 speak(said, gateway, profile)
             }
             while (currentCoroutineContext().isActive) {
+                if (once) {
+                    // The wake phrase asked for one request: heard or not, answered or not, its chat is over. Its reply
+                    // is voiced on the link the request went out on; with that link gone the chat is over too, so a
+                    // reply that comes back on another isn't said out of nowhere, nor another turn's that starts after
+                    // it went out. The send itself isn't cut short: it settles as any send does.
+                    whileHolds(session.state.map { noteWakeState(session, it); !offWakeLink(session, it) }) {
+                        converseOnce(session, gateway, profile, VoiceActivity(silenceMs = pauseMs), null)
+                    }
+                    break
+                }
                 val turn = converseOnce(session, gateway, profile, VoiceActivity(silenceMs = pauseMs), cutIn)
                 cutIn = null
                 when (turn) {
@@ -402,9 +506,12 @@ class VoiceController(
         val calls = liveCalls ?: return false
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
+        // The wake phrase's recognizer lets go of the microphone before the call opens it.
+        VoiceMedia.wakeReleased()
+        if (beforeWakeLive?.invoke() == false) return false
         val call = calls.create() ?: return false
         _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, audioOutput = call.audioOutput)
-        val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
+        val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult, onWakeLiveStarted)
         live = conversation
         var error: String? = null
         try {
@@ -476,6 +583,8 @@ class VoiceController(
     ): Turn {
         // Each turn listens over its reply afresh, a turn that starts on a question already asked included.
         echoHolds = 0
+        // The wake phrase's one recording is a request, never an answer: with the chat waiting on one, it starts nothing.
+        if (wakeEndMs != null && session.state.value.inputRequests.isNotEmpty()) return Turn.End
         // Hermes already waits on an answer (the chat opened from a call for one): that comes first, then the rest of
         // its turn, whose reply follows the last prompt.
         if (cutIn == null && session.state.value.inputRequests.any(VoiceAnswers::canAsk)) {
@@ -492,6 +601,13 @@ class VoiceController(
 
         _chat.update { it.copy(phase = VoicePhase.Thinking, caption = transcript.trim(), captionIsVoice = false) }
         val sentAt = session.state.value.messages.size
+        // A turn is running already, now or as the wake phrase's request goes out: what it brings can't be told from
+        // that turn's.
+        val busy = session.state.value.running
+        var busyAsItGoes = false
+        // The link it goes out on, and the turns started already, as its frame is about to be written.
+        var link: Long? = null
+        var startedBefore: List<String> = emptyList()
         voicedSoFar = ""
         voicedUntilAsked = false
         voiced = ""
@@ -500,7 +616,28 @@ class VoiceController(
             val opening = async { openSpeech(gateway, profile) }
             val sent = try {
                 // What was said over a reply replaces it: a turn still running stops first.
-                if (cutIn != null) session.stopAndSubmit(transcript).outcome == SendOutcome.Sent else session.send(transcript)
+                if (cutIn != null) {
+                    session.stopAndSubmit(transcript).outcome == SendOutcome.Sent
+                } else if (wakeEndMs != null) {
+                    // Out of view it's asked, as it goes out, whether it still may. The link and any running turn are
+                    // read then too, under the RPC client's send lock; gone, that link is noted as the one it went on.
+                    session.sendIfAllowed(
+                        transcript,
+                        allowed = {
+                            link = session.attaches
+                            busyAsItGoes = session.state.value.running
+                            startedBefore = session.state.value.startedAdmissions
+                            beforeWakePrompt?.invoke() != false
+                        },
+                        admitted = { wakeAdmission = it },
+                    ) {
+                        wakeLink = link
+                        wakeStartedBefore = startedBefore
+                        onWakePromptSent()
+                    }
+                } else {
+                    session.send(transcript)
+                }
             } catch (e: Throwable) {
                 closeUnused(opening)
                 throw e
@@ -509,6 +646,15 @@ class VoiceController(
                 _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send)) }
                 closeUnused(opening)
                 return@coroutineScope null
+            }
+            if (wakeEndMs != null) {
+                wakeSent = true
+                // Settled on another link than it went out on, sent into a turn already running, or another turn
+                // started since: nothing is read as its reply, and its chat is over.
+                if (offWakeLink(session, session.state.value) || busy || busyAsItGoes) {
+                    closeUnused(opening)
+                    return@coroutineScope Cut.Over(Turn.End)
+                }
             }
             overVoice(session, gateway, profile, activity) { voiceAsWritten(session, sentAt, opening) }
         } ?: return Turn.Failed
@@ -725,9 +871,16 @@ class VoiceController(
                     is Cut.Done -> cut.value
                 }
             }
+            // The wake phrase's chat goes on only on the link its request went out on: a state from another isn't its.
+            if (offWakeLink(session, chat)) return Turn.End
+            // Its own turn over, and another started after it: its reply is whole, and that one isn't waited for.
+            if (offWakeLink(session, chat, after = true) && wakeOwnState?.running == false) break
             val request = askable(chat)
             if (request != null) {
                 stopped = true
+                // The wake phrase's chat can't take the answer, so it doesn't ask for one aloud: the question stays in
+                // the chat.
+                if (wakeEndMs != null) return Turn.End
                 if (!askAloud(session, request, gateway, profile, activity)) return Turn.End
                 _chat.update { it.copy(phase = VoicePhase.Thinking) }
                 continue
@@ -738,6 +891,8 @@ class VoiceController(
             if (typed != null) {
                 stopped = true
                 pointedAt += typed.id
+                // The wake phrase's chat doesn't wait for the phone to be unlocked: the approval stays in the chat.
+                if (wakeEndMs != null && typed is InputRequest.Approval) return Turn.End
                 val said = if (typed is InputRequest.Approval) {
                     getString(Res.string.voice_said_unlock_for_approval)
                 } else {
@@ -745,12 +900,16 @@ class VoiceController(
                 }
                 _chat.update { it.copy(phase = VoicePhase.Speaking, caption = said, captionIsVoice = true) }
                 speak(said, gateway, profile)
+                // The wake phrase's chat doesn't wait for it: it's over, and the request stays in the chat.
+                if (wakeEndMs != null) return Turn.End
                 _chat.update { it.copy(phase = VoicePhase.Thinking) }
                 continue
             }
             if (!chat.running && chat.inputRequests.none(VoiceAnswers::canAsk)) break
         }
-        val messages = session.state.value.messages
+        // The reply is chosen only from its own turn: with another started since, before its own, nothing is read.
+        val settled = wakeReplyState(session, session.state.value) ?: return Turn.End
+        val messages = settled.messages
         val text = when {
             // All of it was voiced as it was written.
             streamed && !stopped && !voicedUntilAsked -> ""
@@ -786,13 +945,23 @@ class VoiceController(
     /** What's said next, as [Heard] tells. An error on show stays through silence, and goes once words come. */
     private suspend fun hear(gateway: GatewayUrl, profile: String?, activity: VoiceActivity): Heard {
         while (true) {
+            val wakeEnd = wakeEndMs
+            // The wake phrase's chat opens the microphone once, for its request: a recording Mute cut off isn't taken
+            // up again.
+            if (wakeEnd != null && wakeRecorded) return Heard.Broken
+            // That request ends on its own quiet spell and no sooner, and with nothing said nothing is sent.
+            val listening = if (wakeEnd != null) activity.copy(silenceMs = wakeEnd, idleMs = WAKE_IDLE_MS, maxMs = Long.MAX_VALUE) else activity
             _chat.update { it.copy(phase = VoicePhase.Listening, level = 0f, hearing = false) }
             // Muted: the microphone stays shut until it's unmuted, between turns and for a question asked aloud alike.
             _chat.first { !it.muted }
+            wakeRecorded = true
             val recording = try {
                 unlessMuted({ null }) {
+                    // The wake phrase's recognizer lets go of the microphone first.
+                    VoiceMedia.wakeReleased()
+                    if (beforeWakeCapture?.invoke() == false) return@unlessMuted null
                     recorder.record(
-                        activity,
+                        listening,
                         onLevel = { level -> _chat.update { it.copy(level = level) } },
                         onSpeech = { _chat.update { it.copy(hearing = true) } },
                     )
@@ -803,6 +972,7 @@ class VoiceController(
                 _chat.update { it.copy(error = e.message ?: getString(Res.string.voice_error_microphone)) }
                 return Heard.Broken
             }
+            if (beforeWakeCapture?.invoke() == false) return Heard.Broken
             // Cut off by Mute: the sentence is dropped, and it listens afresh once unmuted.
             if (recording == null) continue
             if (!recording.heardSpeech) return Heard.Silence
@@ -1039,6 +1209,11 @@ class VoiceController(
     private suspend fun feedReply(stream: SpeechStream, session: ChatSession, sentAt: Int) {
         var sent = ""
         session.state
+            // The wake phrase's reply is voiced only from the link its request went out on, and only up to another
+            // turn starting: what's written after that isn't its reply (what was voiced before it plays on). Its own
+            // turn already over by then, that is its reply, whole.
+            .map { wakeReplyState(session, it) ?: it }
+            .takeWhile { !offWakeLink(session, it, after = true) }
             .transformWhile {
                 emit(it)
                 // Answered elsewhere while the voice still plays, the turn goes on unseen: what follows is read after.

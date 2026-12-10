@@ -84,4 +84,23 @@
     <string name="call_thinking">Denkt nach</string>
     <string name="call_working">Arbeitet: %1$s</string>
     <string name="call_speaking">Spricht</string>
+<!-- The wake phrase -->
+    <string name="settings_phone_wake">Aktivierungswort am Telefon</string>
+    <string name="settings_phone_wake_detail">Wenn die App sichtbar und ein Chat geöffnet ist, kann das Telefon bis zu 5 Sekunden lang zuhören, sobald die App sichtbar wird oder der Bildschirm angeht, mit der Spracherkennung dieses Telefons. Bei nicht sichtbarer App hört es nur zu, wenn „Aktivierungswort im Hintergrund“ eingeschaltet ist, und bei ausgeschaltetem Bildschirm nur, wenn außerdem „Immer zuhören“ oder „Beim Laden immer zuhören“ eingeschaltet ist; das Zuhören im Hintergrund verwendet nur den On-Device-Erkenner von Android. Bei sichtbarer App wird ohne den On-Device-Erkenner von Android der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.</string>
+    <string name="settings_phone_wake_background">Aktivierungswort im Hintergrund</string>
+    <string name="settings_phone_wake_background_detail">Wenn „Aktivierungswort am Telefon“ eingeschaltet ist, kann das Telefon zusätzlich bis zu 5 Sekunden lang zuhören, wenn der Bildschirm angeht, während die App nicht sichtbar und das Telefon entsperrt ist, nur mit dem On-Device-Erkenner von Android. Die App fordert die Bereitschaft an, während sie sichtbar ist, und zeigt eine Benachrichtigung, sobald die Bereitschaft beginnt.</string>
+    <string name="settings_phone_wake_always">Immer zuhören</string>
+    <string name="settings_phone_wake_always_detail">Wenn „Aktivierungswort im Hintergrund“ eingeschaltet ist, hört das Telefon auch bei ausgeblendeter App durchgehend zu, während der Bildschirm aus oder das Telefon gesperrt ist: mit der Spracherkennung von Android auf dem Gerät, Sitzung für Sitzung, unter der Bereitschaftsbenachrichtigung mit Stopp. Ist der Energiesparmodus an und das Telefon nicht am Ladekabel, hört es jeweils bis zu 30 Sekunden mit einer Minute Pause dazwischen zu (wenn der Bildschirm angeht, endet die Pause), sodass ein Aktivierungswort in einer Pause nicht gehört wird. Verbraucht mehr Akku.</string>
+    <string name="settings_phone_wake_charging">Beim Laden immer zuhören</string>
+    <string name="settings_phone_wake_charging_detail">Wie „Immer zuhören“, aber nur, während das Telefon lädt. Ohne Ladekabel hört es wieder zu, wenn der Bildschirm angeht, außer „Immer zuhören“ ist eingeschaltet.</string>
+    <string name="settings_watch_wake">Aktivierungswort an der Uhr</string>
+    <string name="settings_watch_wake_detail">Solange die App der Uhr sichtbar ist, kann die Uhr in den ersten 5 Sekunden zuhören, nachdem ihr Bildschirm angegangen ist, mit der Spracherkennung der Uhr. Bei nicht sichtbarer App hört sie nur zu, wenn an der Uhr „Aktivierungswort im Hintergrund“ eingeschaltet ist; das Zuhören im Hintergrund verwendet nur den On-Device-Erkenner von Android. Bei sichtbarer App wird ohne den On-Device-Erkenner von Android der Erkennungsdienst des Geräts verwendet, der das Netzwerk nutzen kann: Offline ist nicht garantiert.</string>
+    <string name="settings_wake_phrases">Aktivierungswörter</string>
+    <string name="settings_wake_phrases_detail">Durch Leerzeichen getrennt; * steht für Zeichen innerhalb eines Worts. Leer hört weder das Telefon noch die Uhr zu, auch wenn der Schalter an ist.</string>
+    <string name="settings_wake_save">Wörter speichern</string>
+    <string name="settings_wake_end">Ende nach Stille</string>
+    <string name="settings_wake_end_detail">Nur für Anfragen, die ein Aktivierungswort gestartet hat.</string>
+    <string name="settings_wake_seconds">%1$s Sekunden</string>
+    <string name="settings_wake_state_no_microphone">Erlaube das Mikrofon, um das Aktivierungswort am Telefon einzuschalten.</string>
+    <string name="settings_wake_state_no_notifications">Erlaube Benachrichtigungen, um das Aktivierungswort im Hintergrund einzuschalten.</string>
 </resources>

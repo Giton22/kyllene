@@ -1,17 +1,27 @@
 package dev.hermeskotlin.android.wear
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioManager
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import dev.hermeskotlin.android.pebble.PebbleOutbox
 import dev.hermeskotlin.android.pebble.PebbleRequests
 import dev.hermeskotlin.android.pebble.PebbleRinger
 import dev.hermeskotlin.android.pebble.RoutingOutbox
+import dev.hermeskotlin.android.wake.PhoneWakeController
+import dev.hermeskotlin.android.wake.PhoneWakeStandbyKeeper
+import dev.hermeskotlin.android.wake.pluggedIn
+import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.calls.PhoneCallModel
 import dev.hermeskotlin.ui.chat.decodeImageBitmap
+import dev.hermeskotlin.ui.voice.BackgroundWakeVoiceKeepAlive
 import dev.hermeskotlin.ui.voice.CatalogueWatchCallWords
+import dev.hermeskotlin.ui.voice.PhoneBackgroundVoiceOwner
 import dev.hermeskotlin.ui.voice.WatchCalls
 import dev.hermeskotlin.wearlink.CallPicture
 import java.io.ByteArrayOutputStream
@@ -33,11 +43,69 @@ val wearModule = module {
     single { PebbleRequests(get(), get(), get(), get(), get()) }
     single { PebbleRinger(androidContext(), get(), get(), get(), get()) }
     single { WatchRelay(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), CatalogueWatchCallWords) }
+    single { PhoneWakeStandbyKeeper(androidContext()) }
+    single { wakeVoiceKeepAlive(get()) }
+    single {
+        val ctx = androidContext()
+        val standby = get<PhoneWakeStandbyKeeper>()
+        PhoneBackgroundVoiceOwner(
+            host = get(),
+            gateways = get(),
+            auth = get(),
+            connection = get(),
+            settings = get(),
+            audio = get(),
+            recorder = get(),
+            player = get(),
+            appScope = get(),
+            keepAlive = get(),
+            speechStreams = getOrNull(),
+            deviceLock = getOrNull() ?: DeviceLock.None,
+            liveCalls = getOrNull(),
+            canRecord = {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+                    ctx.getSystemService(AudioManager::class.java)?.isMicrophoneMute != true
+            },
+            standbyArmed = standby.armed,
+            charging = { pluggedIn(ctx) },
+        )
+    }
+    // The phone's wake phrase, foreground and optional on-device background standby.
+    single {
+        val owner = get<PhoneBackgroundVoiceOwner>()
+        PhoneWakeController(
+            context = androidContext(),
+            settings = get(),
+            visibility = get(),
+            relay = get(),
+            standby = get(),
+            backgroundWake = { endMs -> owner.startWake(endMs) },
+            backgroundReady = { owner.canStartWake() },
+            sustainedWake = { endMs -> owner.startWake(endMs, sustained = true) },
+            sustainedReady = { owner.canStartWake(sustained = true) },
+            sustainedStarting = owner::wakeStarting,
+            onStopBackgroundCapture = owner::onStandbyStopped,
+            onScreenOffCapture = owner::onScreenOff,
+        )
+    }
     single { WatchCalls(get(), get(), get(), get(), get(), ::callThumbnail) }
     single { WearRequests(get(), get()) }
     // A call for an answer picked up on the phone holds its chat as a call from the watch does.
     viewModelOf(::PhoneCallModel)
 }
+
+/**
+ * What holds a capture or call the phone's wake phrase started out of view. The stock voice service isn't asked for:
+ * Android doesn't let a microphone service start from the background. The standby service, admitted while the app was
+ * in view, carries the capture and a held call.
+ */
+internal fun wakeVoiceKeepAlive(standby: PhoneWakeStandbyKeeper) = BackgroundWakeVoiceKeepAlive(
+    voiceKeepAlive = null,
+    standbyArmed = standby.armed,
+    voiceServiceAdmitted = { false },
+    retainLive = standby::retainCall,
+    releaseLive = standby::releaseCall,
+)
 
 internal fun callThumbnail(bytes: ByteArray): ByteArray? {
     val bitmap = decodeImageBitmap(bytes, CallPicture.MAX_EDGE)?.asAndroidBitmap() ?: return null

@@ -56,6 +56,7 @@ internal class LiveConversation(
     private val opener: String? = null,
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
+    private val onStarted: () -> Unit = {},
 ) {
     private val transcript = ArrayList<LiveFragment>()
     private var eventSeq = 0
@@ -220,6 +221,7 @@ internal class LiveConversation(
                         break
                     }
                     LiveEvent.Started -> {
+                        onStarted()
                         onConnectionResult()
                         started.complete(Unit)
                     }
