@@ -49,6 +49,7 @@ import dev.hermeskotlin.core.chat.regenerateTarget
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
+import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.CaughtUp
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionsApi
@@ -983,6 +984,12 @@ class ChatViewModel(
         val chat = session.value ?: return
         viewModelScope.launch { chat.setFast(on) }
     }
+
+    /** Files reads the gateway directly. It has no reason to page the open transcript. */
+    internal suspend fun readChatFiles(owner: ChatTarget, storedId: String, offset: Int, limit: Int): List<SessionMessage>? =
+        (sessions.messages(
+            owner.gateway.gatewayUrl, storedId, limit, owner.profile, offset, inlineImages = false,
+        ) as? ApiResult.Success)?.value?.messages
 
     private val mediaCache = mutableMapOf<Triple<GatewayUrl, String?, String>, ByteArray>()
 

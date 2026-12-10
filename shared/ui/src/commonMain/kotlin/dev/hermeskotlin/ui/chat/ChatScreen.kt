@@ -305,6 +305,7 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
@@ -500,13 +501,13 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
-    val filesShown = filesOpen && ownsTranscript
+    val filesSessionId = state.storedSessionId?.takeIf { filesOpen && ownsTranscript }
     val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || filesShown || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || (previewing != null && !docked)
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
@@ -787,20 +788,23 @@ fun ChatScreen(
         onAction = viewModel::runControl,
         onDismiss = { controlOpen = false },
     )
-    if (filesShown) {
-        CompositionLocalProvider(
-            LocalMediaLoader provides { source -> viewModel.loadMedia(source, target) },
-        ) {
-            ChatFilesScreen(
-                title = target.bot?.label ?: state.title ?: target.title.orEmpty(),
-                state = state,
-                onDismiss = onCloseFiles,
-                onLoadOlder = { transcript.session?.loadOlder() == true },
-                loadThumbnail = { viewModel.loadMedia(it, target, cacheResult = false) },
-                widgetFiles = transcript.widgetFiles,
-                loadFile = { viewModel.previewFile(it, target) },
-                downloadFile = { viewModel.downloadFile(it, target) },
-            )
+    filesSessionId?.let { id ->
+        key(conversationKey, id, target.nonce) {
+            val history = remember(viewModel) {
+                ChatFilesHistory { offset, limit -> viewModel.readChatFiles(target, id, offset, limit) }
+            }
+            CompositionLocalProvider(LocalMediaLoader provides { source -> viewModel.loadMedia(source, target) }) {
+                ChatFilesScreen(
+                    title = target.bot?.label ?: state.title ?: target.title.orEmpty(),
+                    history = history,
+                    fallbackMessages = state.messages,
+                    onDismiss = onCloseFiles,
+                    loadThumbnail = { viewModel.loadMedia(it, target, cacheResult = false) },
+                    widgetFiles = transcript.widgetFiles,
+                    loadFile = { viewModel.previewFile(it, target) },
+                    downloadFile = { viewModel.downloadFile(it, target) },
+                )
+            }
         }
     }
     // A linked picture opens in the picture viewer, like one the reply delivered. A file docked in the rail has it.

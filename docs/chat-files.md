@@ -1,9 +1,11 @@
 # Chat files
 
-Open the top-right chat options in a regular chat or Bot Chat, then choose **Files**. This lets you find an earlier picture or document without scrolling through the conversation.
+Open the top-right chat options in a regular chat or Bot Chat, then choose **Files**. Use **Images** to browse pictures and **Other files** for documents and other attachments.
 
-**Images** shows thumbnails from newest reply to oldest. Open a thumbnail to use the image viewer. **Other files** lists the agent’s other deliveries with their reply dates, save and share actions, and previews for gateway files. If only the latest messages are loaded, **Load earlier messages** reads the next page of the chat.
+**On device** lists files in the Kyllene save folders across conversations. On Android, it uses the app's visible items in `Pictures/Kyllene` and `Download/Kyllene`. Desktop can show files in the conventional Kyllene subfolders of Pictures, Downloads and Documents when the app has access to them. A sandbox can restrict the folders available to Kyllene. Save locations selected elsewhere are available through the device's file browser. Selecting a saved file opens it through the device.
 
-The screen uses the same media extraction as the transcript. It shows the latest delivery for each source in the selected chat. Generated images appear once when the tool result and reply text refer to the same image. External image thumbnails require the same consent as in chat.
+**From chat** shows up to 24 distinct files at a time in the selected tab, newest first. **Show more** looks for up to 24 older matches, reading a bounded number of history pages per tap. It keeps looking from the last page it reached when matching files are sparse. Browsing does not load pages into the transcript or move your place in the chat.
 
-Files still live where the agent delivered them. Kyllene reads them through its usual file and image routes, so availability depends on the gateway or source. The chat's saved transcript can still list a file whose contents are unavailable.
+The screen uses the transcript's media parser. It keeps the latest occurrence of each source and avoids listing a generated image again when the reply echoes its path. Images open in the existing viewer. The file rows use the usual preview, save and share actions. External images wait for consent.
+
+The chat section reads the files from their original sources. A removed or expired source can leave an unavailable item in the browser.

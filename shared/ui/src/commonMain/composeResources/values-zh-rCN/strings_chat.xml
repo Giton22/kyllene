@@ -37,9 +37,12 @@
     <string name="chat_shared_no_files">此聊天中没有其他文件。</string>
     <string name="chat_shared_no_images_yet">已加载的消息中没有图片。</string>
     <string name="chat_shared_no_files_yet">已加载的消息中没有其他文件。</string>
-    <string name="chat_shared_load_earlier">加载更早的消息</string>
+    <string name="chat_shared_on_device">此设备上</string>
+    <string name="chat_shared_from_chat">来自聊天</string>
+    <string name="chat_shared_show_more">显示更多</string>
+    <string name="chat_shared_no_device_files">此标签页中没有已保存的文件。</string>
+    <string name="chat_shared_device_unavailable">无法读取已保存的文件。</string>
     <string name="chat_shared_earlier_failed">无法加载更早的消息。</string>
-    <string name="chat_shared_history_unavailable">部分聊天记录可能无法查看。</string>
     <string name="chat_shared_unavailable">图片不可用</string>
     <string name="chat_shared_web_image">外部图片</string>
     <string name="chat_kind_file">文件</string>

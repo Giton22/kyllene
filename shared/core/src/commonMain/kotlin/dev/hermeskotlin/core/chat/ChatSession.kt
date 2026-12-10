@@ -3571,9 +3571,9 @@ class ChatSession(
      * Loads the page of the transcript before the loaded rows, when there is one, as the reader nears the top.
      * Its messages go above the ones shown, which keep their keys, so the list stays where it was.
      */
-    suspend fun loadOlder(): Boolean {
-        if (_state.value.loadingOlder) return true
-        return loadOlderPage(HISTORY_PAGE)
+    suspend fun loadOlder() {
+        if (_state.value.loadingOlder) return
+        loadOlderPage(HISTORY_PAGE)
     }
 
     /**

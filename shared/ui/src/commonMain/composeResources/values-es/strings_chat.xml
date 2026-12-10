@@ -37,9 +37,12 @@
     <string name="chat_shared_no_files">No hay otros archivos en este chat.</string>
     <string name="chat_shared_no_images_yet">No hay imágenes en los mensajes cargados hasta ahora.</string>
     <string name="chat_shared_no_files_yet">No hay otros archivos en los mensajes cargados hasta ahora.</string>
-    <string name="chat_shared_load_earlier">Cargar mensajes anteriores</string>
+    <string name="chat_shared_on_device">En este dispositivo</string>
+    <string name="chat_shared_from_chat">Del chat</string>
+    <string name="chat_shared_show_more">Mostrar más</string>
+    <string name="chat_shared_no_device_files">No hay archivos guardados en esta pestaña.</string>
+    <string name="chat_shared_device_unavailable">No se pudieron leer los archivos guardados.</string>
     <string name="chat_shared_earlier_failed">No se pudieron cargar los mensajes anteriores.</string>
-    <string name="chat_shared_history_unavailable">Puede que parte del historial del chat no esté disponible.</string>
     <string name="chat_shared_unavailable">Imagen no disponible</string>
     <string name="chat_shared_web_image">Imagen externa</string>
     <string name="chat_kind_file">Archivo</string>
