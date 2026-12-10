@@ -169,7 +169,7 @@ class WatchRelay(
     private var sessionGateway: GatewayUrl? = null
     private var sessionProfile: String? = null
     private var sessionScope: CoroutineScope? = null
-    private var turn: Job? = null
+    @kotlin.concurrent.Volatile private var turn: Job? = null
     private var turnAskId: String? = null
     private val turnLock = Mutex()
     private var heldChat: String? = null
@@ -225,6 +225,8 @@ class WatchRelay(
                             releaseHeldChatLater()
                         }
                     }
+                }.also { job ->
+                    if (grant != null) job.invokeOnCompletion { wakeClaims.closeWatch(grant) }
                 }
                 null
             }
@@ -361,13 +363,14 @@ class WatchRelay(
             if (claim.withdrawn) wakeClaims.withdraw(claim.id, node)
             return
         }
+        val epoch = wakeClaims.watchEpoch(node)
         val came = claimClock()
         // A new claim from the watch that has one open: what that one started is over there, its word of it lost.
         wakeClaims.closeWatch(node) { it != claim.id }
         scope.launch {
             // Phone Voice going (started by hand, say): the watch doesn't start beside it, whatever claim is held.
             val chat = wakeTarget(claim)
-            val granted = chat != null && !phoneVoiceGoing() && wakeClaims.claimWatch(node, claim, chat, came)
+            val granted = chat != null && !phoneVoiceGoing() && wakeClaims.claimWatch(node, claim, chat, came, epoch)
             outbox.sendSafely(node, WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(claim.id, granted)))
         }
     }
@@ -377,7 +380,7 @@ class WatchRelay(
      * it started is over may have been lost with the link.
      */
     fun watchGone(node: String) {
-        wakeClaims.closeWatch(node)
+        wakeClaims.watchGone(node)
     }
 
     /** Releases an unused grant when the watch's request cannot start. */
@@ -388,13 +391,17 @@ class WatchRelay(
     private fun takeWakeStart(node: String?, id: String, chatId: String?, botProfile: String?, scope: WatchScope?): WakeClaims.WatchGrant? {
         val grant = node?.let { wakeClaims.takeWatch(it, id) } ?: return null
         val claim = grant.claim
-        if (chatId == claim.chatId && botProfile == claim.botProfile && scope == claim.scope) return grant
+        if (!phoneVoiceGoing() && chatId == claim.chatId && botProfile == claim.botProfile && scope == claim.scope) return grant
         wakeClaims.withdraw(id)
         return null
     }
 
     private suspend fun wakeTargetStillReady(grant: WakeClaims.WatchGrant): Boolean =
         wakeTarget(grant.claim) == grant.chatId && wakeClaims.isOpen(grant)
+
+    /** Checks the granted target again before the watch's Live session opens. */
+    suspend fun wakeCallStillReady(chat: CallChat.Ready): Boolean =
+        chat.wakeGrant?.let { wakeTargetStillReady(it) } ?: true
 
     /**
      * The chat the watch's wake [claim] can start in, the one selected there as the phrase was heard: on
@@ -486,7 +493,7 @@ class WatchRelay(
             return openCallChat(chatId, botProfile, defaultRequestId, node, scope, incoming, backgroundWake, grant)
                 .also { ready = it is CallChat.Ready }
         } finally {
-            if (!ready && grant != null) wakeClaims.withdraw(grant.claim.id)
+            if (!ready && grant != null) wakeClaims.closeWatch(grant)
         }
     }
 
@@ -589,7 +596,7 @@ class WatchRelay(
             if (created) turnLock.withLock { if (_session.value === session) closeSession(session) }
             return failCall(failure)
         }
-        return CallChat.Ready(session, gateway, profile)
+        return CallChat.Ready(session, gateway, profile, grant)
     }
 
     suspend fun callPicture(chat: CallChat.Ready): ByteArray? = withTimeoutOrNull(3_000) {
@@ -690,7 +697,8 @@ class WatchRelay(
         scope.launch { turnLock.withLock { if (heldChat != storedId) holdChat(storedId) } }
     }
 
-    fun callEnded() {
+    fun callEnded(chat: CallChat.Ready? = null) {
+        chat?.wakeGrant?.let(wakeClaims::closeWatch)
         val left = calls.updateAndFetch { (it - 1).coerceAtLeast(0) }
         refreshBusy()
         if (left == 0) scope.launch { turnLock.withLock { releaseHeldChatLater() } }
@@ -793,16 +801,12 @@ class WatchRelay(
 
     private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?, grant: WakeClaims.WatchGrant?) {
         var seq = 0
-        var submitted = false
         var last = ReplyUpdate(ask.id, ReplyPhase.Sending, chatId = ask.chatId)
         suspend fun tell(update: ReplyUpdate) {
             last = update.copy(seq = ++seq)
             outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(last))
         }
-        suspend fun fail(message: String) {
-            if (!submitted && grant != null) wakeClaims.withdraw(grant.claim.id)
-            tell(last.copy(phase = ReplyPhase.Failed, error = message, activity = null))
-        }
+        suspend fun fail(message: String) = tell(last.copy(phase = ReplyPhase.Failed, error = message, activity = null))
 
         val saved = gateways.current()
         if (saved == null || !auth.hasStoredSession(saved.gatewayUrl) || connection.state.value is ConnectionState.SessionExpired) {
@@ -891,7 +895,6 @@ class WatchRelay(
             return fail(words.say(WatchCallLine.ConversationChanged))
         }
         if (!sent) return fail(session.state.value.error ?: "Couldn't send that.")
-        submitted = true
         session.state.value.storedSessionId?.let(::holdChat)
 
         // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
@@ -1045,7 +1048,8 @@ class WatchRelay(
 
 /** The watch's chat for a live call: [Ready] with what the call runs in, or [Failed] with why not. */
 sealed interface CallChat {
-    data class Ready(val session: ChatSession, val gateway: GatewayUrl, val profile: String?) : CallChat
+    data class Ready(val session: ChatSession, val gateway: GatewayUrl, val profile: String?,
+        internal val wakeGrant: WakeClaims.WatchGrant? = null) : CallChat
     data class Failed(val message: String) : CallChat
 }
 

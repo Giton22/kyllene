@@ -49,9 +49,6 @@ class MainActivity : ComponentActivity() {
 
     private val app get() = HeraldWatch.of(this)
     private val recorder = WatchRecorder()
-    private val takeRecording: suspend ((Float) -> Unit, Long?) -> ByteArray? = { onLevel, silenceMs ->
-        if (silenceMs == null) recorder.record(onLevel) else recorder.record(onLevel, silenceMs)
-    }
     private val listening = MutableStateFlow(Listening())
     private var recordingJob: Job? = null
     private var defaultCallJob: Job? = null
@@ -492,7 +489,10 @@ class MainActivity : ComponentActivity() {
                     return@launch
                 }
                 opened?.complete(true)
-                recordAsk(listening, generation, { app.link.profileReset.value }, { onLevel -> takeRecording(onLevel, silenceMs) }) { audio ->
+                val take: suspend ((Float) -> Unit) -> ByteArray? = { onLevel ->
+                    if (silenceMs == null) recorder.record(onLevel) else recorder.record(onLevel, silenceMs)
+                }
+                recordAsk(listening, generation, { app.link.profileReset.value }, take) { audio ->
                     if (wakeChat != null && !wakeChat.sameChat(app.store.chat.value)) {
                         listening.value = Listening(error = WatchLine.Res(R.string.wear_history_selection_changed))
                     } else if (wakeClaim != null) {

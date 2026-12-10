@@ -3,6 +3,7 @@ package dev.hermeskotlin.wearlink
 import kotlinx.coroutines.CancellationException
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.updateAndFetch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -179,8 +180,10 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
     private data class Held(val id: String, val at: Long, val watch: WatchGrant? = null,
         val open: Boolean = watch != null, val used: Boolean = false)
 
-    private data class State(val held: Held? = null, val discarded: List<String> = emptyList()) {
+    private data class State(val held: Held? = null, val discarded: List<String> = emptyList(),
+        val watchEpochs: Map<String, Long> = emptyMap()) {
         fun discarding(id: String) = if (id in discarded) discarded else (discarded + id).takeLast(WITHDRAWN_KEPT)
+        fun watchEpoch(node: String) = watchEpochs[node] ?: 0L
     }
 
     // Asked from the phone's main thread and the relay's coroutines alike: one compare-and-set decides.
@@ -188,12 +191,15 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
 
     fun claim(id: String, at: Long = now()): Boolean = claim(Held(id, at))
 
-    fun claimWatch(node: String, claim: WakeClaim, chatId: String, at: Long): Boolean =
-        claim(Held(claim.id, at, WatchGrant(node, claim, chatId)))
+    fun watchEpoch(node: String): Long = state.load().watchEpoch(node)
 
-    private fun claim(next: Held): Boolean {
+    fun claimWatch(node: String, claim: WakeClaim, chatId: String, at: Long, epoch: Long): Boolean =
+        claim(Held(claim.id, at, WatchGrant(node, claim, chatId)), epoch)
+
+    private fun claim(next: Held, epoch: Long = 0L): Boolean {
         while (true) {
             val before = state.load()
+            if (next.watch != null && before.watchEpoch(next.watch.node) != epoch) return false
             val current = before.held
             if (current?.id == next.id) return current.watch?.node == next.watch?.node && current.watch?.claim == next.watch?.claim
             if (next.id in before.discarded) return false
@@ -213,19 +219,36 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
             val current = before.held?.takeIf { it.id == id && it.open && !it.used } ?: return null
             val grant = current.watch?.takeIf { it.node == node } ?: return null
             // Keep the id after the hold ends too, so a late retry of the claim cannot reset its use.
-            if (state.compareAndSet(before, State(current.copy(used = true), before.discarding(id)))) return grant
+            if (state.compareAndSet(before, before.copy(held = current.copy(used = true), discarded = before.discarding(id)))) return grant
         }
     }
 
     fun isOpen(grant: WatchGrant): Boolean = state.load().held?.let { it.watch === grant && it.open } == true
 
     /** Stops holding a watch's grant open; the ordinary time for deduplicating an utterance still applies. */
-    fun closeWatch(node: String, matches: (String) -> Boolean = { true }) {
+    fun closeWatch(node: String, matches: (String) -> Boolean = { true }) =
+        closeWatchMatching { it.node == node && matches(it.claim.id) }
+
+    fun closeWatch(grant: WatchGrant) = closeWatchMatching { it === grant }
+
+    private fun closeWatchMatching(matches: (WatchGrant) -> Boolean) {
         while (true) {
             val before = state.load()
             val current = before.held ?: return
-            if (!current.open || current.watch?.node != node || !matches(current.id)) return
+            val grant = current.watch ?: return
+            if (!current.open || !matches(grant)) return
             if (state.compareAndSet(before, before.copy(held = current.copy(open = false)))) return
+        }
+    }
+
+    /** Invalidates pending lookups and closes the node's grant in the same state update. */
+    fun watchGone(node: String) {
+        state.updateAndFetch { before ->
+            val held = before.held
+            before.copy(
+                held = if (held != null && held.open && held.watch?.node == node) held.copy(open = false) else held,
+                watchEpochs = before.watchEpochs + (node to (before.watchEpoch(node) + 1)),
+            )
         }
     }
 
@@ -238,7 +261,7 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
             val before = state.load()
             val held = before.held
             if (held != null && held.id == id && node != null && held.watch?.node != node) return
-            if (state.compareAndSet(before, State(held?.takeUnless { it.id == id }, before.discarding(id)))) return
+            if (state.compareAndSet(before, before.copy(held = held?.takeUnless { it.id == id }, discarded = before.discarding(id)))) return
         }
     }
 }

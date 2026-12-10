@@ -87,7 +87,6 @@ class WatchCalls(
             val previous = running
             if ((start.backgroundWake || start.wakeClaim != null) && previous?.isCompleted == false) {
                 try {
-                    start.wakeClaim?.let { relay.refuseWakeStart(node, it) }
                     val refused = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = CatalogueWatchCallWords.say(WatchCallLine.OnAnotherCall))
                     outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(refused))
                 } finally {
@@ -108,7 +107,7 @@ class WatchCalls(
                     if (call === held) call = null
                 }
             }
-            job.invokeOnCompletion { relay.callEnded() }
+            job.invokeOnCompletion { relay.callEnded(held.chat) }
             running = job
         }
     }
@@ -154,6 +153,7 @@ class WatchCalls(
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }
+        held.chat = chat
         if (held.over) return
         val callScope = WatchScope(chat.gateway.value, chat.profile)
         // A slow connection can show the photo once this update arrives. If it stalls, Live will also carry it.
@@ -234,6 +234,10 @@ class WatchCalls(
                         error(getString(Res.string.watch_call_target_changed))
                     }
                     if (agent?.isPending == false) error(getString(Res.string.watch_call_lost))
+                    if (start.wakeClaim != null) {
+                        if (!relay.wakeCallStillReady(chat)) error(getString(Res.string.watch_call_conversation_changed))
+                        if (held.over) error(getString(Res.string.watch_call_lost))
+                    }
                     when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
                         is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(result))
@@ -255,6 +259,7 @@ class WatchCalls(
 
     /** The watch's call as [LiveConversation] sees it: the model's events come from the watch, and go back to it. */
     private inner class WatchHeldCall(val id: String, private val node: String, private val offer: String) : LiveCall {
+        var chat: CallChat.Ready? = null
         var onAnswer: (suspend (String) -> Unit)? = null
 
         /** Hung up on the watch. */

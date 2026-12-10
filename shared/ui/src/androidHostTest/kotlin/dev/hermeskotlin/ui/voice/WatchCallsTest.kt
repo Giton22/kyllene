@@ -28,6 +28,7 @@ import dev.hermeskotlin.wearlink.CallPhase
 import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
 import dev.hermeskotlin.wearlink.CallUpdate
+import dev.hermeskotlin.wearlink.WakeClaim
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
@@ -61,7 +62,9 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalAtomicApi::class)
@@ -128,6 +131,8 @@ class WatchCallsTest {
     private data class Harness(
         val calls: WatchCalls,
         val outbox: RecordingOutbox,
+        val relay: WatchRelay,
+        val liveRequested: CompletableDeferred<Unit>,
         val connection: GatewayConnection,
         val bg: CoroutineScope,
     ) {
@@ -141,8 +146,12 @@ class WatchCallsTest {
         outbox: RecordingOutbox = RecordingOutbox(),
         thumbnail: (ByteArray) -> ByteArray? = { byteArrayOf(7, 8, 9) },
         onAvatar: suspend () -> String = { """{"found":true,"data":"AQID"}""" },
+        chatExists: () -> Boolean = { true },
+        onLiveStatus: () -> Unit = {},
+        liveSdp: String = "v=0",
     ): Harness {
         val bg = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val liveRequested = CompletableDeferred<Unit>()
         val store = InMemoryKeyValueStore()
         val cookies = PersistentCookiesStorage(store)
         val tokens = NativeTokens(store).apply {
@@ -153,9 +162,20 @@ class WatchCallsTest {
             MockEngine { request ->
                 when (request.url.encodedPath) {
                     "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, jsonHeaders)
-                    "/api/audio/voice-live/status" -> respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, jsonHeaders)
-                    "/api/audio/voice-live/session" -> respond("""{"transport":{"sdp":"v=0"}}""", HttpStatusCode.OK, jsonHeaders)
+                    "/api/audio/voice-live/status" -> {
+                        onLiveStatus()
+                        respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, jsonHeaders)
+                    }
+                    "/api/audio/voice-live/session" -> {
+                        liveRequested.complete(Unit)
+                        respond("""{"transport":{"sdp":"$liveSdp"}}""", HttpStatusCode.OK, jsonHeaders)
+                    }
                     "/api/sessions/tip" -> respond("""{"session_id":"tip","messages":[]}""", HttpStatusCode.OK, jsonHeaders)
+                    "/api/sessions/tip/messages" -> if (chatExists()) {
+                        respond("""{"session_id":"tip","messages":[]}""", HttpStatusCode.OK, jsonHeaders)
+                    } else {
+                        respond("""{"detail":"Session not found"}""", HttpStatusCode.NotFound, jsonHeaders)
+                    }
                     else -> respond("{}", HttpStatusCode.OK, jsonHeaders)
                 }
             },
@@ -192,12 +212,100 @@ class WatchCallsTest {
             ProfilesApi(client),
         )
         val calls = WatchCalls(relay, audio, outbox, bg, thumbnail = thumbnail)
-        return Harness(calls, outbox, connection, bg)
+        return Harness(calls, outbox, relay, liveRequested, connection, bg)
     }
 
     private suspend fun waitUntil(condition: () -> Boolean) {
         withTimeout(5_000) {
             while (!condition()) delay(10)
+        }
+    }
+
+    private suspend fun Harness.grantedWakeCall(): CallStart {
+        val scope = WatchScope(gatewayUrl.value)
+        val claim = WakeClaim("watch-1", chatId = "tip", scope = scope)
+        relay.wakeClaim("watch", claim)
+        waitUntil { outbox.messages.any { it.first == WearPaths.WAKE_CLAIM } }
+        val answer = outbox.messages.single { it.first == WearPaths.WAKE_CLAIM }.second
+        assertEquals(true, WearJson.decode<WakeClaim>(answer)?.granted)
+        return CallStart("wake-call", "tip", "offer", scope = scope, wakeClaim = claim.id)
+    }
+
+    @Test
+    fun wakeCallForAChatDeletedAfterTheGrantDoesNotStartLive() = runBlocking {
+        val deleted = CompletableDeferred<Unit>()
+        val h = harness(chatExists = { !deleted.isCompleted })
+        try {
+            val start = h.grantedWakeCall()
+            deleted.complete(Unit)
+
+            h.calls.start("watch", start)
+            waitUntil { h.outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+
+            assertNull(h.relay.session.value)
+            assertFalse(h.liveRequested.isCompleted)
+            assertFalse(h.outbox.callUpdates().any { it.phase == CallPhase.Live })
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun aFailedWakeCallReleasesItsGrantAfterTheDedupTime() = runBlocking {
+        val h = harness(liveSdp = "")
+        try {
+            h.calls.start("watch", h.grantedWakeCall())
+            waitUntil { !h.relay.onCall && h.outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+
+            assertTrue(h.liveRequested.isCompleted)
+            assertFalse(h.relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1", at = 0L))
+            assertTrue(h.relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "2", at = Long.MAX_VALUE))
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun aDuplicateWakeCallWhileTheFirstIsStartingLeavesItsGrantAlone() = runBlocking {
+        val connecting = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val outbox = RecordingOutbox { path, data ->
+            if (path == WearPaths.CALL_UPDATE) {
+                val update = WearJson.decode<CallUpdate>(data)
+                if (update?.phase == CallPhase.Connecting && update.scope == null) {
+                    connecting.complete(Unit)
+                    proceed.await()
+                }
+            }
+        }
+        val h = harness(outbox = outbox)
+        try {
+            val start = h.grantedWakeCall()
+            h.calls.start("watch", start)
+            withTimeout(5_000) { connecting.await() }
+            h.calls.start("watch", start)
+            waitUntil { outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+
+            proceed.complete(Unit)
+            waitUntil { outbox.callUpdates().any { it.phase == CallPhase.Live } }
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun wakeCallForAChatDeletedDuringLiveStatusDoesNotStartLive() = runBlocking {
+        val deleted = CompletableDeferred<Unit>()
+        val h = harness(chatExists = { !deleted.isCompleted }, onLiveStatus = { deleted.complete(Unit) })
+        try {
+            h.calls.start("watch", h.grantedWakeCall())
+            waitUntil { h.outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+
+            assertTrue(deleted.isCompleted)
+            assertFalse(h.liveRequested.isCompleted)
+            assertFalse(h.outbox.callUpdates().any { it.phase == CallPhase.Live })
+        } finally {
+            h.close()
         }
     }
 

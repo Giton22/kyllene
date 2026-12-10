@@ -68,16 +68,21 @@ class WatchWakeRelayTest {
 
     private data class Setup(val relay: WatchRelay, val outbox: Outbox, val settings: SettingsStore, val gateway: FakeGateway)
 
-    private suspend fun TestScope.setup(transcribe: suspend () -> Unit = {}): Setup {
+    private suspend fun TestScope.setup(onMessages: suspend () -> Unit = {}, transcribe: suspend () -> Unit = {}): Setup {
         val store = InMemoryKeyValueStore()
         val gateway = FakeGateway(backgroundScope).apply {
             ready = { FakeGateway.QUIET_READY }
+            answer = { call ->
+                if (call.method == "session.resume") """{"session_id":"runtime","running":false}""" else "{}"
+            }
             http = { request ->
                 val path = request.url.encodedPath
                 if (path.endsWith("/transcribe")) transcribe()
                 val chat = path.removePrefix("/api/sessions/").removeSuffix("/messages")
+                val messages = path.startsWith("/api/sessions/") && path.endsWith("/messages")
+                if (messages) onMessages()
                 when {
-                    !path.startsWith("/api/sessions/") || !path.endsWith("/messages") -> json("{}")
+                    !messages -> json("{}")
                     chat in gone -> json("""{"detail":"Session not found"}""", HttpStatusCode.NotFound)
                     else -> json("""{"session_id":"$chat","messages":[]}""")
                 }
@@ -147,7 +152,9 @@ class WatchWakeRelayTest {
         assertNull(relay.session.value)
         assertTrue(gateway.sent("session.resume").isEmpty())
         assertTrue(gateway.sent("session.create").isEmpty())
-        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
+        claimTime += WAKE_CLAIM_TTL_MS + 1
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "2"))
     }
 
     @Test
@@ -175,6 +182,34 @@ class WatchWakeRelayTest {
         assertIs<CallChat.Failed>(relay.chatForCall("stored", node = "watch", scope = scope, wakeClaim = "watch-1"))
         assertEquals(1, transcriptions)
         assertFalse(cancelled, "the first request is still going")
+    }
+
+    @Test
+    fun aRingAnsweredOnThePhoneReleasesTheCancelledWatchTurnsGrant() = runTest {
+        val transcribing = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val (relay, outbox, _) = setup {
+            transcribing.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        relay.ask("watch", WatchAsk("ask", chatId = "stored", scope = scope, wakeClaim = "watch-1"), byteArrayOf(1))
+        withTimeout(5_000) { transcribing.await() }
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1", at = WAKE_CLAIM_TTL_MS + 1))
+
+        relay.callStarted()
+        assertIs<CallChat.Ready>(relay.chatForCall("stored", scope = scope, incoming = true))
+        withTimeout(5_000) { cancelled.await() }
+        relay.callEnded()
+
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "2"))
+        claimTime += WAKE_CLAIM_TTL_MS + 1
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "3"))
     }
 
     @Test
@@ -304,6 +339,25 @@ class WatchWakeRelayTest {
     }
 
     @Test
+    fun aGrantedWatchRequestIsRefusedIfPhoneVoiceStartedMeanwhile() = runTest {
+        var phoneVoice = false
+        var transcriptions = 0
+        val (relay, outbox, _) = setup { transcriptions++ }
+        relay.phoneVoiceGoing = { phoneVoice }
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        phoneVoice = true
+
+        relay.ask("watch", WatchAsk("ask", chatId = "stored", scope = scope, wakeClaim = "watch-1"), byteArrayOf(1))
+
+        assertEquals(ReplyPhase.Failed, outbox.reply("ask").phase)
+        assertEquals(0, transcriptions)
+        assertNull(relay.session.value)
+        phoneVoice = false
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
+    }
+
+    @Test
     fun aWatchThatCantStartInItsChatNeverTakesTheUtteranceFromThePhone() = runTest {
         val (relay, outbox, _) = setup()
         gone += "deleted"
@@ -383,6 +437,23 @@ class WatchWakeRelayTest {
         relay.watchGone("watch")
         assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "3"))
         assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "4"), "the same words heard again aren't a second start")
+    }
+
+    @Test
+    fun aWatchThatDropsOutDuringTheTargetLookupIsNotGranted() = runTest {
+        val lookingUp = CompletableDeferred<Unit>()
+        val finishLookup = CompletableDeferred<Unit>()
+        val (relay, outbox, _) = setup(onMessages = {
+            lookingUp.complete(Unit)
+            finishLookup.await()
+        })
+        relay.wakeClaim("watch", claim("watch-1"))
+        withTimeout(5_000) { lookingUp.await() }
+        relay.watchGone("watch")
+        finishLookup.complete(Unit)
+
+        assertEquals(false, outbox.answer())
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
     }
 
     @Test
