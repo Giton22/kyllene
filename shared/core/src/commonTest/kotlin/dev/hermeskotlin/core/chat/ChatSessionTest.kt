@@ -5061,6 +5061,26 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aStandaloneQueuedReplyReturnsInlineIfItsStartCouldBeMissedDuringDisconnect() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"queued"}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("Queued question", replyThreadRoot = 2))
+        val waiting = chat.state.value.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(waiting.queued)
+
+        transport.serverClose(1006)
+        val detached = chat.state.first { it.attachment == Attachment.Detached }
+        assertEquals(waiting.key, detached.unconfirmedThreadNoticeKey)
+        assertFalse(detached.replyThreadMessages(2).any { it.key == waiting.key })
+        assertTrue(detached.replyThreadMessages(null).any { it.key == waiting.key })
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
     fun aStandaloneThreadWithALostAcknowledgmentDoesNotClaimAnIdenticalSavedPrompt() = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf("prompt.submit" to SILENT))
         val sending = backgroundScope.async { chat.submit("Same words", replyThreadRoot = 2) }

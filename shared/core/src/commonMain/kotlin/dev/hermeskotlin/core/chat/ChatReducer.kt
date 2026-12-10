@@ -606,7 +606,7 @@ private fun ChatState.releaseQueuedInOrder(eligible: (ChatMessage.User) -> Boole
     val prompt = messages[index] as ChatMessage.User
     // Legacy queue order can release the waiting bubble, but the anonymous start cannot prove which
     // saved reply will belong to that prompt. Leave the running turn inline.
-    val unconfirmedThread = prompt.replyThreadRoot != null && prompt.submissionId == null && prompt.admissionId == null
+    val unconfirmedThread = prompt.isQueuedThreadWithoutIdentity
     val released = prompt.copy(queued = false, replyThreadRoot = prompt.replyThreadRoot.takeUnless { unconfirmedThread })
     return copy(
         messages = messages.toMutableList().apply { set(index, released) },

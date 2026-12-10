@@ -3203,7 +3203,22 @@ class ChatSession(
                 connectionAttach.value = null
                 _state.update {
                     val state = if (abandoned.isEmpty()) it else it.withLiveReplyThread(null)
-                    state.copy(attachment = Attachment.Detached)
+                    val unidentified = state.messages.filterIsInstance<ChatMessage.User>().lastOrNull { it.isQueuedThreadWithoutIdentity }
+                    if (unidentified == null) {
+                        state.copy(attachment = Attachment.Detached)
+                    } else {
+                        // Its anonymous start may happen off this socket. Keep the accepted prompt in Bot Chat
+                        // without leaving a bubble waiting in the thread after a start we cannot recover.
+                        state.copy(
+                            attachment = Attachment.Detached,
+                            unconfirmedThreadNoticeKey = unidentified.key,
+                            messages = state.messages.map { message ->
+                                if (message is ChatMessage.User && message.isQueuedThreadWithoutIdentity) {
+                                    message.copy(replyThreadRoot = null)
+                                } else message
+                            },
+                        )
+                    }
                 }
                 return@collectLatest
             }

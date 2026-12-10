@@ -103,6 +103,9 @@ fun ChatMessage.replyThreadRoot(links: BotReplyThreads?): Long? =
         replyThreadRowId()?.let(links::rootOf) ?: otherReplyThreadRows().firstNotNullOfOrNull(links::rootOf)
     } ?: localThreadRoot()
 
+internal val ChatMessage.User.isQueuedThreadWithoutIdentity: Boolean
+    get() = queued && replyThreadRoot != null && submissionId == null && admissionId == null
+
 fun ChatState.hasRunningReplyThread(): Boolean {
     if (!running) return false
     if (messages.any { it is ChatMessage.Assistant && it.streaming && it.replyThreadRoot != null }) return true
