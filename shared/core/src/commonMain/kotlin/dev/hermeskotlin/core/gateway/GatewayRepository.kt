@@ -22,12 +22,21 @@ data class SavedGateway(
      */
     val clientCertAlias: String? = null,
     /**
+     * An address for the gateway on its own network (a LAN or Tailnet name), opened while the device is on that
+     * network; null reaches it at [url] always. Its session, chats and profiles stay those of [url]. Missing from
+     * gateways stored before this existed.
+     */
+    val localUrl: String? = null,
+    /**
      * Saved gateways with the same [group] are addresses for one machine (a Tailscale name and a LAN address, say),
      * which the app moves between when the one in use stops answering. Null for none, as in older stored gateways.
      */
     val group: String? = null,
 ) {
     val gatewayUrl: GatewayUrl get() = GatewayUrl.parse(url)
+
+    /** [localUrl] when it parses, so a typo in the setting reaches the public address rather than failing. */
+    val localGatewayUrl: GatewayUrl? get() = localUrl?.let(GatewayUrl::parseOrNull)
 
     /** What lists show: the given name, else the address without its scheme. */
     val label: String get() = name?.trim()?.takeIf { it.isNotEmpty() } ?: url.substringAfter("://")
@@ -82,7 +91,12 @@ class GatewayRepository(private val store: KeyValueStore) {
     suspend fun save(gateway: SavedGateway): SavedGateway = edit { list ->
         val existing = list.find(gateway.url)
         val kept = existing?.let {
-            gateway.copy(name = it.name, clientCertAlias = gateway.clientCertAlias ?: it.clientCertAlias, group = it.group)
+            gateway.copy(
+                name = it.name,
+                clientCertAlias = gateway.clientCertAlias ?: it.clientCertAlias,
+                localUrl = gateway.localUrl ?: it.localUrl,
+                group = it.group,
+            )
         } ?: gateway
         list.copy(
             gateways = if (existing == null) list.gateways + kept else list.gateways.map { if (it.url == kept.url) kept else it },
@@ -108,6 +122,16 @@ class GatewayRepository(private val store: KeyValueStore) {
     /** Picks the client certificate to present to [url]; a null [alias] goes back to presenting none. */
     suspend fun setClientCert(url: String, alias: String?) {
         edit { list -> list.copy(gateways = list.gateways.map { if (it.url == url) it.copy(clientCertAlias = alias) else it }) }
+    }
+
+    /** Picks the address [url] is reached at on its own network; blank (or the public address) goes back to none. */
+    suspend fun setLocalUrl(url: String, localUrl: String?) {
+        val trimmed = localUrl?.trim()?.takeIf { it.isNotEmpty() }
+        edit { list ->
+            val gateway = list.find(url) ?: return@edit list
+            val value = trimmed?.takeIf { GatewayUrl.parseOrNull(it) != null && it != gateway.url }
+            list.copy(gateways = list.gateways.map { if (it.url == url) it.copy(localUrl = value) else it })
+        }
     }
 
     /**

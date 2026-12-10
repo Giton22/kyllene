@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** Who is signed in where, for the Settings account and about sections. */
@@ -60,7 +61,20 @@ sealed interface SuggestionsPlugin {
 }
 
 /** "Check connection": the stages done so far, and whether it's still going. */
-data class ConnectionCheckState(val results: Map<CheckStage, StageResult> = emptyMap(), val running: Boolean = false)
+/** What one of a gateway's addresses answered on its own: its [result], in the words the stages use. */
+data class AddressAnswer(val address: String, val result: StageResult)
+
+data class ConnectionCheckState(
+    val results: Map<CheckStage, StageResult> = emptyMap(),
+    val running: Boolean = false,
+    /** The address to use on its own network, probed only when the gateway has one. */
+    val home: AddressAnswer? = null,
+    /** The public address, probed every time: it is the one that has to answer away from home. */
+    val public: AddressAnswer? = null,
+) {
+    /** Both answers, home first, for the list above the stages. */
+    val addresses: List<AddressAnswer> get() = listOfNotNull(home, public)
+}
 
 class SettingsViewModel(
     private val store: SettingsStore,
@@ -88,12 +102,21 @@ class SettingsViewModel(
 
     /** Tests server access, sign-in and the live connection one after another. */
     fun runConnectionCheck() {
-        val url = bound?.gatewayUrl ?: return
+        val gateway = bound ?: return
+        val url = gateway.gatewayUrl
         checkJob?.cancel()
         _check.value = ConnectionCheckState(running = true)
         checkJob = viewModelScope.launch {
-            val report = connectionCheck.run(url) { partial -> _check.value = ConnectionCheckState(partial.results, running = true) }
-            _check.value = ConnectionCheckState(report.results, running = false)
+            // Each address is asked on its own, in parallel with the staged check: a gateway with an address for
+            // its own network wants to know which of the two answers, not only whether the one in use does.
+            val home = gateway.localGatewayUrl?.let { address ->
+                async { AddressAnswer(address.value, connectionCheck.server(address)) }
+            }
+            val public = async { AddressAnswer(url.value, connectionCheck.server(url)) }
+            val report = connectionCheck.run(url) { partial ->
+                _check.value = ConnectionCheckState(partial.results, running = true, home = home?.getCompleted(), public = public.getCompleted())
+            }
+            _check.value = ConnectionCheckState(report.results, running = false, home = home?.await(), public = public.await())
         }
     }
 

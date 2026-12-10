@@ -12,6 +12,8 @@ import dev.hermeskotlin.core.cache.KeystoreSealer
 import dev.hermeskotlin.core.cache.Sealer
 import dev.hermeskotlin.core.cache.offlineDatabase
 import dev.hermeskotlin.core.gateway.MtlsAppContext
+import dev.hermeskotlin.core.gateway.AndroidLocalNetwork
+import dev.hermeskotlin.core.gateway.LocalNetwork
 import dev.hermeskotlin.core.network.AndroidDeviceNetwork
 import dev.hermeskotlin.core.network.DeviceNetwork
 import dev.hermeskotlin.core.settings.WallpaperStore
@@ -42,6 +44,7 @@ import java.io.File
 actual val platformModule: Module = module {
     single<KeyValueStore> { EncryptedKeyValueStore(androidContext()) }
     single<DeviceNetwork> { AndroidDeviceNetwork(androidContext()) }
+    single<LocalNetwork> { AndroidLocalNetwork(androidContext()) }
     // The gateway engine's KeyChain lookup needs an application context at handshake time.
     single<Unit>(createdAtStart = true) { MtlsAppContext.context = androidContext() }
     // The browser sign-in comes back through this link; the app's manifest gives it to HeraldActivity.
