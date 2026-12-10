@@ -71,9 +71,6 @@ import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.ui.voice.LatestVoiceReplies
-import dev.hermeskotlin.ui.voice.VoiceMode
-import dev.hermeskotlin.ui.voice.phoneVoiceMode
-import dev.hermeskotlin.ui.isDesktop
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
@@ -262,7 +259,7 @@ class ChatViewModel(
     nextPromptApi: NextPromptApi? = null,
     /** Keeps Read aloud going with the screen off; without it, leaving the app stops the reading. */
     readAloudKeepAlive: ReadAloudKeepAlive? = null,
-    /** Reads a voice request's later finals while it's the latest input; text sent here is the latest input then. */
+    /** Reads a spoken request's chat's replies while it's the latest input; text sent here is the latest input then. */
     private val latestVoiceReplies: LatestVoiceReplies? = null,
 ) : ViewModel(), ChatActions {
 
@@ -274,7 +271,7 @@ class ChatViewModel(
         liveCalls = liveCalls,
         readAloudVoices = readAloudVoices ?: InMemoryReadAloudVoices(),
         readAloudKeepAlive = readAloudKeepAlive,
-        latestVoiceReplies = latestVoiceReplies,
+        latestInput = latestVoiceReplies,
     )
 
     /** The profile's pet and its gallery. */
@@ -837,17 +834,8 @@ class ChatViewModel(
     fun startVoiceChat(ringback: Boolean = false) {
         val chat = session.value ?: return
         val target = target ?: return
-        val now = settings.settings.value ?: AppSettings()
-        // On the phone, Phone Live picks Talk or a live call for the voice button. Call Hermes (ringback) and the
-        // desktop keep the stock voice chat.
-        voice.startChat(
-            chat,
-            target.gateway.gatewayUrl,
-            target.profile,
-            now.voicePause.millis,
-            ringback = ringback,
-            mode = if (isDesktop || ringback) VoiceMode.Stock else phoneVoiceMode(now.phoneLive),
-        )
+        val pause = (settings.settings.value ?: AppSettings()).voicePause
+        voice.startChat(chat, target.gateway.gatewayUrl, target.profile, pause.millis, ringback = ringback)
     }
 
     /** Starts dictating into the composer, or finishes the dictation in progress. */
@@ -1106,6 +1094,9 @@ class ChatViewModel(
 
     override fun reactToReply(key: String, reaction: ReplyReaction) {
         val chat = session.value ?: return
+        // A reaction that sends a follow-up prompt is text sent; the same one again only clears it, and sends nothing.
+        val reply = chat.state.value.messages.firstOrNull { it is ChatMessage.Assistant && it.key == key } as? ChatMessage.Assistant
+        if (reply == null || reply.userReaction != reaction.emoji && reaction.prompt(reply.text) != null) textSent()
         viewModelScope.launch { chat.react(key, reaction) { session.value === chat } }
     }
 
@@ -1116,9 +1107,10 @@ class ChatViewModel(
         if (idle && _comments.value.isEmpty() && composer.text.isBlank() && _attachments.value.isEmpty()) {
             val comment = newComment(++lastCommentId, source, anchor, note = EXPLAIN_NOTE)
             // A prompt the person sends by hand, not by voice.
-            textSent()
+            val order = textSent()
             viewModelScope.launch {
                 if (chat.submit(formatReview(listOf(comment), ""), emptyList(), queue = false) == SendOutcome.NotSent) {
+                    textRefused(order)
                     _comments.update { listOf(comment) + it }
                 }
             }
@@ -1223,7 +1215,7 @@ class ChatViewModel(
     private fun runCommand(chat: ChatSession, command: SlashCommand) {
         viewModelScope.launch {
             val arg = command.arg
-            suspend fun onGateway() = chat.runCommand(command)?.let { text ->
+            suspend fun onGateway() = chat.runCommand(command, latestVoiceReplies)?.let { text ->
                 if (composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
             }
             when (val route = SlashRoute.of(command.name, catalog())) {
@@ -1241,12 +1233,24 @@ class ChatViewModel(
                 SlashRoute.Help -> chat.showCommandOutput("/help", helpText(catalog()))
                 SlashRoute.Compress -> chat.compress(arg)
                 SlashRoute.Status -> chat.status()
-                SlashRoute.Aside -> chat.askAside(arg)
-                SlashRoute.Background -> chat.runInBackground(arg)
+                // A question asked aside or a task run in the background is typed text sent too.
+                SlashRoute.Aside -> {
+                    if (arg.isNotBlank()) textSent()
+                    chat.askAside(arg)
+                }
+                SlashRoute.Background -> {
+                    if (arg.isNotBlank()) textSent()
+                    chat.runInBackground(arg)
+                }
                 SlashRoute.Steer -> if (arg.isEmpty()) {
                     chat.showCommandOutput("/steer", getString(Res.string.chat_cmd_steer_usage))
-                } else if (chat.steer(arg) == SendOutcome.NotSent) {
-                    giveBack("/steer $arg")
+                } else {
+                    // Its words go into the running turn, as a message sent meanwhile does.
+                    val order = textSent()
+                    if (chat.steer(arg) == SendOutcome.NotSent) {
+                        textRefused(order)
+                        giveBack("/steer $arg")
+                    }
                 }
                 SlashRoute.Reasoning -> when (chat.reasoning(arg)) {
                     // The gateway's display words drive this app's own Thinking toggle too.
@@ -1393,7 +1397,6 @@ class ChatViewModel(
         val comments = _comments.value
         if (text.isBlank() && attachments.isEmpty() && comments.isEmpty()) return
         _editing.value?.let { key ->
-            textSent()
             return if (_editingQueued.value) sendQueuedEdit(chat, key, text, comments) else sendEdit(chat, key, text, comments)
         }
         val command = SlashCommand.parse(text.trim()).takeIf { attachments.isEmpty() }
@@ -1405,8 +1408,8 @@ class ChatViewModel(
             runCommand(chat, command)
             return
         }
-        // A message typed and sent (a slash command isn't one).
-        textSent()
+        // A message typed and sent. The gateway's slash path counts its prompt when it submits one.
+        val order = textSent()
         composer.clearText()
         _attachments.value = emptyList()
         _comments.value = emptyList()
@@ -1427,6 +1430,7 @@ class ChatViewModel(
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) {
+                textRefused(order)
                 giveBack(text)
                 _attachments.update { attachments + it }
                 _comments.update { comments + it }
@@ -1438,7 +1442,7 @@ class ChatViewModel(
         val chat = session.value ?: return
         if (text.isBlank()) return
         // A prompt picked and sent is text too.
-        textSent()
+        val order = textSent()
         val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
         viewModelScope.launch {
             val outcome = when (running) {
@@ -1447,7 +1451,10 @@ class ChatViewModel(
                 // Stopping someone's run from a box in another app is too much; it waits its turn instead.
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
-            if (outcome == SendOutcome.NotSent) giveBack(text)
+            if (outcome == SendOutcome.NotSent) {
+                textRefused(order)
+                giveBack(text)
+            }
         }
     }
 
@@ -1458,9 +1465,13 @@ class ChatViewModel(
             return onResult(SendOutcome.NotSent)
         }
 
+        // A card's answer goes as a message.
+        val order = textSent()
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text)
+            if (outcome == SendOutcome.NotSent) textRefused(order)
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            onResult(outcome)
         }
     }
 
@@ -1507,7 +1518,9 @@ class ChatViewModel(
         if (!canRewind(state)) return
         val prompt = state.regenerateTarget(key) ?: return
         val text = prompt.sentText ?: return
-        viewModelScope.launch { chat.rewind(prompt.key, text) }
+        // The prompt goes again.
+        val order = textSent()
+        viewModelScope.launch { if (chat.rewind(prompt.key, text) == SendOutcome.NotSent) textRefused(order) }
     }
 
     override fun startEdit(key: String) {
@@ -1568,10 +1581,12 @@ class ChatViewModel(
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
         val before = (state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User)?.text
         if (outgoing.trim() == before?.trim()) return cancelEdit()
+        val order = textSent()
         _comments.value = emptyList()
         cancelEdit()
         viewModelScope.launch {
             val outcome = chat.replaceQueued(key, outgoing)
+            if (outcome != QueuedEditOutcome.Replaced) textRefused(order)
             // Answered once another chat is open: its composer, comments and edit aren't this one's to change.
             if (outcome == QueuedEditOutcome.Replaced || session.value !== chat) return@launch
             _comments.update { comments + it }
@@ -1605,10 +1620,12 @@ class ChatViewModel(
     private fun sendEdit(chat: ChatSession, key: String, text: String, comments: List<PendingComment>) {
         if (text.isBlank() && comments.isEmpty()) return
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
+        val order = textSent()
         _comments.value = emptyList()
         cancelEdit()
         viewModelScope.launch {
             if (chat.rewind(key, outgoing) != SendOutcome.NotSent) return@launch
+            textRefused(order)
             // The prompt is back where it was if the gateway turned the edit down; carry on editing it.
             _comments.update { comments + it }
             if (state.value.messages.any { it.key == key }) {
@@ -1640,17 +1657,20 @@ class ChatViewModel(
     override fun answer(request: InputRequest, result: JsonObject) {
         val chat = session.value ?: return
         // An answer given in the chat (a clarification, a secret, a code) is text input; an approval tap isn't a message.
-        if (request !is InputRequest.Approval) textSent()
-        viewModelScope.launch { chat.answer(request, result) }
+        val order = if (request !is InputRequest.Approval) textSent() else null
+        viewModelScope.launch { if (!chat.answer(request, result)) textRefused(order) }
     }
 
     /**
-     * The person is sending text: it's the latest input, so no reply to an earlier voice request starts being read
-     * automatically ([LatestVoiceReplies]). Taken as it goes, whether or not the gateway takes it. Only sending counts,
-     * never a draft, opening, reading or reconnecting a chat, nor the gateway's events.
+     * The person is sending text: it's the latest input, so no reply of an earlier spoken request's chat starts being
+     * read on its own ([LatestVoiceReplies]). Taken as it goes; one that doesn't go after all ([textRefused]) doesn't
+     * count. Only sending counts, never a draft, opening, reading or reconnecting a chat, nor the gateway's events.
      */
-    private fun textSent() {
-        latestVoiceReplies?.textInput()
+    private fun textSent(): Long? = latestVoiceReplies?.textInput()
+
+    /** The text [order] ([textSent]) didn't go: the gateway turned it down, or it couldn't be sent. */
+    private fun textRefused(order: Long?) {
+        order?.let { latestVoiceReplies?.textRefused(it) }
     }
 
     override fun checkDelivery(key: String) {
@@ -1660,9 +1680,13 @@ class ChatViewModel(
 
     override fun resend(key: String) {
         val chat = session.value ?: return
+        val order = textSent()
         viewModelScope.launch {
             // Not sent again after all: the text waits in the composer like any failed send.
-            chat.resend(key)?.let(::giveBack)
+            chat.resend(key)?.let {
+                textRefused(order)
+                giveBack(it)
+            }
         }
     }
 
@@ -1730,10 +1754,6 @@ class ChatViewModel(
     override fun sendVoiceNow() = voice.sendNow()
 
     override fun stopVoiceChat() = voice.stopChat()
-
-    override fun endVoiceChat() = voice.end()
-
-    override fun talkVoice() = voice.talk()
 
     override fun toggleVoiceMute() = voice.toggleMute()
 

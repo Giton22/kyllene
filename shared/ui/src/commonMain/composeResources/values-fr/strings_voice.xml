@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Lire à voix haute les résultats en arrière-plan</string>
+    <string name="settings_read_background_results_detail">Quand votre dernière demande, sur ce téléphone ou votre montre, a été dite à voix haute, chaque nouvelle réponse dans cette discussion est lue une fois sur l’appareil auquel vous avez parlé, même quand l’app n’est pas à l’écran tant qu’elle reste connectée. Avec GPT-Live, un appel en direct la dit : s’il n’y en a pas, l’appareil en lance un (la montre affiche son écran d’appel ; quand l’app n’est pas à l’écran, Android peut ne pas l’autoriser sur le téléphone), qui raccroche dès que tout est silencieux. Un texte envoyé n’importe où les garde silencieuses jusqu’à ce que vous parliez à nouveau.</string>
     <string name="voice_chat">Chat vocal</string>
     <string name="voice_connecting">Connexion…</string>
     <string name="voice_muted">Muet</string>
@@ -84,15 +87,4 @@
     <string name="call_thinking">Réflexion</string>
     <string name="call_working">Au travail : %1$s</string>
     <string name="call_speaking">Parle</string>
-    <!-- Talk (Phone Live off) and the Phone Live switch. -->
-    <string name="voice_ready">Prêt</string>
-    <string name="voice_talk">Parler</string>
-    <string name="voice_hint_ready">Touchez le micro ou appuyez sur le bouton de vos écouteurs pour parler</string>
-    <string name="voice_hint_tap_send">Touchez Envoyer quand vous avez fini</string>
-    <string name="voice_error_live_unavailable">La voix en direct n'est pas configurée pour ce profil sur votre passerelle. Désactivez Téléphone en direct pour enregistrer des demandes.</string>
-    <string name="settings_phone_live">Téléphone en direct</string>
-    <string name="settings_phone_live_detail">Désactivé : un chat vocal enregistre une demande jusqu'à ce que vous l'envoyiez. Activé : il lance un appel en direct.</string>
-    <!-- Background results read aloud -->
-    <string name="settings_read_background_results">Lire à voix haute les résultats en arrière-plan</string>
-    <string name="settings_read_background_results_detail">Quand votre dernière demande a été envoyée avec « Parler » sur ce téléphone, les résultats qui arrivent ensuite d'eux-mêmes dans sa discussion, comme un rappel, sont lus une fois sur le téléphone ou les écouteurs qui liraient une réponse. Un texte envoyé dans n'importe quelle discussion les garde silencieux jusqu'à ce que vous utilisiez à nouveau « Parler ».</string>
 </resources>

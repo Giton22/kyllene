@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.connection
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.TurnVoices
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.DeviceNetwork
@@ -75,6 +76,7 @@ class GatewayConnection(
 ) {
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
+    internal val turnVoices = TurnVoices()
 
     /** Server events from whichever socket is currently connected; silent while disconnected. */
     @OptIn(ExperimentalCoroutinesApi::class)

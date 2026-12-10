@@ -129,24 +129,18 @@ data class AppSettings(
     /** The gateway's Next Prompt plugin's suggested next message, over the composer once a turn ends. */
     val suggestedReplies: Boolean = true,
     val voicePause: VoicePause = VoicePause.Normal,
+    /**
+     * While the latest input on the phone or its watch was a spoken request, each new reply in its chat is read aloud
+     * once on the device it was spoken to. Off until turned on.
+     */
+    @PhoneOnly
+    val readBackgroundCompletions: Boolean = false,
     /** Default call destination per saved gateway; absence starts a new conversation in its selected profile. */
     val callTargets: Map<String, CallTarget> = emptyMap(),
     /** The mic for dictation in the composer and on an empty chat. Off, it goes, and the model name gets the room. */
     val dictation: Boolean = true,
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
-    /**
-     * The phone's voice chat (its Voice button, the earphones, the wake phrase) is a live call. Off, it's Talk: one
-     * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
-     */
-    @PhoneOnly
-    val phoneLive: Boolean = false,
-    /**
-     * While the latest input (anywhere) was a Talk request on the phone, later finals that come on their own in its chat
-     * (a wake's final, a scheduled job's note) are read aloud once each on the phone. Off until turned on.
-     */
-    @PhoneOnly
-    val readBackgroundCompletions: Boolean = false,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

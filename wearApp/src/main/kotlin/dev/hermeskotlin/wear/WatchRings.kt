@@ -1,5 +1,6 @@
 package dev.hermeskotlin.wear
 
+import android.os.SystemClock
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -17,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import dev.hermeskotlin.wearlink.LaterCall
 import dev.hermeskotlin.wearlink.WatchRing
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +131,61 @@ class WatchRings(private val context: Context) {
         return on
     }
 
+    /**
+     * The phone asks for a call to tell a reply that came later ([LaterCall]): the call screen opens and calls there (on
+     * an unlocked watch only, see [MainActivity]), the way a ring's screen comes up, and the notification only stands in
+     * for it until it does.
+     */
+    @SuppressLint("MissingPermission", "WearRecents")
+    fun openLaterCall(call: LaterCall) {
+        if (!canRing) return
+        synchronized(laterCalls) {
+            laterCalls[call.id] = SystemClock.elapsedRealtime()
+            while (laterCalls.size > MAX_ENDED) laterCalls.remove(laterCalls.keys.first())
+        }
+        val screen = PendingIntent.getActivity(
+            context,
+            ("later" + call.id).hashCode(),
+            MainActivity.laterCallIntent(context, call),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle(call.title)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setFullScreenIntent(screen, true)
+            .setContentIntent(screen)
+            .setAutoCancel(true)
+            .setTimeoutAfter(LATER_CALL_FRESH_MS)
+            .build()
+        manager.notify(call.id, LATER_CALL_ID, notification)
+        try {
+            context.startActivity(MainActivity.laterCallIntent(context, call).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: RuntimeException) {
+            // Not allowed from the background here: the full-screen notification opens it.
+        }
+    }
+
+    /**
+     * The call screen took the call [id] asked for: its notification goes. True once only, and only while the ask is
+     * fresh: one opened late (the notification tapped later) or twice calls nobody.
+     */
+    fun laterCallOpened(id: String): Boolean {
+        manager.cancel(id, LATER_CALL_ID)
+        val at = synchronized(laterCalls) { laterCalls.remove(id) } ?: return false
+        return SystemClock.elapsedRealtime() - at <= LATER_CALL_FRESH_MS
+    }
+
+    /** Text was sent on the phone: the calls it asked for that [which] names don't open any more, and their notifications go. */
+    fun forgetLaterCalls(which: (String) -> Boolean) {
+        val ids = synchronized(laterCalls) { laterCalls.keys.filter(which).also { gone -> gone.forEach { laterCalls.remove(it) } } }
+        ids.forEach { manager.cancel(it, LATER_CALL_ID) }
+    }
+
+    /** When each call the phone asked for came, on [SystemClock.elapsedRealtime]. */
+    private val laterCalls = LinkedHashMap<String, Long>()
+
     /** Over: answered, declined, or ended on the phone. The ring, if it was still on. */
     fun stop(requestId: String): WatchRing? {
         synchronized(ended) {
@@ -148,6 +205,9 @@ class WatchRings(private val context: Context) {
     private companion object {
         const val CHANNEL = "calls"
         const val NOTIFICATION_ID = 7
+        const val LATER_CALL_ID = 8
+        /** How long a call the phone asked for may still start: the phone stops waiting for it at 60 s. */
+        const val LATER_CALL_FRESH_MS = 45_000L
         const val MAX_RING_MS = 60_000L
         const val MAX_ENDED = 32
         val VIBRATION = longArrayOf(0, 700, 500, 700, 500, 700)

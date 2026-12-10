@@ -5,7 +5,10 @@ import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.LatestInput
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.TurnVoices
 import dev.hermeskotlin.core.chat.VoiceLiveTurn
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.voice.LiveCommands
@@ -26,7 +29,9 @@ import dev.hermeskotlin.core.voice.speakableText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +62,45 @@ internal class LiveConversation(
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
 ) {
+    /** Told of each request said in the call as it goes, so the chat's later replies are read ([LatestInput]; [follow]). */
+    private var inputs: SpokenInputs? = null
+    /** Hangs up once nobody has spoken and the voice has been quiet this long; null: only the person ends it ([follow]). */
+    private var endWhenQuietMs: Long? = null
+
+    /** Before [run]: [inputs] is told of each request said in the call; [endWhenQuietMs], when the call hangs up on its own. */
+    fun follow(inputs: SpokenInputs?, endWhenQuietMs: Long? = null) {
+        this.inputs = inputs
+        this.endWhenQuietMs = endWhenQuietMs
+    }
+
+    /** Results to tell the person in the call, in the voice's own words ([report]). */
+    private val reports = Channel<LiveReport>(Channel.UNLIMITED)
+    /** How long nobody has spoken and the voice has been quiet, in [POLL_MS] steps; for [endWhenQuietMs]. */
+    private var quietMs = 0L
+    /** How long the call has been waiting for the voice to come up; for [endWhenQuietMs]. */
+    private var upMs = 0L
+
+    /** The chat the call runs in. */
+    val chat: ChatSession get() = session
+
+    /**
+     * Tells the person [markdown], a reply that came in the call's chat from elsewhere, in the voice's own words, as
+     * soon as the voice is up, if it's still [wanted] then. From any thread. The result is true once the voice has it
+     * (or it was no longer wanted), false when the call ended before its voice was up: it can be read another way.
+     */
+    fun report(markdown: String, wanted: () -> Boolean = { true }): Deferred<Boolean> = report(LiveReport(markdown, wanted))
+
+    internal fun report(report: LiveReport): Deferred<Boolean> {
+        if (reports.trySend(report).isFailure) report.result.complete(false)
+        return report.result
+    }
+
+    /** The call is over: reports not handed to its voice are given back ([LiveReport.result] false). */
+    private fun endReports() {
+        reports.close()
+        while (true) reports.tryReceive().getOrNull()?.result?.complete(false) ?: break
+    }
+
     private val transcript = ArrayList<LiveFragment>()
     private var eventSeq = 0
     private var delegation: Job? = null
@@ -112,9 +156,11 @@ internal class LiveConversation(
         try {
             connect()
         } catch (e: CancellationException) {
+            endReports()
             call.close()
             throw e
         } catch (e: Exception) {
+            endReports()
             call.close()
             return@coroutineScope e.message ?: getString(Res.string.voice_error_live_start)
         }
@@ -123,6 +169,12 @@ internal class LiveConversation(
             while (isActive) {
                 val speaking = call.speaking()
                 if (speaking) onConnectionResult()
+                // Quiet once the voice is up, while nobody speaks, the voice says nothing and no request is at work.
+                quietMs = if (!started.isCompleted || speaking || delegation?.isActive == true || delegationId != null) 0 else quietMs + POLL_MS
+                if (!started.isCompleted) upMs += POLL_MS
+                // A call that hangs up when quiet doesn't wait for good for a voice that never comes up either.
+                val quietEnd = endWhenQuietMs
+                if (quietEnd != null && (quietMs >= quietEnd || upMs >= UP_WITHIN_MS)) ended.complete(null)
                 state.update {
                     it.copy(
                         phase = when {
@@ -144,6 +196,7 @@ internal class LiveConversation(
                 when (val event = parseLiveEvent(raw)) {
                     is LiveEvent.Transcript -> {
                         if (event.fragment.speaker == LiveFragment.Speaker.Assistant) onConnectionResult()
+                        if (event.fragment.text.isNotBlank()) quietMs = 0
                         transcript += event.fragment
                         if (transcript.size > MAX_FRAGMENTS) transcript.subList(0, transcript.size - KEPT_FRAGMENTS).clear()
                         caption(event.fragment)
@@ -235,6 +288,28 @@ internal class LiveConversation(
                 speakAside(opener)
             }
         }
+        // Results from elsewhere in the chat go to the voice once it's up, which drops what comes earlier.
+        val reporting = launch {
+            started.await()
+            for (report in reports) {
+                try {
+                    // Told only if it all went to the voice; a channel that closed under it didn't take it, or took
+                    // only the start ([LiveReport.untold] has the rest).
+                    var went = true
+                    if (report.wanted()) {
+                        quietMs = 0
+                        val chunks = commentaryChunks(speakableText(report.text))
+                        val taken = chunks.withIndex().takeWhile { (i, chunk) -> reportAside(if (i == 0) REPORT_LEAD + chunk else chunk) }.size
+                        went = taken == chunks.size
+                        if (taken > 0 && !went) report.untold(chunks.drop(taken).joinToString(" "))
+                    }
+                    report.result.complete(went)
+                } finally {
+                    // Cut off before the voice had it all: not told.
+                    report.result.complete(false)
+                }
+            }
+        }
         // A question or an approval Hermes stops on goes to the voice to ask, once each; not before the voice is up,
         // which drops what comes earlier.
         // One at a time: the next waits until the last is answered. Looked at again now and then too, for an approval
@@ -252,6 +327,8 @@ internal class LiveConversation(
             ended.await()
         } finally {
             asker.cancel()
+            reporting.cancel()
+            endReports()
             poll.cancel()
             reader.cancel()
             taking?.cancel()
@@ -300,7 +377,9 @@ internal class LiveConversation(
 
     /** Sends the request to Hermes and feeds the reply to the voice as it streams. */
     private suspend fun answer(id: String, prompt: String, context: String) {
+        val order = inputs?.latest?.voiceInput()
         val sent = session.stopAndSubmit(prompt, voiceLive = VoiceLiveTurn(context)).outcome
+        if (order != null && sent == SendOutcome.Sent) inputs?.sent(order, session)
         if (sent != SendOutcome.Sent) {
             speak(id, getString(Res.string.voice_said_unreachable))
             state.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send_to_hermes)) }
@@ -328,15 +407,21 @@ internal class LiveConversation(
      * Feeds the voice the replies to the prompt [askedKey] as they stream, until its turn ends. [alreadySaid] is
      * what of each reply was there before, not to be said again.
      */
-    private suspend fun relayTurn(id: String?, askedKey: String?, alreadySaid: List<String> = emptyList()) {
+    private suspend fun relayTurn(
+        id: String?, askedKey: String?, alreadySaid: List<String> = emptyList(), resumedTurn: TurnVoices.Key? = null,
+    ) {
         fun asked(chat: ChatState) = chat.messages.indexOfFirst { it.key == askedKey }.takeIf { it >= 0 }
             ?: chat.messages.indexOfLast { it is ChatMessage.User }
         // The markdown spoken so far of each reply of the turn, in order. A reply reloaded from history that
         // no longer starts with it counts as spoken, so nothing is said twice.
         val spoken = alreadySaid.toMutableList()
+        val owner = currentCoroutineContext().job
+        var turn = resumedTurn
         var spokeAny = false
         var tool: String? = null
         session.state.first { chat ->
+            if (turn == null) turn = chat.voiceTurn
+            if (!session.turnVoices.claim(turn, session, owner)) return@first !chat.running
             val asked = asked(chat)
             val replies = if (asked < 0) emptyList() else chat.messages.drop(asked + 1).filterIsInstance<ChatMessage.Assistant>()
             val running = replies.lastOrNull()?.tools?.lastOrNull { it.running }?.let { it.detail ?: it.name }
@@ -354,7 +439,10 @@ internal class LiveConversation(
                 if (end > from) spokeAny = speak(id, reply.text.substring(from, end)) || spokeAny
                 if (i < spoken.size) spoken[i] = reply.text.substring(0, end) else spoken += reply.text.substring(0, end)
             }
-            if (!chat.running && !spokeAny) send(LiveCommands.thinking(nextId("think"), id, "Hermes finished that request without a spoken result."))
+            if (!chat.running) {
+                if (spokeAny) session.turnVoices.spoken(turn, owner)
+                else send(LiveCommands.thinking(nextId("think"), id, "Hermes finished that request without a spoken result."))
+            }
             !chat.running
         }
     }
@@ -472,17 +560,21 @@ internal class LiveConversation(
         }
         if (answer == null) return send(LiveCommands.commentary(nextId("say"), id, "That wasn't clear. ${askPrompt(request)}"))
         // Before the answer goes: the turn's replies so far were there before it, and aren't said again.
-        val askedKey = session.state.value.messages.lastOrNull { it is ChatMessage.User }?.key
-        val before = session.state.value.messages.let { messages ->
+        val chat = session.state.value
+        val turn = session.turnVoices.forAnswer(session, chat, request)
+        val askedKey = chat.messages.lastOrNull { it is ChatMessage.User }?.key
+        val before = chat.messages.let { messages ->
             val from = messages.indexOfLast { it.key == askedKey }
             messages.drop(from + 1).filterIsInstance<ChatMessage.Assistant>().map { it.text }
         }
         answering = request.id
+        val order = inputs?.latest?.voiceInput()
         val answered = try {
-            session.answer(request, answer)
+            session.answer(request, answer, spoken = true)
         } finally {
             answering = null
         }
+        if (order != null && answered) inputs?.sent(order, session)
         if (answered) {
             asking = null
             answeredUpTo = words.maxOf { it.endMs }
@@ -503,7 +595,7 @@ internal class LiveConversation(
         delegationId = id
         delegation = currentCoroutineContext().job
         try {
-            relayTurn(id, askedKey, before)
+            relayTurn(id, askedKey, before, resumedTurn = turn)
         } finally {
             if (delegationId == id) {
                 delegationId = null
@@ -523,6 +615,9 @@ internal class LiveConversation(
     /** Tells the voice something outside any request's result, for it to say in its own words. */
     private fun speakAside(content: String) = send(LiveCommands.commentary(nextId("say"), delegationId, content))
 
+    /** Says a report's [content] aside, as [speakAside]; false when the call's channel didn't take it. */
+    private fun reportAside(content: String): Boolean = call.send(LiveCommands.commentary(nextId("say"), delegationId, content))
+
     /** Hands [markdown] to the voice as it should sound; false when none of it is speakable. */
     private fun speak(delegationId: String?, markdown: String): Boolean {
         val chunks = commentaryChunks(speakableText(markdown))
@@ -538,6 +633,8 @@ internal class LiveConversation(
 
     private companion object {
         const val POLL_MS = 100L
+        /** How long a call that hangs up when quiet waits for the voice to come up. */
+        const val UP_WITHIN_MS = 30_000L
         const val UTTERANCE_SETTLE_MS = 1_500L
         const val TURN_START_MS = 15_000L
         const val CONTEXT_WINDOW_MS = 5 * 60_000L
@@ -556,8 +653,29 @@ internal class LiveConversation(
         val APPROVAL_CUES = setOf("yes", "no", "approve", "allow", "deny")
         val NOT_A_WORD = Regex("[^\\p{L}]+")
         const val ALREADY_ANSWERED = "Hermes already has that answer."
+        /** What leads a result told in the call ([report]). */
+        const val REPORT_LEAD = "Hermes has a new result in this chat. Tell the user what it says, in your own words: "
         const val WAITING_ELSEWHERE = "Hermes is waiting on an answer in the chat, so it can't take a new request until then."
         const val ASKING_INSTRUCTIONS = "When Hermes needs an answer from the user (an approval or a question), ask it in your own " +
             "words with every option it offers, then hand the user's reply over to Hermes as it is, without answering for them."
     }
+}
+
+/**
+ * A reply to tell in a live call, while [wanted] still says so; [result]: whether the call's voice got it. When the voice
+ * got only its start, [untold] is given the rest first.
+ */
+internal class LiveReport(
+    val text: String,
+    val wanted: () -> Boolean,
+    val result: CompletableDeferred<Boolean> = CompletableDeferred(),
+    val untold: (String) -> Unit = {},
+)
+
+/**
+ * Where a call's requests are told as spoken input ([LatestInput]): the call's [gateway] and [profile], and the watch
+ * holding it ([watch], its node), or null for the phone.
+ */
+internal class SpokenInputs(val latest: LatestInput, val gateway: GatewayUrl, val profile: String?, val watch: String? = null) {
+    fun sent(order: Long, chat: ChatSession) = latest.voiceSent(order, chat, gateway, profile, watch)
 }

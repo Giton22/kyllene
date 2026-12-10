@@ -26,6 +26,10 @@ class SpeechOut(private val context: Context) {
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
 
     private var askId: String? = null
+
+    /** The reply whose voice has begun to sound (its first clip playing, or the watch's own voice speaking). */
+    @Volatile var soundingFor: String? = null
+        private set
     private val clips = sortedMapOf<Int, File>()
     private var next = 0
     private var count = 0
@@ -94,6 +98,7 @@ class SpeechOut(private val context: Context) {
         next = 0
         count = 0
         askId = null
+        soundingFor = null
         pendingSay = null
         tts?.stop()
         _speaking.value = false
@@ -138,7 +143,10 @@ class SpeechOut(private val context: Context) {
                 finished()
                 true
             }
-            media.setOnPreparedListener { it.start() }
+            media.setOnPreparedListener {
+                it.start()
+                soundingFor = askId
+            }
             media.prepareAsync()
         } catch (_: Exception) {
             finished()
@@ -147,10 +155,14 @@ class SpeechOut(private val context: Context) {
 
     private fun speakNow(engine: TextToSpeech, text: String) {
         _speaking.value = true
+        val saying = askId
         engine.language = Locale.getDefault()
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                // On the main thread, as every other change of what plays: one stopped or replaced meanwhile isn't marked.
+                override fun onStart(utteranceId: String?) {
+                    main.post { if (askId == saying && _speaking.value) soundingFor = saying }
+                }
                 override fun onDone(utteranceId: String?) {
                     _speaking.value = false
                 }

@@ -1,7 +1,5 @@
 package dev.hermeskotlin.core.chat
 
-import dev.hermeskotlin.core.rpc.GatewayEvent
-
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -51,7 +49,7 @@ data class ClarifyQuestion(
  */
 sealed interface InputRequestDelivery {
     data object ServerRequest : InputRequestDelivery
-    data class PendingControl(val executionGeneration: Long?, val execution: GatewayEvent.Execution? = null) : InputRequestDelivery
+    data class PendingControl(val executionGeneration: Long?) : InputRequestDelivery
 }
 
 /**
@@ -165,7 +163,7 @@ sealed interface InputRequest {
         }
 
         /** Parses a live pending-controls event (`clarify.request` or `approval.request`). */
-        fun parseEvent(type: String, payload: JsonObject?, execution: GatewayEvent.Execution? = null): InputRequest? {
+        fun parseEvent(type: String, payload: JsonObject?): InputRequest? {
             if (payload == null) return null
             val method = when (type) {
                 "clarify.request" -> "clarify"
@@ -174,7 +172,7 @@ sealed interface InputRequest {
             }
             val id = payload.string("prompt_id") ?: payload.string("id") ?: return null
             val generation = payload.long("execution_generation")
-            return parse(id, method, payload, InputRequestDelivery.PendingControl(generation, execution?.takeIf { it.generation == generation }))
+            return parse(id, method, payload, InputRequestDelivery.PendingControl(generation))
         }
 
         /** The id of a prompt retired by a cancel/settled event, or null if [type] isn't one. */

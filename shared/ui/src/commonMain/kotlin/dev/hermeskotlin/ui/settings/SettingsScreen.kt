@@ -857,23 +857,6 @@ internal fun SettingsView(
                 if (hasVoice) Section(stringResource(Res.string.settings_section_voice)) {
                     CallTargetRow(settings.callTargets[gatewayUrl] ?: CallTarget(), botFaces, onChooseCallTarget)
                     Divider()
-                    // Talk or a live call. Only stored here: changing it starts nothing.
-                    if (!isDesktop) {
-                        SwitchRow(
-                            title = stringResource(Res.string.settings_phone_live),
-                            detail = stringResource(Res.string.settings_phone_live_detail),
-                            checked = settings.phoneLive,
-                            onCheckedChange = { on -> onUpdate { it.copy(phoneLive = on) } },
-                        )
-                        Divider()
-                        SwitchRow(
-                            title = stringResource(Res.string.settings_read_background_results),
-                            detail = stringResource(Res.string.settings_read_background_results_detail),
-                            checked = settings.readBackgroundCompletions,
-                            onCheckedChange = { on -> onUpdate { it.copy(readBackgroundCompletions = on) } },
-                        )
-                        Divider()
-                    }
                     SwitchRow(
                         title = stringResource(Res.string.settings_dictation),
                         detail = stringResource(Res.string.settings_dictation_detail),
@@ -908,6 +891,15 @@ internal fun SettingsView(
                             selected = settings.voicePause,
                             onSelect = { pause -> onUpdate { it.copy(voicePause = pause) } },
                             optionLabel = { pauseLabels.getValue(it) },
+                        )
+                    }
+                    if (!isDesktop) {
+                        Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_read_background_results),
+                            detail = stringResource(Res.string.settings_read_background_results_detail),
+                            checked = settings.readBackgroundCompletions,
+                            onCheckedChange = { on -> onUpdate { it.copy(readBackgroundCompletions = on) } },
                         )
                     }
                 }

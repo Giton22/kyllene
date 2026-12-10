@@ -114,7 +114,7 @@ class SettingsRestoreTest {
         pebble = false, pebbleAnswers = true, pebblePrompts = listOf("Status?"), watchRings = false, phoneRings = true,
         phoneRingsTalk = false, quietHours = true, quietFrom = 60, quietUntil = 120, openWebLinksInBrowser = true,
         dictationEngine = DictationEngine.Gateway, otherChatsVibrate = false, phoneToolsAsk = mapOf("phone_sound" to false),
-        phoneLive = true, readBackgroundCompletions = true,
+        readBackgroundCompletions = true,
     )
 
     @Test
@@ -151,7 +151,7 @@ class SettingsRestoreTest {
         install.current()
         install.settings.update { phoneOnly }
         val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
-        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "otherChatsVibrate", "phoneToolsAsk", "phoneLive", "readBackgroundCompletions")) {
+        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "otherChatsVibrate", "phoneToolsAsk", "readBackgroundCompletions")) {
             assertTrue(key in written, key)
         }
     }

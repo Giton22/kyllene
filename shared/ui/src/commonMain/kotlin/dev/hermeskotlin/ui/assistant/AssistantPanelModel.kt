@@ -9,6 +9,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.showsPicture
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -336,9 +337,12 @@ class AssistantPanelModel(
             }
             // What was shown alone still asks something.
             val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
-            latestVoiceReplies?.textInput()
-            val sent = session.send(prompt, attachments)
-            // Not sent: the words go back where they were typed, and what was shown stays for the retry.
+            val order = latestVoiceReplies?.textInput()
+            val outcome = session.submit(prompt, attachments)
+            val sent = outcome == SendOutcome.Sent
+            // Not sent: the words go back where they were typed, and what was shown stays for the retry. Turned down,
+            // it isn't the latest input either.
+            if (outcome == SendOutcome.NotSent) order?.let { latestVoiceReplies?.textRefused(it) }
             if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
             if (sent) {
                 _includeScreen.value = false
@@ -428,7 +432,9 @@ class AssistantPanelModel(
 
     fun answer(request: InputRequest, result: JsonObject) {
         val session = _session.value ?: return
-        scope.launch { session.answer(request, result) }
+        // A typed answer is text sent; an approval tap isn't a message.
+        val order = if (request !is InputRequest.Approval) latestVoiceReplies?.textInput() else null
+        scope.launch { if (!session.answer(request, result)) order?.let { latestVoiceReplies?.textRefused(it) } }
     }
 
     /** The chat's id once it exists on the gateway, for opening it in Kyllene. */

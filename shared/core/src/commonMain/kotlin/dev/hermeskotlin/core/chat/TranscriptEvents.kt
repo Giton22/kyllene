@@ -266,20 +266,15 @@ object TranscriptRows {
     }
 
     /**
-     * What a scheduled job's result note [row] says, to read aloud; null for any other row. Only by the row's own
-     * kind and producer: a user row of kind `internal_notification` whose `display_metadata.completion_note` names
-     * `cron` alone (gateway/session_completion_notes.py `note_if_unviewed`), not a failure notice (`diagnostic`). A row
-     * without that metadata is never one here, whatever its text; cron's wrapper is only taken off the body.
+     * What a scheduled job's result note [row] says, to read aloud; null for any other row. [scheduledResult]'s rule
+     * for a row that names its producer: one without that metadata is never one here, whatever its text, nor is a
+     * failure notice or a result with nothing in it.
      */
     fun cronNoteBody(row: SessionMessage): String? {
         if (row.role != "user" || row.displayKind != "internal_notification" || !row.active) return null
-        val metadata = displayMetadataObject(row.displayMetadata) ?: return null
-        val producers = metadata["completion_note"]?.let(::completionProducers) ?: return null
-        if (producers.isEmpty() || producers.any { it != "cron" }) return null
-        if ((metadata["notification_category"] as? JsonPrimitive)?.contentOrNull == "diagnostic") return null
-        val text = promptText(row).trim()
-        val body = CRON_WRAPPED.matchEntire(text)?.groupValues?.get(2) ?: text
-        return body.trim().takeIf { it.isNotEmpty() && it != "(no reply)" }
+        if (displayMetadataObject(row.displayMetadata)?.get("completion_note") == null) return null
+        val result = scheduledResult(promptText(row).trim(), row.displayMetadata)?.takeUnless { it.failed } ?: return null
+        return result.body.takeIf { it.isNotEmpty() && it != "(no reply)" }
     }
 
     /** Each `completion_note` entry's producer: entries are JSON-encoded `[producer, route, id]` lists. */

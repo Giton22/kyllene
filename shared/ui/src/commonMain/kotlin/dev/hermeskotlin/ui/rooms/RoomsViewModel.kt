@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.rooms
 
+import dev.hermeskotlin.core.chat.LatestInput
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -117,6 +118,8 @@ class RoomsViewModel(
     private val api: RoomsApi,
     private val connection: GatewayConnection,
     private val seen: RoomSeenStore,
+    /** A message sent here is text sent: no spoken request's chat is read aloud after it ([LatestInput]). */
+    private val latestInput: LatestInput? = null,
 ) : ViewModel(), RoomActions {
 
     private val _state = MutableStateFlow(RoomsUiState())
@@ -424,6 +427,7 @@ class RoomsViewModel(
             if (stillOpen()) _opened.update { it?.copy(notice = words(Res.string.rooms_connection_changed)) }
         }
         val job = viewModelScope.launch {
+            var order: Long? = null
             try {
                 for (file in attempt.files) {
                     if (!canSend()) return@launch interrupted()
@@ -432,6 +436,8 @@ class RoomsViewModel(
                     }
                 }
                 if (!canSend()) return@launch interrupted()
+                // The message goes now: it's the latest input, text, unless the server turns it down.
+                order = latestInput?.textInput()
                 attempt.submitted = true
                 val event = api.send(roomId, attempt.text, MAIN_THREAD, attempt.eventId, attempt.files.map { attempt.uploaded.getValue(it.id) })
                 if (unansweredSend === attempt) unansweredSend = null
@@ -453,7 +459,10 @@ class RoomsViewModel(
                 if (unansweredSend !== attempt && unansweredFiles[roomId] !== attempt) return@launch
                 // A server refusal is known; a lost answer after Send may already be a posted message, and so
                 // may an answer this app couldn't read (code 0). A refused send's uploads stay free for the next.
-                if (e is RpcException && e.code != 0) attempt.submitted = false
+                if (e is RpcException && e.code != 0) {
+                    attempt.submitted = false
+                    order?.let { latestInput?.textRefused(it) }
+                }
                 if (attempt.files.isNotEmpty()) {
                     attempt.markUnknown()
                     unansweredFiles[roomId] = attempt

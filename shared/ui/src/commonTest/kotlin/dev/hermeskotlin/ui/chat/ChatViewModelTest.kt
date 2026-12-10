@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.ui.voice.LatestVoiceReplies
+import dev.hermeskotlin.ui.voice.VoiceController
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.ApprovalChoice
@@ -59,6 +60,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -179,56 +181,167 @@ class ChatViewModelTest {
         assertEquals(SendOutcome.Sent, result.await())
     }
 
+    /** What reads a spoken request's chat aloud, armed for the open chat as a request spoken in its voice chat arms it. */
+    private fun laterResults() = LatestVoiceReplies(
+        VoiceController(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoRecorder, NoPlayer, scope, scope),
+        scope, MutableStateFlow(true), account = { "basic\u0000user-a" },
+    )
+
     /**
-     * Only text taken for sending moves the latest input ([LatestVoiceReplies]): a draft typed and cleared, or another
-     * chat opened, leaves the voice request the latest input; a sent message doesn't.
+     * Only text taken for sending is a newer input ([LatestVoiceReplies]): a draft typed and cleared leaves the spoken
+     * request the latest input; a sent message doesn't.
      */
     @Test
-    fun aDraftOrAnotherChatOpenedLeavesTheVoiceRequestTheLatestInputUntilTextIsSent() = runTest(dispatcher) {
-        val reader = LatestVoiceReplies(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoPlayer, scope, enabled = { true })
-        val (vm, _) = viewModel(latestVoiceReplies = reader)
+    fun aDraftLeavesTheSpokenRequestTheLatestInputUntilTextIsSent() = runTest(dispatcher) {
+        val reader = laterResults()
+        // A gateway that takes what's sent: the chat attaches, so a message goes out and is accepted.
+        val (vm, host) = viewModel(latestVoiceReplies = reader) { if (it == "session.resume") """{"session_id":"rt1","running":false}""" else null }
         connection.start(gateway.gatewayUrl)
         vm.connectionState.first { it is ConnectionState.Connected }
         suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
         vm.open(ChatTarget(gateway, "c1", "Chat"))
-        settle()
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
 
-        val asked = reader.voiceInput()
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat, "a spoken request didn't arm its chat")
         vm.composer.setTextAndPlaceCursorAtEnd("remind me to")
         settle()
         vm.composer.setTextAndPlaceCursorAtEnd("")
         settle()
-        vm.open(ChatTarget(gateway, "c2", "Other chat"))
-        settle()
-        assertTrue(reader.isLatest(asked), "a draft or opening a chat counted as input")
+        assertTrue(reader.armedChat === chat, "a draft counted as input")
 
         vm.composer.setTextAndPlaceCursorAtEnd("never mind")
         vm.send(null)
-        assertTrue(!reader.isLatest(asked), "a sent message didn't count as input")
+        assertNull(reader.armedChat, "a sent message didn't count as input")
+    }
+
+    @Test
+    fun aSlashCommandThatSubmitsAPromptCountsAsTextUnlessRefused() = runTest(dispatcher) {
+        val reader = laterResults()
+        var refuse = true
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "slash.exec" -> """{"type":"send","message":"Start working on the goal."}"""
+                "prompt.submit" -> if (refuse) ReadyGateway.HOLD else """{"status":"streaming"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        runCurrent()
+        assertSame(chat, reader.armedChat)
+
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal Tidy the docs")
+        vm.send(null)
+        runCurrent()
+        assertNull(reader.armedChat)
+        val submit = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${submit["id"]},"error":{"code":-32000,"message":"Not now."}}""")
+        runCurrent()
+        assertSame(chat, reader.armedChat)
+
+        refuse = false
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal Tidy the docs")
+        vm.send(null)
+        runCurrent()
+        assertEquals(2, sentMethods().count { it == "prompt.submit" })
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.User>().any { !it.pending })
+        assertNull(reader.armedChat)
+    }
+
+    @Test
+    fun aSlashCommandThatOnlyOutputsLeavesTheSpokenRequestArmed() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "slash.exec" -> """{"output":"No goal is set."}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        runCurrent()
+
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal")
+        vm.send(null)
+        runCurrent()
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.Command>().any { it.output == "No goal is set." })
+        assertTrue("prompt.submit" !in sentMethods())
+        assertSame(chat, reader.armedChat)
+    }
+
+    /** Text the gateway turns down wasn't sent: the spoken request is the latest input again, and its chat stays armed. */
+    @Test
+    fun aMessageTheGatewayTurnsDownLeavesTheSpokenRequestTheLatestInput() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat, "a spoken request didn't arm its chat")
+
+        vm.composer.setTextAndPlaceCursorAtEnd("never mind")
+        vm.send(null)
+        // Taken as it goes, until the gateway says.
+        assertNull(reader.armedChat)
+        val submit = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${submit["id"]},"error":{"code":-32000,"message":"Not now."}}""")
+        runCurrent()
+        settle()
+        assertEquals("never mind", vm.composer.text.toString())
+        assertTrue(reader.armedChat === chat, "a message the gateway turned down still counted as input")
     }
 
     /** A picked prompt and a typed answer are text taken for sending; an approval tap isn't a message. */
     @Test
     fun aPickedPromptAndATypedAnswerAreTextAndAnApprovalTapIsNot() = runTest(dispatcher) {
-        val reader = LatestVoiceReplies(AudioApi(createHttpClient(MockEngine { respond("{}") }, PersistentCookiesStorage(InMemoryKeyValueStore()))), NoPlayer, scope, enabled = { true })
-        val (vm, _) = viewModel(latestVoiceReplies = reader)
+        val reader = laterResults()
+        // A gateway that takes what's sent: the chat attaches, so the prompt goes out and is accepted.
+        val (vm, host) = viewModel(latestVoiceReplies = reader) { if (it == "session.resume") """{"session_id":"rt1","running":false}""" else null }
         connection.start(gateway.gatewayUrl)
         vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
         vm.open(ChatTarget(gateway, "c1", "Chat"))
-        repeat(3) { kotlinx.coroutines.yield() }
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
 
-        val beforeTap = reader.voiceInput()
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
         val approval = InputRequest.Approval(id = "r1", command = "ls", description = "List", toolName = null, choices = listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
         vm.answer(approval, InputAnswers.approval(ApprovalChoice.Once))
-        assertTrue(reader.isLatest(beforeTap), "an approval tap counted as input")
+        assertTrue(reader.armedChat === chat, "an approval tap counted as input")
 
-        val beforeAnswer = reader.voiceInput()
         vm.answer(InputRequest.Clarify("q1", emptyList()), InputAnswers.clarify(InputRequest.Clarify("q1", emptyList()), emptyList()))
-        assertTrue(!reader.isLatest(beforeAnswer), "a typed answer didn't count as text")
+        assertNull(reader.armedChat, "a typed answer didn't count as text")
 
-        val beforePrompt = reader.voiceInput()
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat)
         vm.sendPrompt("Summarize it")
-        assertTrue(!reader.isLatest(beforePrompt), "a picked prompt didn't count as text")
+        assertNull(reader.armedChat, "a picked prompt didn't count as text")
     }
 
     private val dispatcher = UnconfinedTestDispatcher()
