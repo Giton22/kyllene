@@ -19,6 +19,29 @@ import kotlin.test.assertTrue
 class BackgroundWakeContractTest {
 
     @Test
+    fun aByHandAskKeepsItsWireFormatAndAWakeAskCarriesItsClaim() {
+        val ask = WatchAsk("ask", chatId = "stored", audioType = "audio/wav")
+        val oldWire = """{"id":"ask","chatId":"stored","audioType":"audio/wav"}"""
+        assertEquals(oldWire, WearJson.encode(ask).decodeToString())
+        assertEquals(ask, WearJson.decode<WatchAsk>(oldWire.encodeToByteArray()))
+
+        val wake = ask.copy(wakeClaim = "watch-1")
+        assertEquals(wake, WearJson.decode<WatchAsk>(WearJson.encode(wake)))
+        assertEquals(wake, RecordedAsk.read(RecordedAsk.write(wake, byteArrayOf(1)))?.first)
+    }
+
+    @Test
+    fun aByHandCallKeepsItsWireFormatAndAWakeCallCarriesItsClaim() {
+        val call = CallStart("call", "stored", "offer")
+        val oldWire = """{"id":"call","chatId":"stored","offerSdp":"offer"}"""
+        assertEquals(oldWire, WearJson.encode(call).decodeToString())
+        assertEquals(call, WearJson.decode<CallStart>(oldWire.encodeToByteArray()))
+
+        val wake = call.copy(wakeClaim = "watch-1")
+        assertEquals(wake, WearJson.decode<CallStart>(WearJson.encode(wake)))
+    }
+
+    @Test
     fun mutualPairedWakeClaimGrantsOnlyFirstDeviceWithinTtlAndAllowsAfterExpiry() {
         var now = 1_000L
         val claims = WakeClaims { now }

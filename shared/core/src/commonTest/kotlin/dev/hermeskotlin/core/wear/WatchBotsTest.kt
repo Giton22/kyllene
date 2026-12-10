@@ -326,6 +326,41 @@ class WatchBotsTest {
     }
 
     @Test
+    fun anInAppWakeForABotWithNoChatYetStartsNothing() = runTest {
+        val s = setup("""{"profiles":[{"name":"assistant","display_name":"Assistant"}]}""")
+        val scope = WatchScope(FakeGateway.URL.value, "assistant")
+        s.relay.wakeClaim("watch", WakeClaim("watch-1", botProfile = "assistant", scope = scope))
+        until { s.outbox.messages.any { it.first == WearPaths.WAKE_CLAIM } }
+        assertEquals("false", s.outbox.messages.single { it.first == WearPaths.WAKE_CLAIM }.second["granted"]?.jsonPrimitive?.content)
+
+        s.relay.ask("watch", WatchAsk("wake", "hello", speak = false, botProfile = "assistant", scope = scope, wakeClaim = "watch-1"))
+
+        until { s.outbox.messages.any { it.first == WearPaths.REPLY } }
+        assertEquals("Failed", s.outbox.messages.first { it.first == WearPaths.REPLY }.second["phase"]?.jsonPrimitive?.content)
+        assertEquals(null, s.relay.session.value)
+        assertTrue(s.gateway.sent("session.create").isEmpty())
+        assertTrue(s.gateway.sent("session.resume").isEmpty())
+        assertTrue(s.gateway.sent("prompt.submit").isEmpty())
+    }
+
+    @Test
+    fun aByHandAskStillCreatesABotChatWhenTheBotHasNone() = runTest {
+        val s = setup("""{"profiles":[{"name":"assistant","display_name":"Assistant"}]}""")
+        val scope = WatchScope(FakeGateway.URL.value, "assistant")
+        val answer = s.gateway.answer
+        s.gateway.answer = { call ->
+            if (call.method == "session.create") """{"session_id":"new-runtime","stored_session_id":"tip"}"""
+            else answer(call)
+        }
+
+        s.relay.ask("watch", WatchAsk("ask", "hello", speak = false, botProfile = "assistant", scope = scope))
+
+        until { s.gateway.sent("session.resume").isNotEmpty() }
+        assertEquals("assistant", s.gateway.sent("session.create").single().param("profile"))
+        assertEquals("tip", s.gateway.sent("session.resume").first().param("session_id"))
+    }
+
+    @Test
     fun aHiddenWakeForABotWithNoChatYetNeverStartsOne() = runTest {
         val s = setup("""{"profiles":[{"name":"assistant","display_name":"Assistant"}]}""")
         val scope = WatchScope(FakeGateway.URL.value, "assistant")

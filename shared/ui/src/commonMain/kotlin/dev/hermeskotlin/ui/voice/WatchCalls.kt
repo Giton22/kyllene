@@ -85,8 +85,9 @@ class WatchCalls(
         relay.callStarted()
         scope.launch {
             val previous = running
-            if (start.backgroundWake && previous?.isCompleted == false) {
+            if ((start.backgroundWake || start.wakeClaim != null) && previous?.isCompleted == false) {
                 try {
+                    start.wakeClaim?.let { relay.refuseWakeStart(node, it) }
                     val refused = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = CatalogueWatchCallWords.say(WatchCallLine.OnAnotherCall))
                     outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(refused))
                 } finally {
@@ -148,7 +149,8 @@ class WatchCalls(
 
         tell(last)
         if (agent?.isPending == false) return end(getString(Res.string.watch_call_lost))
-        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope, incoming = agent != null, backgroundWake = start.backgroundWake)) {
+        val chat = when (val found = relay.chatForCall(start.chatId, start.botProfile, start.defaultRequestId, node, start.scope,
+            incoming = agent != null, backgroundWake = start.backgroundWake, wakeClaim = start.wakeClaim)) {
             is CallChat.Failed -> return end(found.message)
             is CallChat.Ready -> found
         }

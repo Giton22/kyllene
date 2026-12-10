@@ -2,7 +2,10 @@ package dev.hermeskotlin.wear
 
 import android.Manifest
 import android.os.Looper
+import dev.hermeskotlin.wearlink.RecordedAsk
+import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WatchScope
+import dev.hermeskotlin.wearlink.WearPaths
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,17 +38,63 @@ class WakeInAppStartTest {
     @Before
     fun allow() {
         shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        setField(app.link, "grantedClaim", "watch-granted")
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun setField(target: Any, name: String, value: Any) {
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
+    }
 
     /** The phone has confirmed the watch's profile: the check the app's start makes first passes. */
     private fun profileConfirmed() = profileConfirmation(CompletableDeferred(true))
 
     /** The phone's confirmation of the watch's profile, as [answer] gives it: until then the app's start waits on it. */
     private fun profileConfirmation(answer: CompletableDeferred<Boolean>) {
-        WatchLink::class.java.getDeclaredField("statusRequest").apply { isAccessible = true }
-            .set(app.link, "confirmed" to answer)
+        setField(app.link, "statusRequest", "confirmed" to answer)
+    }
+
+    @Test
+    fun anInAppWakeRecordingCarriesItsGrantAndAByHandRecordingDoesNot() {
+        profileConfirmed()
+        val screen = Robolectric.buildActivity(MainActivity::class.java).create().start()
+        setField(app.link, "profileChecked", true)
+        setField(app.link, "profileSync", true)
+        app.store.setChat("chat-a", "A", scope = WatchScope("https://hermes.example"))
+        val recording = CompletableDeferred<ByteArray>()
+        val record: suspend ((Float) -> Unit, Long?) -> ByteArray? = { _, _ -> recording.await() }
+        setField(screen.get(), "takeRecording", record)
+        val sent = mutableListOf<WatchAsk>()
+        val stream: suspend (String, ByteArray, () -> Boolean, () -> Unit) -> String? = { path, data, current, committing ->
+            assertTrue(WearPaths.isRecording(path))
+            assertTrue(current())
+            committing()
+            sent += assertNotNull(RecordedAsk.read(data)).first
+            null
+        }
+        setField(app.link, "streamRecording", stream)
+
+        val wake = assertNotNull(app.wake.inApp)
+        val setup = assertNotNull(wake(2_500, app.store.chat.value))
+        idle()
+        assertTrue(setup.isCompleted)
+        assertEquals(true, runBlocking { setup.await() })
+        assertTrue(sent.isEmpty())
+        setField(app.link, "grantedClaim", "watch-other")
+        recording.complete(byteArrayOf(1))
+        idle()
+        assertEquals("watch-granted", sent.single().wakeClaim)
+        assertFalse(sent.single().backgroundWake)
+
+        MainActivity::class.java.getDeclaredMethod("record", Long::class.javaObjectType, WatchChatChoice::class.java,
+            CompletableDeferred::class.java, String::class.java).apply { isAccessible = true }
+            .invoke(screen.get(), null, null, null, null)
+        idle()
+        assertEquals(listOf("watch-granted", null), sent.map { it.wakeClaim })
+
+        screen.stop().destroy()
+        idle()
     }
 
     @Test

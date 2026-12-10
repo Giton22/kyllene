@@ -43,6 +43,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -65,7 +66,9 @@ class WatchWakeRelayTest {
         override suspend fun stream(node: String, path: String, data: ByteArray) = true
     }
 
-    private suspend fun TestScope.setup(transcribe: suspend () -> Unit = {}): Triple<WatchRelay, Outbox, SettingsStore> {
+    private data class Setup(val relay: WatchRelay, val outbox: Outbox, val settings: SettingsStore, val gateway: FakeGateway)
+
+    private suspend fun TestScope.setup(transcribe: suspend () -> Unit = {}): Setup {
         val store = InMemoryKeyValueStore()
         val gateway = FakeGateway(backgroundScope).apply {
             ready = { FakeGateway.QUIET_READY }
@@ -92,7 +95,7 @@ class WatchWakeRelayTest {
         val relay = WatchRelay(gateways, auth, ProfileStore(store), gateway.connection, sessions, AudioApi(gateway.client),
             ChatHost(gateway.connection, sessions, backgroundScope), backgroundScope, outbox, bots, BotChats(bots), settings, ProfilesApi(gateway.client))
         relay.claimClock = { claimTime }
-        return Triple(relay, outbox, settings)
+        return Setup(relay, outbox, settings, gateway)
     }
 
     private suspend fun Outbox.last(path: String): ByteArray {
@@ -102,6 +105,108 @@ class WatchWakeRelayTest {
 
     /** The relay's answer to the watch's claim, once it has given one; cleared for the next. */
     private suspend fun Outbox.answer(): Boolean? = WearJson.decode<WakeClaim>(last(WearPaths.WAKE_CLAIM))!!.granted.also { sent.clear() }
+
+    private suspend fun Outbox.reply(id: String): ReplyUpdate = withTimeout(5_000) {
+        var reply: ReplyUpdate? = null
+        while (reply == null) {
+            reply = sent.asSequence().filter { it.first == WearPaths.REPLY }
+                .mapNotNull { WearJson.decode<ReplyUpdate>(it.second) }.firstOrNull { it.askId == id }
+            if (reply == null) delay(10)
+        }
+        checkNotNull(reply)
+    }
+
+    @Test
+    fun anInAppWakeRequestForAChatDeletedAfterTheGrantStartsNothing() = runTest {
+        var transcriptions = 0
+        val (relay, outbox, _, gateway) = setup { transcriptions++ }
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        gone += "stored"
+
+        relay.ask("watch", WatchAsk("ask", chatId = "stored", scope = scope, wakeClaim = "watch-1"), byteArrayOf(1))
+
+        assertEquals(ReplyPhase.Failed, outbox.reply("ask").phase)
+        assertEquals(0, transcriptions)
+        assertNull(relay.session.value)
+        assertTrue(gateway.sent("prompt.submit").isEmpty())
+        assertTrue(gateway.sent("session.create").isEmpty())
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"), "the failed start lets the claim go")
+    }
+
+    @Test
+    fun anInAppWakeCallForAChatDeletedAfterTheGrantStartsNothing() = runTest {
+        val (relay, outbox, _, gateway) = setup()
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        gone += "stored"
+
+        val call = relay.chatForCall("stored", node = "watch", scope = scope, wakeClaim = "watch-1")
+
+        assertEquals(WatchCallLine.ConversationChanged.english, assertIs<CallChat.Failed>(call).message)
+        assertNull(relay.session.value)
+        assertTrue(gateway.sent("session.resume").isEmpty())
+        assertTrue(gateway.sent("session.create").isEmpty())
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
+    }
+
+    @Test
+    fun aWakeClaimStartsOnlyOneRequestOrCall() = runTest {
+        val transcribing = CompletableDeferred<Unit>()
+        var transcriptions = 0
+        var cancelled = false
+        val (relay, outbox, _) = setup {
+            transcriptions++
+            transcribing.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        val ask = WatchAsk("first", chatId = "stored", scope = scope, wakeClaim = "watch-1")
+        relay.ask("watch", ask, byteArrayOf(1))
+        withTimeout(5_000) { transcribing.await() }
+
+        relay.ask("watch", ask.copy(id = "second"), byteArrayOf(2))
+        assertEquals(ReplyPhase.Failed, outbox.reply("second").phase)
+        assertIs<CallChat.Failed>(relay.chatForCall("stored", node = "watch", scope = scope, wakeClaim = "watch-1"))
+        assertEquals(1, transcriptions)
+        assertFalse(cancelled, "the first request is still going")
+    }
+
+    @Test
+    fun onlyTheWatchThatHoldsTheGrantCanStartOnIt() = runTest {
+        val (relay, outbox, _) = setup()
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        val ask = WatchAsk("other", chatId = "stored", scope = scope, wakeClaim = "watch-1")
+
+        relay.ask("other-watch", ask, byteArrayOf(1))
+
+        assertEquals(ReplyPhase.Failed, outbox.reply("other").phase)
+        assertNull(relay.session.value)
+        relay.ask("watch", ask.copy(id = "owner"), byteArrayOf(1))
+        assertEquals(ReplyPhase.Transcribing, outbox.reply("owner").phase)
+    }
+
+    @Test
+    fun aWakeRequestMustMatchTheGrantedConversation() = runTest {
+        val (relay, outbox, _) = setup()
+        val ask = WatchAsk("ask", chatId = "stored", scope = scope)
+        val changed = listOf(ask.copy(chatId = "other"), ask.copy(botProfile = "bot"), ask.copy(scope = null))
+        for ((index, request) in changed.withIndex()) {
+            val id = "watch-$index"
+            relay.wakeClaim("watch", claim(id))
+            assertEquals(true, outbox.answer())
+            relay.ask("watch", request.copy(id = id, wakeClaim = id), byteArrayOf(1))
+            assertEquals(ReplyPhase.Failed, outbox.reply(id).phase)
+            assertNull(relay.session.value)
+        }
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
+    }
 
     @Test
     fun theStatusCarriesTheWatchsWakeSettingsAndNeverDefaultsThemOff() = runTest {

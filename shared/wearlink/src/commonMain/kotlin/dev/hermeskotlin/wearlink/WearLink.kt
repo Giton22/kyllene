@@ -167,6 +167,8 @@ data class WatchAsk(
     val scope: WatchScope? = null,
     /** An automatic wake must not take over an existing request or call on the phone. */
     val backgroundWake: Boolean = false,
+    /** The granted wake claim this request was started by; null for a by-hand request. */
+    val wakeClaim: String? = null,
 )
 
 /** What a [WearPaths.recordingPath] channel carries: the ask's length (4 bytes, big-endian), the ask, then the audio. */
@@ -337,6 +339,8 @@ data class CallStart(
     val scope: WatchScope? = null,
     val ringRequestId: String? = null,
     val backgroundWake: Boolean = false,
+    /** The granted wake claim this request was started by; null for a by-hand request. */
+    val wakeClaim: String? = null,
 )
 
 /** Event-channel messages of call [callId], in order; [seq] counts each side's batches, so a late one is told apart. */

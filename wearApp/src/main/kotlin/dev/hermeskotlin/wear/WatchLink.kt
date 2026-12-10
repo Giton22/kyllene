@@ -368,7 +368,8 @@ class WatchLink(
     private var wakeClaim: Pair<String, CompletableDeferred<Boolean>>? = null
 
     /** The last claim the phone granted this watch: held at the phone until [releaseWakeClaim]. */
-    private var grantedClaim: String? = null
+    internal var grantedClaim: String? = null
+        private set
 
     /**
      * What the granted claim [started] is over, or nothing started: the phone lets the claim go, so it can start again.
@@ -425,6 +426,25 @@ class WatchLink(
         val chat = store.chat.value
         val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope)
         _turn.value = WatchTurn(id, text?.trim(), ReplyUpdate(id, if (audio != null) ReplyPhase.Transcribing else ReplyPhase.Sending, chatId = chat.id, title = chat.title))
+        submitAsk(ask, chat, audio)
+    }
+
+    /** Sends a foreground wake recording with the claim that was granted for it. */
+    internal fun ask(audio: ByteArray, audioType: String, wakeClaim: String) {
+        speech.stop()
+        dismissCall()
+        val chat = store.chat.value
+        val id = UUID.randomUUID().toString()
+        val ask = WatchAsk(id, chatId = chat.id, speak = store.speak.value && speech.canPlay(),
+            audioType = audioType, botProfile = chat.botProfile, scope = chat.scope, wakeClaim = wakeClaim)
+        _turn.value = WatchTurn(id, null, ReplyUpdate(id, ReplyPhase.Transcribing, chatId = chat.id, title = chat.title))
+        submitAsk(ask, chat, audio)
+    }
+
+    private val streamRecording: suspend (String, ByteArray, () -> Boolean, () -> Unit) -> String? = ::stream
+
+    private fun submitAsk(ask: WatchAsk, chat: WatchChatChoice, audio: ByteArray?) {
+        val id = ask.id
         if (chat.botProfile != null && !botChats) return fail(id, say(R.string.wear_update_for_bots))
         val generation = _profileReset.value
         askJob?.cancel()
@@ -435,7 +455,7 @@ class WatchLink(
             val bot = chat.botProfile != null
             val current = { generation == _profileReset.value && profileChecked && _turn.value?.askId == id }
             val committing = { unsettledAsk = id }
-            val sent = if (audio != null) stream(WearPaths.recordingPath(id, bot), RecordedAsk.write(ask, audio), current, committing)
+            val sent = if (audio != null) streamRecording(WearPaths.recordingPath(id, bot), RecordedAsk.write(ask, audio), current, committing)
                 else send(if (bot) WearPaths.BOT_ASK else WearPaths.ASK, WearJson.encode(ask), current, committing)
             if (sent != null) {
                 // Handed over and then failed: no answer will settle it, so it doesn't hold a hidden wake.
@@ -586,8 +606,8 @@ class WatchLink(
     /** The ring [pickupHolder] waits for: its call will talk in that ring's chat. */
     private var heldRing: WatchRing? = null
 
-    fun startCall(defaultRequestId: String? = null, ring: WatchRing? = null) {
-        startCall(defaultRequestId, ring, null)
+    fun startCall(defaultRequestId: String? = null, ring: WatchRing? = null, wakeClaim: String? = null) {
+        startCall(defaultRequestId, ring, wakeAuthority = null, wakeClaim = wakeClaim)
     }
 
     private var wakeCallId: String? = null
@@ -599,9 +619,9 @@ class WatchLink(
         unsentWakeCall?.let { finishCall(it, null) }
     }
 
-    internal fun startWakeCall(current: () -> Boolean): Boolean = startCall(null, null, current)
+    internal fun startWakeCall(current: () -> Boolean): Boolean = startCall(null, null, wakeAuthority = current)
 
-    private fun startCall(defaultRequestId: String?, ring: WatchRing?, wakeAuthority: (() -> Boolean)?): Boolean {
+    private fun startCall(defaultRequestId: String?, ring: WatchRing?, wakeAuthority: (() -> Boolean)?, wakeClaim: String? = null): Boolean {
         if (ring != null && pendingScopedRing != ring.requestId) return false
         if (_call.value?.active == true) {
             ring?.let { cancelScopedPickup(it.requestId) }
@@ -665,7 +685,8 @@ class WatchLink(
                     chat.botProfile != null -> WearPaths.BOT_CALL_START
                     else -> WearPaths.CALL_START
                 }
-                val start = CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope, ring?.requestId, backgroundWake = wakeAuthority != null)
+                val start = CallStart(id, chat.id, offer, chat.botProfile, defaultRequestId, chat.scope, ring?.requestId,
+                    backgroundWake = wakeAuthority != null, wakeClaim = wakeClaim)
                 send(
                     path, WearJson.encode(start),
                     current = ::current,

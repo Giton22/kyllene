@@ -173,37 +173,73 @@ data class WakeClaim(
  */
 @OptIn(ExperimentalAtomicApi::class)
 class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, private val now: () -> Long) {
-    // Asked from the phone's main thread and the relay's coroutines alike: one compare-and-set decides.
-    private val holder = AtomicReference<Pair<String, Long>?>(null)
+    /** The watch and target confirmed when this claim was granted. */
+    class WatchGrant(val node: String, val claim: WakeClaim, val chatId: String)
 
-    fun claim(id: String, at: Long = now()): Boolean {
+    private data class Held(val id: String, val at: Long, val watch: WatchGrant? = null,
+        val open: Boolean = watch != null, val used: Boolean = false)
+
+    private data class State(val held: Held? = null, val discarded: List<String> = emptyList()) {
+        fun discarding(id: String) = if (id in discarded) discarded else (discarded + id).takeLast(WITHDRAWN_KEPT)
+    }
+
+    // Asked from the phone's main thread and the relay's coroutines alike: one compare-and-set decides.
+    private val state = AtomicReference(State())
+
+    fun claim(id: String, at: Long = now()): Boolean = claim(Held(id, at))
+
+    fun claimWatch(node: String, claim: WakeClaim, chatId: String, at: Long): Boolean =
+        claim(Held(claim.id, at, WatchGrant(node, claim, chatId)))
+
+    private fun claim(next: Held): Boolean {
         while (true) {
-            if (id in withdrawnIds.load()) return false
-            val current = holder.load()
+            val before = state.load()
+            val current = before.held
+            if (current?.id == next.id) return current.watch?.node == next.watch?.node && current.watch?.claim == next.watch?.claim
+            if (next.id in before.discarded) return false
             if (current != null) {
-                if (current.first == id) return true
                 // Within the claim's time of the one held (the same utterance), or before it, or the start it won still
                 // going: the first stands.
-                if (at - current.second < WAKE_CLAIM_TTL_MS || stillGoing(current.first)) return false
+                if (next.at - current.at < WAKE_CLAIM_TTL_MS || current.open || stillGoing(current.id)) return false
             }
-            if (holder.compareAndSet(current, id to at)) return true
+            if (state.compareAndSet(before, before.copy(held = next))) return true
         }
     }
 
-    // Claims withdrawn before they came (messages can pass each other): turned down, not held, when they do.
-    private val withdrawnIds = AtomicReference<List<String>>(emptyList())
+    /** Reserves the open grant for one request or call, solely from the watch that holds it. */
+    fun takeWatch(node: String, id: String): WatchGrant? {
+        while (true) {
+            val before = state.load()
+            val current = before.held?.takeIf { it.id == id && it.open && !it.used } ?: return null
+            val grant = current.watch?.takeIf { it.node == node } ?: return null
+            // Keep the id after the hold ends too, so a late retry of the claim cannot reset its use.
+            if (state.compareAndSet(before, State(current.copy(used = true), before.discarding(id)))) return grant
+        }
+    }
+
+    fun isOpen(grant: WatchGrant): Boolean = state.load().held?.let { it.watch === grant && it.open } == true
+
+    /** Stops holding a watch's grant open; the ordinary time for deduplicating an utterance still applies. */
+    fun closeWatch(node: String, matches: (String) -> Boolean = { true }) {
+        while (true) {
+            val before = state.load()
+            val current = before.held ?: return
+            if (!current.open || current.watch?.node != node || !matches(current.id)) return
+            if (state.compareAndSet(before, before.copy(held = current.copy(open = false)))) return
+        }
+    }
 
     /**
      * The claim [id] came to nothing (its device gave up waiting, or didn't start): the next one isn't turned down for
      * it, the same words heard on the other device included. Withdrawn before it came, it isn't granted when it does.
      */
-    fun withdraw(id: String) {
+    fun withdraw(id: String, node: String? = null) {
         while (true) {
-            val ids = withdrawnIds.load()
-            if (withdrawnIds.compareAndSet(ids, (ids + id).takeLast(WITHDRAWN_KEPT))) break
+            val before = state.load()
+            val held = before.held
+            if (held != null && held.id == id && node != null && held.watch?.node != node) return
+            if (state.compareAndSet(before, State(held?.takeUnless { it.id == id }, before.discarding(id)))) return
         }
-        val current = holder.load()
-        if (current?.first == id) holder.compareAndSet(current, null)
     }
 }
 
