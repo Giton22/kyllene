@@ -106,6 +106,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.Activity
+import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.ShieldCheck
+import com.composables.icons.lucide.Star
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.BellRing
 import com.composables.icons.lucide.PanelLeft
 import com.composables.icons.lucide.PanelTop
@@ -127,6 +132,11 @@ import com.composables.icons.lucide.Upload
 import com.composables.icons.lucide.LayoutGrid
 import com.composables.icons.lucide.Languages
 import androidx.compose.runtime.saveable.rememberSaveable
+import dev.hermeskotlin.designsystem.components.DropdownMenu
+import dev.hermeskotlin.designsystem.components.MenuAction
+import dev.hermeskotlin.ui.gateways.ClientCertDialog
+import dev.hermeskotlin.ui.gateways.RemoveGatewayDialog
+import dev.hermeskotlin.ui.gateways.RenameGatewayDialog
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.LanguagePageReturn
 import dev.hermeskotlin.ui.rememberLanguageChoice
@@ -270,6 +280,11 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSignOut: () -> Unit,
     onOpenGateways: () -> Unit,
+    primary: Boolean = true,
+    onSetPrimary: (SavedGateway) -> Unit = {},
+    onRenameGateway: (SavedGateway, String) -> Unit = { _, _ -> },
+    onSetClientCert: (SavedGateway, String?) -> Unit = { _, _ -> },
+    onRemoveGateway: (SavedGateway) -> Unit = {},
     /** The profile the chats use, where Suggested replies looks for its plugin; null: the launch profile. */
     profile: String? = null,
     onRegisterVaultClose: ((() -> Unit)?) -> Unit = {},
@@ -325,6 +340,12 @@ fun SettingsScreen(
     CompositionLocalProvider(LocalSectionAnchors provides anchors.takeIf { isDesktop }) { SettingsView(
         settings, info, gateway.url, viewModel::update, onBack, onSignOut, onOpenGateways,
         gatewayName = gateway.savedLabel(),
+        gateway = gateway,
+        primary = primary,
+        onSetPrimary = onSetPrimary,
+        onRenameGateway = onRenameGateway,
+        onSetClientCert = onSetClientCert,
+        onRemoveGateway = onRemoveGateway,
         onCheckConnection = {
             checkOpen = true
             viewModel.runConnectionCheck()
@@ -520,6 +541,13 @@ internal fun SettingsView(
     /** What the gateway is called: its given name, else its address. */
     gatewayName: String = gatewayUrl.substringAfter("://").trimEnd('/'),
     onCheckConnection: () -> Unit = {},
+    /** The gateway itself, for the card's menu. */
+    gateway: SavedGateway? = null,
+    primary: Boolean = true,
+    onSetPrimary: (SavedGateway) -> Unit = {},
+    onRenameGateway: (SavedGateway, String) -> Unit = { _, _ -> },
+    onSetClientCert: (SavedGateway, String?) -> Unit = { _, _ -> },
+    onRemoveGateway: (SavedGateway) -> Unit = {},
     push: PushStatus = PushStatus(),
     pushAvailable: Boolean = !isDesktop,
     pushTest: Boolean? = null,
@@ -583,7 +611,20 @@ internal fun SettingsView(
                 Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 14.dp, end = 14.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(if (query.isBlank()) 22.dp else 0.dp),
             ) { SearchableSettings(query) {
-                if (query.isBlank()) AccountCard(gatewayName, gatewayUrl, info.userLabel, onCheckConnection)
+                if (query.isBlank()) {
+                    AccountCard(
+                        gatewayName = gatewayName,
+                        gatewayUrl = gatewayUrl,
+                        userLabel = info.userLabel,
+                        onCheck = onCheckConnection,
+                        gateway = gateway,
+                        primary = primary,
+                        onSetPrimary = onSetPrimary,
+                        onRename = onRenameGateway,
+                        onSetClientCert = onSetClientCert,
+                        onRemove = onRemoveGateway,
+                    )
+                }
 
                 Section(stringResource(Res.string.settings_section_appearance)) {
                     Field(stringResource(Res.string.settings_theme)) {
@@ -1319,40 +1360,99 @@ private fun pushDetail(on: Boolean, push: PushStatus): String {
 
 /** The gateway in use and who is signed in, with Check, on top of the page. */
 @Composable
-private fun AccountCard(gatewayName: String, gatewayUrl: String, userLabel: String?, onCheck: () -> Unit) {
+private fun AccountCard(
+    gatewayName: String,
+    gatewayUrl: String,
+    userLabel: String?,
+    onCheck: () -> Unit,
+    gateway: SavedGateway? = null,
+    primary: Boolean = true,
+    onSetPrimary: (SavedGateway) -> Unit = {},
+    onRename: (SavedGateway, String) -> Unit = { _, _ -> },
+    onSetClientCert: (SavedGateway, String?) -> Unit = { _, _ -> },
+    onRemove: (SavedGateway) -> Unit = {},
+) {
     val shape = RoundedCornerShape(20.dp)
-    Row(
+    var menuOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<SavedGateway?>(null) }
+    var certTarget by remember { mutableStateOf<SavedGateway?>(null) }
+    var removeTarget by remember { mutableStateOf<SavedGateway?>(null) }
+    val moreFor = stringResource(Res.string.gateways_more_for, gatewayName)
+    // The address gets a line of its own under the row: beside a Check pill and a menu at 360dp there is room
+    // for about 20 characters, and a host like fields.siren-smelt.ts.net has nowhere to wrap.
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(Theme[colors][surface], shape)
-            .border(1.dp, Theme[colors][stroke], shape)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .border(1.dp, Theme[colors][stroke], shape),
     ) {
-        AppMark(40.dp, glow = false)
-        Column(Modifier.weight(1f)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppMark(40.dp, glow = false)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    gatewayName,
+                    style = Theme[typography][body].copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    color = Theme[colors][text],
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    userLabel ?: stringResource(Res.string.settings_signed_in),
+                    style = Theme[typography][code].copy(fontSize = 11.5.sp),
+                    color = Theme[colors][textTertiary],
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Check and its menu share one gap; the pill's own margin beside half a 48dp touch box read as two.
+            Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton(stringResource(Res.string.common_check), Lucide.Activity, onCheck, description = stringResource(Res.string.common_check_connection))
+                if (gateway != null) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onExpandedChange = { menuOpen = it },
+                        above = !isDesktop,
+                        items = {
+                            if (!primary) MenuAction(stringResource(Res.string.gateways_make_primary), Lucide.Star, onClick = { menuOpen = false; onSetPrimary(gateway) })
+                            MenuAction(stringResource(Res.string.gateways_rename), Lucide.Pencil, onClick = { menuOpen = false; renameTarget = gateway })
+                            if (!isDesktop || gateway.url.startsWith("https://")) MenuAction(stringResource(Res.string.gateways_client_cert), Lucide.ShieldCheck, onClick = { menuOpen = false; certTarget = gateway })
+                            MenuAction(stringResource(Res.string.common_remove), Lucide.Trash2, onClick = { menuOpen = false; removeTarget = gateway })
+                        },
+                    ) {
+                        // 30dp rather than IconButton's 48dp box: most of what read as a gap after Check, taken
+                        // from the address beside it.
+                        Box(
+                            Modifier.size(30.dp).clip(CircleShape).handCursor().clickable { menuOpen = true }
+                                .semantics { contentDescription = moreFor },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            UnstyledIcon(Lucide.EllipsisVertical, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+        val address = gatewayUrl.substringAfter("://").trimEnd('/').takeIf { it != gatewayName.trimEnd('/') }
+        if (address != null) {
             Text(
-                gatewayName,
-                style = Theme[typography][body].copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                color = Theme[colors][text],
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                // Who is signed in first, so a long address is what gets cut; the address only when the name
-                // above isn't already it.
-                listOfNotNull(userLabel ?: stringResource(Res.string.settings_signed_in), gatewayUrl.substringAfter("://").trimEnd('/').takeIf { it != gatewayName.trimEnd('/') })
-                    .joinToString(" · "),
+                address,
                 style = Theme[typography][code].copy(fontSize = 11.5.sp),
                 color = Theme[colors][textTertiary],
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(start = 62.dp, end = 12.dp, top = 2.dp, bottom = 9.dp),
             )
         }
-        PillButton(stringResource(Res.string.common_check), Lucide.Activity, onCheck, description = stringResource(Res.string.common_check_connection))
     }
+
+    RenameGatewayDialog(renameTarget, onDismiss = { renameTarget = null }, onRename = onRename)
+    RemoveGatewayDialog(removeTarget, onDismiss = { removeTarget = null }, onRemove = onRemove)
+    ClientCertDialog(certTarget, onDismiss = { certTarget = null }, onSet = { g, alias -> certTarget = null; onSetClientCert(g, alias) })
 }
 
 /** A small surface-3 pill with an accent icon, drawn 32dp inside a full touch target. */

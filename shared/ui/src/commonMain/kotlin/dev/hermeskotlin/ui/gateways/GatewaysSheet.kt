@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -262,7 +263,9 @@ private fun GatewayRow(
                             address,
                             style = Theme[typography][code].copy(fontSize = 11.5.sp),
                             color = Theme[colors][textTertiary],
-                            maxLines = 1,
+                            // Two lines: a LAN name beside the buttons does not fit on one, and one line cuts the
+                            // host mid-name rather than ending it.
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -302,13 +305,22 @@ private fun GatewayRow(
                 MenuAction(remove, Lucide.Trash2, onClick = { menuOpen = false; onRemove() })
             },
         ) {
-            IconButton(Lucide.EllipsisVertical, contentDescription = stringResource(Res.string.gateways_more_for, gateway.label), onClick = { menuOpen = true })
+            val moreFor = stringResource(Res.string.gateways_more_for, gateway.label)
+            // 30dp rather than IconButton's 48dp box: that box read as a gap twice the size of the row's own, and
+            // came out of the address beside it.
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).handCursor().clickable { menuOpen = true }
+                    .semantics { contentDescription = moreFor },
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(Lucide.EllipsisVertical, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRename: (SavedGateway, String) -> Unit) {
+internal fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRename: (SavedGateway, String) -> Unit) {
     var shown by remember { mutableStateOf(gateway) }
     if (gateway != null) shown = gateway
     val g = shown ?: return
@@ -341,7 +353,7 @@ private fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, o
 }
 
 @Composable
-private fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRemove: (SavedGateway) -> Unit) {
+internal fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRemove: (SavedGateway) -> Unit) {
     var shown by remember { mutableStateOf(gateway) }
     if (gateway != null) shown = gateway
     val g = shown ?: return
@@ -428,7 +440,7 @@ private fun MachineOption(label: String, selected: Boolean, onClick: () -> Unit)
  * Android picks a system identity; secure Linux builds import it for this gateway's TLS hostname.
  */
 @Composable
-private fun ClientCertDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onSet: (SavedGateway, String?) -> Unit) {
+internal fun ClientCertDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onSet: (SavedGateway, String?) -> Unit) {
     var shown by remember { mutableStateOf(gateway) }
     if (gateway != null) shown = gateway
     val g = shown ?: return
