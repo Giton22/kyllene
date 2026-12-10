@@ -27,6 +27,16 @@ class ReplyMediaTest {
     }
 
     @Test
+    fun aReplyMountsAtMostThreeBoardsAndKeepsAdditionalReferencesInItsText() {
+        val ids = listOf("11111111", "22222222", "11111111", "33333333", "44444444")
+        val reply = ids.joinToString("\n") { """::blocks{id="$it"}""" }
+        val (display, boards) = extractGenUiBoards(reply)
+
+        assertEquals(listOf("11111111", "22222222", "33333333"), boards)
+        assertEquals("""::blocks{id="44444444"}""", display)
+    }
+
+    @Test
     fun ordinaryAndPreviewOnlyRepliesPassThroughTheBoardParser() {
         val reply = "Charts:\r\n::preview{file=\"/tmp/webgl.html\"}\r\n"
         assertEquals(reply to emptyList(), extractGenUiBoards(reply))
