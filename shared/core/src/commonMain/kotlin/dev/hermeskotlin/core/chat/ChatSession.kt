@@ -433,12 +433,18 @@ class ChatSession(
         val visible = trimmed.ifEmpty {
             if (attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()) IMAGE_ONLY_PROMPT else ""
         }
-        val copiesBefore = if (keepRejected) {
-            val shown = _state.value.messages.count {
+        val copiesBefore = when {
+            hidden -> rows.hiddenPromptCount(visible) + _state.value.messages.count { message ->
+                // The latest accepted reaction can still be ahead of the saved history.
+                message is ChatMessage.User && message.hidden && message.text == visible &&
+                    !message.pending && !message.queued && message.check == null &&
+                    rows.none { it.id == message.rowId }
+            }
+            keepRejected -> _state.value.messages.count {
                 it is ChatMessage.User && !it.pending && it.check == null && !it.hidden && it.text.contains(visible)
             }
-            shown + if (hidden) rows.hiddenPromptCount(visible) else 0
-        } else 0
+            else -> 0
+        }
         val key = "local-${_state.value.keySeq}"
         _state.update {
             it.copy(
@@ -706,9 +712,11 @@ class ChatSession(
      * Removes the unsettled prompt [key] (one marked by a [SendCheck]) and hands back its text as shown, to
      * edit; null for any other message.
      */
-    fun takeBack(key: String): String? {
+    fun takeBack(key: String): String? = removeUnsettledPrompt(key, allowHidden = false)
+
+    private fun removeUnsettledPrompt(key: String, allowHidden: Boolean): String? {
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
-        if (message.check == null || message.check == SendCheck.Checking) return null
+        if ((!allowHidden && message.hidden) || message.check == null || message.check == SendCheck.Checking) return null
         unsettled.remove(key)
         _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices()) }
         return message.text
@@ -721,7 +729,7 @@ class ChatSession(
      */
     suspend fun resend(key: String): String? {
         val prompt = unsettled[key]
-        val shown = takeBack(key) ?: return null
+        val shown = removeUnsettledPrompt(key, allowHidden = true) ?: return null
         // Its files are in the workspace already: their references go again, with their cards.
         // On session authority, staged image refs go again too.
         val outcome = submitPrompt(
@@ -735,7 +743,7 @@ class ChatSession(
             keepRejected = prompt?.keepRejected == true,
             hidden = prompt?.hidden == true,
         )
-        return shown.takeIf { outcome == SendOutcome.NotSent }
+        return shown.takeIf { outcome == SendOutcome.NotSent && prompt?.hidden != true }
     }
 
     /**
@@ -957,9 +965,9 @@ class ChatSession(
                     // Counted over the same stretch as the prompts shown: the loaded rows, brought up to date.
                     val stored = rows.afterNewestPage(result.value.messages) ?: return@repeat
                     read = true
-                    val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>()
+                    val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>().filterNot { it.hidden }
                     if (hiddenCopiesBefore != null) {
-                        if (stored.hiddenPromptCount(visible) + prompts.count { it.text.contains(visible) } > hiddenCopiesBefore) return true
+                        if (stored.hiddenPromptCount(visible) > hiddenCopiesBefore) return true
                         return@repeat
                     }
                     // Any prompt past the ones shown before it: later prompts may follow it by a later check.
@@ -2154,7 +2162,9 @@ class ChatSession(
         // message may start at a row the gateway doesn't count, such as a reply's first step with only a tool call,
         // and one row can start several (a batch of finished processes). Laid out as on screen, so a running turn's
         // first step starts its own reply.
-        val starts = historyToMessages(rows, rowsSessionId, rowsLaidOutFor).mapNotNull { it.firstStoredRowId() }
+        val starts = historyToMessages(rows, rowsSessionId, rowsLaidOutFor)
+            .filterNot { it is ChatMessage.User && it.hidden }
+            .mapNotNull { it.firstStoredRowId() }
             .groupingBy { it }.eachCount()
         var seen = 0
         var counted = 0
@@ -2548,7 +2558,7 @@ class ChatSession(
         var dropped = emptyList<String>()
         _state.update { state ->
             val (queued, kept) = state.messages.partition { it is ChatMessage.User && it.queued }
-            dropped = queued.map { (it as ChatMessage.User).text }
+            dropped = queued.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }
             state.copy(messages = kept.coalescingLiveNotices())
         }
         return dropped
@@ -3622,7 +3632,7 @@ class ChatSession(
             .withToolTimings(cachedTimings + state.messages.observedToolTimings())
             .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead)
         // A prompt sent without a reply that the transcript now has arrived after all.
-        val storedPrompts = stored.mapNotNull { (it as? ChatMessage.User)?.text }
+        val storedPrompts = stored.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }
         // Only the gateway's transcript says a prompt arrived; the saved copy is from before it.
         val unsettled = if (savedCopyAt != null) live else {
             live.filterNot { message ->
@@ -3630,9 +3640,10 @@ class ChatSession(
                 val prompt = unsettled[message.key]
                 // A reaction's follow-up can repeat an earlier one word for word: it arrived once the transcript
                 // holds one more copy than when it went.
-                val copies = storedPrompts.count { it.contains(message.text) }
-                val hiddenCopies = if (prompt?.hidden == true) rows.hiddenPromptCount(message.text) else 0
-                if (prompt?.keepRejected == true) copies + hiddenCopies > prompt.copiesBefore
+                val copies = if (prompt?.hidden == true) rows.hiddenPromptCount(message.text) else {
+                    storedPrompts.count { it.contains(message.text) }
+                }
+                if (prompt?.keepRejected == true) copies > prompt.copiesBefore
                 else copies > 0
             }
         }

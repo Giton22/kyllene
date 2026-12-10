@@ -175,6 +175,7 @@ class DesktopUxTest {
     fun exportIncludesSavedProgressInTranscriptOrder() {
         val messages = listOf(
             ChatMessage.Assistant("a1", text = "Done.", commentary = listOf("Checking logs.", "Found it.")),
+            ChatMessage.User("hidden", "Generated reaction prompt", hidden = true),
             ChatMessage.Assistant("a2", commentary = listOf("Checking again.")),
         )
         assertEquals("# Chat\n\n## Hermes\n\nChecking logs.\n\nFound it.\n\nDone.\n\n## Hermes\n\nChecking again.\n",

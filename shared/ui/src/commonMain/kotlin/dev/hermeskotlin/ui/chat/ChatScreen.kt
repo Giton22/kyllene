@@ -1322,6 +1322,7 @@ internal fun ChatView(
                             key(conversationKey) {
                                 Messages(
                                     listed,
+                                    transcript = state.messages,
                                     conversationKey = conversationKey,
                                     savedViewport = savedViewport,
                                     onSaveViewport = onSaveViewport,
@@ -2159,6 +2160,7 @@ internal fun openingPlace(messages: List<ChatMessage>, saved: TranscriptViewport
 @Composable
 private fun Messages(
     messages: List<ChatMessage>,
+    transcript: List<ChatMessage>,
     conversationKey: Any?,
     savedViewport: () -> TranscriptViewport?,
     onSaveViewport: ((TranscriptViewport) -> Unit)?,
@@ -2193,14 +2195,14 @@ private fun Messages(
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
-    val lastPrompt = messages.lastOrNull { it is ChatMessage.User }?.key
+    val lastPrompt = (transcript.lastOrNull { it is ChatMessage.User } as? ChatMessage.User)?.takeUnless { it.hidden }?.key
     val lastReply = messages.lastOrNull {
         it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
     }?.key
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
     // The rewind rules read only the messages; a queued edit, the admissions the gateway can replace too.
-    val chat = remember(messages, replaceable) { ChatState(messages = messages, replaceableAdmissions = replaceable) }
+    val chat = remember(transcript, replaceable) { ChatState(messages = transcript, replaceableAdmissions = replaceable) }
     ConfirmChange(confirm, canChange, lastPrompt, chat, actions, onDismiss = { confirm = null })
     // Edit and branch only show while the chat can change; each asks before it does anything.
     fun ask(change: MessageChange, key: String): (() -> Unit)? = if (canChange) ({ confirm = change to key }) else null
@@ -2920,6 +2922,10 @@ internal fun UserBubble(
     /** It's in the composer being edited. */
     editing: Boolean,
 ) {
+    if (message.hidden) {
+        message.check?.let { UnsettledActions(it, message.key, actions, connected, allowEdit = false) }
+        return
+    }
     val shape = userBubbleShape()
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
@@ -3119,7 +3125,13 @@ internal fun deliveryLabel(check: SendCheck): StringResource = when (check) {
  * Resend first warns it could run twice.
  */
 @Composable
-private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions, connected: Boolean) {
+private fun UnsettledActions(
+    check: SendCheck,
+    key: String,
+    actions: ChatActions,
+    connected: Boolean,
+    allowEdit: Boolean = true,
+) {
     var confirmResend by remember(key) { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -3139,7 +3151,9 @@ private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions
             }
             SendCheck.NotReceived -> {
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { actions.resend(key) })
-                DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                if (allowEdit) {
+                    DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                }
             }
         }
     }
@@ -4435,7 +4449,7 @@ private fun onComposerKey(
     comments: List<PendingComment>,
 ): Boolean {
     val text = actions.composer.text.toString()
-    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().map { it.text }.filter { it.isNotBlank() } }
+    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }.filter { it.isNotBlank() } }
     when (key) {
         ComposerKey.Send, ComposerKey.Queue -> {
             val sendable = text.isNotBlank() || attachments.isNotEmpty() || comments.isNotEmpty()

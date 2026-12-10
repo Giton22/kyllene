@@ -90,6 +90,23 @@ class HistoryToMessagesTest {
     }
 
     @Test
+    fun aHiddenEmojiFollowUpKeepsBothRepliesAndTheirActionTargetsSeparate() {
+        val reply = "Original answer"
+        val prompt = checkNotNull(ReplyReaction.Explain.prompt(reply))
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Original question")),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive(reply)),
+            SessionMessage(id = 3, role = "user", content = JsonPrimitive(prompt), displayKind = "hidden"),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Explanation")),
+        ))
+
+        assertEquals(listOf(reply, "Explanation"), messages.filterIsInstance<ChatMessage.Assistant>().map { it.text })
+        assertEquals(listOf("Original question"), messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text })
+        assertEquals(1L, ChatState(messages = messages).regenerateTarget("row-2")?.rowId)
+        assertEquals(null, ChatState(messages = messages).regenerateTarget("row-4"))
+    }
+
+    @Test
     fun hiddenScaffoldingStaysHiddenAndDisplayProjectionWins() {
         val messages = historyToMessages(listOf(
             SessionMessage(id = 1, role = "user", content = JsonPrimitive("[CONTEXT COMPACTION — REFERENCE ONLY] secret"), displayKind = "hidden"),

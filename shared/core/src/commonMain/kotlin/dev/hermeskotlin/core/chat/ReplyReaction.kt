@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import dev.hermeskotlin.core.network.HermesJson
+import dev.hermeskotlin.core.sessions.SessionMessage
 
 enum class ReplyReaction(val emoji: String, private val instruction: String? = null) {
     Acknowledge("👍", "I’ve read this. If we already agreed on a next step and it’s still pending, carry it out. Otherwise, end the turn silently with a no-op."),
@@ -23,9 +24,20 @@ enum class ReplyReaction(val emoji: String, private val instruction: String? = n
             // The gateway expands `@file:`, `@diff` and the like anywhere in a prompt: a word joiner after each `@`
             // keeps a quoted one from pulling in files the user never asked for.
             .replace("@", "@\u2060")
-        "$it\n\nThe reply ends: ${JsonPrimitive(quote)}"
+        "$it$QUOTE_PREFIX${JsonPrimitive(quote)}"
+    }
+
+    companion object {
+        private const val QUOTE_PREFIX = "\n\nThe reply ends: "
+
+        internal fun isGeneratedPrompt(text: String): Boolean =
+            entries.any { reaction -> reaction.instruction?.let { text.startsWith(it + QUOTE_PREFIX) } == true }
     }
 }
+
+/** The hidden reaction prompt is a turn boundary even though its text is omitted from the transcript. */
+internal fun SessionMessage.isHiddenReactionPrompt(): Boolean =
+    role == "user" && isHidden && ReplyReaction.isGeneratedPrompt(storedText)
 
 /** A row's `display_metadata`: an object, or a string holding one on older backends. */
 internal fun displayMetadataObject(value: JsonElement?): JsonObject? = when (value) {
