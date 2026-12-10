@@ -1649,6 +1649,10 @@ class ChatViewModel(
         }
     }
 
+    override fun dismissReactionFollowUp(key: String) {
+        session.value?.dismissReactionFollowUp(key)
+    }
+
     override fun editMessage(key: String) {
         session.value?.takeBack(key)?.let(::giveBack)
     }

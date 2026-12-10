@@ -6,6 +6,7 @@ import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.BotReplyThreadsApi
 import dev.hermeskotlin.core.chat.ShownAttachment
 import dev.hermeskotlin.core.chat.TranscriptRows
+import dev.hermeskotlin.core.chat.isHiddenReactionPrompt
 import dev.hermeskotlin.core.chat.parseDelegationReport
 import dev.hermeskotlin.core.chat.skillInvocationText
 import dev.hermeskotlin.core.chat.splitAttachmentRefs
@@ -85,7 +86,8 @@ class WatchTranscriptReader(
                 val promptsByUid = mutableMapOf<String, MutableSet<String>>()
                 val legacyIds = mutableMapOf<String, Int>()
                 val rows = page.messages.mapIndexedNotNull { index, row ->
-                    if (row.isHidden || row.displayKind == "failed_turn" || (row.role != "user" && row.role != "assistant")) {
+                    if (row.isHidden || row.isHiddenReactionPrompt() || row.displayKind == "failed_turn" ||
+                        (row.role != "user" && row.role != "assistant")) {
                         return@mapIndexedNotNull null
                     }
                     if (TranscriptRows.compaction(row.text) != null) return@mapIndexedNotNull null

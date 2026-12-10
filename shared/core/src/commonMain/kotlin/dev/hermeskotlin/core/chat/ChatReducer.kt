@@ -629,7 +629,7 @@ private val CORRECTION_FRAME = Regex("""^\[OUT-OF-BAND USER MESSAGE[^\]]*]\s*([\
 internal fun unwrapCorrection(text: String): String = CORRECTION_FRAME.find(text)?.groupValues?.get(1) ?: text
 
 /**
- * Stored rows → chat messages: tool results and system/hidden rows drop out, and consecutive
+ * Stored rows → chat messages: tool results and system rows drop out, hidden reactions keep a turn boundary, and consecutive
  * assistant rows (text and tool-call steps) merge into one reply listing every tool it used.
  * [liveSessionId] is the session the page was read from; prompts stored under an older one can't be cut at.
  * [turnStartedAt]: when the running turn began (gateway clock). Its saved steps start a reply of their own even
@@ -659,6 +659,13 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
         }
     }
     rows.forEachIndexed { index, row ->
+        val key = row.id?.let { "row-$it" } ?: "h$index"
+        if (row.isHiddenReactionPrompt()) {
+            messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
+            messagedSinceUser.clear()
+            replyingTo = null
+            return@forEachIndexed
+        }
         if (row.isHidden) {
             // A stop during a tool closes the turn with a hidden row that holds the stopped mark
             // (v0.23.4 agent/message_sanitization.py `close_interrupted_tool_sequence`): the reply it closes was stopped.
@@ -668,7 +675,6 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
             }
             return@forEachIndexed
         }
-        val key = row.id?.let { "row-$it" } ?: "h$index"
         if ((row.role == "user" || row.role == "assistant") && row.displayKind != "failed_turn") {
             TranscriptRows.compaction(row.text)?.let { checkpoint ->
                 messages += ChatMessage.Event(key, checkpoint, timestamp = row.timestamp)

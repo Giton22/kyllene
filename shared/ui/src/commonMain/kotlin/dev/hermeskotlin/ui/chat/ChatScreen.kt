@@ -2299,7 +2299,7 @@ private fun Messages(
     replyThreadCount: (Long) -> Int = { 0 },
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
-    val lastPrompt = transcript.lastOrNull { it is ChatMessage.User }?.key
+    val lastPrompt = (transcript.lastOrNull { it is ChatMessage.User } as? ChatMessage.User)?.takeUnless { it.hidden }?.key
     val lastReply = remember(transcript) { transcript.lastReplyKey() }
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
@@ -3053,6 +3053,12 @@ internal fun UserBubble(
     editing: Boolean,
     onOpenReplyThread: (() -> Unit)? = null,
 ) {
+    if (message.hidden) {
+        message.check?.let {
+            UnsettledActions(it, message.key, actions, connected, allowEdit = false, reaction = ReplyReaction.fromPrompt(message.text))
+        }
+        return
+    }
     val shape = userBubbleShape()
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
@@ -3254,12 +3260,20 @@ internal fun deliveryLabel(check: SendCheck): StringResource = when (check) {
  * Resend first warns it could run twice.
  */
 @Composable
-private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions, connected: Boolean) {
+private fun UnsettledActions(
+    check: SendCheck,
+    key: String,
+    actions: ChatActions,
+    connected: Boolean,
+    allowEdit: Boolean = true,
+    reaction: ReplyReaction? = null,
+) {
     var confirmResend by remember(key) { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        reaction?.let { Text(it.label(), style = Theme[typography][caption], color = Theme[colors][textTertiary]) }
         Text(
             stringResource(deliveryLabel(check)),
             style = Theme[typography][caption],
@@ -3277,8 +3291,13 @@ private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions
             }
             SendCheck.NotReceived -> {
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { actions.resend(key) })
-                DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                if (allowEdit) {
+                    DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                }
             }
+        }
+        if (!allowEdit && check != SendCheck.Checking) {
+            DeliveryChip(stringResource(Res.string.common_remove), Lucide.X, onClick = { actions.dismissReactionFollowUp(key) })
         }
     }
     Dialog(
@@ -3697,11 +3716,15 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
 }
 
 /**
- * With reasoning hidden, a finished reply of nothing but reasoning (a step that only thought) would be a bare header: it isn't listed.
+ * Hide generated follow-ups unless their delivery needs attention, and omit finished replies whose only
+ * content is reasoning when the reasoning setting is off.
  */
 internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
-    if (showReasoning) this else filterNot {
-        it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
+    filterNot {
+        if (it is ChatMessage.User) {
+            return@filterNot it.hidden && it.check == null
+        }
+        !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
     }
 
@@ -4134,11 +4157,9 @@ internal fun Reasoning(text: String, streaming: Boolean) {
         expanded = expanded,
         onToggle = { expanded = !expanded },
     ) {
-        val body = @Composable {
+        PlatformCommentableSelection(onAction = null) {
             MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
         }
-        // On the desktop it's text to select and copy like the reply's, with the same right-click menu.
-        if (isDesktop) PlatformCommentableSelection(onAction = null, content = body) else body()
     }
 }
 
@@ -4582,7 +4603,7 @@ private fun onComposerKey(
     comments: List<PendingComment>,
 ): Boolean {
     val text = actions.composer.text.toString()
-    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().map { it.text }.filter { it.isNotBlank() } }
+    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }.filter { it.isNotBlank() } }
     when (key) {
         ComposerKey.Send, ComposerKey.Queue -> {
             val sendable = text.isNotBlank() || attachments.isNotEmpty() || comments.isNotEmpty()
