@@ -209,7 +209,7 @@ class WatchRelay(
                     return@withLock "Another request or call is already active."
                 }
                 val grant = ask.wakeClaim?.let { takeWakeStart(node, it, ask.chatId, ask.botProfile, ask.scope) }
-                if (ask.wakeClaim != null && (grant == null || !wakeTargetStillReady(grant))) {
+                if (ask.wakeClaim != null && (grant == null || !wakeGrantStillReady(grant))) {
                     grant?.let(wakeClaims::closeWatch)
                     if (turn?.isCompleted != false) asking = false
                     return@withLock words.say(WatchCallLine.ConversationChanged)
@@ -399,9 +399,12 @@ class WatchRelay(
         return null
     }
 
+    private suspend fun wakeGrantStillReady(grant: WakeClaims.WatchGrant): Boolean =
+        wakeTargetStillReady(grant) && wakeClaims.isOpen(grant)
+
     private suspend fun wakeTargetStillReady(grant: WakeClaims.WatchGrant): Boolean {
         val claim = grant.claim
-        return wakeTarget(claim.chatId, claim.botProfile, claim.scope) == grant.chatId && wakeClaims.isOpen(grant)
+        return wakeTarget(claim.chatId, claim.botProfile, claim.scope) == grant.chatId
     }
 
     /** Checks that a wake call can still start in the chat it opened. */
@@ -547,7 +550,7 @@ class WatchRelay(
             val storedId = try {
                 when {
                     grant != null -> {
-                        if (!wakeTargetStillReady(grant)) return failCall(WatchCallLine.ConversationChanged)
+                        if (!wakeGrantStillReady(grant)) return failCall(WatchCallLine.ConversationChanged)
                         grant.chatId
                     }
                     botProfile != null -> openBot(botProfile, create = !backgroundWake, selected = chatId)
@@ -796,10 +799,12 @@ class WatchRelay(
         else bot.isNotBlank() && scope.profile == bot
     }
 
-    private suspend fun wakeStillOpen(grant: WakeClaims.WatchGrant, gateway: GatewayUrl): Boolean {
+    private suspend fun wakeStillOpen(grant: WakeClaims.WatchGrant, gateway: GatewayUrl): Boolean =
+        wakeScopeStillMatches(grant, gateway) && wakeClaims.isOpen(grant)
+
+    private suspend fun wakeScopeStillMatches(grant: WakeClaims.WatchGrant, gateway: GatewayUrl): Boolean {
         val claim = grant.claim
-        return gateways.current()?.gatewayUrl == gateway && verifiedBackgroundScope(gateway, claim.scope, claim.chatId, claim.botProfile) &&
-            wakeClaims.isOpen(grant)
+        return gateways.current()?.gatewayUrl == gateway && verifiedBackgroundScope(gateway, claim.scope, claim.chatId, claim.botProfile)
     }
 
     private suspend fun answer(node: String, ask: WatchAsk, recording: ByteArray?, grant: WakeClaims.WatchGrant?) {
@@ -826,7 +831,7 @@ class WatchRelay(
         }
         val profile = if (owner != null) owner.profile else botProfile ?: profiles.get(gateway)
         last = last.copy(scope = WatchScope(gateway.value, profile))
-        if (grant != null && !wakeStillOpen(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
+        if (grant != null && !wakeScopeStillMatches(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
         connection.start(gateway)
 
         val storedId = if (grant != null) grant.chatId else if (botProfile == null) ask.chatId else try {
@@ -861,7 +866,7 @@ class WatchRelay(
             connection.retry()
             return fail("Kyllene can't reach your gateway right now.")
         }
-        if (grant != null && !wakeStillOpen(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
+        if (grant != null && !wakeScopeStillMatches(grant, gateway)) return fail(words.say(WatchCallLine.ConversationChanged))
         val session = sessionFor(gateway, profile, storedId)
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         // A wake goes only to a chat the gateway still has: attached, not one deleted meanwhile.
@@ -872,7 +877,7 @@ class WatchRelay(
                 else it.historyLoaded
             }
         }
-        if ((existingWake && loaded?.attachment !is Attachment.Attached) || (grant != null && !wakeStillOpen(grant, gateway))) {
+        if ((existingWake && loaded?.attachment !is Attachment.Attached) || (grant != null && !wakeScopeStillMatches(grant, gateway))) {
             return fail(words.say(WatchCallLine.ConversationChanged))
         }
         if (ask.backgroundWake && (calls.load() > 0 || phoneTurns.load() > 0 || session.state.value.running ||

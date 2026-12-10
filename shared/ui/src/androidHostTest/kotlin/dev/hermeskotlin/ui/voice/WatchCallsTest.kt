@@ -338,6 +338,23 @@ class WatchCallsTest {
     }
 
     @Test
+    fun wakeCallGoesLiveWhenTheWatchDropsOutWhileTheLiveAnswerIsInFlight() = runBlocking {
+        val finishLive = CompletableDeferred<Unit>()
+        val h = harness(onLiveRequest = { finishLive.await() })
+        try {
+            val start = h.grantedWakeCall()
+            h.calls.start("watch", start)
+            withTimeout(5_000) { h.liveRequested.await() }
+            h.relay.watchGone("watch")
+            finishLive.complete(Unit)
+
+            waitUntil { h.outbox.callUpdates().any { it.callId == start.id && it.phase == CallPhase.Live } }
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
     fun callPictureIsSentOnceWithEarlyScopeAndMatchingCallId() = runBlocking {
         val seenRaw = AtomicReference<ByteArray?>(null)
         val h = harness(thumbnail = { raw ->

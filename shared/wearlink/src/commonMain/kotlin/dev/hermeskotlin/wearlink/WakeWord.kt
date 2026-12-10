@@ -129,8 +129,8 @@ const val WAKE_CLAIM_TIMEOUT_MS = 6_000L
 /** The longest recording the watch can send. */
 const val WATCH_RECORDING_MAX_MS = 60_000L
 
-/** An unused watch grant gives the watch its recording cap plus 30 seconds for profile sync and transfer. */
-const val WAKE_WATCH_SETUP_MS = WATCH_RECORDING_MAX_MS + 30_000L
+/** An unused watch grant gives the watch its recording cap plus 60 seconds for profile sync and transfer. */
+const val WAKE_WATCH_SETUP_MS = WATCH_RECORDING_MAX_MS + 60_000L
 
 /** Withdrawn claims remembered, in case one comes after its withdrawal. */
 private const val WITHDRAWN_KEPT = 8

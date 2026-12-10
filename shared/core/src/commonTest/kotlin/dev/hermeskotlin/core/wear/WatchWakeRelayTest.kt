@@ -13,7 +13,9 @@ import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.FakeGateway
+import dev.hermeskotlin.core.rpc.isCall
 import dev.hermeskotlin.core.rpc.json
+import dev.hermeskotlin.core.rpc.param
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -25,7 +27,7 @@ import dev.hermeskotlin.wearlink.ReplyUpdate
 import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WAKE_CLAIM_TTL_MS
-import dev.hermeskotlin.wearlink.WAKE_WATCH_SETUP_MS
+import dev.hermeskotlin.wearlink.WATCH_RECORDING_MAX_MS
 import dev.hermeskotlin.wearlink.WakeClaim
 import dev.hermeskotlin.wearlink.WakeEndSilence
 import dev.hermeskotlin.wearlink.WatchWakeSettings
@@ -166,6 +168,30 @@ class WatchWakeRelayTest {
 
         assertEquals(WatchCallLine.ConversationChanged.english, outbox.reply("ask", ReplyPhase.Failed).error)
         assertTrue(gateway.sent("prompt.submit").isEmpty())
+    }
+
+    @Test
+    fun anInAppWakeRequestStillSubmitsWhenTheSameWatchClaimsAgainDuringTranscription() = runTest {
+        val transcribing = CompletableDeferred<Unit>()
+        val transcriptReady = CompletableDeferred<Unit>()
+        val (relay, outbox, _, gateway) = setup(transcript = "What changed?") {
+            transcribing.complete(Unit)
+            transcriptReady.await()
+        }
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        relay.ask("watch", WatchAsk("ask", chatId = "stored", scope = scope, wakeClaim = "watch-1"), byteArrayOf(1))
+        withTimeout(5_000) { transcribing.await() }
+
+        claimTime += WAKE_CLAIM_TTL_MS
+        relay.wakeClaim("watch", claim("watch-2"))
+        assertEquals(false, outbox.answer())
+        transcriptReady.complete(Unit)
+
+        val prompt = withTimeout(5_000) { gateway.socket.awaitSent { it.isCall("prompt.submit") } }
+        assertEquals("stored", gateway.sent("session.resume").single().param("session_id"))
+        assertEquals("runtime", prompt.param("session_id"))
+        assertEquals("What changed?", prompt.param("text"))
     }
 
     @Test
@@ -506,7 +532,7 @@ class WatchWakeRelayTest {
         relay.wakeClaim("watch", claim("watch-1"))
         assertEquals(true, outbox.answer())
 
-        claimTime += WAKE_WATCH_SETUP_MS - 1
+        claimTime += WATCH_RECORDING_MAX_MS + 60_000L - 1
         assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"))
         claimTime++
         assertNull(relay.wakeClaims.takeWatch("watch", "watch-1"))
