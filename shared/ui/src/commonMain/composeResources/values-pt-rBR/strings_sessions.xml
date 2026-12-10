@@ -125,7 +125,7 @@
     <string name="sessions_make_thread">Transformar em tópico</string>
     <string name="sessions_start_fresh">Recomeçar</string>
     <string name="sessions_usage_and_cost">Uso e custo</string>
-    <string name="sessions_background_processes">Processos em segundo plano</string>
+    <string name="sessions_background_processes">Subagentes e processos</string>
     <string name="sessions_checkpoints">Checkpoints</string>
     <string name="sessions_goal_and_loops">Objetivo e loops</string>
     <string name="sessions_export_markdown">Exportar como Markdown</string>

@@ -125,7 +125,7 @@
     <string name="sessions_make_thread">Convertir en hilo</string>
     <string name="sessions_start_fresh">Empezar de nuevo</string>
     <string name="sessions_usage_and_cost">Uso y coste</string>
-    <string name="sessions_background_processes">Procesos en segundo plano</string>
+    <string name="sessions_background_processes">Subagentes y procesos</string>
     <string name="sessions_checkpoints">Puntos de control</string>
     <string name="sessions_goal_and_loops">Objetivo y bucles</string>
     <string name="sessions_export_markdown">Exportar como Markdown</string>

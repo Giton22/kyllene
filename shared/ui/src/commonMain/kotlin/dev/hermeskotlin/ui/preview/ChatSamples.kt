@@ -1,6 +1,11 @@
 package dev.hermeskotlin.ui.preview
 
 import androidx.compose.foundation.text.input.TextFieldState
+import dev.hermeskotlin.core.chat.SubagentTranscriptPage
+import dev.hermeskotlin.core.sessions.SessionMessage
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.TranscriptEvent
@@ -64,6 +69,7 @@ internal object ChatSamples {
             id = "t1",
             name = "terminal",
             summary = "journalctl -u backup.service --since yesterday",
+            completed = true,
             durationSeconds = 1.2,
             input = "journalctl -u backup.service --since yesterday",
             output = "backup.sh[2214]: rsync: [receiver] mkstemp \"/mnt/nas/photos/.IMG_2231.jpg\" failed: No space left on device (28)\n" +
@@ -73,6 +79,7 @@ internal object ChatSamples {
             id = "t2",
             name = "terminal",
             summary = "df -h /mnt/nas",
+            completed = true,
             durationSeconds = 0.4,
             input = "df -h /mnt/nas",
             output = "Filesystem      Size  Used Avail Use% Mounted on\nnas:/backup     2.0T  2.0T     0 100% /mnt/nas",
@@ -81,6 +88,7 @@ internal object ChatSamples {
             id = "t3",
             name = "patch",
             summary = "backup.sh: keep the last 14 snapshots",
+            completed = true,
             durationSeconds = 0.3,
             input = "/opt/backup/backup.sh",
             diff = "@@ -12,3 +12,5 @@\n rsync -a --delete \"\$SRC\" \"\$DEST/\$(date +%F)\"\n+# Keep two weeks of snapshots; older ones filled the share.\n+ls -1d \"\$DEST\"/20* | head -n -14 | xargs -r rm -rf",
@@ -397,6 +405,28 @@ internal object ChatSamples {
             ),
         ),
     )
+
+    fun subagentTranscript(id: String): SubagentTranscriptPage? {
+        val task = subagents.subagents.firstOrNull { it.id == id } ?: return null
+        val reply = task.summary ?: task.thinking ?: "I started checking the backup files."
+        return SubagentTranscriptPage(
+            rows = buildList {
+                add(SessionMessage(role = "user", content = JsonPrimitive(task.goal)))
+                if (id == "s2") {
+                    add(SessionMessage(
+                        role = "tool", toolName = "read_file",
+                        toolCalls = buildJsonObject { put("path", "/opt/backup/march-snapshot.csv") },
+                    ))
+                    add(SessionMessage(
+                        role = "tool", toolName = "terminal",
+                        toolCalls = buildJsonObject { put("command", "du -sh /mnt/nas/*") },
+                    ))
+                }
+                add(SessionMessage(role = "assistant", content = JsonPrimitive(reply)))
+            },
+            nextCursor = null, reset = true, available = true, running = task.status.live, hasRows = true,
+        )
+    }
 
     /** A hands-free voice chat, a live call listening, so Mute shows. */
     val voice: ChatState = reply

@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.sessions.SessionMessage
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -87,6 +88,45 @@ class HistoryToMessagesTest {
         assertIs<ChatMessage.User>(messages[5])
         assertEquals("Here is your summary", assertIs<ChatMessage.Assistant>(messages[6]).text)
         assertIs<TranscriptEvent.FailedTurn>(assertIs<ChatMessage.Event>(messages[8]).event)
+    }
+
+    @Test
+    fun aHiddenEmojiFollowUpKeepsBothRepliesAndTheirActionTargetsSeparate() {
+        val reply = "Original answer"
+        val prompt = checkNotNull(ReplyReaction.Explain.prompt(reply))
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Original question")),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive(reply)),
+            SessionMessage(id = 3, role = "user", content = JsonPrimitive(prompt), displayKind = "hidden"),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Explanation")),
+        ))
+
+        assertEquals(listOf(reply, "Explanation"), messages.filterIsInstance<ChatMessage.Assistant>().map { it.text })
+        assertEquals(listOf("Original question"), messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text })
+        assertEquals(1L, ChatState(messages = messages).regenerateTarget("row-2")?.rowId)
+        assertEquals(null, ChatState(messages = messages).regenerateTarget("row-4"))
+    }
+
+    @Test
+    fun aForwardedReactionIsHiddenButAnIdenticalTypedPromptStaysVisible() {
+        val prompt = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Original answer")))
+        val typed = JsonPrimitive("Explain this reply in plain language.\n\nThe reply ends: \"Original answer\"")
+        val forwarded = JsonObject(mapOf("submission_id" to JsonPrimitive("desktop-forward-44cd3aed3d174cca8ee32203aae36ab8")))
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Question")),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("Original answer")),
+            SessionMessage(
+                id = 3, role = "user", content = prompt,
+                displayMetadata = forwarded,
+            ),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Explanation")),
+            SessionMessage(id = 5, role = "user", content = typed, displayMetadata = forwarded),
+        ))
+
+        assertEquals(listOf("Original answer", "Explanation"), messages.filterIsInstance<ChatMessage.Assistant>().map { it.text })
+        val prompts = messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf("row-3"), prompts.filter { it.hidden }.map { it.key })
+        assertEquals(typed.content, prompts.last().text)
     }
 
     @Test
@@ -321,7 +361,7 @@ class HistoryToMessagesTest {
                 ChatMessage.Assistant(
                     "row-2",
                     text = "There is one file.",
-                    tools = listOf(ToolActivity("c-terminal", "terminal", output = "a.txt")),
+                    tools = listOf(ToolActivity("c-terminal", "terminal", output = "a.txt", completed = true)),
                     reactionRowId = 4,
                 ),
             ),

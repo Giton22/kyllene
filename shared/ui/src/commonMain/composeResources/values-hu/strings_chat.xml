@@ -14,6 +14,7 @@
     <string name="chat_stop">Leállítás</string>
     <string name="chat_restore">Visszaállítás</string>
     <string name="chat_remove_named">%1$s eltávolítása</string>
+    <string name="chat_detail_rail_width">A részletek panel szélessége</string>
     <string name="chat_hide_details">Részletek elrejtése</string>
     <string name="chat_show_details">Részletek megjelenítése</string>
     <string name="chat_details_shown">Részletek láthatók</string>
@@ -144,6 +145,11 @@
     <string name="chat_tool_changes">Változások</string>
     <string name="chat_tool_error">Hiba</string>
     <string name="chat_tool_output">Kimenet</string>
+    <string name="chat_tool_no_output">Nem rögzítettek kimenetet.</string>
+    <string name="chat_tool_details_page">Eszközrészletek</string>
+    <string name="chat_tool_completed">Befejezve</string>
+    <string name="chat_tool_duration">Időtartam: %1$s</string>
+    <string name="chat_tool_completion_unknown">A befejezés nincs megerősítve</string>
     <string name="chat_tool_still_running">Még fut…</string>
     <string name="chat_tool_risk">Ez a kimenet úgy tűnik, irányítani próbálja az ügynököt, vagy titkokhoz akar hozzáférni. Az ügynök utasítást kapott, hogy ne bízzon benne.</string>
     <string name="chat_tool_risk_found">Találat: %1$s</string>
@@ -163,6 +169,15 @@
     <string name="chat_plan_done_of">%1$d / %2$d kész</string>
     <string name="chat_stop_task">Feladat leállítása</string>
 
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d alügynök</item>
+        <item quantity="other">%1$d alügynök</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Alügynök átirata</string>
+    <string name="chat_subagent_open_transcript">Átirat megnyitása</string>
+    <string name="chat_subagent_instructions">Feladatutasítások</string>
+    <string name="chat_subagent_transcript_unavailable">A teljes átirat nem érhető el</string>
+    <string name="chat_subagent_transcript_empty">Még nincs üzenet az átiratban</string>
     <string name="chat_subagent_activity">Tevékenység</string>
     <string name="chat_subagent_result">Eredmény</string>
     <string name="chat_subagent_what_went_wrong">Mi romlott el</string>
@@ -191,7 +206,7 @@
     <string name="chat_checkpoint">Ellenőrzőpont</string>
     <string name="chat_checkpoints_unchanged">A mappa ugyanolyan, mint ennél az ellenőrzőpontnál.</string>
 
-    <string name="chat_processes_title">Háttérfolyamatok</string>
+    <string name="chat_processes_title">Alügynökök és folyamatok</string>
     <string name="chat_processes_subtitle">Az ügynök indította ebben a csevegésben</string>
     <string name="chat_processes_none_running">Egy sem fut</string>
     <plurals name="chat_processes_running">
@@ -215,6 +230,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modell</string>
+    <string name="chat_quick_model_title">Modell kiválasztása</string>
+    <string name="chat_quick_model_effort">Gondolkodási szint</string>
+    <string name="chat_quick_model_favorites">Kedvencek</string>
+    <string name="chat_quick_model_providers">Szolgáltatók</string>
+    <string name="chat_quick_model_unsupported">Ennél a modellnél nem állítható a gondolkodási szint.</string>
     <string name="chat_model_for_this_chat">Ehhez a csevegéshez</string>
     <string name="chat_model_saving">Mentés…</string>
     <string name="chat_model_thinking">Gondolkodás</string>

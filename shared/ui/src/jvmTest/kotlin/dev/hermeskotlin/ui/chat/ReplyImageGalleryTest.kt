@@ -35,6 +35,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -443,6 +444,30 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun inlineActionsWaitForTheSelectedImageToReplaceThePreviousImage() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val next = CompletableDeferred<ByteArray>()
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { if (it == coast.source) png else next.await() }) {
+                    ReplyMediaList(listOf(coast, hills))
+                }
+            }
+        }
+        val coastPicture = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPicture).fetchSemanticsNodes().size == 1 }
+        onNode(isSelectable() and hasContentDescription(hills.name)).performClick()
+        onNode(coastPicture).performMouseInput { moveTo(center) }
+        onNodeWithContentDescription("Save Hills").assertIsNotEnabled()
+        onNodeWithContentDescription("Open in app: Hills").assertIsNotEnabled()
+        runOnIdle { next.complete(png(8, 20)) }
+        waitUntil { onAllNodes(hasContentDescription(hills.name) and !isSelectable()).fetchSemanticsNodes().size == 1 }
+        onNodeWithContentDescription("Save Hills").assertIsEnabled()
+        onNodeWithContentDescription("Open in app: Hills").assertIsEnabled()
+    }
+
+    @Test
     fun fullScreenKeepsThePreviousPictureButDisablesSaveUntilTheNextIsReady() = runDesktopComposeUiTest(width = 900, height = 600) {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
@@ -526,6 +551,23 @@ class ReplyImageGalleryTest {
     }
 
     @Test
+    fun keyboardFocusRevealsActionsForAnUndecodableInlineImage() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val diagram = ReplyMedia("/diagram.svg", "diagram.svg", isImage = true)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { "<svg/>".encodeToByteArray() }) {
+                    ReplyMediaList(listOf(diagram))
+                }
+            }
+        }
+        waitUntil { onAllNodes(hasText("Couldn’t load diagram.svg")).fetchSemanticsNodes().size == 1 }
+        val save = onNodeWithContentDescription("Save diagram.svg")
+        save.assertDoesNotExist()
+        onRoot().performKeyInput { pressKey(Key.Tab) }
+        save.assertIsEnabled()
+    }
+
+    @Test
     fun undecodableGalleryImageStillAllowsSaving() = runDesktopComposeUiTest(width = 900, height = 600) {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
         val diagram = ReplyMedia("/diagram.svg", "diagram.svg", isImage = true)
@@ -584,6 +626,36 @@ class ReplyImageGalleryTest {
         mainClock.advanceTimeBy(2_500)
         waitForIdle()
         save.assertDoesNotExist()
+    }
+
+    @Test
+    fun autoHideStaysHiddenAfterScrollWithoutPriorHover() = runDesktopComposeUiTest(width = 900, height = 600) {
+        val coast = ReplyMedia("/coast.png", "Coast", isImage = true)
+        val hills = ReplyMedia("/hills.png", "Hills", isImage = true)
+        val gallery = ViewerGallery(listOf(coast, hills), ReplyImageGalleryState())
+        val request = ViewerImage(coast.name, coast.source, gallery = gallery)
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalMediaLoader provides { png }) {
+                    ImageViewer(request, onDismiss = {})
+                }
+            }
+        }
+        val coastPicture = hasContentDescription(coast.name) and !isSelectable()
+        waitUntil { onAllNodes(coastPicture).fetchSemanticsNodes().size == 1 }
+        val save = onNodeWithContentDescription("Save")
+        // Scroll without any preceding Enter/Move: Compose 1.13 records the pointer position and later
+        // dispatches a synthetic Move when auto-hide removes the toolbar.
+        onNode(coastPicture).performMouseInput {
+            updatePointerTo(center)
+            scroll(1f)
+        }
+        mainClock.advanceTimeBy(2_500)
+        waitForIdle()
+        save.assertDoesNotExist()
+        onNode(coastPicture).performMouseInput { moveTo(center + Offset(10f, 0f)) }
+        waitForIdle()
+        save.assertExists()
     }
 
     @Test

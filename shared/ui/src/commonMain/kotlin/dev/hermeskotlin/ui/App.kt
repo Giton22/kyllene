@@ -525,7 +525,11 @@ private fun Home(
 ) {
     val chatState by chat.state.collectAsStateWithLifecycle()
     val untitled = stringResource(Res.string.app_untitled_session)
-    val sidebar = rememberSidebarState()
+    val settings = LocalAppSettings.current
+    val settingsStore = koinInject<SettingsStore>()
+    val sidebar = rememberSidebarState(settings.dockedSidebarOpen) { open ->
+        settingsStore.update { it.copy(dockedSidebarOpen = open) }
+    }
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     // Open again after a language picked in Settings redraws the screens.
@@ -728,8 +732,6 @@ private fun Home(
             onGateway = { picked -> app.switchGateway(picked, fresh = true) },
         )
     }
-    val settings = LocalAppSettings.current
-    val sidebarWidthStore = koinInject<SettingsStore>()
     val alerts = settings.otherChatsAlerts
     LaunchedEffect(alerts, settings.otherChatsBanner) { others.setOtherChats(alerts, banner = settings.otherChatsBanner) }
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -858,7 +860,7 @@ private fun Home(
         dockedBreakpoint = if (isDesktop) DESKTOP_DOCKED_FROM else null,
         // A desktop's sidebar is as wide as its edge was last dragged.
         dockedWidth = settings.sidebarWidth.dp,
-        onDockedWidthChange = if (isDesktop) { width -> sidebarWidthStore.update { it.copy(sidebarWidth = width.value.roundToInt()) } } else null,
+        onDockedWidthChange = if (isDesktop) { width -> settingsStore.update { it.copy(sidebarWidth = width.value.roundToInt()) } } else null,
         sidebar = {
             SessionsSidebar(
                 gateway = route.gateway,
@@ -1014,7 +1016,6 @@ private fun Home(
     if (!drawerOver) FailoverToast(failedOver, onDismiss = app::dismissFailover)
 
     val shortcutBus = LocalShortcuts.current
-    val settingsStore = koinInject<SettingsStore>()
     // Read only while the palette is open: the list changes on every status poll, which would recompose the app.
     val listedChats = if (paletteOpen) sessions.state.collectAsStateWithLifecycle().value.sessions else emptyList()
     CommandPalette(

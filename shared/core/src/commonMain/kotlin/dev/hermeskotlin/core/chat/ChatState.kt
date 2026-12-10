@@ -2,6 +2,10 @@ package dev.hermeskotlin.core.chat
 
 import kotlinx.serialization.Serializable
 
+/** Live timing a device observed for one tool call, optionally kept in its sealed transcript copy. */
+@Serializable
+data class ToolTiming(val startedAt: Double? = null, val durationSeconds: Double? = null)
+
 /** One tool call inside an assistant reply. [running] until `tool.complete` arrives. */
 data class ToolActivity(
     val id: String,
@@ -29,6 +33,10 @@ data class ToolActivity(
     val generatedImage: GeneratedImage? = null,
     /** For `phone_show_ui`: the screen the agent drew in the chat. */
     val agentScreen: AgentScreen? = null,
+    /** Client receipt time for an observed live start. */
+    val startedAt: Double? = null,
+    /** A completion event or a saved result confirms that the tool ended. */
+    val completed: Boolean = false,
     /** Stored before a compression, or under a session the chat moved on from: the live agent no longer holds it. */
     val earlier: Boolean = false,
 )
@@ -93,7 +101,29 @@ internal class UnsettledPrompt(
     val copiesBefore: Int = 0,
     /** Went by `session.steer`: the agent reads it into the turn, so no user row of the transcript shows it. */
     val steer: Boolean = false,
+    val hidden: Boolean = false,
+    /** The owner relay may still be holding this send even when the local gateway is idle. */
+    val forwardingUnconfirmed: Boolean = false,
 )
+
+internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
+    this is ChatMessage.Notice && !stored && this.text == text
+
+/** Collapses runs of identical live notices, keeping the first of each run and every stored row. */
+internal fun List<ChatMessage>.coalescingLiveNotices(): List<ChatMessage> {
+    var hasDuplicate = false
+    for (i in 1 until size) {
+        val message = this[i]
+        if (message is ChatMessage.Notice && !message.stored && this[i - 1].isLiveNotice(message.text)) {
+            hasDuplicate = true
+            break
+        }
+    }
+    if (!hasDuplicate) return this
+    return filterIndexed { index, message ->
+        message !is ChatMessage.Notice || message.stored || !getOrNull(index - 1).isLiveNotice(message.text)
+    }
+}
 
 sealed interface ChatMessage {
     val key: String
@@ -125,6 +155,10 @@ sealed interface ChatMessage {
         val agentReactionRevision: Int = 0,
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
+        /** Hide a generated reaction prompt unless delivery needs attention. */
+        val hidden: Boolean = false,
+        /** The assistant row that prompted a locally generated reaction follow-up. */
+        val replyReactionRowId: Long? = null,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }

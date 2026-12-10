@@ -82,6 +82,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun detailRailWidthDefaultsToAutomaticAndPersistsSeparatelyFromSidebar() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"sidebarWidth":280}""")
+        val store = SettingsStore(disk, backgroundScope)
+        assertNull(store.settings.filterNotNull().first().detailRailWidth)
+        store.update { it.copy(detailRailWidth = 460) }
+        advanceUntilIdle()
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertEquals(460, reopened.detailRailWidth)
+        assertEquals(280, reopened.sidebarWidth)
+    }
+
+    @Test
     fun opaqueComposerDefaultsOffForExistingSettingsAndPersistsWhenEnabled() = runTest {
         val disk = InMemoryKeyValueStore()
         disk.put("settings.v1", """{"theme":"Dark"}""")
@@ -260,6 +273,23 @@ class SettingsStoreTest {
     fun unreadableStoredSettingsFallBackToDefaults() = runTest {
         val disk = InMemoryKeyValueStore().apply { put("settings.v1", """{"theme":"Neon"}""") }
         assertEquals(AppSettings(), SettingsStore(disk, backgroundScope).settings.filterNotNull().first())
+    }
+
+    @Test
+    fun theDockedSidebarDefaultsToOpenAndKeepsItsLastChoice() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val first = SettingsStore(disk, backgroundScope)
+        assertTrue(first.settings.filterNotNull().first().dockedSidebarOpen)
+
+        first.update { it.copy(dockedSidebarOpen = false) }
+        val reopened = SettingsStore(disk, backgroundScope)
+        val restored = reopened.settings.filterNotNull().first()
+        assertFalse(restored.dockedSidebarOpen)
+        assertEquals(ThemeMode.Dark, restored.theme)
+
+        reopened.update { it.copy(dockedSidebarOpen = true) }
+        assertTrue(SettingsStore(disk, backgroundScope).settings.filterNotNull().first().dockedSidebarOpen)
     }
 
     @Test

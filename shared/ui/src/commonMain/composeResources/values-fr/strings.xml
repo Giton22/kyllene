@@ -77,13 +77,13 @@
     <string name="settings_projects_as_list">Projets en liste</string>
     <string name="settings_projects_as_list_detail">Affiche les projets de la liste des conversations sous la forme d’un bouton qui ouvre une liste, au lieu d’une rangée de puces qui défile sur le côté.</string>
     <string name="settings_sidebar_switch">Sélecteur Conversations et Bots</string>
-    <string name="settings_sidebar_switch_detail">Le sélecteur en haut de la barre latérale. Désactivé, la barre latérale n’affiche que la vue que vous choisissez.</string>
+    <string name="settings_sidebar_switch_detail">Affiche Conversations et Bots dans la barre du bas. Si le sélecteur est désactivé, seule la vue choisie y apparaît.</string>
     <string name="settings_sidebar_view">La barre latérale affiche</string>
     <string name="settings_sidebar_view_detail">Quand le sélecteur est masqué, la barre latérale affiche toujours cette vue.</string>
     <string name="settings_sidebar_pages">Pages de la barre latérale</string>
-    <string name="settings_sidebar_pages_intro">Les boutons au-dessus de vos conversations dans la barre latérale, comme Planifié et Archivées. En masquer un retire seulement son bouton.</string>
+    <string name="settings_sidebar_pages_intro">Choisissez les pages affichées dans le Hub, comme Planifié et Archivées. Les pages masquées restent accessibles ailleurs.</string>
     <string name="settings_sidebar_pages_show">Afficher les boutons des pages</string>
-    <string name="settings_sidebar_pages_show_detail">Désactivé, la barre latérale n’en a aucun et commence par vos conversations.</string>
+    <string name="settings_sidebar_pages_show_detail">Désactivez cette option pour masquer l’onglet Hub.</string>
     <string name="settings_sidebar_pages_each">Pages</string>
     <string name="settings_sidebar_pages_off">Masquées.</string>
     <string name="settings_sidebar_pages_all">Toutes affichées.</string>

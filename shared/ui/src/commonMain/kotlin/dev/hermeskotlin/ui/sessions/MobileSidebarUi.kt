@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,19 +20,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +79,7 @@ import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Chip
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.Spinner
+import dev.hermeskotlin.designsystem.components.Tooltip
 import dev.hermeskotlin.designsystem.components.glow
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.eyebrow
@@ -87,6 +101,8 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.designsystem.warningSoft
 import dev.hermeskotlin.ui.SidebarPage
+import dev.hermeskotlin.ui.arrowFocus
+import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -96,8 +112,7 @@ import org.jetbrains.compose.resources.stringResource
 internal enum class MobileSidebarTab { Chats, Bots, Hub }
 
 /**
- * Single quiet context row above the phone chat list: the project selector on the left (dropdown, never a
- * sideways-scrolling strip) and compact dynamic Running / Needs you toggles on the right when non-zero.
+ * Project controls and compact Running / Needs you toggles above the chat list.
  */
 @Composable
 internal fun MobileContextRow(
@@ -110,6 +125,7 @@ internal fun MobileContextRow(
     runningCount: Int,
     needsAttentionCount: Int,
     onSelectAttention: (AttentionFilter) -> Unit,
+    projectsAsChips: Boolean = false,
 ) {
     val showProjects = projects.isNotEmpty() || onNewProject != null
     val showNeeds = needsAttentionCount > 0 || attentionFilter == AttentionFilter.NeedsAttention
@@ -118,12 +134,13 @@ internal fun MobileContextRow(
     val showStatusPills = showNeeds || showRunning
     // When projects exist alongside status pills, split onto a second compact row so ProjectMenuButton keeps
     // full label width even on 304dp docked foldables and 360dp phones.
-    val splitRows = projects.isNotEmpty() && showStatusPills
+    val showDropdown = showProjects && !projectsAsChips
+    val splitRows = showDropdown && projects.isNotEmpty() && showStatusPills
 
     val statusPills: @Composable () -> Unit = {
         if (showNeeds) {
             val active = attentionFilter == AttentionFilter.NeedsAttention
-            val labelText = stringResource(Res.string.sessions_filter_needs_you)
+            val labelText = stringResource(AttentionFilter.NeedsAttention.label)
             StatusFilterPill(
                 count = needsAttentionCount,
                 active = active,
@@ -136,7 +153,7 @@ internal fun MobileContextRow(
         }
         if (showRunning) {
             val active = attentionFilter == AttentionFilter.Running
-            val labelText = stringResource(Res.string.sessions_status_running)
+            val labelText = stringResource(AttentionFilter.Running.label)
             StatusFilterPill(
                 count = runningCount,
                 active = active,
@@ -155,26 +172,31 @@ internal fun MobileContextRow(
             .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showProjects) {
-                if (projects.isEmpty()) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (onNewProject != null) {
-                            Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNewProject)
+        if (showProjects && projectsAsChips) {
+            ProjectChips(projects, selectedProject, onSelectProject, onNewProject, onProjectOptions)
+        }
+        if (showDropdown || showStatusPills) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showDropdown) {
+                    if (projects.isEmpty()) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (onNewProject != null) {
+                                Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNewProject)
+                            }
                         }
+                    } else {
+                        ProjectMenuButton(projects, selectedProject, onSelectProject)
+                        ProjectActions(selectedProject, onNewProject, onProjectOptions)
                     }
                 } else {
-                    ProjectMenuButton(projects, selectedProject, onSelectProject)
-                    ProjectActions(selectedProject, onNewProject, onProjectOptions)
+                    Spacer(Modifier.weight(1f))
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
+                if (!splitRows) statusPills()
             }
-            if (!splitRows) statusPills()
         }
         if (splitRows) {
             Row(
@@ -242,7 +264,7 @@ private fun StatusFilterPill(
 }
 
 /**
- * Floating thumb-zone bottom dock for phones: a pill housing the primary destinations (Chats, Bots, Hub)
+ * Floating bottom dock: a pill housing the primary destinations (Chats, Bots, Hub)
  * beside a circular accent New chat button.
  */
 @Composable
@@ -256,6 +278,7 @@ internal fun MobileBottomDock(
     onDismissMessage: () -> Unit,
     onNewChat: () -> Unit,
     modifier: Modifier = Modifier,
+    tabFocus: Map<MobileSidebarTab, FocusRequester> = remember { MobileSidebarTab.entries.associateWith { FocusRequester() } },
 ) {
     val ground = Theme[colors][sidebarColor]
     Column(modifier.fillMaxWidth()) {
@@ -284,7 +307,22 @@ internal fun MobileBottomDock(
                         .clip(CircleShape)
                         .background(Theme[colors][surface2], CircleShape)
                         .border(1.dp, Theme[colors][stroke], CircleShape)
-                        .padding(3.dp),
+                        .padding(3.dp)
+                        .onPreviewKeyEvent { event ->
+                            if (!isDesktop || event.type != KeyEventType.KeyDown ||
+                                event.isAltPressed || event.isCtrlPressed || event.isMetaPressed
+                            ) return@onPreviewKeyEvent false
+                            val step = when (event.key) {
+                                Key.DirectionLeft -> -1
+                                Key.DirectionRight -> 1
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            val next = tabs.getOrNull(tabs.indexOf(selectedTab) + step) ?: return@onPreviewKeyEvent false
+                            tabFocus.getValue(next).requestFocus()
+                            onSelectTab(next)
+                            true
+                        }
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -295,14 +333,20 @@ internal fun MobileBottomDock(
                             MobileSidebarTab.Bots -> TabSpec(Lucide.Bot, Res.string.sessions_mode_bots, botsBadge, Theme[colors][warning])
                             MobileSidebarTab.Hub -> TabSpec(Lucide.LayoutGrid, Res.string.sessions_tab_hub, hubBadge, Theme[colors][accent])
                         }
-                        DockTabButton(
-                            icon = icon,
-                            label = stringResource(labelRes),
-                            active = active,
-                            badge = badge,
-                            badgeColor = badgeColor,
-                            onClick = { onSelectTab(tab) },
-                        )
+                        val label = stringResource(labelRes)
+                        var labelClipped by remember(label) { mutableStateOf(false) }
+                        Tooltip(label.takeIf { labelClipped }.orEmpty(), Modifier.weight(1f).fillMaxHeight()) {
+                            DockTabButton(
+                                icon = icon,
+                                label = label,
+                                active = active,
+                                badge = badge,
+                                badgeColor = badgeColor,
+                                onClick = { onSelectTab(tab) },
+                                focus = tabFocus.getValue(tab),
+                                onLabelClipped = { labelClipped = it },
+                            )
+                        }
                     }
                 }
                 NewChatAccentFab(expanded = false, onClick = onNewChat)
@@ -319,13 +363,15 @@ private data class TabSpec(
 )
 
 @Composable
-private fun RowScope.DockTabButton(
+private fun DockTabButton(
     icon: ImageVector,
     label: String,
     active: Boolean,
     badge: Int,
     badgeColor: Color,
     onClick: () -> Unit,
+    focus: FocusRequester,
+    onLabelClipped: (Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val fg = Theme[colors][if (active) accentText else textSecondary]
@@ -333,11 +379,11 @@ private fun RowScope.DockTabButton(
     val spoken = if (badge > 0) "$label, $badge" else label
     Box(
         Modifier
-            .weight(1f)
-            .fillMaxHeight()
+            .fillMaxSize()
             .clip(CircleShape)
             .background(pillFill, CircleShape)
             .handCursor()
+            .focusRequester(focus)
             .clickable(interaction, indication = rememberHoverIndication(fg), role = Role.Tab, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 selected = active
@@ -381,6 +427,7 @@ private fun RowScope.DockTabButton(
                 color = fg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { onLabelClipped(it.isLineEllipsized(0)) },
             )
         }
     }
@@ -433,6 +480,7 @@ internal data class HubEntry(
     val title: String,
     val subtitle: String,
     val badge: Int = 0,
+    val selected: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -451,6 +499,7 @@ internal fun MobileHubView(
     Column(
         modifier
             .fillMaxSize()
+            .arrowFocus()
             .verticalScroll(rememberScrollState())
             .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = LocalFooterInset.current),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -507,8 +556,10 @@ private fun HubRow(entry: HubEntry) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
+            .background(if (entry.selected) Theme[colors][accentSoft] else Color.Transparent)
             .handCursor()
             .clickable(interaction, indication = rememberHoverIndication(Theme[colors][text]), role = Role.Button, onClick = entry.onClick)
+            .semantics { if (entry.selected) selected = true }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

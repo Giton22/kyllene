@@ -80,6 +80,7 @@ data class PhoneRequest(
      * measured against it, never against the phone's own clock, which may be off.
      */
     @Transient val gatewayNow: Long = 0,
+    val profile: String? = null,
 )
 
 /** What the plugin answers to `/herald-push phone …`. */
@@ -505,7 +506,7 @@ class PushApi(private val connection: GatewayConnection) {
         const val PLUGIN_REPO = "https://github.com/Giton22/hermes-herald-push"
 
         /** The plugin commit this Herald was built and reviewed against. */
-        const val PLUGIN_REF = "47297c5e2e2779e6895736e46f6e79ad91050e1d"
+        const val PLUGIN_REF = "20d2ff9eb327798e6c0176b0c9db127f844294d1"
 
         /** The version at [PLUGIN_REF]: an older copy on the gateway is offered this as an update. */
         const val PLUGIN_VERSION = "0.7.2"

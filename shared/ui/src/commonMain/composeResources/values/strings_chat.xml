@@ -19,6 +19,7 @@
     <string name="chat_stop">Stop</string>
     <string name="chat_restore">Restore</string>
     <string name="chat_remove_named">Remove %1$s</string>
+    <string name="chat_detail_rail_width">Details panel width</string>
     <string name="chat_hide_details">Hide details</string>
     <string name="chat_show_details">Show details</string>
     <string name="chat_details_shown">Details shown</string>
@@ -160,6 +161,11 @@
     <string name="chat_tool_changes">Changes</string>
     <string name="chat_tool_error">Error</string>
     <string name="chat_tool_output">Output</string>
+    <string name="chat_tool_no_output">No output was recorded.</string>
+    <string name="chat_tool_details_page">Tool details</string>
+    <string name="chat_tool_completed">Completed</string>
+    <string name="chat_tool_duration">Duration: %1$s</string>
+    <string name="chat_tool_completion_unknown">Completion unconfirmed</string>
     <string name="chat_tool_still_running">Still running…</string>
     <string name="chat_tool_risk">This output looks like it’s trying to steer the agent or reach secrets. The agent was told not to trust it.</string>
     <string name="chat_tool_risk_found">Found: %1$s</string>
@@ -181,6 +187,15 @@
     <string name="chat_stop_task">Stop the task</string>
 
     <!-- Subagents -->
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d subagent</item>
+        <item quantity="other">%1$d subagents</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Subagent transcript</string>
+    <string name="chat_subagent_open_transcript">Open transcript</string>
+    <string name="chat_subagent_instructions">Task instructions</string>
+    <string name="chat_subagent_transcript_unavailable">Full transcript unavailable</string>
+    <string name="chat_subagent_transcript_empty">No transcript messages yet</string>
     <string name="chat_subagent_activity">Activity</string>
     <string name="chat_subagent_result">Result</string>
     <string name="chat_subagent_what_went_wrong">What went wrong</string>
@@ -211,7 +226,7 @@
     <string name="chat_checkpoints_unchanged">The folder is the same as at this checkpoint.</string>
 
     <!-- Background processes -->
-    <string name="chat_processes_title">Background processes</string>
+    <string name="chat_processes_title">Subagents &amp; Processes</string>
     <string name="chat_processes_subtitle">Started by the agent in this chat</string>
     <string name="chat_processes_none_running">None running</string>
     <plurals name="chat_processes_running">
@@ -236,6 +251,11 @@
 
     <!-- The model sheet -->
     <string name="chat_model_title">Model</string>
+    <string name="chat_quick_model_title">Select model</string>
+    <string name="chat_quick_model_effort">Reasoning effort</string>
+    <string name="chat_quick_model_favorites">Favorites</string>
+    <string name="chat_quick_model_providers">Providers</string>
+    <string name="chat_quick_model_unsupported">This model has no adjustable reasoning effort.</string>
     <string name="chat_model_for_this_chat">For this chat</string>
     <string name="chat_model_saving">Saving…</string>
     <string name="chat_model_thinking">Thinking</string>

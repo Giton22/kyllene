@@ -125,7 +125,7 @@
     <string name="sessions_make_thread">Zum Thread machen</string>
     <string name="sessions_start_fresh">Neu beginnen</string>
     <string name="sessions_usage_and_cost">Verbrauch und Kosten</string>
-    <string name="sessions_background_processes">Hintergrundprozesse</string>
+    <string name="sessions_background_processes">Subagenten und Prozesse</string>
     <string name="sessions_checkpoints">Checkpoints</string>
     <string name="sessions_goal_and_loops">Ziel und Schleifen</string>
     <string name="sessions_export_markdown">Als Markdown exportieren</string>
