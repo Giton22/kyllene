@@ -216,6 +216,12 @@
     <string name="plugins_empty">Nenhuma página de plugin</string>
     <string name="plugins_empty_detail">Um plugin com página própria, como o Kanban, aparece aqui.</string>
     <string name="plugins_open">Abrir %1$s</string>
+    <string name="plugins_genui_no_dashboards">Nenhum painel do GenUI</string>
+    <string name="plugins_genui_preview_unavailable">Este painel não tem uma prévia integrada.</string>
+    <string name="plugins_genui_snapshot">Último instantâneo: %1$s</string>
+    <string name="plugins_genui_check_status">Verificar status</string>
+    <string name="plugins_genui_refreshing">Atualizando painel…</string>
+    <string name="plugins_genui_refresh">Atualizar painel</string>
     <string name="plugins_close_page">Fechar a página</string>
     <string name="plugins_page_failed">Não foi possível abrir a página.</string>
     <string name="app_open_link">Abrir link</string>

@@ -216,6 +216,12 @@
     <string name="plugins_empty">Keine Plugin-Seiten</string>
     <string name="plugins_empty_detail">Ein Plugin mit eigener Seite, etwa Kanban, erscheint hier.</string>
     <string name="plugins_open">%1$s öffnen</string>
+    <string name="plugins_genui_no_dashboards">Keine GenUI-Dashboards</string>
+    <string name="plugins_genui_preview_unavailable">Für dieses Dashboard gibt es keine eingebettete Vorschau.</string>
+    <string name="plugins_genui_snapshot">Letzter Stand: %1$s</string>
+    <string name="plugins_genui_check_status">Status prüfen</string>
+    <string name="plugins_genui_refreshing">Dashboard wird aktualisiert…</string>
+    <string name="plugins_genui_refresh">Dashboard aktualisieren</string>
     <string name="plugins_close_page">Seite schließen</string>
     <string name="plugins_page_failed">Die Seite konnte nicht geöffnet werden.</string>
     <string name="app_open_link">Link öffnen</string>

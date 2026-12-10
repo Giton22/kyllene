@@ -216,6 +216,12 @@
     <string name="plugins_empty">Nincs bővítményoldal</string>
     <string name="plugins_empty_detail">Egy saját oldallal rendelkező bővítmény, például a Kanban, itt jelenik meg.</string>
     <string name="plugins_open">%1$s megnyitása</string>
+    <string name="plugins_genui_no_dashboards">Nincsenek GenUI-irányítópultok</string>
+    <string name="plugins_genui_preview_unavailable">Ehhez az irányítópulthoz nincs beágyazott előnézet.</string>
+    <string name="plugins_genui_snapshot">Utolsó pillanatkép: %1$s</string>
+    <string name="plugins_genui_check_status">Állapot ellenőrzése</string>
+    <string name="plugins_genui_refreshing">Irányítópult frissítése…</string>
+    <string name="plugins_genui_refresh">Irányítópult frissítése</string>
     <string name="plugins_close_page">Az oldal bezárása</string>
     <string name="plugins_page_failed">Nem sikerült megnyitni az oldalt.</string>
     <string name="app_open_link">Hivatkozás megnyitása</string>
