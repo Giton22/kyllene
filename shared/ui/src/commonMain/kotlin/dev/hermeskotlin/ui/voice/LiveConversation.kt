@@ -292,12 +292,15 @@ internal class LiveConversation(
             started.await()
             for (report in reports) {
                 try {
-                    // Told only if it all went to the voice; a channel that closed under it didn't take it.
+                    // Told only if it all went to the voice; a channel that closed under it didn't take it, or took
+                    // only the start ([LiveReport.untold] has the rest).
                     var went = true
                     if (report.wanted()) {
                         quietMs = 0
                         val chunks = commentaryChunks(speakableText(report.text))
-                        went = chunks.withIndex().all { (i, chunk) -> reportAside(if (i == 0) REPORT_LEAD + chunk else chunk) }
+                        val taken = chunks.withIndex().takeWhile { (i, chunk) -> reportAside(if (i == 0) REPORT_LEAD + chunk else chunk) }.size
+                        went = taken == chunks.size
+                        if (taken > 0 && !went) report.untold(chunks.drop(taken).joinToString(" "))
                     }
                     report.result.complete(went)
                 } finally {
@@ -646,8 +649,16 @@ internal class LiveConversation(
     }
 }
 
-/** A reply to tell in a live call, while [wanted] still says so; [result]: whether the call's voice got it. */
-internal class LiveReport(val text: String, val wanted: () -> Boolean, val result: CompletableDeferred<Boolean> = CompletableDeferred())
+/**
+ * A reply to tell in a live call, while [wanted] still says so; [result]: whether the call's voice got it. When the voice
+ * got only its start, [untold] is given the rest first.
+ */
+internal class LiveReport(
+    val text: String,
+    val wanted: () -> Boolean,
+    val result: CompletableDeferred<Boolean> = CompletableDeferred(),
+    val untold: (String) -> Unit = {},
+)
 
 /**
  * Where a call's requests are told as spoken input ([LatestInput]): the call's [gateway] and [profile], and the watch

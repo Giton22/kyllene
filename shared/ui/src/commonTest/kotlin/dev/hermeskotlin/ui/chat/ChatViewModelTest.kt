@@ -216,6 +216,39 @@ class ChatViewModelTest {
         assertNull(reader.armedChat, "a sent message didn't count as input")
     }
 
+    /** Text the gateway turns down wasn't sent: the spoken request is the latest input again, and its chat stays armed. */
+    @Test
+    fun aMessageTheGatewayTurnsDownLeavesTheSpokenRequestTheLatestInput() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        settle()
+        assertTrue(reader.armedChat === chat, "a spoken request didn't arm its chat")
+
+        vm.composer.setTextAndPlaceCursorAtEnd("never mind")
+        vm.send(null)
+        // Taken as it goes, until the gateway says.
+        assertNull(reader.armedChat)
+        val submit = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${submit["id"]},"error":{"code":-32000,"message":"Not now."}}""")
+        runCurrent()
+        settle()
+        assertEquals("never mind", vm.composer.text.toString())
+        assertTrue(reader.armedChat === chat, "a message the gateway turned down still counted as input")
+    }
+
     /** A picked prompt and a typed answer are text taken for sending; an approval tap isn't a message. */
     @Test
     fun aPickedPromptAndATypedAnswerAreTextAndAnApprovalTapIsNot() = runTest(dispatcher) {

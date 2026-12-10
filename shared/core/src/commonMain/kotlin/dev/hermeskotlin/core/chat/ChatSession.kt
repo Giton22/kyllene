@@ -225,7 +225,7 @@ class ChatSession(
     /** [LaterTurn]s as they happen; a collector sees only what happens after it started collecting. */
     val laterTurns: SharedFlow<LaterTurn> = _laterTurns.asSharedFlow()
 
-    private class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean)
+    private class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean, val note: Boolean = false)
 
     /** A legacy gateway's turn whose start this socket saw last: known only by being the one running. Under [streamMutex]. */
     private var legacyStart: LiveStart? = null
@@ -245,6 +245,12 @@ class ChatSession(
     /** A turn of someone else's ended live without a word: the next read started after it looks for its note. */
     @kotlin.concurrent.Volatile private var noteProbe = 0L
     private var noteProbesTaken = 0L
+    /**
+     * The chat attached, or a note's own turn started or ended: the next read started after it looks for notes too, and
+     * finding none says nothing of another input. Under [streamMutex].
+     */
+    @kotlin.concurrent.Volatile private var noteScan = 0L
+    private var noteScansTaken = 0L
 
     /**
      * Agent reactions to a prompt not shown with its row yet, held while its turn runs: reading the transcript
@@ -2917,6 +2923,7 @@ class ChatSession(
             // A send on this link may have attached first; that runtime is kept, not resumed a second time.
             val outcome = runCatchingAttach(connectionState.client, reconnected = reconnected, reuse = true)
             if (outcome == AttachOutcome.Attached) attachedBefore = true
+            if (outcome == AttachOutcome.Attached && !reconnected) scanNotes()
             if (connectedClient() === connectionState.client) {
                 connectionAttach.value = ConnectionAttach(connectionState.client, outcome, active?.live?.value)
             }
@@ -3454,6 +3461,7 @@ class ChatSession(
         val shownBeforeRead = _state.value.messages
         val heldBeforeRead = heldReactions.value
         val probeAtStart = noteProbe
+        val scanAtStart = noteScan
         val lossesAtStart = noteLosses
         val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
         val flagged = risks?.all().orEmpty()
@@ -3468,7 +3476,7 @@ class ChatSession(
                 rows = joined ?: if (full) page.fromFirstTurn() else page
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
-                observeNotes(page, probeAtStart, lossesAtStart)
+                observeNotes(page, probeAtStart, scanAtStart, lossesAtStart)
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
@@ -3840,8 +3848,9 @@ class ChatSession(
      * Replies and other inputs of this chat ([laterTurns]), from live events on this socket only. A turn this device
      * submitted tells its final as its own; one the gateway started itself (`message.start` names a `display_kind`)
      * tells its final; anyone else's that ends with words is another input. One that ends without a word (a scheduled
-     * job's note is written that way) is looked for in the stored rows read next ([observeNotes]). Failed turns tell no
-     * final. Called under [streamMutex].
+     * job's note is written that way) is looked for in the stored rows read next ([observeNotes]), and so is one when a
+     * note's own turn (`display_kind` `internal_notification`) starts or ends. Failed turns tell no final. Called under
+     * [streamMutex].
      */
     private fun observeLaterTurns(event: GatewayEvent) {
         val runtime = event.sessionId ?: return
@@ -3852,7 +3861,10 @@ class ChatSession(
         val key = admission ?: if (client.sessionAuthority) return else LEGACY_TURN
         when (event.type) {
             "message.start" -> {
-                val start = LiveStart(key, client, own = ownTurnsPending > 0, gateways = !payload.string("display_kind").isNullOrBlank())
+                val kind = payload.string("display_kind")
+                val start = LiveStart(key, client, own = ownTurnsPending > 0, gateways = !kind.isNullOrBlank(), note = kind == "internal_notification")
+                // A note arriving: the rows read on its start look for it.
+                if (start.note) noteScan++
                 if (admission == null) {
                     legacyStart = start
                 } else if (admission !in liveStarts) {
@@ -3870,6 +3882,8 @@ class ChatSession(
                     return
                 }
                 if (admission == null) legacyStart = null
+                // And on its end, for one stored after it started.
+                if (start.note) noteScan++
                 val status = payload?.get("status")
                 val success = status == null || status is JsonNull || payload.string("status") == "complete"
                 val body = payload.string("text")?.takeIf { it.isNotBlank() && !TranscriptRows.isSilence(it) }
@@ -3916,12 +3930,14 @@ class ChatSession(
     }
 
     /**
-     * After a read of the stored rows [page], begun at [probeAtStart] and [lossesAtStart]. A read begun after a live
-     * wordless end ([noteProbe]) tells each scheduled job's note above the floor ([TranscriptRows.cronNoteBody]), or,
-     * with none, that the chat had another input. The first read, and the first begun after events were lost, only set
-     * the floor: rows that weren't seen arriving (opening the chat, a reattach) are never told.
+     * After a read of the stored rows [page], begun at [probeAtStart], [scanAtStart] and [lossesAtStart]. A read begun
+     * after a live wordless end ([noteProbe]) tells each scheduled job's note above the floor
+     * ([TranscriptRows.cronNoteBody], which needs the row's `completion_note` metadata), or, with none, that the chat had
+     * another input; one begun after the chat attached or a note's own turn was seen ([noteScan]) tells the notes only.
+     * The first read, and the first begun after events were lost, only set the floor: rows there on opening the chat or
+     * that came while events were lost are never told.
      */
-    private fun observeNotes(page: List<SessionMessage>, probeAtStart: Long, lossesAtStart: Long) {
+    private fun observeNotes(page: List<SessionMessage>, probeAtStart: Long, scanAtStart: Long, lossesAtStart: Long) {
         // Begun before events were lost: it can't say which rows came unseen.
         if (lossesAtStart != noteLosses) return
         val newest = page.maxOfOrNull { it.id ?: 0L } ?: 0L
@@ -3930,14 +3946,27 @@ class ChatSession(
             noteFloor = maxOf(floor ?: 0L, newest)
             noteFloorAt = lossesAtStart
             noteProbesTaken = probeAtStart
+            noteScansTaken = scanAtStart
             return
         }
-        if (probeAtStart <= noteProbesTaken) return
+        val probed = probeAtStart > noteProbesTaken
+        if (!probed && scanAtStart <= noteScansTaken) return
         noteProbesTaken = probeAtStart
+        noteScansTaken = scanAtStart
         val notes = page.filter { (it.id ?: 0L) > floor }.mapNotNull { row -> TranscriptRows.cronNoteBody(row)?.let { row to it } }
-        if (notes.isEmpty()) _laterTurns.tryEmit(LaterTurn.OtherInput)
+        if (notes.isEmpty() && probed) _laterTurns.tryEmit(LaterTurn.OtherInput)
         notes.forEach { (row, body) -> _laterTurns.tryEmit(LaterTurn.Final("note:${rowsSessionId ?: _state.value.storedSessionId}:${row.id}", body)) }
         noteFloor = maxOf(floor, newest)
+    }
+
+    /**
+     * The chat attached: a note stored after its rows were first read and before it attached came unseen, so the rows are
+     * read again for it, when something takes this chat's replies ([laterTurns]).
+     */
+    private suspend fun scanNotes() {
+        if (_laterTurns.subscriptionCount.value == 0) return
+        streamMutex.withLock { noteScan++ }
+        scope.launch { loadHistory() }
     }
 
     /** The runtime id, when it was attached on [client]; one from an earlier socket is null, since it's no good on this one. */

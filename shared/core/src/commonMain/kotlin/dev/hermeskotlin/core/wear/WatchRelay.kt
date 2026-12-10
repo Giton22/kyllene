@@ -69,7 +69,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -185,6 +185,12 @@ class WatchRelay(
     /** Watches told a reply that came later, or asked for a call to tell one: where [hushLater] goes. */
     private val laterNodes = MutableStateFlow<Set<String>>(emptySet())
 
+    /** Each watch's newest hush it hasn't been sent yet: it goes when the watch next checks in ([status]). */
+    private val hushDue = MutableStateFlow<Map<String, LaterHush>>(emptyMap())
+
+    /** Later replies' voices, sent one reply after another. */
+    private val laterVoices = Mutex()
+
     /**
      * An ask is on its way (a recording still being read off its channel): busy now, while Android still lets
      * the app keep itself up, so nothing lets the connection go before [ask] or [expectedNothing].
@@ -275,6 +281,8 @@ class WatchRelay(
 
     fun status(node: String, botProfile: String? = null, requestId: String? = null, owner: WatchScope? = null, accent: WatchAccent? = null) {
         scope.launch {
+            // Checked in: a hush it was out of reach for goes now, before what it holds can play.
+            hushDue.value[node]?.let { sendHush(node, it) }
             val (status, gateway) = currentStatus(botProfile, owner)
             // Due or not is decided with what's sent: decided after, another ask's check could land during the
             // send and leave this stale answer last on the watch.
@@ -639,6 +647,12 @@ class WatchRelay(
         }
         suspend fun fail(message: String) = tell(last.copy(phase = ReplyPhase.Failed, error = message, activity = null))
 
+        // A spoken ask (a recording, or the watch's own recognizer) takes its place among the inputs as it reaches the
+        // phone, so text sent elsewhere while it's written down or its chat loads counts as sent after it.
+        val inputs = latestInput ?: LatestInput.app
+        val spokenAsk = recording != null || !ask.typed
+        val voiceOrder = if (spokenAsk) inputs?.voiceInput() else null
+
         val saved = gateways.current()
         if (saved == null || !auth.hasStoredSession(saved.gatewayUrl) || connection.state.value is ConnectionState.SessionExpired) {
             return fail(SIGNED_OUT)
@@ -684,19 +698,16 @@ class WatchRelay(
             return fail("Kyllene can't reach your gateway right now.")
         }
         val session = sessionFor(gateway, profile, storedId)
-        // The latest input as it goes: spoken (a recording, or the watch's own recognizer) or typed.
         speaksOn.update { it + (node to ask.speak) }
-        val inputs = latestInput ?: LatestInput.app
-        val spokenAsk = recording != null || !ask.typed
+        // A typed one is text as it goes.
         if (!spokenAsk) inputs?.textInput()
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
-        // Gone: the chat whose later replies are read is this one's while it was spoken. Its place among the inputs is
-        // taken now, so text sent elsewhere while the watch's chat was still loading counts as sent before it.
-        val voiceOrder = if (spokenAsk) inputs?.voiceInput() else null
+        // Gone: the chat whose later replies are read is this one's while it was spoken, unless text was sent after it
+        // reached the phone.
         voiceOrder?.let { inputs?.voiceSent(it, session, gateway, profile, watch = node) }
 
         // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
@@ -765,13 +776,16 @@ class WatchRelay(
             speech = if (spoken.isEmpty()) ReplySpeech.Off else ReplySpeech.Coming, unasked = true,
         )
         if (!outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(update))) return false
-        // Its voice is sent here before the next reply goes, and goes on even if what asked is let go (text sent): the
-        // watch lets a reply already sounding play on, and drops one hushed before it began.
-        if (spoken.isNotEmpty()) scope.async {
-            if (!speak(node, id, spoken, gateway, profile)) {
-                outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(update.copy(seq = 2, speech = ReplySpeech.Unavailable)))
+        // Its voice follows on its own, after the voices of the replies before it, so the next reply needn't wait for
+        // it; it goes on even if what asked is let go (text sent): the watch lets a reply already sounding play on, and
+        // drops one hushed before it began.
+        if (spoken.isNotEmpty()) scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            laterVoices.withLock {
+                if (!speak(node, id, spoken, gateway, profile)) {
+                    outbox.sendSafely(node, WearPaths.REPLY, WearJson.encode(update.copy(seq = 2, speech = ReplySpeech.Unavailable)))
+                }
             }
-        }.await()
+        }
         return true
     }
 
@@ -784,16 +798,24 @@ class WatchRelay(
     override fun hushLater() {
         val nodes = laterNodes.value
         if (nodes.isEmpty()) return
-        val hush = WearJson.encode(LaterHush(laterBase, laterIds.load().toLong()))
-        // A watch out of reach a moment is told again, a few times.
+        val hush = LaterHush(laterBase, laterIds.load().toLong())
+        // A watch out of reach a moment is told again, a few times; out of reach longer, when it next checks in.
         nodes.forEach { node ->
+            hushDue.update { due -> if ((due[node]?.upTo ?: Long.MIN_VALUE) > hush.upTo) due else due + (node to hush) }
             scope.launch {
                 for (wait in HUSH_AGAIN_MS) {
                     delay(wait)
-                    if (outbox.sendSafely(node, WearPaths.LATER_HUSH, hush)) break
+                    if (sendHush(node, hush)) break
                 }
             }
         }
+    }
+
+    /** Sends watch [node] [hush]; once it's gone, it's no longer due there unless a newer one is. */
+    private suspend fun sendHush(node: String, hush: LaterHush): Boolean {
+        if (!outbox.sendSafely(node, WearPaths.LATER_HUSH, WearJson.encode(hush))) return false
+        hushDue.update { due -> if (due[node] == hush) due - node else due }
+        return true
     }
 
     /** What each watch said on its own of reading aloud ([WatchSpeaks]), and when: newer than what its asks said. */

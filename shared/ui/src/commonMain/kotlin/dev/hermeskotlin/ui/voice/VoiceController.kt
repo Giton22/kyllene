@@ -248,7 +248,8 @@ class VoiceController(
      * which the voice opens by saying why. [report]: a live call opened to tell a reply that came in the chat, which
      * hangs up once all is quiet for [endWhenQuietMs]; where a live call can't be made, nothing starts. [reportTold] is
      * completed true once the call's voice has the report (or it's no longer [reportWanted]), false when no call could
-     * be made or it ended before its voice was up. With a chat already going here, nothing starts and it's left as it is.
+     * be made or it ended before its voice had it all ([reportUntold] is given what it didn't have, when it had the
+     * start). With a chat already going here, nothing starts and it's left as it is.
      */
     fun startChat(
         session: ChatSession,
@@ -260,6 +261,7 @@ class VoiceController(
         endWhenQuietMs: Long? = null,
         reportWanted: () -> Boolean = { true },
         reportTold: CompletableDeferred<Boolean>? = null,
+        reportUntold: (String) -> Unit = {},
         ringback: Boolean = false,
     ) {
         if (chatJob?.isActive == true) return
@@ -276,7 +278,7 @@ class VoiceController(
         echoHolds = 0
         away = false
         var windingDown = emptyList<Job>()
-        val liveReport = report?.let { LiveReport(it, reportWanted, reportTold ?: CompletableDeferred()) }
+        val liveReport = report?.let { LiveReport(it, reportWanted, reportTold ?: CompletableDeferred(), reportUntold) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var ringing: Job? = null
             try {

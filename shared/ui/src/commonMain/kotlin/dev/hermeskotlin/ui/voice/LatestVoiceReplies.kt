@@ -29,18 +29,22 @@ import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 
 /**
  * Only while the person turned it on ([enabled]; off by default). One latest input for the whole app, the phone's and
  * its watch's ([LatestInput]): while it's a spoken request, every new reply in the chat it went to is read aloud once,
- * on the device it was spoken to. Text sent anywhere keeps them quiet until the next spoken request.
+ * on the device it was spoken to. Text sent anywhere keeps them quiet until the next spoken request; text the gateway
+ * turns down doesn't count ([textRefused]).
  *
  * - What's read: what [ChatSession.laterTurns] tells of that chat as it happens: a turn the gateway starts there (a
- *   background process or a delegation finishing), a scheduled job's note, and the reply to a request of this app's
- *   that no voice is reading (the voice chat or the call ended before it came). Never history, a turn whose start
- *   wasn't seen, tool output, a partial reply, another chat or another account's; each once.
+ *   background process or a delegation finishing), a scheduled job's note (it needs the row's `completion_note`
+ *   metadata naming cron, as hermes-agent 0.22.6 and later writes it), and the reply to a request of this app's that no
+ *   voice is reading (the voice chat or the call ended before it came). Never history, a turn whose start wasn't seen,
+ *   tool output, a partial reply, another chat or another account's; each once. Replies wait their turn, one after
+ *   another, however long the one before takes.
  * - Opening another chat, a draft or reconnecting isn't input. When the screen or the watch lets the chat go, it's
  *   followed in a session of its own ([reopen]) until the screen or the watch opens it again. Signing out, another
  *   account or profile, another gateway, or someone else's prompt in the chat ends it.
@@ -94,8 +98,6 @@ class LatestVoiceReplies(
     private class Armed(val gateway: GatewayUrl, val profile: String?, val watch: String?, val owner: Long?) {
         /** The account that asked, once the gateway has said; null: it couldn't say. */
         val account = CompletableDeferred<String?>()
-        /** Where its latest spoken request stands among the inputs. */
-        @kotlin.concurrent.Volatile var order = 0L
         /** It was said in a live call on its watch, not in an ask: the watch's ask voice doesn't read its reply. */
         @kotlin.concurrent.Volatile var inWatchCall = false
         /** The session the chat is followed in now. */
@@ -112,55 +114,100 @@ class LatestVoiceReplies(
         var follows = 0
     }
 
+    /**
+     * [entry], armed by the spoken request [order] (where it stands among the inputs). Replaced whole, never changed in
+     * place, so taking the slot is one step that a reply coming at that moment sees either side of.
+     */
+    private class Slot(val entry: Armed, val order: Long)
+
+    /** The latest text [text], the latest text's place before it, and the chat it let go: given back if it's turned down. */
+    private class Refusable(val text: Long, val textBefore: Long, val ended: Slot?)
+
     /** Inputs, voice and text, in the order this app took them. */
     private val inputs = AtomicLong(0L)
     /** The latest text's place among the inputs: nothing spoken before it is read. */
     private val lastText = AtomicLong(0L)
     /** The one armed chat; null: nothing is read. */
-    private val slot = AtomicReference<Armed?>(null)
+    private val slot = AtomicReference<Slot?>(null)
+    /** What the latest text changed, until the gateway has taken it or turned it down ([textRefused]). */
+    private val refusable = AtomicReference<Refusable?>(null)
     /** One reply at a time. */
     private val reading = Mutex()
 
     init {
-        scope.launch { enabled.collect { on -> if (!on) release(slot.load()) } }
+        scope.launch { enabled.collect { on -> if (!on) release(slot.load()?.entry) } }
     }
 
     /** The session the armed chat is followed in, or null; for tests and diagnostics. */
-    val armedChat: ChatSession? get() = slot.load()?.chat
+    val armedChat: ChatSession? get() = slot.load()?.entry?.chat
 
     override fun voiceInput(): Long = inputs.incrementAndFetch()
 
     override fun voiceSent(order: Long, chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String?) {
-        if (lastText.load() > order) return
-        val held = slot.load()
-        if (held != null && held.order > order) return
-        // The same chat, spoken to on the same device: it stays armed, so a reply waiting for the speaker is still read.
-        if (held != null && held.watch == watch && held.gateway == gateway && held.profile == profile && held.chat?.let { same(it, chat) } == true) {
-            held.order = maxOf(held.order, order)
-            held.inWatchCall = watch != null && VoicedChats.call(chat, watch) != null
-            // Still the one armed: done. Replaced meanwhile by an older input on another thread: this newer one arms again.
-            if (slot.load() === held) return
+        while (true) {
+            if (lastText.load() > order) return
+            val held = slot.load()
+            if (held != null && held.order > order) return
+            val entry = held?.entry
+            // The same chat, spoken to on the same device: it stays armed, so a reply waiting for the speaker is still read.
+            if (entry != null && entry.watch == watch && entry.gateway == gateway && entry.profile == profile && entry.chat?.let { same(it, chat) } == true) {
+                // In one step: an input taken on another thread meanwhile has this look again.
+                if (slot.compareAndSet(held, Slot(entry, order))) {
+                    entry.inWatchCall = watch != null && VoicedChats.call(chat, watch) != null
+                    return
+                }
+                continue
+            }
+            if (!enabled.value) return release(entry)
+            return arm(chat, gateway, profile, watch, order)
         }
-        if (!enabled.value) return release(held)
-        arm(chat, gateway, profile, watch, order)
     }
 
-    override fun textInput() {
+    override fun textInput(): Long {
         val order = inputs.incrementAndFetch()
         // Only ever forward: text told on another thread a moment later may have taken its place first.
-        while (true) {
-            val last = lastText.load()
-            if (last >= order || lastText.compareAndSet(last, order)) break
-        }
+        var before = lastText.load()
+        while (before < order && !lastText.compareAndSet(before, order)) before = lastText.load()
         // Not a chat armed by a request spoken since, on another thread.
-        release(slot.load()?.takeIf { it.order < order })
+        val ended = releaseBefore(order)
+        if (before < order) refusable.store(Refusable(order, before, ended))
         // Nor what a watch was told and hasn't begun to say.
         watch()?.hushLater()
+        return order
+    }
+
+    /**
+     * The gateway turned down the text [order]: it's as if it wasn't sent, and the chat it let go is armed again for what
+     * comes from now on, unless text was sent or a request spoken since. What it stopped stays stopped.
+     */
+    override fun textRefused(order: Long) {
+        val refused = refusable.load()?.takeIf { it.text == order } ?: return
+        if (!refusable.compareAndSet(refused, null) || !lastText.compareAndSet(order, refused.textBefore)) return
+        val ended = refused.ended ?: return
+        val chat = ended.entry.chat ?: return
+        if (!enabled.value || ended.entry.owner != host?.ownerVersion?.value) return
+        arm(chat, ended.entry.gateway, ended.entry.profile, ended.entry.watch, ended.order)
     }
 
     /** Empties the slot of [entry]. */
     private fun release(entry: Armed?) {
-        if (entry != null && slot.compareAndSet(entry, null)) letGo(entry)
+        while (entry != null) {
+            val held = slot.load()
+            if (held?.entry !== entry) return
+            if (slot.compareAndSet(held, null)) return letGo(entry)
+        }
+    }
+
+    /** Empties the slot of a chat armed by a request older than [order]; what it held, or null. */
+    private fun releaseBefore(order: Long): Slot? {
+        while (true) {
+            val held = slot.load() ?: return null
+            if (held.order >= order) return null
+            if (slot.compareAndSet(held, null)) {
+                letGo(held.entry)
+                return held
+            }
+        }
     }
 
     /** What [entry] was due to read ends with it, and so does its following; a reading or a call already going doesn't. */
@@ -180,22 +227,23 @@ class LatestVoiceReplies(
     }
 
     /** Still turned on, the armed chat, and no text since its spoken request. */
-    private fun live(entry: Armed): Boolean = enabled.value && slot.load() === entry && lastText.load() < entry.order
+    private fun live(entry: Armed): Boolean {
+        val held = slot.load()
+        return enabled.value && held?.entry === entry && lastText.load() < held.order
+    }
 
     /** Arms [chat] at once, on the account and profile it was spoken under; from any thread. */
     private fun arm(chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String?, order: Long) {
         val entry = Armed(gateway, profile, watch, host?.ownerVersion?.value).also {
-            it.order = order
             it.chat = chat
             it.inWatchCall = watch != null && VoicedChats.call(chat, watch) != null
         }
+        val armed = Slot(entry, order)
         while (true) {
             val held = slot.load()
             if (lastText.load() > order || held != null && held.order > order) return
-            if (slot.compareAndSet(held, entry)) {
-                // The one replaced took a newer request in place meanwhile (same chat, same device): it stays.
-                if (held != null && held.order > order && slot.compareAndSet(entry, held)) return
-                held?.let(::letGo)
+            if (slot.compareAndSet(held, armed)) {
+                held?.entry?.let(::letGo)
                 break
             }
         }
@@ -204,7 +252,7 @@ class LatestVoiceReplies(
         val work = scope.launch(start = CoroutineStart.UNDISPATCHED) { follow(entry, chat) }
         entry.work = work
         // Let go meanwhile: its following goes too.
-        if (slot.load() !== entry) work.cancel()
+        if (slot.load()?.entry !== entry) work.cancel()
         // An account the gateway doesn't name is never the one that asked. Out of reach a moment: asked again until it
         // says (a reply meanwhile waits for it).
         scope.launch(entry.dues) {
@@ -299,29 +347,21 @@ class LatestVoiceReplies(
         return own.session
     }
 
-    /** Each reply in its turn; one that waits [busyWaitMs] behind another is let go. */
+    /** Each reply in its turn, however long the one before takes. */
     private suspend fun due(entry: Armed, chat: ChatSession, turn: ChatSession.LaterTurn.Final): Outcome {
         if (readAloudText(turn.body).isEmpty()) return Outcome.NoWords
-        // Noted inside the wait, so a turn taken just as this is let go or times out is still given back.
-        var mine = false
-        try {
-            withTimeoutOrNull(busyWaitMs) {
-                reading.lock()
-                mine = true
-            } ?: return Outcome.Busy
-            return deliver(entry, chat, turn)
-        } finally {
-            if (mine) reading.unlock()
-        }
+        return reading.withLock { deliver(entry, chat, turn) }
     }
 
     private suspend fun deliver(entry: Armed, chat: ChatSession, turn: ChatSession.LaterTurn.Final): Outcome {
         if (!live(entry)) return Outcome.Silenced
-        // Calls that ended before their voice was up, so it never got the reply: not told in again.
+        // Calls that ended before their voice was up, so it never got the reply: not told in again. One whose voice had
+        // only its start leaves the rest to be told.
         val failed = ArrayList<LiveConversation>()
+        var rest = turn
         fun callIn(node: String?) = VoicedChats.call(chat, node)?.takeIf { call -> failed.none { it === call } }
         callIn(entry.watch)?.let { call ->
-            tellInCall(entry, call, turn)?.let { return it }
+            tellInCall(entry, call, rest) { rest = it }?.let { return it }
             failed += call
         }
         val talks = talksLive(entry.gateway, entry.profile)
@@ -330,23 +370,23 @@ class LatestVoiceReplies(
             val relay = watch() ?: return Outcome.Refused
             withTimeoutOrNull(busyWaitMs) { relay.busy.first { !it } } ?: return Outcome.Busy
             callIn(node)?.let { call ->
-                tellInCall(entry, call, turn)?.let { return it }
+                tellInCall(entry, call, rest) { rest = it }?.let { return it }
                 failed += call
             }
             if (!stillAsked(entry)) return Outcome.Silenced
             // A call there that couldn't take it: shown and voiced as without live voice.
-            if (talks && failed.isEmpty()) return callOnWatch(entry, relay, node, chat, turn)
-            return tellOnWatch(entry, relay, node, chat, turn)
+            if (talks && failed.isEmpty()) return callOnWatch(entry, relay, node, chat, rest)
+            return tellOnWatch(entry, relay, node, chat, rest)
         }
         // Only once no other voice has the microphone or the speaker, and this one's last reading or call is over; a call
         // started in the chat meanwhile takes it. Looked at again once the gateway has said who is signed in. A call that
-        // couldn't take it (none could be made, or it ended before its voice was up): read the ordinary way.
+        // couldn't take it (none could be made, or it ended before its voice was up or had it all): read the ordinary way.
         var live = talks && failed.isEmpty()
         while (true) {
             withTimeoutOrNull(busyWaitMs) { while (callIn(null) == null && voiceBusy()) delay(BUSY_POLL_MS) } ?: return Outcome.Busy
             val call = callIn(null)
             if (call != null) {
-                tellInCall(entry, call, turn)?.let { return it }
+                tellInCall(entry, call, rest) { rest = it }?.let { return it }
                 failed += call
                 live = false
                 continue
@@ -354,10 +394,10 @@ class LatestVoiceReplies(
             if (!stillAsked(entry)) return Outcome.Silenced
             if (voiceBusy()) continue
             if (!live) break
-            if (callAndTell(entry, chat, turn)) return if (live(entry)) Outcome.Called else Outcome.Silenced
+            rest = callAndTell(entry, chat, rest) ?: return if (live(entry)) Outcome.Called else Outcome.Silenced
             live = false
         }
-        voice.readAloud(turn.identity, turn.body, entry.gateway, entry.profile)
+        voice.readAloud(rest.identity, rest.body, entry.gateway, entry.profile)
         if (voice.reading.value.key != turn.identity) return Outcome.Refused
         // One after another: the next waits for this one to end. Let go once it sounded, it plays on; let go before (text
         // sent while its voice was being made), it doesn't start. Another voice taking the speaker stops it itself (a voice
@@ -400,9 +440,10 @@ class LatestVoiceReplies(
             VoicedChats.changes.first { VoicedChats.call(chat, node) != null }
             VoicedChats.call(chat, node)
         } ?: return tellOnWatch(entry, relay, node, chat, turn)
-        // Told once its voice is up; one that ended before (its setup failed) leaves it to be shown and voiced there.
-        if (toldIn(entry, call, turn)) return if (live(entry)) Outcome.Called else Outcome.Silenced
-        return tellOnWatch(entry, relay, node, chat, turn)
+        // Told once its voice is up; one that ended before (its setup failed) leaves it, or what its voice didn't have,
+        // to be shown and voiced there.
+        val left = toldIn(entry, call, turn) ?: return if (live(entry)) Outcome.Called else Outcome.Silenced
+        return tellOnWatch(entry, relay, node, chat, left)
     }
 
     /** Shown on watch [node] and voiced there by the gateway when it reads aloud, once its own ask is over. */
@@ -412,31 +453,41 @@ class LatestVoiceReplies(
         return if (relay.tellLater(node, chat.state.value.storedSessionId, turn.body, entry.gateway, entry.profile) { live(entry) }) Outcome.Told else Outcome.Refused
     }
 
-    /** Told in [call] going on in the chat once its voice is up; null when it ended before, so it's told another way. */
-    private suspend fun tellInCall(entry: Armed, call: LiveConversation, turn: ChatSession.LaterTurn.Final): Outcome? {
+    /**
+     * Told in [call] going on in the chat once its voice is up; null when it ended before, so it's told another way: all
+     * of it, or what its voice didn't have, given to [rest].
+     */
+    private suspend fun tellInCall(entry: Armed, call: LiveConversation, turn: ChatSession.LaterTurn.Final, rest: (ChatSession.LaterTurn.Final) -> Unit): Outcome? {
         if (!stillAsked(entry)) return Outcome.Silenced
-        if (!toldIn(entry, call, turn)) return null
-        return if (live(entry)) Outcome.Told else Outcome.Silenced
+        val left = toldIn(entry, call, turn) ?: return if (live(entry)) Outcome.Told else Outcome.Silenced
+        rest(left)
+        return null
     }
 
     /**
-     * Hands [turn] to [call], unless something newer comes first, and waits until its voice has it: false when the call
-     * ended before its voice was up, or it didn't come up within [LIVE_TOLD_MS] (then it's not told there late either).
+     * Hands [turn] to [call], unless something newer comes first, and waits until its voice has it: null then; otherwise
+     * what's left to tell another way, when the call ended before its voice had it all (only what it didn't have), or it
+     * didn't come up within [LIVE_TOLD_MS] (then it's not told there late either).
      */
-    private suspend fun toldIn(entry: Armed, call: LiveConversation, turn: ChatSession.LaterTurn.Final): Boolean {
+    private suspend fun toldIn(entry: Armed, call: LiveConversation, turn: ChatSession.LaterTurn.Final): ChatSession.LaterTurn.Final? {
         val claim = ReportClaim()
-        return claim.settle(withTimeoutOrNull(LIVE_TOLD_MS) { call.report(turn.body) { live(entry) && claim.take() }.await() })
+        var unsaid: String? = null
+        val report = LiveReport(turn.body, { live(entry) && claim.take() }, untold = { unsaid = it })
+        if (claim.settle(withTimeoutOrNull(LIVE_TOLD_MS) { call.report(report).await() })) return null
+        return unsaid?.let { turn.copy(body = it) } ?: turn
     }
 
-    /** Opens a live call in [chat] to tell [turn] and waits until its voice has it, as [toldIn]; false when none could be made. */
-    private suspend fun callAndTell(entry: Armed, chat: ChatSession, turn: ChatSession.LaterTurn.Final): Boolean {
+    /** Opens a live call in [chat] to tell [turn] and waits until its voice has it, as [toldIn]; [turn] when none could be made. */
+    private suspend fun callAndTell(entry: Armed, chat: ChatSession, turn: ChatSession.LaterTurn.Final): ChatSession.LaterTurn.Final? {
         val claim = ReportClaim()
         val told = CompletableDeferred<Boolean>()
+        var unsaid: String? = null
         voice.startChat(
             chat, entry.gateway, entry.profile, report = turn.body, endWhenQuietMs = quietEndMs,
-            reportWanted = { live(entry) && claim.take() }, reportTold = told,
+            reportWanted = { live(entry) && claim.take() }, reportTold = told, reportUntold = { unsaid = it },
         )
-        return claim.settle(withTimeoutOrNull(LIVE_TOLD_MS) { told.await() })
+        if (claim.settle(withTimeoutOrNull(LIVE_TOLD_MS) { told.await() })) return null
+        return unsaid?.let { turn.copy(body = it) } ?: turn
     }
 
     /**

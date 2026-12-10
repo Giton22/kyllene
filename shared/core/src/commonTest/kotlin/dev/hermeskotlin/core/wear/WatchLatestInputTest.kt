@@ -26,6 +26,7 @@ import dev.hermeskotlin.wearlink.WatchAsk
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -46,12 +47,19 @@ class WatchLatestInputTest {
     private class Outbox : WatchOutbox {
         val messages = mutableListOf<Pair<String, JsonObject>>()
         val streams = mutableListOf<String>()
+        /** The watch is in reach: off, nothing sent gets there. */
+        var reachable = true
+        /** While set, a voice clip takes until it's completed to get to the watch. */
+        var streamGate: CompletableDeferred<Unit>? = null
+
         override suspend fun send(node: String, path: String, data: ByteArray): Boolean {
+            if (!reachable) return false
             messages += path to WearJson.decode<JsonObject>(data)!!
             return true
         }
 
         override suspend fun stream(node: String, path: String, data: ByteArray): Boolean {
+            streamGate?.await()
             streams += path
             return true
         }
@@ -68,14 +76,22 @@ class WatchLatestInputTest {
             told += "sent $order from $watch"
         }
 
-        override fun textInput() {
+        override fun textInput(): Long {
             told += "text"
+            return 0L
+        }
+
+        override fun textRefused(order: Long) {
+            told += "refused"
         }
     }
 
     private data class Setup(val relay: WatchRelay, val gateway: FakeGateway, val outbox: Outbox, val inputs: Inputs)
 
     private val spoken = mutableListOf<String>()
+
+    /** While set, the gateway's other answers (the chat's history among them) wait for it. */
+    private var historyGate: CompletableDeferred<Unit>? = null
 
     private suspend fun TestScope.setup(): Setup {
         val store = InMemoryKeyValueStore()
@@ -88,7 +104,10 @@ class WatchLatestInputTest {
                         spoken += request.url.encodedPath
                         json("""{"data_url":"data:audio/mpeg;base64,AQID","mime_type":"audio/mpeg"}""")
                     }
-                    else -> json("""{"session_id":"stored","messages":[]}""")
+                    else -> {
+                        historyGate?.await()
+                        json("""{"session_id":"stored","messages":[]}""")
+                    }
                 }
             }
             answer = { call ->
@@ -171,7 +190,7 @@ class WatchLatestInputTest {
         assertTrue(s.relay.tellLater("watch", "stored", "15 minutes have passed.", FakeGateway.URL, null))
         val later = s.outbox.messages.last { it.first == WearPaths.REPLY }.second
         assertEquals("Coming", later["speech"]?.jsonPrimitive?.content)
-        assertTrue(s.outbox.streams.isNotEmpty())
+        until { s.outbox.streams.isNotEmpty() }
     }
 
     @Test
@@ -254,6 +273,7 @@ class WatchLatestInputTest {
         assertEquals("15 minutes have passed.", later["text"]?.jsonPrimitive?.content)
         assertEquals("Coming", later["speech"]?.jsonPrimitive?.content)
         // In the gateway's voice, clip by clip, for that reply.
+        until { s.outbox.streams.size > voicedBefore }
         val clips = s.outbox.streams.drop(voicedBefore)
         assertTrue(clips.isNotEmpty() && clips.all { WearPaths.parseSpeech(it)?.askId == laterId }, "clips: $clips")
 
@@ -268,5 +288,60 @@ class WatchLatestInputTest {
         assertEquals("Off", shown["speech"]?.jsonPrimitive?.content ?: "Off")
         assertEquals(spokenBefore, spoken.size)
         assertEquals(streamsBefore, s.outbox.streams.size)
+    }
+
+    @Test
+    fun aSpokenAskTakesItsPlaceAsItReachesThePhoneSoTextSentWhileItsChatLoadsComesAfter() = runTest {
+        val s = setup()
+        val owner = WatchScope(FakeGateway.URL.value)
+        // The watch's chat is still loading its history when text is sent on the phone.
+        historyGate = CompletableDeferred()
+        s.relay.ask("watch", WatchAsk("heard", "Remind me in 15 minutes", "stored", speak = false, scope = owner))
+        until { s.relay.session.value != null }
+        assertEquals(listOf("voice 1"), s.inputs.told)
+        s.inputs.textInput()
+        historyGate!!.complete(Unit)
+        historyGate = null
+        until { s.done("heard") }
+        assertEquals(listOf("voice 1", "text", "sent 1 from watch"), s.inputs.told)
+    }
+
+    @Test
+    fun aReplysVoiceSlowToReachTheWatchDoesntHoldUpTheNextReply() = runTest {
+        val s = setup()
+        s.outbox.streamGate = CompletableDeferred()
+        assertTrue(s.relay.tellLater("watch", "stored", "15 minutes have passed.", FakeGateway.URL, null))
+        // Its voice is still on its way: the next reply is sent all the same.
+        assertTrue(s.relay.tellLater("watch", "stored", "Done.", FakeGateway.URL, null))
+        val replies = s.outbox.messages.filter { it.first == WearPaths.REPLY }.map { it.second["askId"]!!.jsonPrimitive.content }
+        assertEquals(2, replies.size)
+        assertTrue(s.outbox.streams.isEmpty())
+        // Both voices follow, each reply's after the one before.
+        s.outbox.streamGate!!.complete(Unit)
+        until { s.outbox.streams.mapNotNull { WearPaths.parseSpeech(it)?.askId }.distinct() == replies }
+    }
+
+    @Test
+    fun aHushAWatchWasOutOfReachForGoesWhenItNextChecksIn() = runTest {
+        val s = setup()
+        assertTrue(s.relay.tellLater("watch", "stored", "15 minutes have passed.", FakeGateway.URL, null))
+        val told = s.outbox.messages.last { it.first == WearPaths.REPLY }.second["askId"]!!.jsonPrimitive.content
+        val (base, n) = WearPaths.parseLaterId(told)!!
+        // Text on the phone while the watch is out of reach for longer than the hush is sent again.
+        s.outbox.reachable = false
+        s.relay.hushLater()
+        delay(120_000)
+        assertTrue(s.outbox.messages.none { it.first == WearPaths.LATER_HUSH })
+        // Back in reach, it checks in: the hush goes then, before what it holds can play.
+        s.outbox.reachable = true
+        s.relay.status("watch")
+        until { s.outbox.messages.any { it.first == WearPaths.LATER_HUSH } }
+        val sent = s.outbox.messages.first { it.first == WearPaths.LATER_HUSH }.second
+        assertEquals(base, sent["base"]!!.jsonPrimitive.content.toLong())
+        assertTrue(sent["upTo"]!!.jsonPrimitive.content.toLong() >= n)
+        // Sent once: the next check-in has none to send.
+        s.relay.status("watch")
+        delay(1_000)
+        assertEquals(1, s.outbox.messages.count { it.first == WearPaths.LATER_HUSH })
     }
 }

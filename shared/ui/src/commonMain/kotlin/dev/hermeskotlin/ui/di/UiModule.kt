@@ -128,6 +128,7 @@ val uiModule = module {
             override fun voiceSent(order: Long, chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String?) =
                 reader.voiceSent(order, chat, gateway, profile, watch)
             override fun textInput() = reader.textInput()
+            override fun textRefused(order: Long) = reader.textRefused(order)
         }
         reader = LatestVoiceReplies(
             VoiceController(

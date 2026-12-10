@@ -41,6 +41,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +54,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -235,6 +237,8 @@ class LatestVoiceRepliesTest {
         var closed = false
         /** Its channel closed under it: nothing sent goes. */
         var refuses = false
+        /** How much more it takes to say aside before its channel closes under it. */
+        var asides = Int.MAX_VALUE
 
         override suspend fun connect(answer: suspend (offerSdp: String) -> String) {
             answer("v=0 offer\r\n")
@@ -242,7 +246,12 @@ class LatestVoiceRepliesTest {
 
         override fun send(event: String): Boolean {
             if (refuses) return false
-            sent.update { it + Json.parseToJsonElement(event).jsonObject }
+            val sending = Json.parseToJsonElement(event).jsonObject
+            if (sending["type"]?.jsonPrimitive?.contentOrNull == "session.commentary.append" && asides-- <= 0) {
+                refuses = true
+                return false
+            }
+            sent.update { it + sending }
             return true
         }
 
@@ -714,22 +723,125 @@ class LatestVoiceRepliesTest {
     }
 
     @Test
-    fun aResultThatWaitsTenMinutesBehindAnotherReadingIsLetGo() = runTest {
+    fun aResultBehindAnotherReadingWaitsItsTurnHoweverLongItTakes() = runTest {
         val r = rig()
         askAndHangUp(r)
         r.readerPlayer.holds = true
         r.socket.gatewayTurn("15 minutes have passed.")
         r.readerPlayer.started.first { it.size == 1 }
-        // Paused from the notification and left that way, say: the next result doesn't wait for good.
+        // Paused from the notification and left that way, say: the next result waits behind it, and isn't let go.
         r.socket.gatewayTurn("The build finished.")
         settled(r.chat)
         advanceTimeBy(LatestVoiceReplies.BUSY_WAIT_MS + 1)
         runCurrent()
-        assertEquals(listOf(LatestVoiceReplies.Outcome.Busy), outcomes.value)
+        assertTrue(outcomes.value.isEmpty())
         assertEquals(0, r.readerPlayer.cut)
         r.readerPlayer.letGo()
-        assertEquals(listOf(LatestVoiceReplies.Outcome.Busy, LatestVoiceReplies.Outcome.Read), outcome(2))
-        assertEquals(listOf("15 minutes have passed."), r.readerPlayer.started.value)
+        r.readerPlayer.started.first { it.size == 2 }
+        r.readerPlayer.letGo()
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Read, LatestVoiceReplies.Outcome.Read), outcome(2))
+        assertEquals(listOf("15 minutes have passed.", "The build finished."), r.readerPlayer.started.value)
+    }
+
+    @Test
+    fun repliesThatComeWhileTheAccountCantBeToldAreAllReadOnceItCan() = runTest {
+        val r = rig()
+        // Out of reach from the request on: the first reply waits for it, and the next waits behind the first.
+        accountUnknown = true
+        askAndHangUp(r)
+        r.socket.gatewayTurn("15 minutes have passed.")
+        r.socket.gatewayTurn("The build finished.")
+        settled(r.chat)
+        advanceTimeBy(LatestVoiceReplies.BUSY_WAIT_MS + 60_000)
+        runCurrent()
+        assertTrue(outcomes.value.isEmpty())
+        assertSame(r.chat, r.reader.armedChat)
+        // Told at last: both are read, one after the other.
+        accountUnknown = false
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Read, LatestVoiceReplies.Outcome.Read), outcome(2))
+        assertEquals(listOf("15 minutes have passed.", "The build finished."), r.readerPlayer.started.value)
+    }
+
+    @Test
+    fun textTheGatewayTurnsDownLeavesTheSpokenRequestsChatArmed() = runTest {
+        val r = rig()
+        askAndHangUp(r)
+        // Taken as it goes; turned down, it's as if it wasn't sent, and what comes next is read.
+        val text = r.reader.textInput()
+        runCurrent()
+        assertNull(r.reader.armedChat)
+        r.reader.textRefused(text)
+        runCurrent()
+        assertSame(r.chat, r.reader.armedChat)
+        r.socket.gatewayTurn("15 minutes have passed.")
+        r.readerPlayer.started.first { it == listOf("15 minutes have passed.") }
+
+        // Turned down after other text went: nothing comes back.
+        val first = r.reader.textInput()
+        r.reader.textInput()
+        r.reader.textRefused(first)
+        runCurrent()
+        assertNull(r.reader.armedChat)
+        // Nor after a request spoken since, which is the latest input then.
+        r.reader.voiceSent(r.reader.voiceInput(), r.chat, url, null)
+        val later = r.reader.textInput()
+        val watchChat = openChat(r.connection, r.rest, "stored-b", "rtb")
+        r.reader.voiceSent(r.reader.voiceInput(), watchChat, url, null, watch = "node-1")
+        runCurrent()
+        r.reader.textRefused(later)
+        runCurrent()
+        assertSame(watchChat, r.reader.armedChat)
+    }
+
+    @Test
+    fun aReplyTheArmedChatFinishesAsAnOlderRequestIsTakenOnAnotherThreadIsRead() = runTest {
+        val r = rig()
+        askAndHangUp(r)
+        val watchChat = openChat(r.connection, r.rest, "stored-b", "rtb")
+        repeat(SWAPS) { i ->
+            val before = outcomes.value
+            // An older input (the watch's acknowledgement, in its chat) and a newer request spoken to the armed chat on
+            // the phone, taken on two threads at once while a reply finishes in the armed chat.
+            val older = r.reader.voiceInput()
+            val newer = r.reader.voiceInput()
+            r.socket.gatewayTurn("Reply $i.")
+            withContext(Dispatchers.Default) {
+                launch { r.reader.voiceSent(older, watchChat, url, null, watch = "node-1") }
+                launch { r.reader.voiceSent(newer, r.chat, url, null) }
+            }
+            settled(r.chat)
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertSame(r.chat, r.reader.armedChat)
+            // Unless the older one held the slot for a moment (the chat was let go and armed again), the reply is read.
+            val now = outcomes.value.drop(before.size)
+            if (LatestVoiceReplies.Outcome.Off !in now) assertEquals(listOf(LatestVoiceReplies.Outcome.Read), now, "reply $i")
+        }
+    }
+
+    @Test
+    fun aCallThatTookOnlyTheStartOfAReplyLeavesTheRestToBeRead() = runTest {
+        val r = rig(live = true)
+        r.chatVoice.startChat(r.chat, url, null)
+        r.chatVoice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        val call = r.screenCalls.first { it.isNotEmpty() }.single()
+        call.receive("""{"type":"session.started","session":{"id":"live-1"}}""")
+        r.reader.voiceSent(r.reader.voiceInput(), r.chat, url, null)
+        runCurrent()
+        // A reply long enough to go in two parts; the call's channel closes once it took the first.
+        val firstPart = List(87) { "The first part." }.joinToString(" ")
+        val secondPart = List(10) { "The second part." }.joinToString(" ")
+        call.asides = 1
+        r.socket.gatewayTurn("$firstPart $secondPart")
+        call.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull?.endsWith(firstPart) == true } }
+        runCurrent()
+        assertEquals(1, call.told().size)
+        assertTrue(call.told().single().let { it.startsWith("Hermes has a new result in this chat.") && it.endsWith(firstPart) && "second" !in it })
+        // The call ends: only what it didn't take is read, in the gateway's voice, once.
+        r.chatVoice.stopChat()
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcome(1))
+        val read = r.readerPlayer.started.value.joinToString(" ")
+        assertTrue("The second part." in read && "The first part." !in read, read)
     }
 
     @Test
@@ -1247,5 +1359,8 @@ class LatestVoiceRepliesTest {
         }
 
         fun rows(vararg row: String) = """{"session_id":"stored-9","messages":[${row.joinToString(",")}]}"""
+
+        /** Inputs taken on two threads at once, in [aReplyTheArmedChatFinishesAsAnOlderRequestIsTakenOnAnotherThreadIsRead]. */
+        const val SWAPS = 100
     }
 }

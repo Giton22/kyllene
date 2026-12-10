@@ -16,8 +16,17 @@ interface LatestInput {
      */
     fun voiceSent(order: Long, chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String? = null)
 
-    /** Text is being sent, from the phone or the watch: nothing earlier is read on its own any more. */
-    fun textInput()
+    /**
+     * Text is being sent, from the phone or the watch: nothing earlier is read on its own any more. Its place among the
+     * inputs, for [textRefused].
+     */
+    fun textInput(): Long
+
+    /**
+     * The gateway turned down the text [order] ([textInput]): it doesn't count, and the chat it let go is armed again,
+     * unless something was sent since.
+     */
+    fun textRefused(order: Long)
 
     companion object {
         /**

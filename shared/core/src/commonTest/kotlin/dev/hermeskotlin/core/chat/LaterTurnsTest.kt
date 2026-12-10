@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -304,6 +305,67 @@ class LaterTurnsTest {
         r.socket.push(stamped("message.complete", "n1", 4, """{"admission_id":"n1","text":"","status":"complete"}"""))
         settled(r)
         assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.OtherInput), r.told)
+    }
+
+    @Test
+    fun aNoteStoredBetweenTheFirstReadAndTheAttachIsToldOnceTheChatAttaches() = runTest(timeout = 10.seconds) {
+        var resume: FakeGateway.Call? = null
+        val gw = FakeGateway(backgroundScope, reconnects = true).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                when (call.method) {
+                    // Answered by the test: the chat attaches then.
+                    "session.resume" -> {
+                        resume = call
+                        null
+                    }
+                    else -> "{}"
+                }
+            }
+            http = { json(history) }
+            start(awaitConnected = true)
+        }
+        val chat = ChatSession(FakeGateway.URL, "stored-1", "Chat", gw.connection, SessionsApi(gw.client), backgroundScope)
+        chat.start()
+        chat.state.first { it.historyLoaded }
+        val told = mutableListOf<ChatSession.LaterTurn>()
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { chat.laterTurns.collect { told += it } }
+        // A reminder's note is stored after the chat's rows were first read and before it attached: no event tells it.
+        history = rows(cronNote(9, "15 minutes have passed."))
+        while (resume == null) delay(10)
+        val held = resume!!
+        held.socket.push(held.reply("""{"session_id":"rt1","running":false,"execution_generation":1}"""))
+        chat.state.first { it.runtimeSessionId == "rt1" }
+        runCurrent()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.Final("note:stored-1:9", "15 minutes have passed.")), told)
+    }
+
+    @Test
+    fun aNoteArrivingIsLookedForInTheStoredRowsWithNoTurnEndingForIt() = runTest(timeout = 10.seconds) {
+        val r = rig(canonical = true)
+        // The note's own turn starts (`internal_notification`) and nothing ends it: the note is told all the same.
+        history = rows(cronNote(9, "15 minutes have passed."))
+        r.socket.push(stamped("message.start", "n1", 4, """{"display_kind":"internal_notification"}"""))
+        runCurrent()
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.Final("note:stored-1:9", "15 minutes have passed.")), r.told)
+        // Its end, without a word, tells neither the note again nor another input.
+        r.socket.push(stamped("message.complete", "n1", 4, """{"admission_id":"n1","text":"","status":"complete"}"""))
+        settled(r)
+        assertEquals(1, r.told.size)
+    }
+
+    @Test
+    fun aRowWithoutTheGatewaysNoteMetadataIsNeverRead() = runTest(timeout = 10.seconds) {
+        val r = rig(canonical = true)
+        // Cron's wrapper, but the row doesn't name its producer in `completion_note`: shown, never read aloud.
+        val bare = """{"id":9,"role":"user","content":${JsonPrimitive("Cronjob Response: reminder\n(job_id: 0a1b2c3d4e5f)\n-------------\n\n15 minutes have passed.")},"display_kind":"internal_notification"}"""
+        history = rows(bare)
+        r.socket.push(stamped("message.start", "n1", 4, """{"display_kind":"internal_notification"}"""))
+        r.socket.push(stamped("message.complete", "n1", 4, """{"admission_id":"n1","text":"","status":"complete"}"""))
+        settled(r)
+        assertTrue(r.told.isEmpty(), "told: ${r.told}")
     }
 
     @Test

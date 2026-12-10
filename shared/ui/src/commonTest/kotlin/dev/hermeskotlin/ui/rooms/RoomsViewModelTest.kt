@@ -198,9 +198,11 @@ class RoomsViewModelTest {
         val latest = object : LatestInput {
             override fun voiceInput() = 0L
             override fun voiceSent(order: Long, chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String?) = Unit
-            override fun textInput() {
+            override fun textInput(): Long {
                 texts++
+                return texts.toLong()
             }
+            override fun textRefused(order: Long) = Unit
         }
         val vm = attachmentRoom(RoomsGateway(CoroutineScope(dispatcher)) { m, p -> attachmentReply(m, p) ?: "{}" }, latest)
         try {
