@@ -24,20 +24,39 @@ enum class ReplyReaction(val emoji: String, private val instruction: String? = n
             // The gateway expands `@file:`, `@diff` and the like anywhere in a prompt: a word joiner after each `@`
             // keeps a quoted one from pulling in files the user never asked for.
             .replace("@", "@\u2060")
-        "$it$QUOTE_PREFIX${JsonPrimitive(quote)}"
+        "$it$QUOTE_PREFIX${JsonPrimitive(quote)}$REACTION_PROMPT_MARKER"
     }
 
     companion object {
         private const val QUOTE_PREFIX = "\n\nThe reply ends: "
 
-        internal fun isGeneratedPrompt(text: String): Boolean =
-            entries.any { reaction -> reaction.instruction?.let { text.startsWith(it + QUOTE_PREFIX) } == true }
+        /** Identifies the reaction from the exact format of its generated prompt. */
+        fun fromPrompt(text: String): ReplyReaction? = entries.firstOrNull { reaction ->
+            val instruction = reaction.instruction ?: return@firstOrNull false
+            val prefix = instruction + QUOTE_PREFIX
+            if (!text.startsWith(prefix)) return@firstOrNull false
+            val tail = text.substring(prefix.length).removeSuffix(REACTION_PROMPT_MARKER)
+            val quote = runCatching { HermesJson.parseToJsonElement(tail) as? JsonPrimitive }.getOrNull()
+            quote != null && quote.isString && quote.content.replace("@\u2060", "@").length <= 600 &&
+                quote.toString() == tail
+        }
     }
 }
 
-/** The hidden reaction prompt is a turn boundary even though its text is omitted from the transcript. */
-internal fun SessionMessage.isHiddenReactionPrompt(): Boolean =
-    role == "user" && isHidden && ReplyReaction.isGeneratedPrompt(storedText)
+// A reserved invisible suffix survives Hermes's text-only relay and distinguishes a generated prompt from typed text.
+private const val REACTION_PROMPT_MARKER = "\u2063\u2063"
+
+/** A hidden reaction prompt is a turn boundary even though its text is omitted from the transcript. */
+internal fun SessionMessage.isHiddenReactionPrompt(): Boolean {
+    if (role != "user") return false
+    val prompt = storedText
+    return (isHidden || prompt.endsWith(REACTION_PROMPT_MARKER) && isForwardedPrompt()) && ReplyReaction.fromPrompt(prompt) != null
+}
+
+// Hermes 0.23.4's owner relay drops display_kind and uses its own persisted submission id.
+private fun SessionMessage.isForwardedPrompt(): Boolean =
+    displayKind.isNullOrEmpty() &&
+        displayMetadataObject(displayMetadata)?.string("submission_id")?.startsWith("desktop-forward-") == true
 
 /** A row's `display_metadata`: an object, or a string holding one on older backends. */
 internal fun displayMetadataObject(value: JsonElement?): JsonObject? = when (value) {

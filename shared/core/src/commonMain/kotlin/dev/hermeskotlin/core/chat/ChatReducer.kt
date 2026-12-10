@@ -655,12 +655,13 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     }
     rows.forEachIndexed { index, row ->
         val key = row.id?.let { "row-$it" } ?: "h$index"
+        if (row.isHiddenReactionPrompt()) {
+            messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
+            messagedSinceUser.clear()
+            replyingTo = null
+            return@forEachIndexed
+        }
         if (row.isHidden) {
-            if (row.isHiddenReactionPrompt()) {
-                messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
-                messagedSinceUser.clear()
-                replyingTo = null
-            }
             // A stop during a tool closes the turn with a hidden row that holds the stopped mark
             // (v0.23.4 agent/message_sanitization.py `close_interrupted_tool_sequence`): the reply it closes was stopped.
             val last = messages.lastOrNull()

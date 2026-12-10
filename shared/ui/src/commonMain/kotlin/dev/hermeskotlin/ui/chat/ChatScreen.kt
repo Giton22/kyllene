@@ -2923,7 +2923,9 @@ internal fun UserBubble(
     editing: Boolean,
 ) {
     if (message.hidden) {
-        message.check?.let { UnsettledActions(it, message.key, actions, connected, allowEdit = false) }
+        message.check?.let {
+            UnsettledActions(it, message.key, actions, connected, allowEdit = false, reaction = ReplyReaction.fromPrompt(message.text))
+        }
         return
     }
     val shape = userBubbleShape()
@@ -3131,12 +3133,14 @@ private fun UnsettledActions(
     actions: ChatActions,
     connected: Boolean,
     allowEdit: Boolean = true,
+    reaction: ReplyReaction? = null,
 ) {
     var confirmResend by remember(key) { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        reaction?.let { Text(it.label(), style = Theme[typography][caption], color = Theme[colors][textTertiary]) }
         Text(
             stringResource(deliveryLabel(check)),
             style = Theme[typography][caption],
@@ -3155,6 +3159,9 @@ private fun UnsettledActions(
                     DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
                 }
             }
+        }
+        if (!allowEdit && check != SendCheck.Checking) {
+            DeliveryChip(stringResource(Res.string.common_remove), Lucide.X, onClick = { actions.dismissReactionFollowUp(key) })
         }
     }
     Dialog(
@@ -3574,7 +3581,7 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
 internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
     filterNot {
         if (it is ChatMessage.User) {
-            return@filterNot it.hidden && it.check != SendCheck.NotReceived && it.check != SendCheck.Unknown
+            return@filterNot it.hidden && it.check == null
         }
         !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted

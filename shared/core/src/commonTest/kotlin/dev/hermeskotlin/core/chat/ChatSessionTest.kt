@@ -30,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -131,7 +132,7 @@ class ChatSessionTest {
         assertEquals(
             "I’ve read this. If we already agreed on a next step and it’s still pending, carry it out. " +
                 "Otherwise, end the turn silently with a no-op.\n\n" +
-                "The reply ends: \"Hi! What next?\"",
+                "The reply ends: \"Hi! What next?\"\u2063\u2063",
             prompt.param("text"),
         )
     }
@@ -155,11 +156,21 @@ class ChatSessionTest {
 
     @Test
     fun aReactionQueuedOnTheSessionAuthorityIsHidden() = runTest {
+        checkDurablyQueuedReaction(ready = AUTHORITY_READY)
+    }
+
+    @Test
+    fun aForwardedReactionStaysQueuedWhenStoppingTheLocalTurn() = runTest {
+        checkDurablyQueuedReaction(ready = null)
+    }
+
+    private suspend fun TestScope.checkDurablyQueuedReaction(ready: String?) {
         val (connection, transport) = setup(backgroundScope, mapOf(
-            "session.resume" to """{"session_id":"rt1","running":true}""",
+            "session.resume" to """{"session_id":"rt1","running":true,"execution_generation":1}""",
             "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"🔍"}]}""",
-            "prompt.submit" to """{"status":"queued"}""",
-        ), ready = AUTHORITY_READY)
+            "prompt.submit" to """{"status":"queued","admission_id":"admission","forwarded":${ready == null}}""",
+            "session.interrupt" to """{"status":"interrupted"}""",
+        ), ready = ready)
         val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
         chat.start()
         chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
@@ -169,7 +180,12 @@ class ChatSessionTest {
         val prompt = transport.awaitSent { it.isCall("prompt.submit") }
         assertEquals("hidden", prompt.param("display_kind"))
         assertEquals("true", prompt.param("queued"))
-        assertNotNull(prompt.param("submission_id"))
+        if (ready != null) assertNotNull(prompt.param("submission_id"))
+
+        assertEquals(emptyList(), chat.interrupt())
+        val queued = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.hidden }
+        assertTrue(queued.queued)
+        assertNull(queued.check)
     }
 
     @Test
@@ -512,14 +528,29 @@ class ChatSessionTest {
 
     @Test
     fun aLocallySentReactionDoesNotSettleTheNextIdenticalReaction() = runTest {
+        checkEarlierReactionDelivery(queued = false)
+    }
+
+    @Test
+    fun anEarlierQueuedReactionDoesNotSettleTheNextIdenticalReaction() = runTest {
+        checkEarlierReactionDelivery(queued = true)
+    }
+
+    private suspend fun TestScope.checkEarlierReactionDelivery(queued: Boolean) {
         val prompt = checkNotNull(ReplyReaction.Acknowledge.prompt("Hi! What next?"))
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"👍"}]}""",
-            "prompt.submit" to """{"status":"started","user_row_id":3}""",
+            "prompt.submit" to if (queued) """{"status":"queued"}""" else """{"status":"started","user_row_id":3}""",
         ))
+        if (queued) {
+            transport.push(event("message.start", "rt1"))
+            chat.state.first { it.running }
+        }
         chat.react("row-2", ReplyReaction.Acknowledge) { true }
-        transport.push(event("message.complete", "rt1", """{"text":"First reply","status":"complete"}"""))
-        testScheduler.runCurrent()
+        if (!queued) {
+            transport.push(event("message.complete", "rt1", """{"text":"First reply","status":"complete"}"""))
+            testScheduler.runCurrent()
+        }
 
         gateway.answer = { request ->
             when {
@@ -551,6 +582,32 @@ class ChatSessionTest {
 
     @Test
     fun anUnconfirmedReactionFollowUpSettlesOnceTheTranscriptHasIt() = runTest {
+        checkSavedReactionDelivery(""" "display_kind":"hidden","display_content":"Withheld by the gateway" """)
+    }
+
+    @Test
+    fun anUnconfirmedForwardedReactionSettlesFromItsSavedRow() = runTest {
+        checkSavedReactionDelivery(""" "display_metadata":{"submission_id":"desktop-forward-44cd3aed3d174cca8ee32203aae36ab8"} """)
+    }
+
+    @Test
+    fun aForwardingTimeoutLeavesReactionDeliveryUnknown() = runTest {
+        val (chat, _) = resumedChat(backgroundScope, mapOf(
+            "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"▶️"}]}""",
+            "prompt.submit" to "error:4090:SESSION_OWNER_UNCONFIRMED",
+        ))
+
+        chat.react("row-2", ReplyReaction.Continue) { true }
+
+        val reaction = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.hidden }
+        assertEquals(SendCheck.Unknown, reaction.check)
+
+        chat.checkDelivery(reaction.key)
+        val checked = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.key == reaction.key }
+        assertEquals(SendCheck.Unknown, checked.check)
+    }
+
+    private suspend fun TestScope.checkSavedReactionDelivery(metadata: String) {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"▶️"}]}""",
             "prompt.submit" to SILENT,
@@ -563,7 +620,7 @@ class ChatSessionTest {
         val uncertain = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.check == SendCheck.Unknown }
 
         // It did arrive: the transcript now holds it, and the uncertain copy, with its Resend, goes.
-        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","display_kind":"hidden","content":${JsonPrimitive(uncertain.text)}}]}"""
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user",$metadata,"content":${JsonPrimitive(uncertain.text)}}]}"""
         historyFails = false
         chat.retry()
         testScheduler.runCurrent()
@@ -583,7 +640,10 @@ class ChatSessionTest {
 
         assertEquals(SessionRefusal.OpenElsewhere, chat.state.value.refused)
         assertNull(chat.state.value.error)
-        assertTrue(chat.state.value.messages.any { it is ChatMessage.User && it.check == SendCheck.NotReceived })
+        val failed = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.check == SendCheck.NotReceived }
+        gateway.answer = { """{"row_id":2,"reactions":[]}""" }
+        chat.react("row-2", ReplyReaction.Continue) { true }
+        assertTrue(chat.state.value.messages.none { it.key == failed.key })
     }
 
     @Test
@@ -2041,7 +2101,14 @@ class ChatSessionTest {
         // The gateway clears its queue on interrupt, so nothing would ever send these.
         assertEquals(listOf("then the tests", "and the docs"), chat.interrupt())
         assertTrue(transport.sent.value.any { it.isCall("session.interrupt") })
-        assertEquals(listOf("hello", "Hi! What next?", "Working"), chat.state.value.messages.map { it.textOf() })
+        val after = chat.state.value.messages
+        val reaction = after.filterIsInstance<ChatMessage.User>().single { it.hidden }
+        assertEquals(SendCheck.NotReceived, reaction.check)
+        assertFalse(reaction.queued)
+        assertEquals(listOf("hello", "Hi! What next?", "Working"), after.filterNot { it == reaction }.map { it.textOf() })
+        assertNull(chat.resend(reaction.key))
+        val resent = transport.sent.value.last { it.isCall("prompt.submit") }
+        assertEquals("hidden", resent.param("display_kind"))
     }
 
     /** A chat attached as rt1 whose turn is streaming "Working". */

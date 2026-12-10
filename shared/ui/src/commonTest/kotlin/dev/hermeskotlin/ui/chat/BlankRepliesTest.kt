@@ -36,7 +36,8 @@ class BlankRepliesTest {
         val prompt = ChatMessage.User("reaction", "Internal follow-up", pending = true, hidden = true)
         val failed = prompt.copy(pending = false, check = SendCheck.NotReceived)
         for (showReasoning in listOf(false, true)) {
-            assertEquals(listOf(failed), listOf(prompt, prompt.copy(pending = false), failed).withoutBlankReplies(showReasoning))
+            val checking = failed.copy(check = SendCheck.Checking)
+            assertEquals(listOf(failed, checking), listOf(prompt, prompt.copy(pending = false), failed, checking).withoutBlankReplies(showReasoning))
         }
     }
 }
