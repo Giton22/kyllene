@@ -194,12 +194,13 @@ class ChatViewModelTest {
     @Test
     fun aDraftLeavesTheSpokenRequestTheLatestInputUntilTextIsSent() = runTest(dispatcher) {
         val reader = laterResults()
-        val (vm, host) = viewModel(latestVoiceReplies = reader)
+        // A gateway that takes what's sent: the chat attaches, so a message goes out and is accepted.
+        val (vm, host) = viewModel(latestVoiceReplies = reader) { if (it == "session.resume") """{"session_id":"rt1","running":false}""" else null }
         connection.start(gateway.gatewayUrl)
         vm.connectionState.first { it is ConnectionState.Connected }
         suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
         vm.open(ChatTarget(gateway, "c1", "Chat"))
-        settle()
+        vm.state.first { it.runtimeSessionId == "rt1" }
         val chat = assertNotNull(host.session.value)
 
         reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
@@ -253,12 +254,13 @@ class ChatViewModelTest {
     @Test
     fun aPickedPromptAndATypedAnswerAreTextAndAnApprovalTapIsNot() = runTest(dispatcher) {
         val reader = laterResults()
-        val (vm, host) = viewModel(latestVoiceReplies = reader)
+        // A gateway that takes what's sent: the chat attaches, so the prompt goes out and is accepted.
+        val (vm, host) = viewModel(latestVoiceReplies = reader) { if (it == "session.resume") """{"session_id":"rt1","running":false}""" else null }
         connection.start(gateway.gatewayUrl)
         vm.connectionState.first { it is ConnectionState.Connected }
         suspend fun settle() = repeat(3) { kotlinx.coroutines.yield() }
         vm.open(ChatTarget(gateway, "c1", "Chat"))
-        settle()
+        vm.state.first { it.runtimeSessionId == "rt1" }
         val chat = assertNotNull(host.session.value)
 
         reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
