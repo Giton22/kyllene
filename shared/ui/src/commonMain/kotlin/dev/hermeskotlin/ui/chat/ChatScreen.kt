@@ -3991,11 +3991,9 @@ internal fun Reasoning(text: String, streaming: Boolean) {
         expanded = expanded,
         onToggle = { expanded = !expanded },
     ) {
-        val body = @Composable {
+        PlatformCommentableSelection(onAction = null) {
             MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
         }
-        // On the desktop it's text to select and copy like the reply's, with the same right-click menu.
-        if (isDesktop) PlatformCommentableSelection(onAction = null, content = body) else body()
     }
 }
 
