@@ -264,6 +264,23 @@ class WatchWakeRelayTest {
     }
 
     @Test
+    fun aWatchWhoseWordThatItsDoneIsLostLetsItsClaimGoWhenItDropsOut() = runTest {
+        val (relay, outbox, _) = setup()
+        relay.wakeClaim("watch", claim("watch-1"))
+        assertEquals(true, outbox.answer())
+        // Its word that what it started is over never comes: minutes on, its claim still holds.
+        claimTime += 5 * 60_000
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1"), "the watch's start may still be going")
+        // Another watch out of reach doesn't let it go.
+        relay.watchGone("other-watch")
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "2"))
+        // The watch that holds it out of reach: let go, and the phone's next phrase starts, once.
+        relay.watchGone("watch")
+        assertTrue(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "3"))
+        assertFalse(relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "4"), "the same words heard again aren't a second start")
+    }
+
+    @Test
     fun aWatchStartOverSoonStillHoldsTheSameWordsHeardLateOnThePhone() = runTest {
         val (relay, outbox, _) = setup()
         relay.wakeClaim("watch", claim("watch-1"))

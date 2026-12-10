@@ -375,6 +375,14 @@ class WatchRelay(
     }
 
     /**
+     * Watch [node] dropped out of the watches the phone can reach: a claim it holds open is let go, as its word that what
+     * it started is over may have been lost with the link.
+     */
+    fun watchGone(node: String) {
+        openWatchClaim?.let { (_, from) -> if (from == node) openWatchClaim = null }
+    }
+
+    /**
      * Whether the watch's wake [claim] can start in the chat it names, the one selected there as the phrase was heard: on
      * the gateway and profile signed in here, and still there (a bot's, still the bot's chat). Never makes one. Not
      * known within the watch's wait for the answer: no.

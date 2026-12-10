@@ -77,6 +77,8 @@ class WatchRinger(
     }
 
     private fun found(nodes: Set<String>) {
+        // One gone from them has lost its link with the phone: a wake claim it holds here is let go.
+        (advertised - nodes).forEach(relay::watchGone)
         advertised = nodes
         // Known ahead, since a ring decides at once whether the watch can take it.
         if (nodes.isNotEmpty()) relay.checkLiveVoice()
