@@ -31,6 +31,17 @@
     <string name="chat_kind_text">Texte</string>
     <string name="chat_kind_picture">Image</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Images</string>
+    <string name="chat_shared_other_files">Autres fichiers</string>
+    <string name="chat_shared_no_images">Aucune image dans cette conversation.</string>
+    <string name="chat_shared_no_files">Aucun autre fichier dans cette conversation.</string>
+    <string name="chat_shared_no_images_yet">Aucune image dans les messages chargés jusqu’ici.</string>
+    <string name="chat_shared_no_files_yet">Aucun autre fichier dans les messages chargés jusqu’ici.</string>
+    <string name="chat_shared_load_earlier">Charger les messages précédents</string>
+    <string name="chat_shared_earlier_failed">Impossible de charger les messages précédents.</string>
+    <string name="chat_shared_history_unavailable">Une partie de l’historique de la conversation est peut-être indisponible.</string>
+    <string name="chat_shared_unavailable">Image indisponible</string>
+    <string name="chat_shared_web_image">Image externe</string>
     <string name="chat_kind_file">Fichier</string>
 
     <string name="chat_file_line">ligne %1$d</string>

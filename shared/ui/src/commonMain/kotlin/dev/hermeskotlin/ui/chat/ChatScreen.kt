@@ -305,8 +305,7 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
-import dev.hermeskotlin.core.chat.asMedia
-import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TodoList
@@ -453,6 +452,8 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    filesOpen: Boolean = false,
+    onCloseFiles: () -> Unit = {},
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -499,12 +500,13 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
+    val filesShown = filesOpen && ownsTranscript
     val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesShown || viewing != null || (previewing != null && !docked)
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
@@ -785,6 +787,22 @@ fun ChatScreen(
         onAction = viewModel::runControl,
         onDismiss = { controlOpen = false },
     )
+    if (filesShown) {
+        CompositionLocalProvider(
+            LocalMediaLoader provides { source -> viewModel.loadMedia(source, target) },
+        ) {
+            ChatFilesScreen(
+                title = target.bot?.label ?: state.title ?: target.title.orEmpty(),
+                state = state,
+                onDismiss = onCloseFiles,
+                onLoadOlder = { transcript.session?.loadOlder() == true },
+                loadThumbnail = { viewModel.loadMedia(it, target, cacheResult = false) },
+                widgetFiles = transcript.widgetFiles,
+                loadFile = { viewModel.previewFile(it, target) },
+                downloadFile = { viewModel.downloadFile(it, target) },
+            )
+        }
+    }
     // A linked picture opens in the picture viewer, like one the reply delivered. A file docked in the rail has it.
     GatewayFileViewer(
         file = previewing.takeIf { !docked },
@@ -3314,9 +3332,7 @@ internal fun AssistantReply(
     val showTools = settings.showToolActivity && listedTools.isNotEmpty()
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
-    val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
-    val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
-    val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
+    val (text, media, generatedMedia) = remember(message.text, message.tools, unservable) { message.replyMedia(unservable) }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
     val hover = remember { MutableInteractionSource() }

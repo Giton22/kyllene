@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -360,6 +361,8 @@ internal fun ReplyFile(
     insidePreview: Boolean = false,
     imageBytes: ByteArray? = null,
     visible: Boolean = true,
+    subtitle: String? = null,
+    onOpen: (() -> Unit)? = null,
 ) {
     val load = LocalMediaLoader.current
     val actions = rememberMediaActions()
@@ -415,10 +418,14 @@ internal fun ReplyFile(
         }
         if (imageActions) {
             Spacer(Modifier.weight(1f))
-        } else Column(Modifier.weight(1f)) {
+        } else Column(
+            Modifier.weight(1f).then(
+                if (onOpen == null) Modifier else Modifier.handCursor().clickable(role = Role.Button, onClick = onOpen),
+            ),
+        ) {
             Text(item.name, style = Theme[typography][label], color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!insidePreview) {
-                Text(item.name.substringAfterLast('.', stringResource(Res.string.chat_kind_file)).uppercase(), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+                Text(subtitle ?: item.name.substringAfterLast('.', stringResource(Res.string.chat_kind_file)).uppercase(), style = Theme[typography][caption], color = Theme[colors][textTertiary])
             }
         }
         if (busy) {
