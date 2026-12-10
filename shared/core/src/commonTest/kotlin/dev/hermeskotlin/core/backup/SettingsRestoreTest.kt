@@ -87,22 +87,33 @@ class SettingsRestoreTest {
         val install = TestInstall(this)
         install.current()
         install.settings.update {
-            it.copy(phoneWake = true, phoneWakeBackground = true, watchWake = true, wakePhrases = "juniper", wakeEndSilenceMs = 3000)
+            it.copy(
+                phoneWake = true, phoneWakeBackground = true, phoneWakeAlways = true, phoneWakeCharging = true, watchWake = true,
+                wakePhrases = "juniper", wakeEndSilenceMs = 3000,
+            )
         }
         val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
         assertFalse("phoneWake" in written)
         assertFalse("phoneWakeBackground" in written)
+        assertFalse("phoneWakeAlways" in written)
+        assertFalse("phoneWakeCharging" in written)
         assertFalse("watchWake" in written)
         assertTrue("wakePhrases" in written && "wakeEndSilenceMs" in written)
 
         // Another phone's backup with wake on doesn't start this phone or its watch listening; its phrases do come over.
-        val on = """{"phoneWake":true,"phoneWakeBackground":true,"watchWake":true,"wakePhrases":"juniper","wakeEndSilenceMs":3000}"""
+        val on = """{"phoneWake":true,"phoneWakeBackground":true,"phoneWakeAlways":true,"phoneWakeCharging":true,"watchWake":true,""" +
+            """"wakePhrases":"juniper","wakeEndSilenceMs":3000}"""
         val restored = plan(AppSettings(), on, fromPhone = true).settings
         assertEquals(AppSettings(wakePhrases = "juniper", wakeEndSilenceMs = 3000), restored)
         assertFalse(restored.phoneWakeBackground)
+        assertFalse(restored.phoneWakeAlways)
+        assertFalse(restored.phoneWakeCharging)
 
-        // A desktop writes the defaults for all five, and none of them reaches the phone.
-        val here = AppSettings(phoneWake = true, phoneWakeBackground = true, watchWake = true, wakePhrases = "juniper", wakeEndSilenceMs = 3000)
+        // A desktop writes the defaults for all seven, and none of them reaches the phone.
+        val here = AppSettings(
+            phoneWake = true, phoneWakeBackground = true, phoneWakeAlways = true, phoneWakeCharging = true, watchWake = true,
+            wakePhrases = "juniper", wakeEndSilenceMs = 3000,
+        )
         val desktop = HermesJson.encodeToString(AppSettings.serializer(), AppSettings())
         assertEquals(here, plan(here, desktop, fromPhone = false).settings)
     }
@@ -139,7 +150,6 @@ class SettingsRestoreTest {
         pebble = false, pebbleAnswers = true, pebblePrompts = listOf("Status?"), watchRings = false, phoneRings = true,
         phoneRingsTalk = false, quietHours = true, quietFrom = 60, quietUntil = 120, openWebLinksInBrowser = true,
         dictationEngine = DictationEngine.Gateway, otherChatsVibrate = false, phoneToolsAsk = mapOf("phone_sound" to false),
-        phoneLive = true,
     )
 
     @Test
@@ -176,7 +186,7 @@ class SettingsRestoreTest {
         install.current()
         install.settings.update { phoneOnly }
         val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
-        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "otherChatsVibrate", "phoneToolsAsk", "phoneLive")) {
+        for (key in listOf("pebble", "pebbleAnswers", "pebblePrompts", "watchRings", "phoneRings", "phoneRingsTalk", "quietHours", "quietFrom", "quietUntil", "openWebLinksInBrowser", "dictationEngine", "otherChatsVibrate", "phoneToolsAsk")) {
             assertTrue(key in written, key)
         }
     }

@@ -30,8 +30,12 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.settings_phone_wake
+import dev.hermeskotlin.ui.resources.settings_phone_wake_always
+import dev.hermeskotlin.ui.resources.settings_phone_wake_always_detail
 import dev.hermeskotlin.ui.resources.settings_phone_wake_background
 import dev.hermeskotlin.ui.resources.settings_phone_wake_background_detail
+import dev.hermeskotlin.ui.resources.settings_phone_wake_charging
+import dev.hermeskotlin.ui.resources.settings_phone_wake_charging_detail
 import dev.hermeskotlin.ui.resources.settings_phone_wake_detail
 import dev.hermeskotlin.ui.resources.settings_wake_end
 import dev.hermeskotlin.ui.resources.settings_wake_end_detail
@@ -50,10 +54,11 @@ import dev.hermeskotlin.wearlink.WakePhrases
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Settings › Voice › the wake phrase on the phone and the watch, rows of the Voice section under Phone Live. Both
+ * Settings › Voice › the wake phrase on the phone and the watch, rows of the Voice section above Dictation. Both
  * switches start off and no phrase is built in: blank, neither device listens. Turning the phone's switch on asks for
  * the microphone, and it stays off if that's refused; turning Background wake phrase on asks for the microphone and
- * notifications, stays independent of Phone wake phrase (never enabling it), and defaults off. The watch's rows are
+ * notifications, stays independent of Phone wake phrase (never enabling it), and defaults off; with it on, Always
+ * listen and Always listen while charging show under it, each off by default. The watch's rows are
  * stored here and sent to it in the phone's status; the watch keeps its own Background wake phrase switch locally.
  */
 @Composable
@@ -104,6 +109,23 @@ internal fun WakePhraseSettings(settings: AppSettings, onUpdate: ((AppSettings) 
         Note(stringResource(Res.string.settings_wake_state_no_microphone))
     } else if (needsBackgroundNotifications && !settings.phoneWakeBackground) {
         Note(stringResource(Res.string.settings_wake_state_no_notifications))
+    }
+    // Under the standby it needs: Always listen, and the same only while charging. Each off until turned on.
+    if (settings.phoneWakeBackground) {
+        Divider()
+        SwitchRow(
+            title = stringResource(Res.string.settings_phone_wake_always),
+            detail = stringResource(Res.string.settings_phone_wake_always_detail),
+            checked = settings.phoneWakeAlways,
+            onCheckedChange = { on -> onUpdate { it.copy(phoneWakeAlways = on) } },
+        )
+        Divider()
+        SwitchRow(
+            title = stringResource(Res.string.settings_phone_wake_charging),
+            detail = stringResource(Res.string.settings_phone_wake_charging_detail),
+            checked = settings.phoneWakeCharging,
+            onCheckedChange = { on -> onUpdate { it.copy(phoneWakeCharging = on) } },
+        )
     }
     Divider()
     SwitchRow(

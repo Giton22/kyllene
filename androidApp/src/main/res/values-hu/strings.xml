@@ -181,5 +181,8 @@
     <string name="notification_live_review">Ellenőrzés a beszélgetésben</string>
     <string name="notification_wake_standby_title">Ébresztőkifejezés készenlét</string>
     <string name="notification_wake_standby_text">Röviden figyel, amikor a képernyő bekapcsol</string>
+    <string name="notification_wake_standby_text_sustained">Akkumulátorkímélő: egyszerre legfeljebb 30 mp-ig figyel, közte egyperces szünettel</string>
+    <string name="notification_wake_standby_text_always">Figyeli az ébresztőkifejezést, a képernyő állapotától függetlenül</string>
+    <string name="notification_wake_standby_text_unavailable">Nem tud figyelni: az eszközön futó beszédfelismerés nem érhető el</string>
     <string name="notification_wake_standby_stop">Leállítás</string>
 </resources>

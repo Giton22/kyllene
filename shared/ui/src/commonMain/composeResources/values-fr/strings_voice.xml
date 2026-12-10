@@ -84,19 +84,15 @@
     <string name="call_thinking">Réflexion</string>
     <string name="call_working">Au travail : %1$s</string>
     <string name="call_speaking">Parle</string>
-    <!-- Talk (Phone Live off) and the Phone Live switch. -->
-    <string name="voice_ready">Prêt</string>
-    <string name="voice_talk">Parler</string>
-    <string name="voice_hint_ready">Touchez le micro ou appuyez sur le bouton de vos écouteurs pour parler</string>
-    <string name="voice_hint_tap_send">Touchez Envoyer quand vous avez fini</string>
-    <string name="voice_error_live_unavailable">La voix en direct n'est pas configurée pour ce profil sur votre passerelle. Désactivez Téléphone en direct pour enregistrer des demandes.</string>
-    <string name="settings_phone_live">Téléphone en direct</string>
-    <string name="settings_phone_live_detail">Désactivé : un chat vocal enregistre une demande jusqu'à ce que vous l'envoyiez. Activé : il lance un appel en direct.</string>
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Phrase d'activation sur le téléphone</string>
-    <string name="settings_phone_wake_detail">Quand l'app est à l'écran avec un chat ouvert, le téléphone peut écouter jusqu'à 5 secondes lorsque l'app s'affiche ou que l'écran s'allume, avec la reconnaissance vocale de ce téléphone. Il n'écoute jamais écran éteint, et quand l'app n'est pas à l'écran, seulement si l'option « Phrase d'activation en arrière-plan » est activée ; l'écoute en arrière-plan n'utilise que la reconnaissance sur l'appareil d'Android. Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
+    <string name="settings_phone_wake_detail">Quand l'app est à l'écran avec un chat ouvert, le téléphone peut écouter jusqu'à 5 secondes lorsque l'app s'affiche ou que l'écran s'allume, avec la reconnaissance vocale de ce téléphone. Quand l'app n'est pas à l'écran, il n'écoute que si l'option « Phrase d'activation en arrière-plan » est activée, et écran éteint seulement si « Toujours écouter » ou « Toujours écouter pendant la charge » l'est aussi ; l'écoute en arrière-plan n'utilise que la reconnaissance sur l'appareil d'Android. Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
     <string name="settings_phone_wake_background">Phrase d'activation en arrière-plan</string>
     <string name="settings_phone_wake_background_detail">Quand l'option « Phrase d'activation sur le téléphone » est activée, le téléphone peut aussi écouter jusqu'à 5 secondes quand l'écran s'allume alors que l'app n'est pas à l'écran et que le téléphone est déverrouillé, uniquement avec la reconnaissance sur l'appareil d'Android. L'app demande la veille tant qu'elle est à l'écran et affiche une notification quand la veille commence.</string>
+    <string name="settings_phone_wake_always">Toujours écouter</string>
+    <string name="settings_phone_wake_always_detail">Quand « Phrase d'activation en arrière-plan » est activée, le téléphone écoute aussi en continu quand l'app n'est pas à l'écran, écran éteint ou téléphone verrouillé : avec la reconnaissance vocale d'Android sur l'appareil, session après session, sous la notification de veille avec Arrêter. Avec l'Économiseur de batterie activé et le téléphone débranché, il écoute jusqu'à 30 secondes à la fois, avec une pause d'une minute entre deux (allumer l'écran met fin à la pause), si bien qu'une phrase dite pendant une pause n'est pas entendue. Consomme plus de batterie.</string>
+    <string name="settings_phone_wake_charging">Toujours écouter pendant la charge</string>
+    <string name="settings_phone_wake_charging_detail">Comme « Toujours écouter », seulement quand le téléphone est en charge. Débranché, il écoute de nouveau quand l'écran s'allume, sauf si « Toujours écouter » est activée.</string>
     <string name="settings_watch_wake">Phrase d'activation sur la montre</string>
     <string name="settings_watch_wake_detail">Tant que l'app de la montre est à l'écran, la montre peut écouter pendant les 5 premières secondes après l'allumage de son écran, avec la reconnaissance vocale de la montre. Quand l'app n'est pas à l'écran, elle n'écoute que si l'option « Phrase d'activation en arrière-plan » est activée sur la montre ; l'écoute en arrière-plan n'utilise que la reconnaissance sur l'appareil d'Android. Avec l'app à l'écran, sans la reconnaissance sur l'appareil d'Android, le service de reconnaissance de l'appareil est utilisé et peut utiliser le réseau : le hors ligne n'est pas garanti.</string>
     <string name="settings_wake_phrases">Phrases d'activation</string>

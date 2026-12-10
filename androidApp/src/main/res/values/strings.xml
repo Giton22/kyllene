@@ -217,5 +217,8 @@
     <string name="notification_live_review">Review in chat</string>
     <string name="notification_wake_standby_title">Wake phrase standby</string>
     <string name="notification_wake_standby_text">Listening briefly when the screen turns on</string>
+    <string name="notification_wake_standby_text_sustained">Battery Saver: listening up to 30 s at a time, with a minute between</string>
+    <string name="notification_wake_standby_text_always">Listening for the wake phrase, the screen on or off</string>
+    <string name="notification_wake_standby_text_unavailable">Can’t listen: on-device speech recognition isn’t available</string>
     <string name="notification_wake_standby_stop">Stop</string>
 </resources>

@@ -121,16 +121,21 @@ class WatchWakeTest {
         assertTrue(asked.getBooleanExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, false))
         assertEquals(0, ready, "not ready before the recognizer says so")
         shadow.triggerOnReadyForSpeech(Bundle())
+        // A partial hypothesis isn't passed on: the utterance may still be going on.
         shadow.triggerOnPartialResults(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("헤르메스")) })
-        shadow.triggerOnError(SpeechRecognizer.ERROR_NO_MATCH)
+        idle()
+        assertTrue(heard.isEmpty())
+        assertEquals(null, end)
+        // The final one is, once the utterance has ended, and the session is over with it.
+        shadow.triggerOnResults(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("헤르메스 지금 몇 시야")) })
         idle()
         assertEquals(WakeSessionEnd.Quiet, end)
         assertEquals(1, ready)
-        assertEquals(listOf("헤르메스"), heard)
+        assertEquals(listOf("헤르메스 지금 몇 시야"), heard)
         // A late callback from the ended session goes nowhere.
-        shadow.triggerOnPartialResults(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("late")) })
+        shadow.triggerOnResults(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("late")) })
         idle()
-        assertEquals(listOf("헤르메스"), heard)
+        assertEquals(listOf("헤르메스 지금 몇 시야"), heard)
     }
 
     @Test

@@ -2,6 +2,8 @@ package dev.hermeskotlin.wear
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.app.NotificationChannel
 import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,9 +22,13 @@ import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchWakeSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -209,8 +215,8 @@ class WatchBackgroundWakeRedTest {
             standby = standby,
             speaking = MutableStateFlow(false),
             callActiveFlow = MutableStateFlow(false),
-            claimWake = { true },
-            backgroundCommand = { _, _ -> false },
+            claimWake = { _ -> true },
+            backgroundCommand = { _, _, _ -> false },
             onStopBackgroundCapture = { stopCaptures++ },
         ).also { activeWakes += it }
 
@@ -294,6 +300,7 @@ class WatchBackgroundWakeRedTest {
         var submittedWorkActive = false
         var onProfileSync: () -> Unit = {}
         var stallProfile = false
+        var profileDelayMs = 0L
         var profileWaitEntered = false
         var recordedSilenceMs: Long? = null
         val submittedAudio = mutableListOf<ByteArray>()
@@ -306,6 +313,7 @@ class WatchBackgroundWakeRedTest {
             store = store,
             synchronizeProfile = {
                 onProfileSync()
+                if (profileDelayMs > 0) delay(profileDelayMs)
                 if (stallProfile) {
                     profileWaitEntered = true
                     awaitCancellation()
@@ -325,6 +333,9 @@ class WatchBackgroundWakeRedTest {
         )
 
         var claimResult = true
+        var claims = 0
+        val claimedFor = mutableListOf<WatchChatChoice>()
+        var onClaim: () -> Unit = {}
         var listeningAtClaim: Boolean? = null
         wake = WatchWake(
             context = app,
@@ -332,11 +343,14 @@ class WatchBackgroundWakeRedTest {
             standby = standby,
             speaking = MutableStateFlow(false),
             callActiveFlow = MutableStateFlow(false),
-            claimWake = {
+            claimWake = { chat ->
+                claims++
+                claimedFor += chat
                 listeningAtClaim = wake.listening.value
+                onClaim()
                 claimResult
             },
-            backgroundCommand = { commandScope, endMs -> owner.dispatch(commandScope, endMs) },
+            backgroundCommand = { commandScope, endMs, claim -> owner.dispatch(commandScope, endMs, claim) },
             onStopBackgroundCapture = { owner.cancelUnsentCapture() },
             backgroundBusy = owner.pending,
             awaitBackgroundRelease = owner::awaitUnsentRelease,
@@ -366,8 +380,16 @@ class WatchBackgroundWakeRedTest {
         val sr = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(sr, "admitted hidden screen OFF->ON with on-device support must open recognizer")
         shadowOf(sr).triggerOnReadyForSpeech(Bundle())
+        // The phrase heard mid-utterance starts nothing yet: what follows it in the same breath isn't the request.
         shadowOf(sr).triggerOnPartialResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
+        })
+        idle(300)
+        assertEquals(null, recordedSilenceMs, "nothing records while the utterance with the phrase goes on")
+        assertTrue(submittedAudio.isEmpty())
+        // Once the utterance has ended (the final hypothesis), the request records anew.
+        shadowOf(sr).triggerOnResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova check the weather"))
         })
         idle(300)
 
@@ -384,7 +406,7 @@ class WatchBackgroundWakeRedTest {
         val srLive = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(srLive)
         shadowOf(srLive).triggerOnReadyForSpeech(Bundle())
-        shadowOf(srLive).triggerOnPartialResults(Bundle().apply {
+        shadowOf(srLive).triggerOnResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
         })
         idle(300)
@@ -400,7 +422,7 @@ class WatchBackgroundWakeRedTest {
         val sr2 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(sr2)
         shadowOf(sr2).triggerOnReadyForSpeech(Bundle())
-        shadowOf(sr2).triggerOnPartialResults(Bundle().apply {
+        shadowOf(sr2).triggerOnResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
         })
         idle(300)
@@ -408,13 +430,14 @@ class WatchBackgroundWakeRedTest {
 
         // Failed profile sync or unselected target (null id & botProfile) must refuse without inventing a session.
         claimResult = true
+        val claimsBeforeUnverified = claims
         syncResult = false
         idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
         screenOffThenOn()
         val srUnsynced = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(srUnsynced)
         shadowOf(srUnsynced).triggerOnReadyForSpeech(Bundle())
-        shadowOf(srUnsynced).triggerOnPartialResults(Bundle().apply {
+        shadowOf(srUnsynced).triggerOnResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
         })
         idle(300)
@@ -427,18 +450,20 @@ class WatchBackgroundWakeRedTest {
         val sr3 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(sr3)
         shadowOf(sr3).triggerOnReadyForSpeech(Bundle())
-        shadowOf(sr3).triggerOnPartialResults(Bundle().apply {
+        shadowOf(sr3).triggerOnResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
         })
         idle(300)
         assertEquals(1, submittedAudio.size, "unselected chat target must not invent a new session in background")
         assertEquals(1, liveCallsStarted)
+        // Neither the failed sync nor the unselected target claimed the utterance: the phone may still take it.
+        assertEquals(claimsBeforeUnverified, claims, "a watch that can't start never claims")
 
         fun matchHiddenWake() {
             idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
             screenOffThenOn()
             val recognizer = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
-            shadowOf(recognizer).triggerOnPartialResults(Bundle().apply {
+            shadowOf(recognizer).triggerOnResults(Bundle().apply {
                 putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
             })
             idle(200)
@@ -462,6 +487,26 @@ class WatchBackgroundWakeRedTest {
         assertEquals(2, submittedAudio.size)
         onProfileSync = {}
         submittedWorkActive = false
+
+        // Another chat chosen while the phone confirms the profile: the start was for the chat the phrase was heard in,
+        // which isn't selected now, so nothing is claimed or started.
+        val claimsBeforeSwitch = claims
+        onProfileSync = { store.setChat("chat-2", "Other", scope = scope) }
+        profileDelayMs = 2_000L
+        matchHiddenWake()
+        idle(3_000L)
+        assertEquals(claimsBeforeSwitch, claims, "nothing claimed for a chat no longer selected")
+        assertEquals(2, submittedAudio.size)
+        onProfileSync = {}
+        profileDelayMs = 0L
+        // Chosen while the claim is out: claimed for the chat heard in, and nothing starts.
+        store.setChat("chat-1", "Work", scope = scope)
+        onClaim = { store.setChat("chat-2", "Other", scope = scope) }
+        matchHiddenWake()
+        assertEquals("chat-1", claimedFor.last().id, "claimed for the chat the phrase was heard in")
+        assertEquals(2, submittedAudio.size)
+        onClaim = {}
+        store.setChat("chat-1", "Work", scope = scope)
 
         // Showing the app while status is suspended cancels the hidden handoff, not merely the recognizer.
         stallProfile = true
@@ -510,7 +555,7 @@ class WatchBackgroundWakeRedTest {
         val sr4 = ShadowSpeechRecognizer.getLatestSpeechRecognizer()
         assertNotNull(sr4)
         shadowOf(sr4).triggerOnReadyForSpeech(Bundle())
-        shadowOf(sr4).triggerOnPartialResults(Bundle().apply {
+        shadowOf(sr4).triggerOnResults(Bundle().apply {
             putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova"))
         })
         idle(200)
@@ -520,6 +565,581 @@ class WatchBackgroundWakeRedTest {
         idle(100)
         assertFalse(owner.capturing.value, "Stop must cancel unsent feature-owned recording immediately")
         assertEquals(2, submittedAudio.size, "cancelled unsent recording must never be submitted")
+    }
+
+    private fun WatchWakeService.standbyText(): String? =
+        shadowOf(this).lastForegroundNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun watchAlwaysListenListensOnScreenOffAndLockedAndWhileChargingFollowsThePlug() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+
+        val scope = WatchScope(gateway = "https://hermes.example", profile = "default")
+        val store = WatchStore(app)
+        assertFalse(store.alwaysWake.value, "Always listen is off until chosen")
+        assertFalse(store.chargingWake.value, "Listen while charging is off until chosen")
+        store.phoneScope = scope
+        store.setChat("chat-1", "Work", scope = scope)
+        store.setLive(false)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        store.setBackgroundWake(true)
+        val standby = app.wakeStandby
+
+        var locked = false
+        var recordGate = CompletableDeferred<ByteArray?>()
+        var recordings = 0
+        val submittedAudio = mutableListOf<ByteArray>()
+        val owner = WatchBackgroundCommandOwner(
+            store = store,
+            synchronizeProfile = { true },
+            profileReset = { 0L },
+            liveVoice = { false },
+            callActive = { false },
+            startLiveCall = { error("no call: Talk live is off") },
+            busy = { false },
+            recordAudio = { recordings++; recordGate.await() },
+            submitAsk = { audio, current, commit -> if (current()) { commit(); submittedAudio += audio } },
+            canRecord = { true },
+            deviceLocked = { locked },
+            standbyArmed = { standby.armed.value },
+        )
+        var claims = 0
+        var releases = 0
+        var releasedStarted: Boolean? = null
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { claims++; true },
+            backgroundCommand = { commandScope, endMs, claim -> owner.dispatch(commandScope, endMs, claim) },
+            sustainedCommand = { commandScope, endMs, claim -> owner.dispatch(commandScope, endMs, claim, sustained = true) },
+            captureIsSustained = { owner.sustained },
+            captureOptionHolds = { owner.sustainedOptionHolds() },
+            releaseClaim = { started -> releases++; releasedStarted = started },
+            onStopBackgroundCapture = { owner.cancelUnsentCapture() },
+            backgroundBusy = owner.pending,
+            awaitBackgroundRelease = owner::awaitUnsentRelease,
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+            deviceLocked = { locked },
+        ).also { activeWakes += it }
+
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val service = Robolectric.buildService(WatchWakeService::class.java, assertNotNull(shadowOf(app).nextStartedService))
+            .create().startCommand(0, 0).get()
+        assertTrue(wake.standbyArmed.value)
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+
+        // Out of the app, the screen off and the watch locked: without the option nothing listens.
+        wake.appHidden()
+        wake.inApp = null
+        shadowOf(powerManager).setIsInteractive(false)
+        locked = true
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idle(5 * 60_000L)
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "without the option nothing listens with the screen off")
+
+        // Always listen: the on-device recognizer listens on and on, session after session; the notification says so.
+        store.setAlwaysWake(true)
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 500)
+        assertEquals("Listening for the wake phrase, screen on or off", service.standbyText())
+        assertNotNull(shadowOf(service).lastForegroundNotification.actions?.firstOrNull { it.title?.toString() == "Stop" })
+        val sr = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "Always listen: it listens, the screen off and locked")
+        assertTrue(wake.listening.value)
+        // A recognizer that hangs (not a word from it for 30 s) is replaced; one that hears anything never is.
+        idle(31_000L)
+        assertTrue(wake.listening.value, "it listens on")
+        val renewed = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        assertTrue(renewed !== sr, "a hung recognizer is replaced")
+        // A session that ends without the phrase is followed by the next.
+        shadowOf(renewed).triggerOnReadyForSpeech(Bundle())
+        shadowOf(renewed).triggerOnResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("what a day"))
+        })
+        idle(3_000)
+        val sr2 = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        assertTrue(sr2 !== renewed, "the next session follows")
+        assertEquals(0, claims, "words without the phrase start nothing")
+
+        // Heard (the utterance over): claimed once, the request records anew; the heard words aren't the request.
+        shadowOf(sr2).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr2).triggerOnResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova what's the time"))
+        })
+        idle(300)
+        assertEquals(1, claims)
+        assertEquals(1, recordings, "locked and screen off, the request records")
+        assertFalse(wake.listening.value, "the recognizer has let go")
+
+        // The screen going off doesn't end what Always listen started.
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idle(500)
+        assertTrue(owner.pending.value, "screen-off keeps a capture Always listen started")
+        recordGate.complete(byteArrayOf(7, 7))
+        idle(300)
+        assertEquals(1, submittedAudio.size, "what was said after the phrase goes to the selected chat")
+        assertEquals(listOf<Byte>(7, 7), submittedAudio.single().toList())
+
+        // Idle again, it listens again after the cooldown; its won claim was let go at the phone once all that was over.
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 500)
+        assertTrue(wake.listening.value, "listening again once the watch is idle")
+        assertEquals(1, releases, "the claim is let go once what it started is over")
+        assertEquals(true, releasedStarted, "as one that started: the same words heard late on the phone stay turned down")
+
+        // Heard again; Always listen turned off while that request records, with the charging switch on but the watch
+        // unplugged: the mode it started under is gone, so the request ends unsent.
+        recordGate = CompletableDeferred()
+        val sr3 = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        shadowOf(sr3).triggerOnReadyForSpeech(Bundle())
+        shadowOf(sr3).triggerOnResults(Bundle().apply {
+            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova remind me later"))
+        })
+        idle(300)
+        assertEquals(2, recordings)
+        assertTrue(owner.pending.value)
+        store.setChargingWake(true)
+        idle(300)
+        assertTrue(owner.pending.value, "Always listen still on")
+        store.setAlwaysWake(false)
+        idle(300)
+        assertFalse(owner.pending.value, "the mode gone: the unsent request ends")
+        recordGate.complete(byteArrayOf(9))
+        idle(300)
+        assertEquals(1, submittedAudio.size, "nothing of it is sent")
+        assertEquals(2, releases, "and its claim is let go")
+        assertFalse(wake.listening.value, "option off: listening stops")
+        idle(5 * 60_000L)
+        assertFalse(wake.listening.value, "not charging: nothing listens with the screen off")
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+
+        // Always listen while charging: only on the charger, and unplugged it stops at once.
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_CONNECTED))
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 500)
+        assertTrue(wake.listening.value, "on the charger it listens, the screen off and locked")
+        assertEquals("Listening for the wake phrase, screen on or off", service.standbyText())
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_DISCONNECTED))
+        idle(300)
+        assertFalse(wake.listening.value, "unplugged: listening stops")
+        idle(5 * 60_000L)
+        assertFalse(wake.listening.value)
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+
+        // Unplugged just after the screen turned on (unlocked): what's left of that screen-on window is used.
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_CONNECTED))
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 500)
+        assertTrue(wake.listening.value)
+        locked = false
+        shadowOf(powerManager).setIsInteractive(true)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        idle(1_000)
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_DISCONNECTED))
+        idle(300)
+        assertTrue(wake.listening.value, "unplugged: the rest of the screen-on window")
+        idle(WAKE_SCREEN_WINDOW_MS)
+        assertFalse(wake.listening.value, "no more than the five seconds from the screen turning on")
+        assertEquals(2, recordings)
+    }
+
+    @Test
+    fun watchAlwaysListenWithNoOnDeviceRecognizerSaysSoTriesNowAndThenAndTakesOneUpOnceThere() {
+        var onDevice = false
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        val store = WatchStore(app)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        store.setBackgroundWake(true)
+        store.setAlwaysWake(true)
+        val standby = app.wakeStandby
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { error("nothing is heard") },
+            backgroundCommand = { _, _, _ -> error("nothing is heard") },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { onDevice },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val service = Robolectric.buildService(WatchWakeService::class.java, assertNotNull(shadowOf(app).nextStartedService))
+            .create().startCommand(0, 0).get()
+        wake.appHidden()
+        shadowOf(powerManager).setIsInteractive(false)
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "never the network recognizer out of the app")
+        assertFalse(wake.listening.value)
+        assertEquals("Can’t listen: on-device speech recognition isn’t available", service.standbyText())
+
+        // An on-device recognizer installed meanwhile is taken up at the next try, and it says so.
+        onDevice = true
+        idle(61_000L)
+        assertTrue(wake.listening.value)
+        val sr = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        shadowOf(sr).triggerOnReadyForSpeech(Bundle())
+        idle(100)
+        assertEquals("Listening for the wake phrase, screen on or off", service.standbyText())
+    }
+
+    @Test
+    fun watchStandbyNotificationGoneOrItsChannelBlockedEndsListeningAtOnce() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        val store = WatchStore(app)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        store.setBackgroundWake(true)
+        store.setAlwaysWake(true)
+        val standby = app.wakeStandby
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { error("nothing is heard") },
+            backgroundCommand = { _, _, _ -> error("nothing is heard") },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        Robolectric.buildService(WatchWakeService::class.java, assertNotNull(shadowOf(app).nextStartedService)).create().startCommand(0, 0)
+        wake.appHidden()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        assertTrue(wake.listening.value, "Always listen: listening out of the app")
+
+        // The notification goes (swiped away; its dismissal not delivered yet): listening ends within a check.
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        notifications.cancel(WatchWakeService.NOTIFICATION_ID)
+        idle(300)
+        assertFalse(wake.listening.value, "nothing listens once standby can't be seen")
+        idle(60_000L)
+        assertFalse(wake.listening.value)
+
+        // Its channel blocked: the broadcast lets standby go at once.
+        val channel = notifications.getNotificationChannel(WatchWakeService.CHANNEL_ID)
+        if (channel != null) channel.importance = NotificationManager.IMPORTANCE_NONE
+        else notifications.createNotificationChannel(NotificationChannel(WatchWakeService.CHANNEL_ID, "Standby", NotificationManager.IMPORTANCE_NONE))
+        app.sendBroadcast(Intent(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED))
+        idle()
+        assertFalse(wake.standbyArmed.value, "a blocked channel lets standby go at once")
+    }
+
+    @Test
+    fun watchChargingOptionTakesOverAScreenOnWindowAndUnpluggedUsesWhatsLeftOfItAndItsWordsFollowThroughACall() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        val store = WatchStore(app)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        store.setBackgroundWake(true)
+        store.setChargingWake(true)
+        val standby = app.wakeStandby
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { error("nothing is heard") },
+            backgroundCommand = { _, _, _ -> error("nothing is heard") },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+            deviceLocked = { false },
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val service = Robolectric.buildService(WatchWakeService::class.java, assertNotNull(shadowOf(app).nextStartedService))
+            .create().startCommand(0, 0).get()
+        wake.appHidden()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        assertFalse(wake.listening.value, "unplugged: only at screen-on")
+
+        // The ordinary screen-on window opens; plugged in a second later, continuous listening takes over; unplugged a
+        // second after that, what's left of the screen-on window is used.
+        screenOffThenOn()
+        assertTrue(wake.listening.value, "the screen-on window")
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_CONNECTED))
+        idle(1_000)
+        assertTrue(wake.listening.value)
+        assertEquals("Listening for the wake phrase, screen on or off", service.standbyText())
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_DISCONNECTED))
+        idle(300)
+        assertTrue(wake.listening.value, "unplugged within it: the rest of the screen-on window")
+        idle(WAKE_SCREEN_WINDOW_MS)
+        assertFalse(wake.listening.value, "no more than the five seconds from the screen turning on")
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+
+        // A call holds the standby service; plugged in and out during it, standby's notification follows.
+        assertTrue(standby.retainCall("call-1") {})
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_CONNECTED))
+        idle(300)
+        assertEquals("Listening for the wake phrase, screen on or off", service.standbyText())
+        app.sendBroadcast(Intent(Intent.ACTION_POWER_DISCONNECTED))
+        idle(300)
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+        standby.releaseCall("call-1")
+        idle(100)
+        assertEquals("Listening briefly when the screen turns on", service.standbyText())
+    }
+
+    @Test
+    fun watchOrdinaryStandbyWithNoOnDeviceRecognizerSaysSoFromTheStart() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        val store = WatchStore(app)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova"))
+        store.setBackgroundWake(true)
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = app.wakeStandby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { error("nothing is heard") },
+            backgroundCommand = { _, _, _ -> error("nothing is heard") },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { false },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val service = Robolectric.buildService(WatchWakeService::class.java, assertNotNull(shadowOf(app).nextStartedService))
+            .create().startCommand(0, 0).get()
+        idle(100)
+        assertEquals("Can’t listen: on-device speech recognition isn’t available", service.standbyText(), "before any screen-on")
+    }
+
+    @Test
+    fun watchStandbyWithItsNotificationChannelTurnedOffNeverListensOutOfView() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        val scope = WatchScope(gateway = "https://hermes.example", profile = "default")
+        val store = WatchStore(app)
+        store.phoneScope = scope
+        store.setChat("chat-1", "Work", scope = scope)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        store.setBackgroundWake(true)
+        val standby = app.wakeStandby
+        var dispatched = 0
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = standby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { _ -> true },
+            backgroundCommand = { _, _, _ -> dispatched++; true },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val startIntent = assertNotNull(shadowOf(app).nextStartedService)
+        Robolectric.buildService(WatchWakeService::class.java, startIntent).create().startCommand(0, 0)
+        assertTrue(wake.standbyArmed.value)
+
+        // The user turns the standby notification's channel off: there would be no notification and no Stop.
+        val notifications = app.getSystemService(NotificationManager::class.java)
+        val channel = notifications.getNotificationChannel(WatchWakeService.CHANNEL_ID)
+        if (channel != null) channel.importance = NotificationManager.IMPORTANCE_NONE
+        else notifications.createNotificationChannel(NotificationChannel(WatchWakeService.CHANNEL_ID, "Wake", NotificationManager.IMPORTANCE_NONE))
+        assertEquals(NotificationManager.IMPORTANCE_NONE, notifications.getNotificationChannel(WatchWakeService.CHANNEL_ID).importance)
+
+        wake.appHidden()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        assertFalse(wake.standbyArmed.value, "standby lets go when its notification can't be seen")
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "nothing listens out of view without it")
+        assertEquals(0, dispatched)
+    }
+
+    @Test
+    fun watchStandbyNotificationSwipedAwayLetsStandbyGoUntilTheAppShowsAgain() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+        val scope = WatchScope(gateway = "https://hermes.example", profile = "default")
+        val store = WatchStore(app)
+        store.phoneScope = scope
+        store.setChat("chat-1", "Work", scope = scope)
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        store.setBackgroundWake(true)
+        var dispatched = 0
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = app.wakeStandby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { _ -> true },
+            backgroundCommand = { _, _, _ -> dispatched++; true },
+            backgroundRecognizer = AndroidWakeRecognizer(
+                context = app,
+                onDeviceAvailable = { true },
+                onDeviceOnly = true,
+                createOnDevice = { SpeechRecognizer.createSpeechRecognizer(it) },
+                korean = { false },
+            ),
+        ).also { activeWakes += it }
+        wake.start()
+        wake.appShown()
+        idle(200)
+        val startIntent = assertNotNull(shadowOf(app).nextStartedService)
+        val service = Robolectric.buildService(WatchWakeService::class.java, startIntent).create().startCommand(0, 0).get()
+        assertTrue(wake.standbyArmed.value)
+        assertNotNull(shadowOf(service).lastForegroundNotification?.deleteIntent, "the standby notification says when it's swiped away")
+
+        // Swiped away: nothing shows standby or its Stop, so standby lets go. The switch stays on.
+        service.onStartCommand(Intent(app, WatchWakeService::class.java).setAction(WatchWakeService.ACTION_DISMISSED), 0, 0)
+        idle(100)
+        assertFalse(wake.standbyArmed.value)
+        assertTrue(store.backgroundWake.value)
+        wake.appHidden()
+        idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+        screenOffThenOn()
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer(), "nothing listens out of view once it's gone")
+        assertEquals(0, dispatched)
+
+        // In view again, standby is asked for again, and with it its notification.
+        wake.appShown()
+        idle(200)
+        assertNotNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    fun watchForegroundStartHoldsItsClaimThroughItsProfileCheckAndSaysWhetherItStarted() {
+        grantWakePermissions()
+        shadowOf(powerManager).setIsInteractive(true)
+        recognitionService("com.example.speech", "com.example.speech.Recognizer")
+
+        val store = WatchStore(app)
+        val releases = mutableListOf<Boolean>()
+        val claimedFor = mutableListOf<WatchChatChoice>()
+        var onClaim: () -> Unit = {}
+        val wake = WatchWake(
+            context = app,
+            store = store,
+            standby = app.wakeStandby,
+            speaking = MutableStateFlow(false),
+            callActiveFlow = MutableStateFlow(false),
+            claimWake = { chat -> claimedFor += chat; onClaim(); true },
+            backgroundCommand = { _, _, _ -> false },
+            releaseClaim = { started -> releases += started },
+        ).also { activeWakes += it }
+        wake.start()
+        store.setWake(WatchWakeSettings(enabled = true, phrases = "nova", endSilenceMs = 2_500))
+        val activityScope = CoroutineScope(Dispatchers.Main.immediate)
+        var starts = 0
+        // The app's start: it checks the profile first (15 s here), then records the request (3 s).
+        var setup: () -> Deferred<Boolean> = {
+            activityScope.async {
+                delay(15_000)
+                activityScope.launch {
+                    wake.appRecording.value = true
+                    delay(3_000)
+                    wake.appRecording.value = false
+                }
+                true
+            }
+        }
+        val startedIn = mutableListOf<WatchChatChoice>()
+        wake.inApp = { _, chat -> starts++; startedIn += chat; setup() }
+        wake.appShown()
+        fun heard() {
+            idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
+            screenOffThenOn()
+            val sr = assertNotNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            shadowOf(sr).triggerOnReadyForSpeech(Bundle())
+            shadowOf(sr).triggerOnResults(Bundle().apply {
+                putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("nova what's the time"))
+            })
+            idle(300)
+        }
+        heard()
+        assertEquals(1, starts)
+        idle(10_000)
+        assertTrue(releases.isEmpty(), "still checking the profile: the claim holds at the phone")
+        idle(5_000)
+        assertTrue(releases.isEmpty(), "recording")
+        idle(4_000)
+        assertEquals(listOf(true), releases, "over: let go, as one that started")
+
+        // The activity goes while its start still checks the profile: nothing started, so the claim is withdrawn.
+        var pending: Deferred<Boolean>? = null
+        setup = { activityScope.async { delay(15_000); true }.also { pending = it } }
+        heard()
+        assertEquals(2, starts)
+        idle(2_000)
+        assertNotNull(pending).cancel()
+        idle(100)
+        assertEquals(listOf(true, false), releases, "gone before it started: withdrawn, so the phone may start")
+
+        // Its check found it couldn't start (no profile): withdrawn too.
+        setup = { activityScope.async { delay(5_000); false } }
+        heard()
+        assertEquals(3, starts)
+        idle(5_100)
+        assertEquals(listOf(true, false, false), releases)
+
+        // Another chat chosen while the claim is out: claimed for, and handed to the app's start as, the chat the phrase
+        // was heard in, which the app's start then finds isn't selected any more.
+        val workScope = WatchScope("https://hermes.example")
+        store.setChat("chat-a", "A", scope = workScope)
+        onClaim = { store.setChat("chat-b", "B", scope = workScope) }
+        setup = { activityScope.async { false } }
+        heard()
+        assertEquals(4, starts)
+        assertEquals("chat-a", claimedFor.last().id)
+        assertEquals("chat-a", startedIn.last().id, "the start is for the chat heard in, not the one chosen meanwhile")
+        activityScope.cancel()
     }
 
     @Test
@@ -536,8 +1156,8 @@ class WatchBackgroundWakeRedTest {
             standby = standby,
             speaking = MutableStateFlow(false),
             callActiveFlow = MutableStateFlow(false),
-            claimWake = { true },
-            backgroundCommand = { _, _ -> false },
+            claimWake = { _ -> true },
+            backgroundCommand = { _, _, _ -> false },
         ).also { activeWakes += it }
         wake.start()
 

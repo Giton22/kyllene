@@ -138,15 +138,10 @@ data class AppSettings(
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
     /**
-     * The phone's voice chat (its Voice button, the earphones, the wake phrase) is a live call. Off, it's Talk: one
-     * request recorded until it's sent. Changing it starts nothing. The watch keeps its own.
-     */
-    @PhoneOnly
-    val phoneLive: Boolean = false,
-    /**
      * The phone's and the watch's wake phrase, each off until turned on. Heard in the device's one short window
-     * while the app is on screen, a phrase starts a live call (that device's Live on) or one request; it's never the
-     * request itself. A switch stays with the phone it was turned on at: a restore never starts a device listening.
+     * while the app is on screen, a phrase starts that device's voice: a live call where the profile has one, or one
+     * request; it's never the request itself. A switch stays with the phone it was turned on at: a restore never
+     * starts a device listening.
      */
     @DeviceLocal
     val phoneWake: Boolean = false,
@@ -157,12 +152,22 @@ data class AppSettings(
      */
     @DeviceLocal
     val phoneWakeBackground: Boolean = false,
+    /**
+     * With [phoneWakeBackground]'s standby on: out of sight the phone also listens with the screen off or locked, in
+     * windows of up to 30 s with a longer pause between (`PHONE_SUSTAINED_WINDOW_MS`, `PHONE_SUSTAINED_GAP_MS` in
+     * wearlink), not only as the screen turns on. Defaults off; local to this phone.
+     */
+    @DeviceLocal
+    val phoneWakeAlways: Boolean = false,
+    /** As [phoneWakeAlways], only while the phone is charging; unplugged, the standby goes back to its screen-on window. */
+    @DeviceLocal
+    val phoneWakeCharging: Boolean = false,
     @DeviceLocal
     val watchWake: Boolean = false,
     /** The phrases, space-separated, as saved ([WakePhrases.normalize]); empty is none, and neither device listens. Both devices. */
     @PhoneOnly
     val wakePhrases: String = "",
-    /** A quiet spell this long ends a request a wake phrase started (0.5–10 s); Talk's own recordings aren't affected. */
+    /** A quiet spell this long ends a request a wake phrase started (0.5–10 s); a voice chat started by hand keeps its own pause. */
     @PhoneOnly
     val wakeEndSilenceMs: Int = WakeEndSilence.DEFAULT_MS,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */

@@ -84,19 +84,15 @@
     <string name="call_thinking">正在思考</string>
     <string name="call_working">正在处理：%1$s</string>
     <string name="call_speaking">正在说话</string>
-    <!-- Talk (Phone Live off) and the Phone Live switch. -->
-    <string name="voice_ready">就绪</string>
-    <string name="voice_talk">说话</string>
-    <string name="voice_hint_ready">点按麦克风或按耳机按键开始说话</string>
-    <string name="voice_hint_tap_send">说完后点按发送</string>
-    <string name="voice_error_live_unavailable">你的网关上未为此配置文件设置实时语音。关闭“手机实时通话”即可改为录制请求。</string>
-    <string name="settings_phone_live">手机实时通话</string>
-    <string name="settings_phone_live_detail">关闭：语音聊天录制一条请求，直到你发送。开启：发起实时通话。</string>
 <!-- The wake phrase -->
     <string name="settings_phone_wake">手机唤醒词</string>
-    <string name="settings_phone_wake_detail">应用在屏幕上且已打开聊天时，手机可以在应用出现在屏幕上或屏幕亮起时聆听最多 5 秒，使用这部手机的语音识别。屏幕关闭时从不聆听；应用不在屏幕上时，只有开启“后台唤醒词”才会聆听，后台聆听只使用 Android 的设备端识别器。应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
+    <string name="settings_phone_wake_detail">应用在屏幕上且已打开聊天时，手机可以在应用出现在屏幕上或屏幕亮起时聆听最多 5 秒，使用这部手机的语音识别。应用不在屏幕上时，只有开启“后台唤醒词”才会聆听；屏幕关闭时，只有同时开启“始终聆听”或“充电时始终聆听”才会聆听，后台聆听只使用 Android 的设备端识别器。应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
     <string name="settings_phone_wake_background">后台唤醒词</string>
     <string name="settings_phone_wake_background_detail">“手机唤醒词”开启时，在应用不在屏幕上、手机已解锁且屏幕亮起时，手机也可以聆听最多 5 秒，仅使用 Android 的设备端识别器。应用在屏幕上时会请求待机，待机开始后会显示通知。</string>
+    <string name="settings_phone_wake_always">始终聆听</string>
+    <string name="settings_phone_wake_always_detail">“后台唤醒词”开启时，在应用不在屏幕上、屏幕关闭或手机锁定时，手机也会持续聆听：使用 Android 的设备端识别器，一次接一次，并显示带“停止”的待机通知。开启省电模式且未充电时，每次最多聆听 30 秒，中间停顿一分钟（屏幕亮起会结束停顿），所以在停顿时说的唤醒词听不到。更耗电。</string>
+    <string name="settings_phone_wake_charging">充电时始终聆听</string>
+    <string name="settings_phone_wake_charging_detail">与“始终聆听”相同，但只在手机充电时。拔下电源后，恢复为屏幕亮起时聆听，除非已开启“始终聆听”。</string>
     <string name="settings_watch_wake">手表唤醒词</string>
     <string name="settings_watch_wake_detail">手表应用在屏幕上时，手表可以在屏幕亮起后的前 5 秒内聆听，使用手表的语音识别。应用不在屏幕上时，只有在手表上开启“后台唤醒词”才会聆听，后台聆听只使用 Android 的设备端识别器。应用在屏幕上时，如果没有 Android 的设备端识别器，会使用设备的识别服务，它可能会使用网络：不保证离线。</string>
     <string name="settings_wake_phrases">唤醒词</string>

@@ -55,6 +55,9 @@ class BotChats(private val backend: BotChatBackend) {
         return lock.withLock { resolve(bot) }
     }
 
+    /** The stored session of [bot]'s chat when it has one already; null when it has none. Never starts one. */
+    suspend fun existing(bot: Bot): String? = lookup(bot)
+
     private suspend fun resolve(bot: Bot): String {
         lookup(bot)?.let { return it }
         if (knownLock.withLock { bot.name in known }) {

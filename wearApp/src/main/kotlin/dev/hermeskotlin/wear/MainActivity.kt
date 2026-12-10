@@ -19,7 +19,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.hermeskotlin.wearlink.WatchRing
 import dev.hermeskotlin.wearlink.WearJson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +49,8 @@ class MainActivity : ComponentActivity() {
 
     private val app get() = HeraldWatch.of(this)
     private val recorder = WatchRecorder()
+    /** Supplies captured audio when testing how a recording is sent. */
+    internal var capturedAudio: (suspend () -> ByteArray?)? = null
     private val listening = MutableStateFlow(Listening())
     private var recordingJob: Job? = null
     private var defaultCallJob: Job? = null
@@ -181,30 +186,41 @@ class MainActivity : ComponentActivity() {
     /**
      * The wake phrase was heard with the app showing, and its recognizer has let go of the microphone (allowed
      * already: it only listens then, so nothing is asked here). As the mic: a live call with Talk live on and the
-     * gateway live, else one recorded request that ends on the wake setting's quiet spell ([endMs]).
+     * gateway live, else one recorded request that ends on the wake setting's quiet spell ([endMs]). Either only in
+     * the chat selected as the phrase was heard, while it still is. Its setup (true once it records or calls, false
+     * when it can't), or null when it didn't start.
      */
-    private val wakeStart: (Int) -> Unit = { endMs -> wake(endMs) }
+    private val wakeStart: (Int, WatchChatChoice) -> Deferred<Boolean>? = { endMs, chat -> wake(endMs, chat) }
 
-    private fun wake(endMs: Int) {
-        if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+    private fun wake(endMs: Int, chat: WatchChatChoice): Deferred<Boolean>? {
+        val wakeClaim = app.link.grantedClaim ?: return null
+        if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return null
+        // Another chat chosen since the phrase was heard: it isn't the one to start in.
+        if (!chat.sameChat(app.store.chat.value)) return null
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null
         dropWaitingCall()
         permissionDefault = null
         callPermissionPending = false
         callGeneration = null
-        defaultCallJob = lifecycleScope.launch {
-            if (!ready()) return@launch
+        val setup = lifecycleScope.async {
+            if (!ready()) return@async false
             inputGeneration = app.link.profileReset.value
             if (app.link.liveVoice.value && app.store.live.value) {
                 app.link.dismissCall()
                 listening.value = Listening()
-                startOwnedCall()
+                // Started only if the link took it (not turned down, as for a bot that can't call).
+                startOwnedCall(wakeChat = chat, wakeClaim = wakeClaim) && app.link.call.value?.active == true
             } else {
                 // Nothing of the last reply may play while it records.
                 app.link.quiet()
-                record(endMs.toLong())
+                val opened = CompletableDeferred<Boolean>()
+                record(endMs.toLong(), chat, opened, wakeClaim)
+                // Started once it has the microphone.
+                opened.await()
             }
         }
+        defaultCallJob = setup
+        return setup
     }
 
     private val notificationsAllowed = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -292,17 +308,20 @@ class MainActivity : ComponentActivity() {
     /**
      * True once the call was handed to [WatchLink.startCall], which then owns the ring's pickup. For an answered ring
      * ([pickup], with the profile generation it was answered in) only while this still holds that pickup, checked
-     * before the microphone is asked for and again at the handover, and never after the phone's profile moved on.
+     * before the microphone is asked for and again at the handover, and never after the phone's profile moved on. For a
+     * wake ([wakeChat], the chat selected as its phrase was heard) only while that chat is still selected, checked alike.
      */
-    private suspend fun startOwnedCall(target: String? = null, pickup: Pair<WatchRing, Long>? = null): Boolean {
-        fun mayStart() = pickup == null ||
-            (pickup.second == app.link.profileReset.value && app.link.holdsPickup(pickup.first.requestId, pickup))
+    private suspend fun startOwnedCall(target: String? = null, pickup: Pair<WatchRing, Long>? = null,
+        wakeChat: WatchChatChoice? = null, wakeClaim: String? = null): Boolean {
+        fun mayStart() = (pickup == null ||
+            (pickup.second == app.link.profileReset.value && app.link.holdsPickup(pickup.first.requestId, pickup))) &&
+            (wakeChat == null || wakeChat.sameChat(app.store.chat.value))
         if (!mayStart()) return false
         val lease = app.wake.acquireForegroundMic() ?: return false
         try {
             if (app.link.call.value?.active == true || !app.wake.allowed()) return false
             if (!mayStart()) return false
-            app.link.startCall(target, pickup?.first)
+            app.link.startCall(target, pickup?.first, wakeClaim = wakeClaim)
             return true
         } finally {
             lease.close()
@@ -313,6 +332,11 @@ class MainActivity : ComponentActivity() {
         if (app.wake.inApp === wakeStart) app.wake.inApp = null
         app.wake.appRecording.value = false
         if (!isChangingConfigurations) cancelPermissionRing()
+        // Gone for good, it can't get the system recognizer's result: the microphone it held for that goes too.
+        if (isFinishing && recognitionGeneration != null) {
+            recognitionGeneration = null
+            app.wake.externalRecognizerFinished()
+        }
         super.onDestroy()
     }
 
@@ -440,10 +464,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** [silenceMs]: a wake-started request's quiet spell; null keeps the ask's own. */
+    /**
+     * [silenceMs]: a wake-started request's quiet spell; null keeps the ask's own. [wakeChat]: the chat selected as
+     * the wake phrase was heard; another chosen by the time the microphone would open, it doesn't record, and by the
+     * time it would be sent, it isn't sent. [opened]: told whether it got the microphone and records.
+     */
     @Suppress("MissingPermission") // listen() and wake() check it first.
-    private fun record(silenceMs: Long? = null) {
-        if (recordingJob?.isActive == true) return
+    private fun record(silenceMs: Long? = null, wakeChat: WatchChatChoice? = null,
+        opened: CompletableDeferred<Boolean>? = null, wakeClaim: String? = null) {
+        if (recordingJob?.isActive == true) {
+            opened?.complete(false)
+            return
+        }
         val generation = app.link.profileReset.value
         listening.value = Listening(recording = true)
         recordingJob = lifecycleScope.launch {
@@ -453,19 +485,35 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             try {
-                if (!app.wake.allowed() || app.link.call.value?.active == true) {
+                if (!app.wake.allowed() || app.link.call.value?.active == true ||
+                    wakeChat != null && !wakeChat.sameChat(app.store.chat.value)) {
                     listening.value = Listening()
                     return@launch
                 }
-                val take: suspend ((Float) -> Unit) -> ByteArray? =
-                    if (silenceMs == null) recorder::record else { onLevel -> recorder.record(onLevel, silenceMs) }
+                opened?.complete(true)
+                val take: suspend ((Float) -> Unit) -> ByteArray? = { onLevel ->
+                    val captured = capturedAudio
+                    when {
+                        captured != null -> captured()
+                        silenceMs == null -> recorder.record(onLevel)
+                        else -> recorder.record(onLevel, silenceMs)
+                    }
+                }
                 recordAsk(listening, generation, { app.link.profileReset.value }, take) { audio ->
-                    app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+                    if (wakeChat != null && !wakeChat.sameChat(app.store.chat.value)) {
+                        listening.value = Listening(error = WatchLine.Res(R.string.wear_history_selection_changed))
+                    } else if (wakeClaim != null) {
+                        app.link.ask(audio, WatchRecorder.MIME_TYPE, wakeClaim)
+                    } else {
+                        app.link.ask(null, audio, WatchRecorder.MIME_TYPE)
+                    }
                 }
             } finally {
                 lease.close()
             }
         }
+        // Over without the microphone (refused, cancelled): it never recorded.
+        if (opened != null) recordingJob?.invokeOnCompletion { opened.complete(false) }
     }
 
     companion object {

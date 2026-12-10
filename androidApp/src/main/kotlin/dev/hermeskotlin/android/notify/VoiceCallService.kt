@@ -90,24 +90,6 @@ class VoiceCallKeeper(private val context: Context) : VoiceKeepAlive {
     private var foreground: VoiceCallService? = null
     private var startPending = false
 
-    /** A distinct view of the shared keeper; a retired wake can never release a replacement's hold. */
-    inner class ScopedHold : VoiceKeepAlive {
-        private var end: (() -> Unit)? = null
-        private val ownsHold: Boolean get() = end != null && this@VoiceCallKeeper.onEnd === end
-        val admitted: Boolean get() = ownsHold && foreground != null
-
-        override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean {
-            end = onEnd
-            return this@VoiceCallKeeper.hold(onEnd, onLost)
-        }
-
-        override fun release() {
-            val wasOwner = ownsHold
-            end = null
-            if (wasOwner) this@VoiceCallKeeper.release()
-        }
-    }
-
     override fun hold(onEnd: () -> Unit, onLost: () -> Unit): Boolean = try {
         this.onEnd = onEnd
         this.onLost = onLost

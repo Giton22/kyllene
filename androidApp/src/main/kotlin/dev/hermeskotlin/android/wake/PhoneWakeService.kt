@@ -39,6 +39,12 @@ class PhoneWakeService : Service() {
             if (keeper?.shouldKeepService != true) stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_DISMISSED) {
+            // The standby notification was swiped away: with nothing to show it and its Stop, standby lets go.
+            keeper?.release()
+            if (keeper?.shouldKeepService != true) stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_END_CALL) {
             keeper?.endRetainedCall(intent.getStringExtra(EXTRA_CALL_ID))
             if (keeper?.shouldKeepService != true) stopSelf()
@@ -89,7 +95,14 @@ class PhoneWakeService : Service() {
                 }
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        promoteToForeground(if (callId == null) notifications.wakeStandby(button) else notifications.voiceCall(button))
+        val dismissed = PendingIntent.getService(
+            this, 1, Intent(this, PhoneWakeService::class.java).setAction(ACTION_DISMISSED),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        promoteToForeground(
+            if (callId == null) notifications.wakeStandby(button, dismissed, resolveKeeper()?.words ?: StandbyWords.ScreenOn)
+            else notifications.voiceCall(button),
+        )
     }
 
     private fun promoteToForeground(notification: Notification) {
@@ -116,10 +129,26 @@ class PhoneWakeService : Service() {
         const val ACTION_STOP = "dev.hermeskotlin.wake.STOP"
         internal const val EXTRA_START_TOKEN = "dev.hermeskotlin.wake.START_TOKEN"
         private const val ACTION_END_CALL = "dev.hermeskotlin.wake.END_CALL"
+        internal const val ACTION_DISMISSED = "dev.hermeskotlin.wake.DISMISSED"
         private const val EXTRA_CALL_ID = "dev.hermeskotlin.wake.CALL_ID"
         private const val NO_TOKEN = -1L
         private const val TAG = "PhoneWakeService"
     }
+}
+
+/** How the standby notification says it listens out of view. */
+enum class StandbyWords {
+    /** Background wake phrase only: briefly when the screen turns on. */
+    ScreenOn,
+
+    /** Always listen (or while charging): all along, the screen on or off. */
+    Continuous,
+
+    /** Always listen with Battery Saver on and the phone unplugged: the standard standby, up to 30 s at a time. */
+    Windows,
+
+    /** No on-device recognizer to listen with (or one that keeps failing): it isn't listening. */
+    CantListen,
 }
 
 /**
@@ -157,6 +186,18 @@ class PhoneWakeStandbyKeeper(
 
     internal val retainedCallId: String? get() = retainedCall?.id
     internal val shouldKeepService: Boolean get() = queuedTokens.isNotEmpty() || foregroundToken != null
+
+    /** What the standby notification says of how it listens. */
+    internal var words = StandbyWords.ScreenOn
+        private set
+
+    fun setWords(words: StandbyWords) {
+        if (this.words == words) return
+        this.words = words
+        // The admitted standby's own notification, said again in its new words. A call kept on after standby stopped has
+        // its own notification, which stays as it is; while standby is still wanted, standby's is the one shown.
+        if (_armed.value && (retainedCall == null || wanted)) runCatching { updateNotification?.invoke(null) }
+    }
     internal fun wantsStart(token: Long): Boolean = wanted && activeToken == token
 
     /** Keeps the *already admitted* service for the exact call, independently of passive standby. */
@@ -169,6 +210,8 @@ class PhoneWakeStandbyKeeper(
     fun releaseCall(id: String) {
         if (retainedCallId != id) return
         retainedCall = null
+        // Standby still wanted: its notification says how it listens now (the mode may have changed during the call).
+        if (wanted && _armed.value) runCatching { updateNotification?.invoke(null) }
         stopOrUpdateService()
     }
 

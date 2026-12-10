@@ -4,8 +4,10 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.NativeSession
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -26,6 +28,7 @@ import dev.hermeskotlin.core.voice.VoiceActivity
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -37,6 +40,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.TestScope
@@ -51,6 +55,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Tests the app/service-scoped [PhoneBackgroundVoiceOwner] and [BackgroundWakeVoiceKeepAlive] over real
@@ -155,42 +160,60 @@ class PhoneBackgroundVoiceOwnerTest {
 
     private suspend fun TestScope.createFixture(
         dispatcher: CoroutineDispatcher,
-        phoneLive: Boolean = false,
         admitUserVoiceService: Boolean = false,
         locked: Boolean = false,
         canRecord: () -> Boolean = { true },
         standbyArmed: MutableStateFlow<Boolean> = MutableStateFlow(true),
         admissionPending: Boolean = false,
         liveCall: FakeLiveCall? = null,
+        /** The gateway's socket the remembered chat is opened on. */
+        socket: WakeFixtures.Socket = WakeFixtures.Socket(),
+        /** The chat attached there before the test goes on; else the link isn't made yet, as out of view. */
+        attached: Boolean = true,
     ): Fixture {
         val gateway = GatewayUrl.parse("https://hermes.example")
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val tokens = NativeTokens(InMemoryKeyValueStore())
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val http = createHttpClient(
-            MockEngine { request ->
-                when {
-                    liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/status") ->
-                        respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, json)
-                    liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/session") ->
-                        respond("""{"transport":{"sdp":"v=0 answer\r\n"}}""", HttpStatusCode.OK, json)
-                    else -> respond("", HttpStatusCode.ServiceUnavailable)
-                }
-            },
+            MockEngine(
+                MockEngineConfig().apply {
+                    // On the owner's own dispatcher: every answer has come once the test has run what's current, and
+                    // no chat is left winding down behind an answer that came on a real thread after its test.
+                    this.dispatcher = dispatcher
+                    addHandler { request ->
+                        when {
+                            request.url.encodedPath.endsWith("api/auth/ws-ticket") ->
+                                respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
+                            request.url.encodedPath.startsWith("/api/sessions") ->
+                                respond("""{"session_id":"chat-verified-1","messages":[]}""", HttpStatusCode.OK, json)
+                            liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/status") ->
+                                respond("""{"mode":"gpt-live","available":true}""", HttpStatusCode.OK, json)
+                            liveCall != null && request.url.encodedPath.endsWith("api/audio/voice-live/session") ->
+                                respond("""{"transport":{"sdp":"v=0 answer\r\n"}}""", HttpStatusCode.OK, json)
+                            else -> respond("", HttpStatusCode.ServiceUnavailable)
+                        }
+                    }
+                },
+            ),
             cookies,
         )
         val auth = AuthApi(http, cookies, tokens)
-        val connection = GatewayConnection(auth, { _, _ -> awaitCancellation() }, backgroundScope)
+        val connection = GatewayConnection(auth, { _, _ -> socket }, backgroundScope)
         val sessions = SessionsApi(http)
         val audio = AudioApi(http)
         val host = ChatHost(connection, sessions, backgroundScope)
         val gateways = GatewayRepository(InMemoryKeyValueStore())
         val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
-        settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, phoneLive = phoneLive, wakePhrases = "nova") }
+        settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
 
         gateways.save(SavedGateway(gateway.value))
         tokens.set(gateway, NativeSession(accessToken = "access-1", refreshToken = "refresh-1"))
         host.open(gateway, storedSessionId = "chat-verified-1", title = "Work")
+        if (attached) {
+            connection.start(gateway)
+            host.session.value!!.state.first { it.attachment is Attachment.Attached }
+        }
 
         val recorder = FakeRecorder()
         val userVoiceKeepAlive = FakeVoiceKeepAlive(admit = admitUserVoiceService)
@@ -219,16 +242,16 @@ class PhoneBackgroundVoiceOwnerTest {
     }
 
     @Test
-    fun verifiedExistingSessionStartsTalkInBackgroundWithoutActivityOrViewModel() = runTest {
+    fun verifiedExistingSessionStartsOneRequestInBackgroundWithoutActivityOrViewModel() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val f = createFixture(dispatcher, phoneLive = false, admitUserVoiceService = false)
+        val f = createFixture(dispatcher, admitUserVoiceService = false)
         assertFalse(WakeTarget.canWake, "no ChatScreen or ViewModel is bound")
 
         val accepted = f.owner.startWake(endMs = 2_500)
         assertTrue(accepted)
         runCurrent()
 
-        assertTrue(f.owner.chat.value.manual, "Phone Live off must start Talk mode")
+        assertFalse(f.owner.chat.value.live, "a profile without a live call records one request")
         assertNotEquals(VoicePhase.Off, f.owner.chat.value.phase, "real VoiceController must leave Off")
         assertEquals(1, f.recorder.calls, "real VoiceController must open VoiceRecorder for the wake turn")
         assertSame(dispatcher, f.recorder.recorderDispatcher, "native capture must use the owner's dispatcher, not the app scope's")
@@ -240,23 +263,11 @@ class PhoneBackgroundVoiceOwnerTest {
     }
 
     @Test
-    fun phoneLiveSelectionUsesLiveModeWithoutChainedFallbackWhenUnavailable() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val f = createFixture(dispatcher, phoneLive = true, admitUserVoiceService = true)
-
-        assertTrue(f.owner.startWake(endMs = 2_500))
-        runCurrent()
-
-        assertEquals(0, f.recorder.calls, "Phone Live on must never fall back to chained Talk recording")
-        assertNotNull(f.owner.chat.value.error, "unavailable Live mode must surface its error without fallback")
-    }
-
-    @Test
     fun stopOnStandbyCancelsUnsentCaptureEvenWhenTheVoiceServiceAdmitsItsHold() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
 
         // Case A: the voice service refused; the capture rides wake standby alone.
-        val unpromoted = createFixture(dispatcher, phoneLive = false, admitUserVoiceService = false)
+        val unpromoted = createFixture(dispatcher, admitUserVoiceService = false)
         assertTrue(unpromoted.owner.startWake(2_500))
         runCurrent()
         assertFalse(unpromoted.bridgeKeepAlive.isPromotedToUserVoice)
@@ -269,7 +280,7 @@ class PhoneBackgroundVoiceOwnerTest {
 
         // Case B: the voice service admitted its hold, but nothing has been sent. Admission is a microphone hold,
         // not the person accepting a capture the wake phrase started, so Stop still ends it.
-        val promoted = createFixture(dispatcher, phoneLive = false, admitUserVoiceService = true)
+        val promoted = createFixture(dispatcher, admitUserVoiceService = true)
         assertTrue(promoted.owner.startWake(2_500))
         runCurrent()
         assertTrue(promoted.bridgeKeepAlive.isPromotedToUserVoice)
@@ -283,6 +294,203 @@ class PhoneBackgroundVoiceOwnerTest {
         assertEquals(1, promoted.userVoiceKeepAlive.releaseCalls, "the voice service hold is released with it")
         assertTrue(promoted.userPrompts().isEmpty(), "nothing is submitted")
         assertFalse(promoted.bridgeKeepAlive.isPromotedToUserVoice)
+    }
+
+    @Test
+    fun aRequestThatWentOutIsAnsweredAloudThroughStandbyStopAndItsHoldLetGo() = runTest(timeout = 10.seconds) {
+        // A chat on a live link, so the request goes all the way: recorded, sent, answered aloud, over.
+        val socket = WakeFixtures.Socket()
+        val gw = WakeFixtures.Gateway(backgroundScope)
+        val tokens = NativeTokens(InMemoryKeyValueStore())
+        val auth = AuthApi(gw.client, PersistentCookiesStorage(InMemoryKeyValueStore()), tokens)
+        val connection = GatewayConnection(auth, { _, _ -> socket }, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(gw.client), backgroundScope)
+        val gateways = GatewayRepository(InMemoryKeyValueStore())
+        val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
+        settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        settings.settings.first { it?.phoneWakeBackground == true }
+        gateways.save(SavedGateway(WakeFixtures.gateway.value))
+        tokens.set(WakeFixtures.gateway, NativeSession(accessToken = "access-1", refreshToken = "refresh-1"))
+        host.open(WakeFixtures.gateway, storedSessionId = "stored-9", title = "Work")
+        val recorder = WakeFixtures.Recorder()
+        val userVoice = FakeVoiceKeepAlive(admit = true)
+        val standby = MutableStateFlow(true)
+        val owner = PhoneBackgroundVoiceOwner(
+            host = host,
+            gateways = gateways,
+            auth = auth,
+            connection = connection,
+            settings = settings,
+            audio = gw.audio,
+            recorder = recorder,
+            player = FakePlayer(),
+            appScope = backgroundScope,
+            keepAlive = BackgroundWakeVoiceKeepAlive(userVoice, standby, { userVoice.admitted }),
+            speechStreams = { _, _ -> null },
+            standbyArmed = standby,
+            canPlaySpeech = { true },
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        // Asked before the claim: the link made and the chat attached.
+        assertTrue(owner.canStartWake())
+        assertTrue(owner.startWake(2_000))
+        recorder.recordings.first { it == 1 }
+        assertEquals(2_000L, recorder.activities.single().silenceMs)
+        recorder.finish()
+        socket.submits.first { it.size == 1 }
+        // It has gone out: standby stopping now leaves it to be answered.
+        owner.onStandbyStopped()
+        assertNotEquals(VoicePhase.Off, owner.chat.value.phase)
+        assertEquals(0, userVoice.releaseCalls)
+        socket.reply("Done.")
+        owner.chat.first { it.phase == VoicePhase.Off }
+        assertEquals(listOf("Done."), gw.speakBodies.value)
+        assertEquals(1, recorder.recordings.value, "one request, and nothing recorded after it")
+        assertEquals(0, recorder.listensOver.value)
+        assertEquals(1, userVoice.releaseCalls, "the voice service hold is let go with the chat")
+        assertEquals(listOf("Turn the lights down"), host.session.value?.state?.value?.messages.orEmpty().filterIsInstance<ChatMessage.User>().map { it.text })
+    }
+
+    @Test
+    fun aChatTheGatewayHasNoRowForIsNeverWokenIntoBeingMadeAgain() = runTest(timeout = 10.seconds) {
+        // A new chat whose first prompt the gateway turned down: made on the socket, but with no row behind it.
+        val socket = WakeFixtures.Socket()
+        val gw = WakeFixtures.Gateway(backgroundScope)
+        val tokens = NativeTokens(InMemoryKeyValueStore())
+        val auth = AuthApi(gw.client, PersistentCookiesStorage(InMemoryKeyValueStore()), tokens)
+        val connection = GatewayConnection(auth, { _, _ -> socket }, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(gw.client), backgroundScope)
+        val gateways = GatewayRepository(InMemoryKeyValueStore())
+        val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
+        settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        settings.settings.first { it?.phoneWakeBackground == true }
+        gateways.save(SavedGateway(WakeFixtures.gateway.value))
+        tokens.set(WakeFixtures.gateway, NativeSession(accessToken = "access-1", refreshToken = "refresh-1"))
+        host.open(WakeFixtures.gateway, storedSessionId = null, title = null)
+        connection.start(WakeFixtures.gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = host.session.value!!
+        socket.refusePrompts = true
+        assertFalse(session.send("first"))
+        assertEquals(1, socket.methods.count { it == "session.create" })
+        assertFalse(session.resumable)
+        val recorder = WakeFixtures.Recorder()
+        val userVoice = FakeVoiceKeepAlive(admit = true)
+        val standby = MutableStateFlow(true)
+        val owner = PhoneBackgroundVoiceOwner(
+            host = host,
+            gateways = gateways,
+            auth = auth,
+            connection = connection,
+            settings = settings,
+            audio = gw.audio,
+            recorder = recorder,
+            player = FakePlayer(),
+            appScope = backgroundScope,
+            keepAlive = BackgroundWakeVoiceKeepAlive(userVoice, standby, { userVoice.admitted }),
+            speechStreams = { _, _ -> null },
+            standbyArmed = standby,
+            canPlaySpeech = { true },
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        // The wake phrase doesn't take it: attaching would make the chat again.
+        assertFalse(owner.canStartWake())
+        assertFalse(owner.startWake(2_000))
+        runCurrent()
+        assertEquals(0, recorder.recordings.value)
+        assertEquals(1, socket.methods.count { it == "session.create" }, "no second chat is made")
+    }
+
+    @Test
+    fun aChatTheGatewayTurnsDownAsItOpensIsNeverWoken() = runTest(timeout = 10.seconds) {
+        // The chat open in the app was deleted elsewhere: opening it again, the gateway turns it down.
+        val socket = WakeFixtures.Socket().apply { refuseResume = true }
+        val gw = WakeFixtures.Gateway(backgroundScope)
+        val tokens = NativeTokens(InMemoryKeyValueStore())
+        val auth = AuthApi(gw.client, PersistentCookiesStorage(InMemoryKeyValueStore()), tokens)
+        val connection = GatewayConnection(auth, { _, _ -> socket }, backgroundScope)
+        val host = ChatHost(connection, SessionsApi(gw.client), backgroundScope)
+        val gateways = GatewayRepository(InMemoryKeyValueStore())
+        val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
+        settings.update { it.copy(phoneWake = true, phoneWakeBackground = true, wakePhrases = "nova") }
+        settings.settings.first { it?.phoneWakeBackground == true }
+        gateways.save(SavedGateway(WakeFixtures.gateway.value))
+        tokens.set(WakeFixtures.gateway, NativeSession(accessToken = "access-1", refreshToken = "refresh-1"))
+        host.open(WakeFixtures.gateway, storedSessionId = "deleted-1", title = "Work")
+        connection.start(WakeFixtures.gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = host.session.value!!
+        session.state.first { it.attachment is Attachment.Failed }
+        val recorder = WakeFixtures.Recorder()
+        val userVoice = FakeVoiceKeepAlive(admit = true)
+        val standby = MutableStateFlow(true)
+        val owner = PhoneBackgroundVoiceOwner(
+            host = host,
+            gateways = gateways,
+            auth = auth,
+            connection = connection,
+            settings = settings,
+            audio = gw.audio,
+            recorder = recorder,
+            player = FakePlayer(),
+            appScope = backgroundScope,
+            keepAlive = BackgroundWakeVoiceKeepAlive(userVoice, standby, { userVoice.admitted }),
+            speechStreams = { _, _ -> null },
+            standbyArmed = standby,
+            canPlaySpeech = { true },
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        assertFalse(owner.canStartWake(), "the wake phrase doesn't take a chat the gateway turned down")
+        assertFalse(owner.startWake(2_000))
+        assertFalse(owner.canStartWake(sustained = true))
+        assertFalse(owner.startWake(2_000, sustained = true))
+        runCurrent()
+        assertEquals(0, recorder.recordings.value)
+        assertTrue(socket.submits.value.isEmpty(), "nothing is sent")
+        assertEquals(0, socket.methods.count { it == "session.create" }, "nor is a chat made in its place")
+    }
+
+    @Test
+    fun aRememberedChatIsWokenOnlyOnceTheGatewayHasTakenIt() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        // Out of view the link was let go: the remembered chat isn't attached, so nothing starts in it yet.
+        val detached = createFixture(dispatcher, attached = false)
+        assertFalse(detached.owner.startWake(2_500))
+        runCurrent()
+        assertEquals(0, detached.recorder.calls)
+        // Asked before the claim, the link is made again and the chat attached: then it starts.
+        assertTrue(detached.owner.canStartWake())
+        assertTrue(detached.owner.startWake(2_500))
+        runCurrent()
+        assertEquals(1, detached.recorder.calls)
+        detached.owner.voice.stopChat()
+        runCurrent()
+
+        // The gateway slow to take it (still attaching): it isn't woken.
+        val attaching = createFixture(dispatcher, socket = WakeFixtures.Socket().apply { holdResume = true }, attached = false)
+        assertFalse(attaching.owner.canStartWake(), "not attached in time")
+        assertEquals(Attachment.Attaching, attaching.host.session.value!!.state.value.attachment)
+        assertFalse(attaching.owner.startWake(2_500))
+        runCurrent()
+        assertEquals(0, attaching.recorder.calls)
+    }
+
+    @Test
+    fun aPhoneThatCantStartSaysSoBeforeItClaims() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        // Signed out (no stored login): it can't start, so it doesn't take the utterance the watch may start on.
+        val signedOut = createFixture(dispatcher)
+        signedOut.tokens.set(signedOut.gateway, null)
+        assertFalse(signedOut.owner.canStartWake())
+        // Signed in to another gateway since: the same.
+        val wrongGateway = createFixture(dispatcher)
+        wrongGateway.gateways.save(SavedGateway("https://other.example"))
+        assertFalse(wrongGateway.owner.canStartWake())
+        // Signed in, its chat attached: it can.
+        assertTrue(createFixture(dispatcher).owner.canStartWake())
     }
 
     @Test
@@ -312,11 +520,12 @@ class PhoneBackgroundVoiceOwnerTest {
 
         // Still connecting: not accepted yet, so Stop ends it though the voice service holds it.
         val connectingCall = FakeLiveCall()
-        val connecting = createFixture(dispatcher, phoneLive = true, admitUserVoiceService = true, liveCall = connectingCall)
+        val connecting = createFixture(dispatcher, admitUserVoiceService = true, liveCall = connectingCall)
         assertTrue(connecting.owner.startWake(2_500))
         settle()
         assertTrue(connectingCall.connected)
         assertTrue(connecting.owner.chat.value.live)
+        assertEquals(0, connecting.recorder.calls, "a live call opens no recording")
         assertTrue(connecting.bridgeKeepAlive.isPromotedToUserVoice)
         connecting.owner.onStandbyStopped()
         runCurrent()
@@ -326,7 +535,7 @@ class PhoneBackgroundVoiceOwnerTest {
 
         // Genuinely started: Stop leaves it, and its voice service hold, alone.
         val startedCall = FakeLiveCall()
-        val started = createFixture(dispatcher, phoneLive = true, admitUserVoiceService = true, liveCall = startedCall)
+        val started = createFixture(dispatcher, admitUserVoiceService = true, liveCall = startedCall)
         assertTrue(started.owner.startWake(2_500))
         settle()
         startedCall.start()

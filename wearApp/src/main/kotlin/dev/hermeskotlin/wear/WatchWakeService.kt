@@ -44,6 +44,12 @@ class WatchWakeService : Service() {
             if (keeper?.shouldKeepService != true) stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_DISMISSED) {
+            // The standby notification was swiped away: with nothing to show it and its Stop, standby lets go.
+            keeper?.release()
+            if (keeper?.shouldKeepService != true) stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_END_CALL) {
             keeper?.endRetainedCall(intent.getStringExtra(EXTRA_CALL_ID))
             if (keeper?.shouldKeepService != true) stopSelf()
@@ -97,13 +103,34 @@ class WatchWakeService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(getString(if (callId == null) R.string.wear_wake_standby_title else R.string.wear_call_hermes))
-            .setContentText(getString(if (callId == null) R.string.wear_wake_standby_text else R.string.wear_talk_live_detail))
+            .setContentText(
+                getString(
+                    when {
+                        callId != null -> R.string.wear_talk_live_detail
+                        else -> when (resolveKeeper()?.words ?: WatchStandbyWords.ScreenOn) {
+                            WatchStandbyWords.ScreenOn -> R.string.wear_wake_standby_text
+                            WatchStandbyWords.Continuous -> R.string.wear_wake_standby_text_sustained
+                            WatchStandbyWords.CantListen -> R.string.wear_wake_standby_text_unavailable
+                        }
+                    },
+                ),
+            )
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setAutoCancel(false)
             .setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, getString(if (callId == null) R.string.wear_stop else R.string.wear_end_call), button)
+            .apply {
+                if (callId == null) {
+                    setDeleteIntent(
+                        PendingIntent.getService(
+                            this@WatchWakeService, 1, Intent(this@WatchWakeService, WatchWakeService::class.java).setAction(ACTION_DISMISSED),
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
+                }
+            }
             .build()
         promoteToForeground(notification)
     }
@@ -127,10 +154,23 @@ class WatchWakeService : Service() {
         const val ACTION_STOP = "dev.hermeskotlin.wear.wake.STOP"
         internal const val EXTRA_START_TOKEN = "dev.hermeskotlin.wear.wake.START_TOKEN"
         private const val ACTION_END_CALL = "dev.hermeskotlin.wear.wake.END_CALL"
+        internal const val ACTION_DISMISSED = "dev.hermeskotlin.wear.wake.DISMISSED"
         private const val EXTRA_CALL_ID = "dev.hermeskotlin.wear.wake.CALL_ID"
         private const val NO_TOKEN = -1L
         private const val TAG = "WatchWakeService"
     }
+}
+
+/** How the watch's standby notification says it listens out of the app. */
+enum class WatchStandbyWords {
+    /** Background wake phrase only: briefly when the screen turns on. */
+    ScreenOn,
+
+    /** Always listen (or while charging): all along, the screen on or off. */
+    Continuous,
+
+    /** No on-device recognizer to listen with (or one that keeps failing): it isn't listening. */
+    CantListen,
 }
 
 /**
@@ -167,6 +207,18 @@ class WatchWakeStandbyKeeper(
     private var retainedCall: Pair<String, () -> Unit>? = null
 
     internal val retainedCallId: String? get() = retainedCall?.first
+
+    /** What the standby notification says of how it listens. */
+    internal var words = WatchStandbyWords.ScreenOn
+        private set
+
+    fun setWords(words: WatchStandbyWords) {
+        if (this.words == words) return
+        this.words = words
+        // The admitted standby's own notification, said again in its new words. A call kept on after standby stopped has
+        // its own notification, which stays as it is; while standby is still wanted, standby's is the one shown.
+        if (_armed.value && (retainedCall == null || wanted)) runCatching { updateNotification?.invoke(null) }
+    }
     internal val shouldKeepService: Boolean get() = queuedTokens.isNotEmpty() || foregroundToken != null
     internal fun wantsStart(token: Long): Boolean = wanted && activeToken == token
 
@@ -180,6 +232,8 @@ class WatchWakeStandbyKeeper(
     fun releaseCall(id: String) {
         if (retainedCallId != id) return
         retainedCall = null
+        // Standby still wanted: its notification says how it listens now (the mode may have changed during the call).
+        if (wanted && _armed.value) runCatching { updateNotification?.invoke(null) }
         stopOrUpdateService()
     }
 

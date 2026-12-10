@@ -183,5 +183,8 @@
     <string name="notification_live_review">Consulter dans la conversation</string>
     <string name="notification_wake_standby_title">Veille de phrase d’activation</string>
     <string name="notification_wake_standby_text">Écoute brièvement quand l’écran s’allume</string>
+    <string name="notification_wake_standby_text_sustained">Économiseur de batterie : écoute jusqu’à 30 s à la fois, avec une minute de pause entre deux</string>
+    <string name="notification_wake_standby_text_always">Écoute la phrase d’activation, écran allumé ou éteint</string>
+    <string name="notification_wake_standby_text_unavailable">Écoute impossible : la reconnaissance vocale sur l’appareil n’est pas disponible</string>
     <string name="notification_wake_standby_stop">Arrêter</string>
 </resources>

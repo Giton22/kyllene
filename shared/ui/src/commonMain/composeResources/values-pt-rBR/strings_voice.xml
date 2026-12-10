@@ -84,19 +84,15 @@
     <string name="call_thinking">Pensando</string>
     <string name="call_working">Trabalhando: %1$s</string>
     <string name="call_speaking">Falando</string>
-    <!-- Talk (Phone Live off) and the Phone Live switch. -->
-    <string name="voice_ready">Pronto</string>
-    <string name="voice_talk">Falar</string>
-    <string name="voice_hint_ready">Toque no microfone ou aperte o botão dos fones para falar</string>
-    <string name="voice_hint_tap_send">Toque em Enviar quando terminar</string>
-    <string name="voice_error_live_unavailable">A voz ao vivo não está configurada para este perfil no seu gateway. Desative Telefone ao vivo para gravar pedidos.</string>
-    <string name="settings_phone_live">Telefone ao vivo</string>
-    <string name="settings_phone_live_detail">Desativado: uma conversa por voz grava um pedido até você enviá-lo. Ativado: inicia uma chamada ao vivo.</string>
 <!-- The wake phrase -->
     <string name="settings_phone_wake">Frase de ativação no celular</string>
-    <string name="settings_phone_wake_detail">Com o app na tela e uma conversa aberta, o celular pode ouvir por até 5 segundos quando o app aparece na tela ou a tela acende, com o reconhecimento de voz deste celular. Nunca ouve com a tela desligada e, com o app fora da tela, só se “Frase de ativação em segundo plano” estiver ativada; a escuta em segundo plano usa só o reconhecedor no dispositivo do Android. Com o app na tela, sem o reconhecedor no dispositivo do Android é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
+    <string name="settings_phone_wake_detail">Com o app na tela e uma conversa aberta, o celular pode ouvir por até 5 segundos quando o app aparece na tela ou a tela acende, com o reconhecimento de voz deste celular. Com o app fora da tela, só ouve se “Frase de ativação em segundo plano” estiver ativada e, com a tela desligada, só se “Ouvir sempre” ou “Ouvir sempre enquanto carrega” também estiver ativada; a escuta em segundo plano usa só o reconhecedor no dispositivo do Android. Com o app na tela, sem o reconhecedor no dispositivo do Android é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
     <string name="settings_phone_wake_background">Frase de ativação em segundo plano</string>
     <string name="settings_phone_wake_background_detail">Com “Frase de ativação no celular” ativada, o celular também pode ouvir por até 5 segundos quando a tela acende com o app fora da tela e o celular desbloqueado, só com o reconhecedor no dispositivo do Android. O app solicita a espera enquanto está na tela e mostra uma notificação quando a espera começa.</string>
+    <string name="settings_phone_wake_always">Ouvir sempre</string>
+    <string name="settings_phone_wake_always_detail">Com “Frase de ativação em segundo plano” ativada, o celular também ouve o tempo todo com o app fora da tela enquanto a tela está apagada ou o celular bloqueado: com o reconhecedor do Android no dispositivo, sessão após sessão, sob a notificação de espera com Parar. Com a Economia de bateria ativada e o celular desconectado, ouve até 30 segundos de cada vez, com uma pausa de um minuto entre eles (acender a tela encerra a pausa), então uma frase dita durante uma pausa não é ouvida. Gasta mais bateria.</string>
+    <string name="settings_phone_wake_charging">Ouvir sempre enquanto carrega</string>
+    <string name="settings_phone_wake_charging_detail">Como “Ouvir sempre”, só enquanto o celular carrega. Desconectado, volta a ouvir quando a tela acende, a menos que “Ouvir sempre” esteja ativada.</string>
     <string name="settings_watch_wake">Frase de ativação no relógio</string>
     <string name="settings_watch_wake_detail">Enquanto o app do relógio está na tela, o relógio pode ouvir durante os primeiros 5 segundos depois que a tela dele acende, com o reconhecimento de voz do relógio. Com o app fora da tela, só ouve se “Frase de ativação em segundo plano” estiver ativada no relógio; a escuta em segundo plano usa só o reconhecedor no dispositivo do Android. Com o app na tela, sem o reconhecedor no dispositivo do Android é usado o serviço de reconhecimento do aparelho, que pode usar a rede: o funcionamento offline não é garantido.</string>
     <string name="settings_wake_phrases">Frases de ativação</string>

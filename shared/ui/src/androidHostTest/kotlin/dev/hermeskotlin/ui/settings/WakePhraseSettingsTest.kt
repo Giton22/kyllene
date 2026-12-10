@@ -42,7 +42,7 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Settings › Voice › the wake phrase rows on the phone: right under Phone Live (left as it is), above Dictation. Both
+ * Settings › Voice › the wake phrase rows on the phone, above Dictation. Both
  * switches start off and the phrases start blank; only turning a phone switch on asks for the microphone; what's
  * typed is saved as [dev.hermeskotlin.wearlink.WakePhrases.normalize] keeps it, blank as none; the quiet spell is
  * picked in half seconds. No gateway row: the app sends nothing anywhere. Both switches' words say, in every language,
@@ -91,11 +91,8 @@ class WakePhraseSettingsTest {
         fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
 
     @Test
-    fun theRowsSitUnderPhoneLiveAboveDictationAllOffAndBlank() {
+    fun theRowsSitAboveDictationAllOffAndBlank() {
         show()
-        row("Phone Live").assertExists()
-        // Phone Live and its words are unchanged.
-        composeRule.onNodeWithText("Off: a voice chat records one request until you send it. On: it starts a live call.").assertExists()
         row(PHONE).assertIsOff()
         row(PHONE_DETAIL).assertExists()
         row(WATCH).assertIsOff()
@@ -107,13 +104,11 @@ class WakePhraseSettingsTest {
 
         // Every position read at one scroll, so they compare.
         fun at(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot()
-        val phoneLive = at("Phone Live")
         val phone = at(PHONE)
         val watch = at(WATCH)
         val phrases = at(PHRASES)
         val end = at(END)
         val dictation = at("Dictation")
-        assertTrue("the phone wake phrase isn't under Phone Live", phone.top > phoneLive.bottom)
         assertTrue("the rows aren't in order", phone.bottom <= watch.top && watch.bottom <= phrases.top && phrases.bottom <= end.top)
         assertTrue("the rows aren't above Dictation", end.bottom < dictation.top)
         // The optional gateway transcription isn't part of this change, so it has no row.
@@ -163,7 +158,45 @@ class WakePhraseSettingsTest {
             assertTrue("$folder: the phone's words don't name \"$background\"", background in text.getValue("settings_phone_wake_detail"))
             assertTrue("$folder: the watch's words don't name \"$background\"", background in text.getValue("settings_watch_wake_detail"))
             assertTrue("$folder: the background switch's words don't name \"$phone\"", phone in text.getValue("settings_phone_wake_background_detail"))
+            // With the screen off the phone listens only under the two options, and the phone's words say so.
+            val always = text.getValue("settings_phone_wake_always")
+            val charging = text.getValue("settings_phone_wake_charging")
+            assertTrue("$folder: the phone's words don't name \"$always\"", always in text.getValue("settings_phone_wake_detail"))
+            assertTrue("$folder: the phone's words don't name \"$charging\"", charging in text.getValue("settings_phone_wake_detail"))
+            assertTrue("$folder: Always listen's words don't name \"$background\"", background in text.getValue("settings_phone_wake_always_detail"))
+            assertTrue("$folder: the charging switch's words don't name \"$always\"", always in text.getValue("settings_phone_wake_charging_detail"))
         }
+    }
+
+    @Test
+    fun theAlwaysListenRowsShowUnderBackgroundEachOffUntilTurnedOnAndAskForNothing() {
+        show()
+        composeRule.onNodeWithText(ALWAYS).assertDoesNotExist()
+        composeRule.onNodeWithText(CHARGING).assertDoesNotExist()
+
+        settings = AppSettings(phoneWake = true, phoneWakeBackground = true)
+        composeRule.waitForIdle()
+        row(ALWAYS).assertIsOff()
+        row(ALWAYS_DETAIL).assertExists()
+        row(CHARGING).assertIsOff()
+        row(CHARGING_DETAIL).assertExists()
+
+        row(ALWAYS).performClick()
+        row(ALWAYS).assertIsOn()
+        assertTrue(settings.phoneWakeAlways)
+        assertFalse(settings.phoneWakeCharging)
+        row(CHARGING).performClick()
+        assertTrue(settings.phoneWakeCharging)
+        row(ALWAYS).performClick()
+        assertFalse(settings.phoneWakeAlways)
+        assertTrue(settings.phoneWakeBackground)
+        assertNull("the options asked for something", Shadows.shadowOf(composeRule.activity).lastRequestedPermission)
+
+        // Background off, they go from view; what was chosen stays for when it's on again.
+        settings = settings.copy(phoneWakeBackground = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(CHARGING).assertDoesNotExist()
+        assertTrue(settings.phoneWakeCharging)
     }
 
     /** A language's voice strings by key, read from the catalogue's own file. */
@@ -246,9 +279,13 @@ class WakePhraseSettingsTest {
     private companion object {
         const val PHONE = "Phone wake phrase"
         const val NETWORK = "With the app in view, without Android's on-device recognizer the device's recognition service is used and may use the network: it isn't guaranteed offline."
-        const val PHONE_DETAIL = "With the app in view and a chat open, the phone can listen for up to 5 seconds when the app comes on screen or the screen turns on, using this phone's speech recognition. It never listens with the screen off, and with the app out of view only when “Background wake phrase” is on; background listening uses Android's on-device recognizer only. $NETWORK"
+        const val PHONE_DETAIL = "With the app in view and a chat open, the phone can listen for up to 5 seconds when the app comes on screen or the screen turns on, using this phone's speech recognition. With the app out of view it listens only when “Background wake phrase” is on, and with the screen off only when “Always listen” or “Always listen while charging” is on too; background listening uses Android's on-device recognizer only. $NETWORK"
         const val BACKGROUND = "Background wake phrase"
         const val BACKGROUND_DETAIL = "With “Phone wake phrase” on, the phone can also listen for up to 5 seconds when the screen turns on with the app out of view and the phone unlocked, only with Android's on-device recognizer. The app requests standby while it's in view and posts a notification when standby starts."
+        const val ALWAYS = "Always listen"
+        const val ALWAYS_DETAIL = "With “Background wake phrase” on, the phone also listens all along with the app out of view while the screen is off or the phone is locked: Android's on-device recognizer, session after session, under the standby notification with Stop. With Battery Saver on and the phone unplugged, it listens up to 30 seconds at a time with a one-minute pause between (turning the screen on ends a pause), so a phrase said in a pause isn't heard. Uses more battery."
+        const val CHARGING = "Always listen while charging"
+        const val CHARGING_DETAIL = "As “Always listen”, only while the phone is charging. Unplugged, it goes back to listening when the screen turns on, unless “Always listen” is on."
         const val WATCH = "Watch wake phrase"
         const val WATCH_DETAIL = "While the watch app is in view, the watch can listen during the first 5 seconds after its screen turns on, using the watch's speech recognition. With the app out of view it listens only when “Background wake phrase” is on on the watch; background listening uses Android's on-device recognizer only. $NETWORK"
         const val PHRASES = "Wake phrases"

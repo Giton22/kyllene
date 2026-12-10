@@ -3,12 +3,14 @@ package dev.hermeskotlin.wear
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -26,18 +28,24 @@ import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -62,6 +70,8 @@ class WatchBackgroundCommandOwner(
     private val deviceLocked: () -> Boolean,
     private val standbyArmed: () -> Boolean,
     private val busy: () -> Boolean = { false },
+    /** The watch is plugged in, for Always listen while charging. */
+    private val pluggedNow: () -> Boolean = { false },
 ) {
     private val _capturing = MutableStateFlow(false)
 
@@ -74,17 +84,26 @@ class WatchBackgroundCommandOwner(
 
     /**
      * Dispatches one background wake command on [scope]. Returns true if a verified Live call or ask was started.
+     * [claim] (one start per utterance across the phone and the watch) is asked, for the chat selected as the phrase was
+     * heard, only once the target is verified, so a watch that can't start never takes the utterance from the phone.
      */
-    suspend fun dispatch(scope: CoroutineScope, endMs: Int): Boolean {
-        if (unsentJob != null || _capturing.value || !passesSyncGates()) return false
+    suspend fun dispatch(scope: CoroutineScope, endMs: Int, claim: suspend (WatchChatChoice) -> Boolean = { true }, sustained: Boolean = false): Boolean {
+        if (unsentJob != null || _capturing.value || callActive()) return false
+        // The chat selected as the phrase was heard: the start is for it, not for one chosen while the phone is asked.
+        val choice = store.chat.value
+        // Heard in Always listen (or while charging): it goes on with the screen off and the watch locked, while the
+        // option it was heard under still holds.
+        this.sustained = sustained
+        underAlways = store.alwaysWake.value
+        if (!passesSyncGates()) return false
         val genBefore = profileReset()
         if (!synchronizeProfile()) return false
         if (profileReset() != genBefore) return false
         val phoneScope = store.phoneScope ?: return false
-        val choice = store.chat.value
         if (!choice.isVerifiedWakeTarget(phoneScope)) return false
         fun ownsTarget(): Boolean = profileReset() == genBefore && store.phoneScope == phoneScope && store.chat.value == choice
         if (!passesSyncGates() || !ownsTarget()) return false
+        if (!claim(choice) || !passesSyncGates() || !ownsTarget()) return false
         if (liveVoice() && store.live.value) {
             // Once the link reserves this call, its own call state is no longer a competing owner.
             return startLiveCall { hasWakeAuthority() && ownsTarget() && liveVoice() && store.live.value }
@@ -144,7 +163,19 @@ class WatchBackgroundCommandOwner(
         unsentJob?.join()
     }
 
-    private fun hasWakeAuthority(): Boolean = canRecord() && !deviceLocked() && standbyArmed() && !busy() &&
+    /** The wake now being dispatched, or its capture, came from Always listen (or while charging). */
+    internal var sustained = false
+        private set
+
+    /** That sustained wake was heard under Always listen (else under Always listen while charging). */
+    private var underAlways = false
+
+    /** The option a sustained wake was heard under still holds: Always listen, or charging on and plugged in. */
+    internal fun sustainedOptionHolds(): Boolean =
+        if (underAlways) store.alwaysWake.value else store.chargingWake.value && pluggedNow()
+
+    private fun hasWakeAuthority(): Boolean = canRecord() &&
+        (if (sustained) sustainedOptionHolds() else !deviceLocked()) && standbyArmed() && !busy() &&
         store.backgroundWake.value && store.wake.value.enabled && WakePhrases.parse(store.wake.value.phrases).isNotEmpty()
 
     private fun passesSyncGates(): Boolean = hasWakeAuthority() && !callActive()
@@ -167,6 +198,12 @@ internal fun WatchChatChoice.isVerifiedWakeTarget(phoneScope: WatchScope): Boole
  * pass. Once truthfully admitted ([standbyArmed]), genuine non-interactive → interactive screen edges while the watch
  * app is absent open one bounded [WAKE_SCREEN_WINDOW_MS] window strictly on an on-device recognizer (`onDeviceOnly = true`)
  * and dispatch through the app/service-scoped owner without opening UI or inventing a session.
+ *
+ * Sustained: with standby armed and [WatchStore.alwaysWake] on (or [WatchStore.chargingWake] on and the watch charging),
+ * out of the app the watch listens all along on the same on-device recognizer, session after session with no pause
+ * between, the screen on or off and the watch locked or not; what it heard starts through [sustainedCommand], and the
+ * screen going off doesn't end that, but the mode ending does. Unplugged with only Always listen while charging on, it
+ * goes back to the screen-on window, using what's left of one it stood in for.
  */
 class WatchWake(
     private val context: Context,
@@ -174,8 +211,21 @@ class WatchWake(
     private val standby: WatchWakeStandbyKeeper,
     private val speaking: StateFlow<Boolean>,
     private val callActiveFlow: StateFlow<Boolean>,
-    private val claimWake: suspend () -> Boolean,
-    private val backgroundCommand: suspend (CoroutineScope, Int) -> Boolean,
+    /**
+     * May it start on the utterance just heard, in the chat selected as it was heard? One start per utterance across the
+     * phone and the watch.
+     */
+    private val claimWake: suspend (WatchChatChoice) -> Boolean,
+    /** Heard while hidden: verifies its target, then claims it (the last argument) and starts. */
+    private val backgroundCommand: suspend (CoroutineScope, Int, suspend (WatchChatChoice) -> Boolean) -> Boolean,
+    /** Heard in Always listen (or while charging): as [backgroundCommand], with the screen off or the watch locked. */
+    private val sustainedCommand: suspend (CoroutineScope, Int, suspend (WatchChatChoice) -> Boolean) -> Boolean = backgroundCommand,
+    /** The capture or call now out of the app was started by [sustainedCommand]. */
+    private val captureIsSustained: () -> Boolean = { false },
+    /** The option that capture was heard under still holds; null: whichever option ([sustainedMode]). */
+    private val captureOptionHolds: (() -> Boolean)? = null,
+    /** The claim this watch won is let go at the phone: what it started is over, or nothing [started]. */
+    private val releaseClaim: (started: Boolean) -> Unit = {},
     private val onStopBackgroundCapture: () -> Unit = {},
     private val backgroundBusy: StateFlow<Boolean> = MutableStateFlow(false),
     private val awaitBackgroundRelease: suspend () -> Unit = {},
@@ -188,7 +238,7 @@ class WatchWake(
         onDeviceOnly = false,
         korean = { WakePhrases.korean(WakePhrases.parse(store.wake.value.phrases)) },
     ),
-    backgroundRecognizer: WakeRecognizer = AndroidWakeRecognizer(
+    private val backgroundRecognizer: WakeRecognizer = AndroidWakeRecognizer(
         context = context,
         onDeviceOnly = true,
         korean = { WakePhrases.korean(WakePhrases.parse(store.wake.value.phrases)) },
@@ -207,8 +257,18 @@ class WatchWake(
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
     },
     private val notificationsAllowed: () -> Boolean = { defaultNotificationsAllowed(context) },
+    private val chargingCheck: () -> Boolean = { defaultCharging(context) },
+    /** The standby notification, with its Stop, is posted now (not swiped away or taken down meanwhile). */
+    private val standbyPosted: () -> Boolean = { defaultStandbyPosted(context) },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val charging = MutableStateFlow(false)
+    private val visibleNow = MutableStateFlow(false)
+    /**
+     * Out of the app the on-device recognizer can't run here (none, not for the language), or keeps failing: it isn't
+     * listening, whatever the mode, and the standby says so. Cleared once a session listens again.
+     */
+    private val backgroundUnavailable = MutableStateFlow(false)
 
     private val foregroundLoop = WakeLoop(foregroundRecognizer, ::phrases, now)
     private val backgroundLoop = WakeLoop(backgroundRecognizer, ::phrases, now)
@@ -235,8 +295,12 @@ class WatchWake(
     private var screenWindowUsed = false
     private var receiver: BroadcastReceiver? = null
 
-    /** The app's own start while it shows; the end of the request's quiet spell given. Null: the app isn't showing. */
-    var inApp: ((endMs: Int) -> Unit)? = null
+    /**
+     * The app's own start while it shows; the end of the request's quiet spell given, and the chat selected as the phrase
+     * was heard (it starts only in that one). Its setup (true once it records or calls, false or cancelled when it
+     * couldn't), or null when it didn't start. Null: the app isn't showing.
+     */
+    var inApp: ((endMs: Int, chat: WatchChatChoice) -> Deferred<Boolean>?)? = null
 
     /** The app's recording, which the activity reports. */
     val appRecording = MutableStateFlow(false)
@@ -253,8 +317,12 @@ class WatchWake(
         standby = app.wakeStandby,
         speaking = app.speech.speaking,
         callActiveFlow = owner.callActive,
-        claimWake = { app.link.claimWake() },
-        backgroundCommand = { commandScope, endMs -> owner.owner.dispatch(commandScope, endMs) },
+        claimWake = { chat -> app.link.claimWake(chat) },
+        backgroundCommand = { commandScope, endMs, claim -> owner.owner.dispatch(commandScope, endMs, claim) },
+        sustainedCommand = { commandScope, endMs, claim -> owner.owner.dispatch(commandScope, endMs, claim, sustained = true) },
+        captureIsSustained = { owner.owner.sustained },
+        captureOptionHolds = { owner.owner.sustainedOptionHolds() },
+        releaseClaim = { started -> app.link.releaseWakeClaim(started) },
         onStopBackgroundCapture = {
             owner.owner.cancelUnsentCapture()
             app.link.cancelUnsentWakeCall()
@@ -266,7 +334,10 @@ class WatchWake(
         pendingBackgroundCall = { app.link.hasUnsentWakeCall },
         backgroundBusy = owner.owner.pending,
     ) {
-        owner.blocked = { !backgroundAccessAllowed() || speaking.value || submittedBusy() }
+        owner.blocked = {
+            !(if (owner.owner.sustained) sustainedAccessAllowed() else backgroundAccessAllowed()) || speaking.value || submittedBusy()
+        }
+        owner.plugged = { charging.value }
     }
 
     fun start() {
@@ -277,6 +348,7 @@ class WatchWake(
         }
         standby.setLossHandler { if (windowIsBackground || backgroundBusy.value || pendingBackgroundCall()) clearWindow(revoke = true) }
         screenOn = interactiveCheck()
+        charging.value = chargingCheck()
         val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
@@ -288,11 +360,17 @@ class WatchWake(
                         screenWindowUsed = false
                         startPendingWindow()
                     }
-                    AudioManager.ACTION_MICROPHONE_MUTE_CHANGED, Intent.ACTION_USER_PRESENT -> checkRuntimePolicy()
+                    // The standby notification's channel or the app's notifications turned off: standby goes at once.
+                    AudioManager.ACTION_MICROPHONE_MUTE_CHANGED, Intent.ACTION_USER_PRESENT,
+                    NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED, NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED,
+                    -> checkRuntimePolicy()
                     Intent.ACTION_SCREEN_OFF -> {
                         screenOn = false
-                        clearWindow(revoke = true)
+                        // Always listen (or while charging) listens with the screen off: what it started goes on.
+                        clearWindow(revoke = !(sustainedMode() && captureIsSustained()))
                     }
+                    Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED ->
+                        charging.value = intent.action == Intent.ACTION_POWER_CONNECTED
                 }
             }
         }
@@ -304,7 +382,11 @@ class WatchWake(
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
+                addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
                 addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
@@ -327,6 +409,41 @@ class WatchWake(
                     else if (!bgOptIn && windowIsBackground) clearWindow(revoke = true)
                     syncStandby()
                 }
+        }
+        // Always listen, or while charging: listening all along out of the app, the screen on or off. When that
+        // ends (unplugged, say), what's left of a screen-on window it stood in for is used as ever.
+        val mode = combine(store.alwaysWake, store.chargingWake, charging) { always, onCharger, plugged -> always || onCharger && plugged }
+        scope.launch {
+            val ready = combine(standby.armed, visibleNow, busy, store.backgroundWake, store.wake) { armed, shown, isBusy, bg, w ->
+                armed && !shown && !isBusy && bg && w.enabled && WakePhrases.parse(w.phrases).isNotEmpty()
+            }
+            combine(mode, ready) { m, r -> m && r }.distinctUntilChanged().collectLatest { if (it) sustained() else startPendingWindow() }
+        }
+        // The option a sustained capture was heard under no longer holds (Always listen off, or unplugged under the
+        // charging one): what it started and hasn't sent goes.
+        scope.launch {
+            combine(store.alwaysWake, store.chargingWake, charging) { _, _, _ -> }.collect {
+                if (captureIsSustained() && !(captureOptionHolds ?: ::sustainedMode)() && (backgroundBusy.value || pendingBackgroundCall())) {
+                    onStopBackgroundCapture()
+                }
+            }
+        }
+        // Said at once, not first at a window: out of the app, nothing on this watch to listen with.
+        scope.launch {
+            standby.armed.collect { armed ->
+                if (armed && (backgroundRecognizer as? AndroidWakeRecognizer)?.unavailable() != null) backgroundUnavailable.value = true
+            }
+        }
+        // The standby's notification says how it listens, or that it can't.
+        scope.launch {
+            combine(store.backgroundWake, mode, backgroundUnavailable) { bg, on, unavailable ->
+                when {
+                    !bg -> WatchStandbyWords.ScreenOn
+                    unavailable -> WatchStandbyWords.CantListen
+                    on -> WatchStandbyWords.Continuous
+                    else -> WatchStandbyWords.ScreenOn
+                }
+            }.collect { standby.setWords(it) }
         }
         scope.launch {
             var prior = profileResetFlow.value
@@ -351,6 +468,7 @@ class WatchWake(
     /** The activity is in sight: arm standby if eligible, and use what's left of a screen-on window without making one up. */
     fun appShown() {
         appVisible = true
+        visibleNow.value = true
         if (windowIsBackground || backgroundBusy.value || pendingBackgroundCall()) clearWindow(revoke = true)
         syncStandby()
         startPendingWindow()
@@ -359,6 +477,7 @@ class WatchWake(
     /** Leaving the app ends its foreground window; standby (if already admitted) stays armed without opening a new window. */
     fun appHidden() {
         appVisible = false
+        visibleNow.value = false
         if (!windowIsBackground) {
             window?.cancel()
         }
@@ -426,7 +545,7 @@ class WatchWake(
 
     private fun backgroundAccessAllowed(): Boolean = screenOn && interactiveCheck() && !appVisible &&
         assistOwner == null && foregroundMic == null && !appRecording.value && allowed() && micPrivacyAllowed() &&
-        !deviceLocked() && notificationsAllowed()
+        !deviceLocked() && notificationsAllowed() && standbyPosted()
 
     private fun syncStandby() {
         val eligibleConfig = store.wake.value.enabled &&
@@ -453,14 +572,15 @@ class WatchWake(
         if (screenWindowUsed || !store.wake.value.enabled || phrases().isEmpty()) return
         if (appVisible) {
             screenWindowUsed = true
-            if (!mayListenForeground()) return
             windowIsBackground = false
             window = scope.launch {
+                // Sustained listening out of the app may still be letting go of the microphone: it hands over first.
+                withTimeoutOrNull(RELEASE_MS) { released() }
                 val cooling = WAKE_PLAYBACK_COOLDOWN_MS - (now() - idleSince)
                 if (cooling > 0) delay(cooling)
                 listenForeground(until)
             }
-        } else if (mayListenBackground()) {
+        } else if (!sustainedMode() && mayListenBackground()) {
             screenWindowUsed = true
             windowIsBackground = true
             val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -488,8 +608,8 @@ class WatchWake(
         }
     }
 
-    private fun mayListenForeground(): Boolean = screenOn && interactiveCheck() && appVisible && !busy.value && !_listening.value &&
-        foregroundMic == null && assistOwner == null && allowed() &&
+    private fun mayListenForeground(): Boolean = screenOn && interactiveCheck() && appVisible && !deviceLocked() && !busy.value &&
+        !_listening.value && foregroundMic == null && assistOwner == null && allowed() &&
         store.wake.value.enabled && phrases().isNotEmpty()
 
     private fun mayListenBackground(): Boolean = backgroundAccessAllowed() && standby.armed.value &&
@@ -508,8 +628,12 @@ class WatchWake(
             _listening.value = false
         }
         screenWindowUntil = null
-        if (end == WakeWindowEnd.Matched && mayListenForeground() && claimWake() && mayListenForeground()) {
-            inApp?.invoke(WakeEndSilence.clamp(store.wake.value.endSilenceMs))
+        // The chat selected as the phrase was heard: claimed for it, and started only in it.
+        val chat = store.chat.value
+        if (end == WakeWindowEnd.Matched && mayListenForeground() && claimWake(chat)) {
+            val start = inApp?.takeIf { mayListenForeground() }
+            val setup = start?.invoke(WakeEndSilence.clamp(store.wake.value.endSilenceMs), chat)
+            startedOrReleased(setup != null, setup)
         }
     }
 
@@ -519,30 +643,172 @@ class WatchWake(
         val ms = (until - now()).takeIf { it > 0 } ?: return
         _listening.value = true
         val end = try {
-            backgroundLoop.window(ms)
+            backgroundLoop.window(ms, onFailing = { backgroundUnavailable.value = true }, onSessionReady = { backgroundUnavailable.value = false })
         } finally {
             _listening.value = false
         }
         screenWindowUntil = null
-        if (end == WakeWindowEnd.Matched && mayListenBackground() && claimWake() && mayListenBackground()) {
+        if (end == WakeWindowEnd.Unavailable) backgroundUnavailable.value = true
+        if (end == WakeWindowEnd.Matched && mayListenBackground()) {
             val endMs = WakeEndSilence.clamp(store.wake.value.endSilenceMs)
-            backgroundCommand(scope, endMs)
+            // Claimed once the target is verified, not before: a watch that can't start doesn't win the utterance.
+            startedOrReleased(backgroundCommand(scope, endMs) { chat -> claimWake(chat) && mayListenBackground() })
         }
     }
 
     fun allowed(): Boolean = micPermissionCheck()
 
+    /** Always listen, or Listen while charging and charging. */
+    private fun sustainedMode(): Boolean = store.alwaysWake.value || store.chargingWake.value && charging.value
+
+    /** Out of the app, the screen on or off, locked or not: what sustained listening needs of the platform. */
+    private fun sustainedAccessAllowed(): Boolean = !appVisible && assistOwner == null && foregroundMic == null &&
+        !appRecording.value && allowed() && micPrivacyAllowed() && notificationsAllowed() && standbyPosted()
+
+    private fun mayListenSustained(): Boolean = sustainedAccessAllowed() && standby.armed.value && store.backgroundWake.value &&
+        sustainedMode() && !busy.value && !_listening.value && !submittedBusy() && !speaking.value && !callBusyNow() &&
+        store.wake.value.enabled && phrases().isNotEmpty()
+
+    /**
+     * Sustained listening: the on-device recognizer's sessions one after another with no pause between, until the phrase
+     * is heard or a check stops it; a session that hangs is replaced ([AndroidWakeRecognizer]), one hearing speech is
+     * never cut. Heard, it claims once its target is verified and starts; the busy watch stops this (listening pauses
+     * while a heard phrase is checked), and it starts again once the watch is idle. No on-device recognizer, or one that
+     * keeps failing: it says so, and tries again each [UNAVAILABLE_RETRY_MS] (or as the recognizer recovers).
+     */
+    private suspend fun sustained() {
+        // One recognizer at a time: a screen-on window still open gives way, and what's left of it is kept for when this
+        // ends (unplugged within it, say).
+        if (windowIsBackground) {
+            val until = screenWindowUntil
+            clearWindow(revoke = false)
+            screenWindowUntil = until
+            screenWindowUsed = false
+        }
+        while (true) {
+            val cooling = WAKE_PLAYBACK_COOLDOWN_MS - (now() - idleSince)
+            if (cooling > 0) delay(cooling)
+            if (!mayListenSustained()) {
+                delay(SUSTAINED_RETRY_MS)
+                continue
+            }
+            _listening.value = true
+            val end = try {
+                whileAllowed({ sustainedAccessAllowed() && sustainedMode() && !submittedBusy() && !speaking.value }) {
+                    backgroundLoop.window(
+                        Long.MAX_VALUE,
+                        onFailing = { backgroundUnavailable.value = true },
+                        onSessionReady = { backgroundUnavailable.value = false },
+                    )
+                }
+            } finally {
+                // The recognizer has let go by now.
+                _listening.value = false
+            }
+            when (end) {
+                // Never runs out.
+                WakeWindowEnd.TimedOut -> Unit
+                // Nothing to listen with (no on-device recognizer, or none for the language): said so, and tried
+                // again now and then, so one installed meanwhile is taken up.
+                WakeWindowEnd.Unavailable -> {
+                    backgroundUnavailable.value = true
+                    delay(UNAVAILABLE_RETRY_MS)
+                }
+                // Started, the watch is busy and this stops; it listens again once the watch is idle. Not started, it
+                // listens again at once.
+                WakeWindowEnd.Matched -> if (mayListenSustained()) {
+                    val endMs = WakeEndSilence.clamp(store.wake.value.endSilenceMs)
+                    startedOrReleased(sustainedCommand(scope, endMs) { chat -> claimWake(chat) && mayListenSustained() })
+                }
+                // Cut short by a check.
+                null -> delay(SUSTAINED_RETRY_MS)
+            }
+        }
+    }
+
+    /**
+     * A claim this watch won holds at the phone while what it started goes on (one voice at a time across the two): let
+     * go once that's over (its [setup], capture, request, reply and any call), or at once if nothing started.
+     */
+    private fun startedOrReleased(started: Boolean, setup: Deferred<Boolean>? = null) {
+        if (!started) return releaseClaim(false)
+        scope.launch {
+            // The app's start checks the profile before it records or calls, which can take a while; one that then
+            // couldn't (or whose activity went meanwhile) started nothing.
+            if (setup != null) {
+                val began = try {
+                    setup.await()
+                } catch (e: CancellationException) {
+                    ensureActive()
+                    false
+                }
+                if (!began) return@launch releaseClaim(false)
+            }
+            val going = combine(backgroundBusy, speaking, appRecording, callActiveFlow) { a, b, c, d -> a || b || c || d }
+            withTimeoutOrNull(RELEASE_MS) { going.first { it } }
+            while (true) {
+                going.first { !it }
+                delay(CLAIM_SETTLE_MS)
+                if (!going.first() && !submittedBusy() && !pendingBackgroundCall()) break
+            }
+            releaseClaim(true)
+        }
+    }
+
+    /** Runs [block] while [check] holds, looked at every [AUTHORITY_CHECK_MS]; null when it was cut short. */
+    private suspend fun <T> whileAllowed(check: () -> Boolean, block: suspend () -> T): T? = coroutineScope {
+        val work = async { block() }
+        val monitor = launch {
+            while (true) {
+                delay(AUTHORITY_CHECK_MS)
+                if (!check()) {
+                    work.cancel()
+                    break
+                }
+            }
+        }
+        try {
+            work.await()
+        } catch (e: CancellationException) {
+            if (!work.isCancelled || !isActive) throw e
+            null
+        } finally {
+            monitor.cancel()
+        }
+    }
+
     private class WatchBackgroundCommandOwnerHolder(val callActive: StateFlow<Boolean>) {
         lateinit var owner: WatchBackgroundCommandOwner
         var blocked: () -> Boolean = { true }
+        var plugged: () -> Boolean = { false }
     }
 
     companion object {
         private const val RELEASE_MS = 2_000L
         private const val AUTHORITY_CHECK_MS = 250L
+        /** Sustained listening that couldn't listen just now looks again this soon. */
+        private const val SUSTAINED_RETRY_MS = 1_000L
+        /** What a won claim started is looked at again this often once it seems over, before the claim is let go. */
+        private const val CLAIM_SETTLE_MS = 500L
+        /** With no on-device recognizer to listen with, sustained listening tries again this often. */
+        private const val UNAVAILABLE_RETRY_MS = 60_000L
+
+        /** The standby notification is among this app's posted ones. */
+        internal fun defaultStandbyPosted(context: Context): Boolean =
+            context.getSystemService(NotificationManager::class.java)?.activeNotifications.orEmpty()
+                .any { it.id == WatchWakeService.NOTIFICATION_ID }
+
+        /** Plugged in, from the battery's last sticky broadcast. */
+        internal fun defaultCharging(context: Context): Boolean {
+            val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            return (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        }
 
         internal fun defaultNotificationsAllowed(context: Context): Boolean {
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+            // The standby notification's own channel turned off: standby would listen with no notification and no Stop.
+            val channel = context.getSystemService(NotificationManager::class.java)?.getNotificationChannel(WatchWakeService.CHANNEL_ID)
+            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             }
@@ -570,6 +836,7 @@ class WatchWake(
                 recordAudio = { endMs -> recordWithPermission(recorder, endMs) },
                 submitAsk = app.link::submitWakeAsk,
                 busy = { holder.blocked() },
+                pluggedNow = { holder.plugged() },
                 canRecord = {
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                         context.getSystemService(AudioManager::class.java)?.isMicrophoneMute != true

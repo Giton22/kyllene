@@ -12,9 +12,6 @@ import kotlinx.coroutines.withTimeoutOrNull
  * (Android's recognizer, PhoneWakeController).
  */
 
-/** Voice phases that leave the microphone and the speaker free: no chat, or Talk waiting at Ready. */
-internal val IDLE_PHASES = setOf(VoicePhase.Off, VoicePhase.Ready)
-
 /** Whether any voice on the phone has the microphone or the speaker: chats, dictation and Read aloud alike. */
 object VoiceMedia {
     private val owners = MutableStateFlow<Set<Any>>(emptySet())
@@ -44,7 +41,7 @@ object VoiceMedia {
     }
 
     /**
-     * Waits until the wake phrase's recognizer has let go of the microphone, so a Talk recording or a live call
+     * Waits until the wake phrase's recognizer has let go of the microphone, so a chat's recording or a live call
      * never opens it while the recognizer still has it. Bounded: a recognizer that never says so holds nothing up past
      * [WAKE_RELEASE_MS].
      */
@@ -65,7 +62,7 @@ object WakeTarget {
     private val targets = MutableStateFlow<List<Target>>(emptyList())
     private val resumed = MutableStateFlow<List<Any>>(emptyList())
 
-    /** [voice] is the chat's on screen; [start] starts its voice for the wake phrase, its first recording ending on the given quiet spell. */
+    /** [voice] is the chat's on screen; [start] starts its voice for the wake phrase, its one recording ending on the given quiet spell. */
     fun bind(owner: Any, voice: VoiceController, start: (Int) -> Unit) {
         targets.value = targets.value.filterNot { it.owner === owner } + Target(owner, voice, start)
     }
@@ -85,20 +82,18 @@ object WakeTarget {
     val canWake: Boolean get() = targets.value.lastOrNull()?.let(::inFront) == true
 
     /**
-     * The wake phrase was heard with a chat in front. No voice on: start it, as its Voice button does; Talk at Ready:
-     * record the next request. That recording ends on [endMs] of quiet. False when there's no chat in front to take it,
-     * or a voice is busy (the wake phrase doesn't listen then anyway).
+     * The wake phrase was heard with a chat in front. No voice on: start it, as its Voice button does, for one request
+     * whose recording ends on [endMs] of quiet. False when there's no chat in front to take it, or a voice is busy (the
+     * wake phrase doesn't listen then anyway).
      */
     fun wake(endMs: Int): Boolean {
         val target = targets.value.lastOrNull()?.takeIf(::inFront) ?: return false
         // Any voice with the microphone or the speaker, the composer's dictation too (the chat's phase stays Off then):
         // the wake phrase starts nothing over it.
         if (VoiceMedia.busyNow()) return false
-        return when (target.voice.chat.value.phase) {
-            VoicePhase.Off -> { target.start(endMs); true }
-            VoicePhase.Ready -> target.voice.wakeTalk(endMs)
-            else -> false
-        }
+        if (target.voice.chat.value.phase != VoicePhase.Off) return false
+        target.start(endMs)
+        return true
     }
 
     /** For tests: forgets every binding. */

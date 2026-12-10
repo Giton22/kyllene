@@ -70,9 +70,6 @@ import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
 import dev.hermeskotlin.ui.voice.VoiceController
-import dev.hermeskotlin.ui.voice.VoiceMode
-import dev.hermeskotlin.ui.voice.phoneVoiceMode
-import dev.hermeskotlin.ui.isDesktop
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.core.slash.SlashApi
@@ -830,22 +827,12 @@ class ChatViewModel(
         if (draft.start == DraftStart.Typing) viewModelScope.launch { _requests.send(ChatRequest.FocusComposer) }
     }
 
-    /** [wakeEndMs]: the wake phrase started it, and its first recording ends on that quiet spell. */
+    /** [wakeEndMs]: the wake phrase started it, for one request whose recording ends on that quiet spell. */
     fun startVoiceChat(ringback: Boolean = false, wakeEndMs: Int? = null) {
         val chat = session.value ?: return
         val target = target ?: return
-        val now = settings.settings.value ?: AppSettings()
-        // On the phone, Phone Live picks Talk or a live call for the voice button. Call Hermes (ringback) and the
-        // desktop keep the stock voice chat.
-        voice.startChat(
-            chat,
-            target.gateway.gatewayUrl,
-            target.profile,
-            now.voicePause.millis,
-            ringback = ringback,
-            mode = if (isDesktop || ringback) VoiceMode.Stock else phoneVoiceMode(now.phoneLive),
-            wakeEndMs = wakeEndMs,
-        )
+        val pause = (settings.settings.value ?: AppSettings()).voicePause
+        voice.startChat(chat, target.gateway.gatewayUrl, target.profile, pause.millis, ringback = ringback, wakeEndMs = wakeEndMs)
     }
 
     /** Starts dictating into the composer, or finishes the dictation in progress. */
@@ -1710,10 +1697,6 @@ class ChatViewModel(
     override fun sendVoiceNow() = voice.sendNow()
 
     override fun stopVoiceChat() = voice.stopChat()
-
-    override fun endVoiceChat() = voice.end()
-
-    override fun talkVoice() = voice.talk()
 
     override fun toggleVoiceMute() = voice.toggleMute()
 

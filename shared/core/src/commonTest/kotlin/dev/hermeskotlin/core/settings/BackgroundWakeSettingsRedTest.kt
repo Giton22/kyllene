@@ -26,6 +26,8 @@ class BackgroundWakeSettingsRedTest {
         val defaults = AppSettings()
         assertFalse(defaults.phoneWake)
         assertFalse(defaults.phoneWakeBackground)
+        assertFalse(defaults.phoneWakeAlways, "Always listen is off until turned on")
+        assertFalse(defaults.phoneWakeCharging, "Listening while charging is off until turned on")
         assertFalse(defaults.watchWake)
 
         // Existing settings saved before phoneWakeBackground existed must keep it OFF even when phoneWake is ON.
@@ -35,6 +37,8 @@ class BackgroundWakeSettingsRedTest {
         val legacy = store.settings.filterNotNull().first()
         assertTrue(legacy.phoneWake)
         assertFalse(legacy.phoneWakeBackground)
+        assertFalse(legacy.phoneWakeAlways)
+        assertFalse(legacy.phoneWakeCharging)
         assertFalse(legacy.watchWake)
 
         // Enabling phoneWakeBackground persists across reload without turning on watchWake.

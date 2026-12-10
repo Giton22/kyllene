@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -25,7 +26,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Forces hidden capture to have *actual* foreground microphone authority. A queued voice-service promotion is
@@ -34,7 +37,7 @@ import kotlinx.coroutines.launch
  *
  * Admission of the voice service is only a microphone/runtime hold. It never stands for the person accepting an
  * automatically triggered capture: standby Stop, opt-out and screen-off still revoke a capture that hasn't been sent.
- * The hold matters only once the wake turn has been accepted (a dispatched Talk prompt or a started Live call).
+ * The hold matters only once the wake turn has been accepted (a dispatched prompt or a started Live call).
  */
 class BackgroundWakeVoiceKeepAlive(
     private val voiceKeepAlive: VoiceKeepAlive?,
@@ -110,6 +113,8 @@ class PhoneBackgroundVoiceOwner(
     private val standbyArmed: StateFlow<Boolean> = MutableStateFlow(false),
     private val canPlaySpeech: () -> Boolean = { hasSpeechPlayback },
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    /** The phone is plugged in, for Always listen while charging. */
+    private val charging: () -> Boolean = { false },
 ) {
     private val voiceScope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + dispatcher)
 
@@ -130,14 +135,10 @@ class PhoneBackgroundVoiceOwner(
         deviceLock = deviceLock,
         liveCalls = liveCalls,
         ownsKeepAlive = true,
-        beforeWakeCapture = { captureAllowed?.invoke() == true },
-        beforeWakePrompt = {
-            if (captureAllowed?.invoke() != true) false else {
-                committed = true
-                true
-            }
-        },
-        beforeWakeLive = { captureAllowed?.invoke() == true && keepAlive.holdLive() },
+        beforeWakeCapture = { captureAllowed?.invoke() == true && chatAttached() },
+        beforeWakePrompt = { captureAllowed?.invoke() == true && chatAttached() },
+        onWakePromptSent = { committed = true },
+        beforeWakeLive = { captureAllowed?.invoke() == true && chatAttached() && keepAlive.holdLive() },
         onWakeLiveStarted = {
             liveStarted = true
             keepAlive.liveStarted()
@@ -148,23 +149,59 @@ class PhoneBackgroundVoiceOwner(
 
     private var pendingLaunchJob: Job? = null
     private var watchJob: Job? = null
+    /** The wake now launching or capturing was started by Always listen (or while charging). */
+    private var sustainedCapture = false
+
+    /** Always listen on, or Always listen while charging on and the phone plugged in: what a sustained wake needs. */
+    private fun sustainedModeNow(): Boolean {
+        val s = settings.settings.value ?: return false
+        return s.phoneWakeAlways || s.phoneWakeCharging && charging()
+    }
 
     /**
-     * Dispatches a background wake detection to Talk or Live on the verified existing chat session.
+     * Dispatches a background wake detection to the verified existing chat session's voice: a live call where the
+     * profile has one, one recorded request otherwise.
      * Returns false immediately if synchronous preconditions fail (no verified chat, stale owner, locked, busy,
      * no mic/privacy/standby/playback).
      */
-    fun startWake(endMs: Int): Boolean {
+    /**
+     * Whether [startWake] would take a wake phrase now: a verified chat, free to start, signed in to its gateway and
+     * attached there (the link, let go out of view, made again first, and waited for a while). Asked before the claim, so
+     * a phone that can't start never takes the utterance from the watch.
+     * [sustained]: heard in Always listen (or while charging), which listens with the phone locked.
+     */
+    suspend fun canStartWake(sustained: Boolean = false): Boolean {
         if (pendingLaunchJob?.isActive == true) return false
         val session = host.session.value ?: return false
         val expectedOwner = host.ownerVersion.value
-        if (!passesSyncGates(session, expectedOwner)) return false
+        if (!passesSyncGates(session, expectedOwner, sustained, attaching = true)) return false
+        if (gateways.current()?.gatewayUrl != session.gateway || !auth.hasStoredSession(session.gateway)) return false
+        if (connection.state.value is ConnectionState.Idle) connection.start(session.gateway)
+        withTimeoutOrNull(WAKE_ATTACH_MS) {
+            session.state.first { it.attachment is Attachment.Attached || it.attachment is Attachment.Failed }
+        }
+        return pendingLaunchJob?.isActive != true && passesSyncGates(session, expectedOwner, sustained)
+    }
+
+    /** A start [startWake] made is still on its way: its voice isn't up yet, and it hasn't come to nothing. */
+    fun wakeStarting(): Boolean = pendingLaunchJob?.isActive == true
+
+    /** [sustained]: heard in Always listen (or while charging); its capture goes on with the screen off and the phone locked. */
+    fun startWake(endMs: Int, sustained: Boolean = false): Boolean {
+        if (pendingLaunchJob?.isActive == true) return false
+        val session = host.session.value ?: return false
+        val expectedOwner = host.ownerVersion.value
+        if (!passesSyncGates(session, expectedOwner, sustained)) return false
+        // Known from here, so a screen-off before the capture starts doesn't take a sustained one for a screen-on one.
+        sustainedCapture = sustained
+        // The option it was heard under: its capture goes on only while that one holds.
+        val underAlways = settings.settings.value?.phoneWakeAlways == true
         val launch = voiceScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val currentGateway = gateways.current()?.gatewayUrl
                 if (currentGateway != session.gateway) return@launch
                 if (!auth.hasStoredSession(session.gateway)) return@launch
-                if (!passesSyncGates(session, expectedOwner)) return@launch
+                if (!passesSyncGates(session, expectedOwner, sustained)) return@launch
                 if (connection.state.value is ConnectionState.Idle) {
                     connection.start(session.gateway)
                 }
@@ -172,24 +209,25 @@ class PhoneBackgroundVoiceOwner(
                 liveStarted = false
                 captureRevoked = false
                 // The voice service's hold is not authority for a capture nobody accepted: armed, opted-in standby is.
+                // One from Always listen (or while charging) needs the option it was heard under still in effect (the
+                // charging one plugged in), and may go on locked.
                 captureAllowed = {
                     val current = settings.settings.value
-                    !captureRevoked && sessionStillBound(session, expectedOwner) && canRecord() && !deviceLock.locked() &&
+                    !captureRevoked && sessionStillBound(session, expectedOwner, attaching = true) && canRecord() &&
+                        (if (!sustained) !deviceLock.locked() else if (underAlways) current?.phoneWakeAlways == true else current?.phoneWakeCharging == true && charging()) &&
                         standbyArmed.value && current?.phoneWake == true && current.phoneWakeBackground &&
                         current.wakePhrases.isNotBlank()
                 }
                 val prefs = settings.settings.value
                 val pauseMs = (prefs?.voicePause ?: VoicePause.Normal).millis
-                val mode = phoneVoiceMode(prefs?.phoneLive == true)
                 voice.startChat(
                     session = session,
                     gateway = session.gateway,
                     profile = session.profile,
                     pauseMs = pauseMs,
-                    mode = mode,
                     wakeEndMs = endMs,
                 )
-                // Out of sight: Talk ends cleanly at Ready after its single request, and an unheld chat stops at once.
+                // Out of sight: an unheld chat stops at once, and a held one is over with its single request.
                 voice.onBackground()
                 watchSessionIntegrity(session, expectedOwner)
             } finally {
@@ -203,7 +241,7 @@ class PhoneBackgroundVoiceOwner(
     /**
      * Called on standby Stop, opt-out, screen-off, permission/privacy/lock loss, or standby destroy.
      * Cancels a pending unstarted launch or a still-unsent wake capture, whether or not the voice service has
-     * admitted its microphone hold, so no later transcribe/send callback can dispatch it. A Talk prompt already
+     * admitted its microphone hold, so no later transcribe/send callback can dispatch it. A prompt already
      * dispatched or a Live call already started goes on under its own hold.
      */
     fun onStandbyStopped() {
@@ -215,20 +253,42 @@ class PhoneBackgroundVoiceOwner(
         }
     }
 
+    /**
+     * The screen went off: a capture a screen-on window started goes, as on Stop; one Always listen (or while
+     * charging) started was made to go on with the screen off.
+     */
+    fun onScreenOff() {
+        if (sustainedCapture) return
+        onStandbyStopped()
+    }
+
     private fun isUnsent(): Boolean = voice.chat.value.phase != VoicePhase.Off && !committed && !liveStarted
 
-    private fun sessionStillBound(session: ChatSession, expectedOwner: Long): Boolean {
+    /** The woken chat (the host's, as [captureAllowed] checks) is attached at its gateway now. */
+    private fun chatAttached(): Boolean = host.session.value?.state?.value?.attachment is Attachment.Attached
+
+    /**
+     * [attaching]: the chat may still be on its way to being attached (not yet, or again after the link dropped), for
+     * what's asked before that's waited for and while a capture goes on; otherwise it has to be attached now.
+     */
+    private fun sessionStillBound(session: ChatSession, expectedOwner: Long, attaching: Boolean = false): Boolean {
         if (host.session.value !== session) return false
         if (session.ownerVersion != expectedOwner || host.ownerVersion.value != expectedOwner) return false
         if (session.state.value.storedSessionId.isNullOrBlank()) return false
+        // A chat the gateway has no row for yet (its first prompt never went in) would be made again on attach.
+        if (!session.resumable) return false
+        // One the gateway turned down as it was opened (deleted elsewhere, say) isn't the chat to wake, nor one it hasn't
+        // taken (still opening, or the link let go): that may yet be turned down.
+        val attachment = session.state.value.attachment
+        if (attachment is Attachment.Failed || !attaching && attachment !is Attachment.Attached) return false
         val connState = connection.state.value
         if (connState is ConnectionState.SessionExpired) return false
         val connectedGateway = (connState as? ConnectionState.Connected)?.gateway
         return connectedGateway == null || connectedGateway == session.gateway
     }
 
-    private fun passesSyncGates(session: ChatSession, expectedOwner: Long): Boolean =
-        sessionStillBound(session, expectedOwner) && !deviceLock.locked() && canRecord() && standbyArmed.value &&
+    private fun passesSyncGates(session: ChatSession, expectedOwner: Long, sustained: Boolean = false, attaching: Boolean = false): Boolean =
+        sessionStillBound(session, expectedOwner, attaching) && (if (sustained) sustainedModeNow() else !deviceLock.locked()) && canRecord() && standbyArmed.value &&
             canPlaySpeech() && !VoiceMedia.busyNow() && !VoiceChats.on && voice.chat.value.phase == VoicePhase.Off
 
     private fun watchSessionIntegrity(session: ChatSession, expectedOwner: Long) {
@@ -236,7 +296,7 @@ class PhoneBackgroundVoiceOwner(
         watchJob = voiceScope.launch {
             while (isUnsent()) {
                 if (captureAllowed?.invoke() != true || gateways.current()?.gatewayUrl != session.gateway ||
-                    !sessionStillBound(session, expectedOwner)) {
+                    !sessionStillBound(session, expectedOwner, attaching = true)) {
                     if (isUnsent()) voice.stopChat()
                     break
                 }
@@ -246,3 +306,6 @@ class PhoneBackgroundVoiceOwner(
         }
     }
 }
+
+/** How long a wake out of view waits for its chat to be attached (the link made again first) before it claims. */
+private const val WAKE_ATTACH_MS = 5_000L

@@ -14,6 +14,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * The chat the watch talks in (null id: the next ask starts one), with its [model] and how full its context is
  * ([contextPercent]) as the last turn there told.
  */
+/** The same conversation as [other]: its id, bot and scope, whatever its title or stats say now. */
+internal fun WatchChatChoice.sameChat(other: WatchChatChoice): Boolean =
+    id == other.id && botProfile == other.botProfile && scope == other.scope
+
 data class WatchChatChoice(val id: String?, val title: String?, val model: String? = null, val contextPercent: Int? = null, val botProfile: String? = null, val scope: WatchScope? = null)
 
 /** What the watch remembers between launches: its chat, whether replies are read aloud, and the last reply (for the tile). */
@@ -123,6 +127,31 @@ class WatchStore(context: Context) {
         prefs.edit { putBoolean(WAKE_BACKGROUND, on) }
     }
 
+    private val _alwaysWake = MutableStateFlow(prefs.getBoolean(WAKE_ALWAYS, false))
+
+    /**
+     * With [backgroundWake]'s standby: out of the app the watch also listens all along, the screen on or off, not only
+     * in the screen-on window. Watch-local, off until turned on.
+     */
+    val alwaysWake: StateFlow<Boolean> = _alwaysWake.asStateFlow()
+
+    fun setAlwaysWake(on: Boolean) {
+        if (_alwaysWake.value == on) return
+        _alwaysWake.value = on
+        prefs.edit { putBoolean(WAKE_ALWAYS, on) }
+    }
+
+    private val _chargingWake = MutableStateFlow(prefs.getBoolean(WAKE_CHARGING, false))
+
+    /** As [alwaysWake], only while the watch is charging; off the charger, back to the screen-on window. */
+    val chargingWake: StateFlow<Boolean> = _chargingWake.asStateFlow()
+
+    fun setChargingWake(on: Boolean) {
+        if (_chargingWake.value == on) return
+        _chargingWake.value = on
+        prefs.edit { putBoolean(WAKE_CHARGING, on) }
+    }
+
     private val _live = MutableStateFlow(prefs.getBoolean(LIVE, true))
 
     /** Talk live, in a voice call, when the gateway can; off, the watch listens and sends what it heard. */
@@ -161,6 +190,8 @@ class WatchStore(context: Context) {
         const val LIVE = "live"
         const val WAKE = "wake"
         const val WAKE_BACKGROUND = "wake_background"
+        private const val WAKE_ALWAYS = "wake_always"
+        private const val WAKE_CHARGING = "wake_charging"
         const val LAST_REPLY = "last_reply"
         const val ASKED_TO_RING = "asked_to_ring"
         const val MAX_KEPT = 400

@@ -829,6 +829,8 @@ private fun SettingsScreen(link: WatchLink, store: WatchStore) {
     val speak by store.speak.collectAsState()
     val live by store.live.collectAsState()
     val backgroundWake by store.backgroundWake.collectAsState()
+    val alwaysWake by store.alwaysWake.collectAsState()
+    val chargingWake by store.chargingWake.collectAsState()
     val liveVoice by link.liveVoice.collectAsState()
     // The assistant role belongs to the system, so it is asked rather than remembered: it can be taken away in
     // Settings at any time. A watch without the role (some builds drop it) simply doesn't show the row.
@@ -894,6 +896,11 @@ private fun SettingsScreen(link: WatchLink, store: WatchStore) {
                         askWakeMicrophone.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 }
+            }
+            // Ways the background wake phrase listens beyond screen-on, each off until chosen; under it, as they need it.
+            if (backgroundWake) {
+                item { VoiceSwitch(stringResource(R.string.wear_always_wake), stringResource(R.string.wear_always_wake_detail), alwaysWake, store::setAlwaysWake) }
+                item { VoiceSwitch(stringResource(R.string.wear_charging_wake), stringResource(R.string.wear_charging_wake_detail), chargingWake, store::setChargingWake) }
             }
             // Not a switch: the system's picker decides it, and it can be taken away there too.
             if (canBeAssistant && assistantRequest != null) {

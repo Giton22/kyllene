@@ -123,8 +123,14 @@
     <string name="wear_history_rate_limited">Trop de tentatives. Attendez une minute et réessayez.</string>
     <string name="wear_background_wake">Phrase d’activation en arrière-plan</string>
     <string name="wear_background_wake_detail">App fermée</string>
+    <string name="wear_always_wake">Toujours écouter</string>
+    <string name="wear_always_wake_detail">Même écran éteint ; consomme plus de batterie</string>
+    <string name="wear_charging_wake">Toujours écouter en charge</string>
+    <string name="wear_charging_wake_detail">Toujours, pendant la charge</string>
     <string name="wear_channel_wake_standby_name">Veille de phrase d’activation</string>
     <string name="wear_channel_wake_standby_description">S’affiche tant que la veille de la phrase d’activation est active sur cette montre.</string>
     <string name="wear_wake_standby_title">Veille de phrase d’activation</string>
     <string name="wear_wake_standby_text">Écoute brièvement quand l’écran s’allume</string>
+    <string name="wear_wake_standby_text_sustained">Écoute la phrase d’activation, écran allumé ou éteint</string>
+    <string name="wear_wake_standby_text_unavailable">Écoute impossible : la reconnaissance vocale sur l’appareil n’est pas disponible</string>
 </resources>

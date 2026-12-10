@@ -183,5 +183,8 @@
     <string name="notification_live_review">Revisar na conversa</string>
     <string name="notification_wake_standby_title">Frase de ativação em espera</string>
     <string name="notification_wake_standby_text">Ouve brevemente quando a tela acende</string>
+    <string name="notification_wake_standby_text_sustained">Economia de bateria: ouve por até 30 s de cada vez, com um minuto de pausa entre eles</string>
+    <string name="notification_wake_standby_text_always">Ouvindo a frase de ativação, com a tela acesa ou apagada</string>
+    <string name="notification_wake_standby_text_unavailable">Não é possível ouvir: o reconhecimento de voz no dispositivo não está disponível</string>
     <string name="notification_wake_standby_stop">Parar</string>
 </resources>

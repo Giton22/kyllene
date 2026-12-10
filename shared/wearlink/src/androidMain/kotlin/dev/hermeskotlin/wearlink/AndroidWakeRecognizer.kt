@@ -5,12 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
@@ -23,7 +26,10 @@ import kotlin.coroutines.resume
  * device's installed recognition service, asked to prefer offline: that is a request, and where the service sends the
  * audio is up to it. Never this app's own assistant stub (Android can pick it as the default, but it recognizes
  * nothing). Partial results are asked for, so a phrase is caught as it's said; [korean] asks for Korean. A
- * session cancelled or replaced passes nothing on afterwards, and always lets go of the microphone.
+ * session cancelled or replaced passes nothing on afterwards, and always lets go of the microphone. A session the
+ * recognizer has made no progress in for [stallMs] (not ready, no start or end of speech, no words; sound levels don't
+ * count) is over: quietly once it had listened, as a failure if it never did, so a recognizer that hangs is replaced
+ * rather than left to seem to listen. While words keep coming, it is never cut short.
  */
 class AndroidWakeRecognizer(
     private val context: Context,
@@ -33,6 +39,8 @@ class AndroidWakeRecognizer(
     private val onDeviceOnly: Boolean = false,
     /** Creates the on-device recognizer; Android 12+ platform API unless overridden in tests. */
     private val createOnDevice: (Context) -> SpeechRecognizer = ::platformCreateOnDevice,
+    private val stallMs: Long = SESSION_STALL_MS,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val korean: () -> Boolean,
 ) : WakeRecognizer {
 
@@ -57,6 +65,19 @@ class AndroidWakeRecognizer(
         } catch (e: RuntimeException) {
             return@withContext WakeSessionEnd.Unavailable(e.message ?: if (local) NO_ON_DEVICE_RECOGNIZER else NO_RECOGNIZER)
         }
+        var lastEvent = clock()
+        var listened = false
+        var stop: ((WakeSessionEnd) -> Unit)? = null
+        // Nothing heard from the recognizer for [stallMs]: it has hung, and the session is over.
+        val watchdog = launch {
+            while (true) {
+                delay(STALL_CHECK_MS)
+                if (clock() - lastEvent >= stallMs) {
+                    stop?.invoke(if (listened) WakeSessionEnd.Quiet else WakeSessionEnd.Failed(ERROR_STALLED))
+                    break
+                }
+            }
+        }
         try {
             suspendCancellableCoroutine<WakeSessionEnd> { continuation ->
                 // This session's: once it's over, whatever the recognizer still says goes nowhere.
@@ -66,17 +87,35 @@ class AndroidWakeRecognizer(
                     over = true
                     if (continuation.isActive) continuation.resume(end)
                 }
+                stop = ::finish
+                fun alive() { lastEvent = clock() }
+                val heardSoFar = HashSet<String>()
                 fun texts(bundle: Bundle?) {
                     if (over) return
                     bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.forEach(onText)
                 }
                 recognizer.setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) { if (!over) onReady() }
-                    override fun onBeginningOfSpeech() = Unit
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        alive()
+                        listened = true
+                        if (!over) onReady()
+                    }
+                    override fun onBeginningOfSpeech() = alive()
+                    // Sound levels and raw audio aren't progress: a recognizer can keep sending them while it has hung.
                     override fun onRmsChanged(rmsdB: Float) = Unit
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
-                    override fun onEndOfSpeech() = Unit
-                    override fun onPartialResults(partialResults: Bundle?) = texts(partialResults)
+                    override fun onEndOfSpeech() = alive()
+                    // Only the final hypothesis counts, which comes once the utterance has ended: matched on a
+                    // partial one, the request's recording could open while the same utterance goes on, and what
+                    // was said after the phrase in one breath would be taken as the request.
+                    // A hypothesis not heard before in this session is progress (any of them, not just the first); empty
+                    // ones, ones already heard (in any order or number), or a vendor event, aren't (a recognizer can keep
+                    // sending those while it has hung).
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val words = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+                        if (words.count { heardSoFar.add(it) } > 0) alive()
+                    }
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
                     override fun onResults(results: Bundle?) {
                         texts(results)
@@ -95,6 +134,7 @@ class AndroidWakeRecognizer(
                 recognizer.startListening(intent())
             }
         } finally {
+            watchdog.cancel()
             // Always let go of the microphone, before anything the wake phrase starts takes it: cancelled, replaced or done.
             runCatching { recognizer.cancel() }
             runCatching { recognizer.destroy() }
@@ -141,6 +181,11 @@ class AndroidWakeRecognizer(
         const val NO_ON_DEVICE_RECOGNIZER = "no_on_device_recognizer"
         const val NO_PERMISSION = "no_microphone_permission"
         const val NO_LANGUAGE = "language_not_supported"
+        /** A session the recognizer says nothing of for this long has hung. */
+        const val SESSION_STALL_MS = 30_000L
+        private const val STALL_CHECK_MS = 1_000L
+        /** The failure code of a session that hung before it ever listened (not one of [SpeechRecognizer]'s). */
+        const val ERROR_STALLED = -2
         private const val KOREAN = "ko-KR"
         private const val VOICE_RECOGNITION_SERVICE = "voice_recognition_service"
         private const val GOOGLE = "com.google.android.googlequicksearchbox"

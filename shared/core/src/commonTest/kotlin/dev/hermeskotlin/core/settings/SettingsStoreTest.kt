@@ -338,10 +338,10 @@ class SettingsStoreTest {
 
         // Saved before these settings existed: they read as off and blank.
         val disk = InMemoryKeyValueStore()
-        disk.put("settings.v1", """{"theme":"Dark","phoneLive":true}""")
+        disk.put("settings.v1", """{"theme":"Dark"}""")
         val older = SettingsStore(disk, backgroundScope)
         val restored = older.settings.filterNotNull().first()
-        assertTrue(restored.phoneLive)
+        assertEquals(ThemeMode.Dark, restored.theme)
         assertFalse(restored.phoneWake)
         assertFalse(restored.watchWake)
         assertEquals("", restored.wakePhrases)
@@ -355,7 +355,6 @@ class SettingsStoreTest {
         assertEquals("nova hey*there", reopened.wakePhrases)
         assertEquals(3_500, reopened.wakeEndSilenceMs)
         assertEquals(ThemeMode.Dark, reopened.theme)
-        assertTrue(reopened.phoneLive)
 
         // Cleared, it stays cleared: blank isn't swapped for anything on the way back.
         val again = SettingsStore(disk, backgroundScope)

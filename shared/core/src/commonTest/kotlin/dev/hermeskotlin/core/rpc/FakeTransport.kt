@@ -18,13 +18,18 @@ class FakeTransport(private val dead: Boolean = false) : RpcTransport {
     private var closeWith: TransportClosedException? = null
     val sent = MutableStateFlow<List<JsonObject>>(emptyList())
 
+    /** Runs once a frame has been taken, before [send] returns: a test can hold the write up there. */
+    var afterTaking: (suspend (JsonObject) -> Unit)? = null
+
     override val incoming: Flow<String> = flow {
         for (text in inbound) emit(text)
         throw closeWith ?: TransportClosedException(null, "closed")
     }
 
     override suspend fun send(text: String) {
-        sent.value = sent.value + HermesJson.parseToJsonElement(text).jsonObject
+        val frame = HermesJson.parseToJsonElement(text).jsonObject
+        sent.value = sent.value + frame
+        afterTaking?.invoke(frame)
     }
 
     override suspend fun close(code: Short, reason: String) {

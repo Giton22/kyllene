@@ -123,8 +123,14 @@
     <string name="wear_history_rate_limited">尝试次数过多，请等待一分钟后重试。</string>
     <string name="wear_background_wake">后台唤醒词</string>
     <string name="wear_background_wake_detail">应用未打开时</string>
+    <string name="wear_always_wake">始终聆听</string>
+    <string name="wear_always_wake_detail">屏幕熄灭时也聆听，更耗电</string>
+    <string name="wear_charging_wake">充电时始终聆听</string>
+    <string name="wear_charging_wake_detail">充电期间始终聆听</string>
     <string name="wear_channel_wake_standby_name">唤醒词待机</string>
     <string name="wear_channel_wake_standby_description">当此手表上的后台唤醒词待机已启用时显示。</string>
     <string name="wear_wake_standby_title">唤醒词待机</string>
     <string name="wear_wake_standby_text">屏幕亮起时短暂聆听</string>
+    <string name="wear_wake_standby_text_sustained">正在聆听唤醒词，屏幕亮起或熄灭均可</string>
+    <string name="wear_wake_standby_text_unavailable">无法聆听：设备端语音识别不可用</string>
 </resources>

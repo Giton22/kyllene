@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import dev.hermeskotlin.android.wake.StandbyWords
 import dev.hermeskotlin.core.bots.Bot
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -362,10 +363,24 @@ class ChatNotifications(
         .addAction(0, str(R.string.notification_voice_end), end)
         .build()
 
-    /** The ongoing notification while background wake phrase standby is armed ([PhoneWakeService]): tap to open, or [stop]. */
-    fun wakeStandby(stop: PendingIntent): Notification = base(CHANNEL_VOICE)
+    /**
+     * The ongoing notification while background wake phrase standby is armed ([PhoneWakeService]): tap to open, or
+     * [stop]. Swiped away (Android 14 lets an ongoing one go), [dismissed] runs: standby doesn't listen unseen. It says
+     * how it listens ([words]): at screen-on, all along, in the standard standby's windows, or that it can't.
+     */
+    fun wakeStandby(stop: PendingIntent, dismissed: PendingIntent? = null, words: StandbyWords = StandbyWords.ScreenOn): Notification = base(CHANNEL_VOICE)
+        .apply { if (dismissed != null) setDeleteIntent(dismissed) }
         .setContentTitle(str(R.string.notification_wake_standby_title))
-        .setContentText(str(R.string.notification_wake_standby_text))
+        .setContentText(
+            str(
+                when (words) {
+                    StandbyWords.ScreenOn -> R.string.notification_wake_standby_text
+                    StandbyWords.Continuous -> R.string.notification_wake_standby_text_always
+                    StandbyWords.Windows -> R.string.notification_wake_standby_text_sustained
+                    StandbyWords.CantListen -> R.string.notification_wake_standby_text_unavailable
+                },
+            ),
+        )
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setOngoing(true)
         .setAutoCancel(false)
@@ -1123,6 +1138,9 @@ class ChatNotifications(
         private const val CHANNEL_REPLIES = "replies"
         private const val CHANNEL_BOTS = "bots"
         private const val CHANNEL_VOICE = "voice"
+
+        /** The channel the wake phrase standby notification ([wakeStandby]) posts in. */
+        internal const val WAKE_STANDBY_CHANNEL = CHANNEL_VOICE
         private const val CHANNEL_INBOX = "inbox"
         private const val CHANNEL_INBOX_FAILED = "inbox_failed"
 
