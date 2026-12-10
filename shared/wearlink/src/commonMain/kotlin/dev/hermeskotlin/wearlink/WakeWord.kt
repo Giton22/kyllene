@@ -126,6 +126,12 @@ const val WAKE_CLAIM_TTL_MS = 10_000L
  */
 const val WAKE_CLAIM_TIMEOUT_MS = 6_000L
 
+/** The longest recording the watch can send. */
+const val WATCH_RECORDING_MAX_MS = 60_000L
+
+/** An unused watch grant gives the watch its recording cap plus 30 seconds for profile sync and transfer. */
+const val WAKE_WATCH_SETUP_MS = WATCH_RECORDING_MAX_MS + 30_000L
+
 /** Withdrawn claims remembered, in case one comes after its withdrawal. */
 private const val WITHDRAWN_KEPT = 8
 
@@ -178,7 +184,9 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
     class WatchGrant(val node: String, val claim: WakeClaim, val chatId: String)
 
     private data class Held(val id: String, val at: Long, val watch: WatchGrant? = null,
-        val open: Boolean = watch != null, val used: Boolean = false)
+        val open: Boolean = watch != null, val used: Boolean = false, val grantedAt: Long = at) {
+        fun isOpen(now: Long): Boolean = open && (used || now - grantedAt < WAKE_WATCH_SETUP_MS)
+    }
 
     private data class State(val held: Held? = null, val discarded: List<String> = emptyList(),
         val watchEpochs: Map<String, Long> = emptyMap()) {
@@ -194,7 +202,7 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
     fun watchEpoch(node: String): Long = state.load().watchEpoch(node)
 
     fun claimWatch(node: String, claim: WakeClaim, chatId: String, at: Long, epoch: Long): Boolean =
-        claim(Held(claim.id, at, WatchGrant(node, claim, chatId)), epoch)
+        claim(Held(claim.id, at, WatchGrant(node, claim, chatId), grantedAt = now()), epoch)
 
     private fun claim(next: Held, epoch: Long = 0L): Boolean {
         while (true) {
@@ -206,7 +214,7 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
             if (current != null) {
                 // Within the claim's time of the one held (the same utterance), or before it, or the start it won still
                 // going: the first stands.
-                if (next.at - current.at < WAKE_CLAIM_TTL_MS || current.open || stillGoing(current.id)) return false
+                if (next.at - current.at < WAKE_CLAIM_TTL_MS || current.isOpen(now()) || stillGoing(current.id)) return false
             }
             if (state.compareAndSet(before, before.copy(held = next))) return true
         }
@@ -216,14 +224,14 @@ class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, privat
     fun takeWatch(node: String, id: String): WatchGrant? {
         while (true) {
             val before = state.load()
-            val current = before.held?.takeIf { it.id == id && it.open && !it.used } ?: return null
+            val current = before.held?.takeIf { it.id == id && !it.used && it.isOpen(now()) } ?: return null
             val grant = current.watch?.takeIf { it.node == node } ?: return null
             // Keep the id after the hold ends too, so a late retry of the claim cannot reset its use.
             if (state.compareAndSet(before, before.copy(held = current.copy(used = true), discarded = before.discarding(id)))) return grant
         }
     }
 
-    fun isOpen(grant: WatchGrant): Boolean = state.load().held?.let { it.watch === grant && it.open } == true
+    fun isOpen(grant: WatchGrant): Boolean = state.load().held?.let { it.watch === grant && it.isOpen(now()) } == true
 
     /** Stops holding a watch's grant open; the ordinary time for deduplicating an utterance still applies. */
     fun closeWatch(node: String, matches: (String) -> Boolean = { true }) =

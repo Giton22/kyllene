@@ -63,8 +63,7 @@ class WakeInAppStartTest {
         setField(app.link, "profileSync", true)
         app.store.setChat("chat-a", "A", scope = WatchScope("https://hermes.example"))
         val recording = CompletableDeferred<ByteArray>()
-        val record: suspend ((Float) -> Unit, Long?) -> ByteArray? = { _, _ -> recording.await() }
-        setField(screen.get(), "takeRecording", record)
+        screen.get().capturedAudio = { recording.await() }
         val sent = mutableListOf<WatchAsk>()
         val stream: suspend (String, ByteArray, () -> Boolean, () -> Unit) -> String? = { path, data, current, committing ->
             assertTrue(WearPaths.isRecording(path))

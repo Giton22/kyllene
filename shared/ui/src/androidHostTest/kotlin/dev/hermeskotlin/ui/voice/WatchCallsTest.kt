@@ -21,9 +21,11 @@ import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.wear.WatchCallLine
 import dev.hermeskotlin.core.wear.WatchOutbox
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.wearlink.CallEnd
+import dev.hermeskotlin.wearlink.CallEvents
 import dev.hermeskotlin.wearlink.CallPhase
 import dev.hermeskotlin.wearlink.CallPicture
 import dev.hermeskotlin.wearlink.CallStart
@@ -149,6 +151,7 @@ class WatchCallsTest {
         chatExists: () -> Boolean = { true },
         onLiveStatus: () -> Unit = {},
         liveSdp: String = "v=0",
+        onLiveRequest: suspend () -> Unit = {},
     ): Harness {
         val bg = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val liveRequested = CompletableDeferred<Unit>()
@@ -168,6 +171,7 @@ class WatchCallsTest {
                     }
                     "/api/audio/voice-live/session" -> {
                         liveRequested.complete(Unit)
+                        onLiveRequest()
                         respond("""{"transport":{"sdp":"$liveSdp"}}""", HttpStatusCode.OK, jsonHeaders)
                     }
                     "/api/sessions/tip" -> respond("""{"session_id":"tip","messages":[]}""", HttpStatusCode.OK, jsonHeaders)
@@ -266,7 +270,7 @@ class WatchCallsTest {
     }
 
     @Test
-    fun aDuplicateWakeCallWhileTheFirstIsStartingLeavesItsGrantAlone() = runBlocking {
+    fun aDuplicateWakeCallWhileTheFirstIsStartingSendsNoUpdate() = runBlocking {
         val connecting = CompletableDeferred<Unit>()
         val proceed = CompletableDeferred<Unit>()
         val outbox = RecordingOutbox { path, data ->
@@ -284,10 +288,15 @@ class WatchCallsTest {
             h.calls.start("watch", start)
             withTimeout(5_000) { connecting.await() }
             h.calls.start("watch", start)
-            waitUntil { outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+            h.calls.start("watch", start.copy(backgroundWake = true, wakeClaim = null))
+            // An unrelated event gets a reply after the duplicates have reached the call dispatcher.
+            h.calls.events("watch", CallEvents("after-duplicates", 1, emptyList()))
+            waitUntil { outbox.callUpdates().any { it.callId == "after-duplicates" } }
+            assertTrue(outbox.callUpdates().none { it.callId == start.id })
 
             proceed.complete(Unit)
             waitUntil { outbox.callUpdates().any { it.phase == CallPhase.Live } }
+            assertTrue(outbox.callUpdates().none { it.callId == start.id && it.phase == CallPhase.Ended })
         } finally {
             h.close()
         }
@@ -304,6 +313,25 @@ class WatchCallsTest {
             assertTrue(deleted.isCompleted)
             assertFalse(h.liveRequested.isCompleted)
             assertFalse(h.outbox.callUpdates().any { it.phase == CallPhase.Live })
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun wakeCallForAChatDeletedWhileTheLiveAnswerIsInFlightNeverGoesLive() = runBlocking {
+        val deleted = CompletableDeferred<Unit>()
+        val h = harness(chatExists = { !deleted.isCompleted }, onLiveRequest = { deleted.await() })
+        try {
+            h.calls.start("watch", h.grantedWakeCall())
+            withTimeout(5_000) { h.liveRequested.await() }
+            deleted.complete(Unit)
+            waitUntil { h.outbox.callUpdates().any { it.phase == CallPhase.Ended } }
+
+            val updates = h.outbox.callUpdates()
+            assertFalse(updates.any { it.phase == CallPhase.Live })
+            assertEquals(CatalogueWatchCallWords.say(WatchCallLine.ConversationChanged),
+                updates.single { it.phase == CallPhase.Ended }.error)
         } finally {
             h.close()
         }

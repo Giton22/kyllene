@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.annotation.RequiresPermission
+import dev.hermeskotlin.wearlink.WATCH_RECORDING_MAX_MS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -83,7 +84,7 @@ class WatchRecorder {
                     quietSince = -1
                 }
                 if (!heard && elapsed >= IDLE_MS) break
-                if (elapsed >= MAX_MS) break
+                if (elapsed >= WATCH_RECORDING_MAX_MS) break
             }
         } finally {
             runCatching { record.stop() }
@@ -124,6 +125,5 @@ class WatchRecorder {
         private const val SPEECH_LEVEL = 0.025f
         private const val SILENCE_MS = 1_250L
         private const val IDLE_MS = 8_000L
-        private const val MAX_MS = 60_000L
     }
 }
