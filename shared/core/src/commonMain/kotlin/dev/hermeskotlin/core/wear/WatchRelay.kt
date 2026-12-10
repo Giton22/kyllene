@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.chat.TurnVoices
 import dev.hermeskotlin.core.chat.toolInProgress
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -79,6 +80,7 @@ import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.concurrent.atomics.updateAndFetch
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 
 /** How the relay reaches the watch: the platform's Data Layer, or a fake in tests. */
@@ -125,7 +127,6 @@ class WatchRelay(
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
     private val _busy = MutableStateFlow(false)
-    private val _asking = MutableStateFlow(false)
 
     /** A watch ask is being answered or read aloud, or a call is on; the app keeps its connection up meanwhile. */
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -134,7 +135,6 @@ class WatchRelay(
     val laterReplies: WatchLater = object : WatchLater {
         override val session get() = this@WatchRelay.session
         override val busy get() = this@WatchRelay.busy
-        override val asking: StateFlow<Boolean> = _asking.asStateFlow()
 
         override suspend fun tellLater(node: String, chatId: String?, text: String, gateway: GatewayUrl, profile: String?, wanted: () -> Boolean) =
             this@WatchRelay.tellLater(node, chatId, text, gateway, profile, wanted)
@@ -168,7 +168,6 @@ class WatchRelay(
         while (true) {
             val isAsking = askingNow.load()
             val wanted = wantsBusy(isAsking)
-            _asking.value = isAsking
             _busy.value = wanted
             if (isAsking == askingNow.load() && wanted == wantsBusy(isAsking)) return
         }
@@ -730,8 +729,16 @@ class WatchRelay(
 
         // The reply as it streams, a few times a second at most: each update is a whole message to the watch.
         // Its own job, joined, so its last tell can't race the final one below for the next seq.
+        val voiceOwner = coroutineContext[Job]!!
+        var voicedTurn: TurnVoices.Key? = null
         val streaming = scope.launch {
-            session.state.map(::progressOf).distinctUntilChanged().conflate().collect { progress ->
+            session.state.map { chat ->
+                if (ask.speak && voicedTurn == null && chat.running && chat.voiceTurn != null) {
+                    voicedTurn = chat.voiceTurn
+                    session.turnVoices.claim(voicedTurn, session, voiceOwner)
+                }
+                progressOf(chat)
+            }.distinctUntilChanged().conflate().collect { progress ->
                 tell(
                     last.copy(
                         phase = progress.phase,
@@ -768,10 +775,13 @@ class WatchRelay(
         }
         val replyText = reply?.text.orEmpty()
         // Only punctuation left ("?!", say) has no words to voice and makes no pieces: nothing to read, not "coming".
-        val spoken = if (ask.speak && reply?.outcome != TurnOutcome.Interrupted) speakableText(replyText).takeIf(::hasWordsToSay).orEmpty() else ""
+        val spoken = if (ask.speak && reply?.outcome != TurnOutcome.Interrupted && session.turnVoices.claim(voicedTurn, session, voiceOwner)) {
+            speakableText(replyText).takeIf(::hasWordsToSay).orEmpty()
+        } else ""
         tell(done.copy(phase = ReplyPhase.Done, text = clipForWatch(replyText), speech = if (spoken.isEmpty()) ReplySpeech.Off else ReplySpeech.Coming))
-        if (spoken.isNotEmpty() && !speak(node, ask.id, spoken, gateway, profile)) {
-            tell(last.copy(speech = ReplySpeech.Unavailable))
+        if (spoken.isNotEmpty()) {
+            if (!speak(node, ask.id, spoken, gateway, profile)) tell(last.copy(speech = ReplySpeech.Unavailable))
+            session.turnVoices.spoken(voicedTurn, voiceOwner)
         }
     }
 

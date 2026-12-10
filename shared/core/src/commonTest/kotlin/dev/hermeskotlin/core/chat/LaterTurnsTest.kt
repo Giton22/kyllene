@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -108,6 +109,27 @@ class LaterTurnsTest {
     private fun rows(vararg row: String) = """{"session_id":"stored-1","messages":[${row.joinToString(",")}]}"""
     private val prompt6 = """{"id":6,"role":"user","content":"Remind me in 15 minutes"}"""
     private val ack7 = """{"id":7,"role":"assistant","content":"Set."}"""
+
+    @Test
+    fun twoSessionsOnTheSameConnectionShareALegacyVoiceTurnKey() = runTest(timeout = 10.seconds) {
+        assertSharedVoiceTurnKey(rig(canonical = false), event("message.start", "rt1"))
+    }
+
+    @Test
+    fun twoSessionsOnTheSameConnectionShareAnAuthorityVoiceTurnKey() = runTest(timeout = 10.seconds) {
+        assertSharedVoiceTurnKey(rig(canonical = true), stamped("message.start", "own", 2, "{}"))
+    }
+
+    private suspend fun TestScope.assertSharedVoiceTurnKey(r: Rig, start: String) {
+        val watch = ChatSession(FakeGateway.URL, "stored-1", "Chat", r.gw.connection, SessionsApi(r.gw.client), backgroundScope)
+        watch.start()
+        watch.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+
+        r.socket.push(start)
+        val phoneTurn = assertNotNull(r.chat.state.first { it.running }.voiceTurn)
+        val watchTurn = assertNotNull(watch.state.first { it.running }.voiceTurn)
+        assertEquals(phoneTurn, watchTurn)
+    }
 
     @Test
     fun theAcknowledgementIsToldAsOwnAndALaterTurnTheGatewayStartsTellsItsFinalByItsAdmission() = runTest(timeout = 10.seconds) {

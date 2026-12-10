@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.TurnVoices
 import dev.hermeskotlin.core.chat.VoiceLiveTurn
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.voice.LiveCommands
@@ -406,15 +407,21 @@ internal class LiveConversation(
      * Feeds the voice the replies to the prompt [askedKey] as they stream, until its turn ends. [alreadySaid] is
      * what of each reply was there before, not to be said again.
      */
-    private suspend fun relayTurn(id: String?, askedKey: String?, alreadySaid: List<String> = emptyList()) {
+    private suspend fun relayTurn(
+        id: String?, askedKey: String?, alreadySaid: List<String> = emptyList(), resumedTurn: TurnVoices.Key? = null,
+    ) {
         fun asked(chat: ChatState) = chat.messages.indexOfFirst { it.key == askedKey }.takeIf { it >= 0 }
             ?: chat.messages.indexOfLast { it is ChatMessage.User }
         // The markdown spoken so far of each reply of the turn, in order. A reply reloaded from history that
         // no longer starts with it counts as spoken, so nothing is said twice.
         val spoken = alreadySaid.toMutableList()
+        val owner = currentCoroutineContext().job
+        var turn = resumedTurn
         var spokeAny = false
         var tool: String? = null
         session.state.first { chat ->
+            if (turn == null) turn = chat.voiceTurn
+            if (!session.turnVoices.claim(turn, session, owner)) return@first !chat.running
             val asked = asked(chat)
             val replies = if (asked < 0) emptyList() else chat.messages.drop(asked + 1).filterIsInstance<ChatMessage.Assistant>()
             val running = replies.lastOrNull()?.tools?.lastOrNull { it.running }?.let { it.detail ?: it.name }
@@ -432,7 +439,10 @@ internal class LiveConversation(
                 if (end > from) spokeAny = speak(id, reply.text.substring(from, end)) || spokeAny
                 if (i < spoken.size) spoken[i] = reply.text.substring(0, end) else spoken += reply.text.substring(0, end)
             }
-            if (!chat.running && !spokeAny) send(LiveCommands.thinking(nextId("think"), id, "Hermes finished that request without a spoken result."))
+            if (!chat.running) {
+                if (spokeAny) session.turnVoices.spoken(turn, owner)
+                else send(LiveCommands.thinking(nextId("think"), id, "Hermes finished that request without a spoken result."))
+            }
             !chat.running
         }
     }
@@ -550,8 +560,10 @@ internal class LiveConversation(
         }
         if (answer == null) return send(LiveCommands.commentary(nextId("say"), id, "That wasn't clear. ${askPrompt(request)}"))
         // Before the answer goes: the turn's replies so far were there before it, and aren't said again.
-        val askedKey = session.state.value.messages.lastOrNull { it is ChatMessage.User }?.key
-        val before = session.state.value.messages.let { messages ->
+        val chat = session.state.value
+        val turn = session.turnVoices.forAnswer(session, chat, request)
+        val askedKey = chat.messages.lastOrNull { it is ChatMessage.User }?.key
+        val before = chat.messages.let { messages ->
             val from = messages.indexOfLast { it.key == askedKey }
             messages.drop(from + 1).filterIsInstance<ChatMessage.Assistant>().map { it.text }
         }
@@ -583,7 +595,7 @@ internal class LiveConversation(
         delegationId = id
         delegation = currentCoroutineContext().job
         try {
-            relayTurn(id, askedKey, before)
+            relayTurn(id, askedKey, before, resumedTurn = turn)
         } finally {
             if (delegationId == id) {
                 delegationId = null

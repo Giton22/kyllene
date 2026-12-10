@@ -314,13 +314,10 @@ class LatestVoiceReplies(
         entry.told.addLast(key)
         while (entry.told.size > TOLD_KEPT) entry.told.removeFirst()
         if (turn.own) {
+            if (turn.voiceClaimed) return
             val node = entry.watch
             val alreadyVoiced = if (node == null) {
-                VoicedChats.voices(chat, null) || watch()?.let { relay ->
-                    // The watch ask still reads its reply after a clarification answered on the phone.
-                    val watchChat = relay.session.value
-                    relay.asking.value && watchChat != null && same(chat, watchChat) && !VoicedChats.watchCall(chat)
-                } == true
+                VoicedChats.voices(chat, null)
             } else {
                 VoicedChats.call(chat, node) != null || watch()?.session?.value === chat && !entry.inWatchCall
             }

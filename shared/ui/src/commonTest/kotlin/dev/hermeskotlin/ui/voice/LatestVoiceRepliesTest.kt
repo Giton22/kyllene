@@ -2,15 +2,24 @@ package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.AuthUser
+import dev.hermeskotlin.core.auth.NativeSession
+import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.bots.BotChats
+import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.SessionsApi
+import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
@@ -22,6 +31,10 @@ import dev.hermeskotlin.core.voice.SpokenAudio
 import dev.hermeskotlin.core.voice.VoiceActivity
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.wear.WatchLater
+import dev.hermeskotlin.core.wear.WatchOutbox
+import dev.hermeskotlin.core.wear.WatchRelay
+import dev.hermeskotlin.wearlink.WatchAsk
+import dev.hermeskotlin.wearlink.WearPaths
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
@@ -41,11 +54,15 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -113,8 +130,12 @@ class LatestVoiceRepliesTest {
             inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"$session"$stamp,"payload":$payload}}""")
         }
 
-        fun clarify() {
-            inbound.trySend("""{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"rt9","question":"When should I remind you?"}}""")
+        fun clarify(admission: String? = null) {
+            if (admission == null) {
+                inbound.trySend("""{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"rt9","question":"When should I remind you?"}}""")
+            } else {
+                event("clarify.request", """{"prompt_id":"srq-1","question":"When should I remind you?","execution_generation":2}""", admission)
+            }
         }
 
         /** A turn the gateway starts in the chat on its own (a background process finishing), ending in [text]. */
@@ -283,7 +304,6 @@ class LatestVoiceRepliesTest {
     private class Watch : WatchLater {
         override val session = MutableStateFlow<ChatSession?>(null)
         override val busy = MutableStateFlow(false)
-        override val asking = MutableStateFlow(false)
         val told = MutableStateFlow<List<String>>(emptyList())
         /** The calls asked of the watch, as "node chat". */
         val calls = MutableStateFlow<List<String>>(emptyList())
@@ -328,6 +348,8 @@ class LatestVoiceRepliesTest {
         val keeper: Keeper,
         val connection: GatewayConnection,
         val watch: Watch,
+        val relay: WatchRelay?,
+        val watchPlayer: Player,
         /** Sessions the reader opened itself to follow its chat. */
         val reopened: MutableList<ChatSession>,
     )
@@ -342,13 +364,19 @@ class LatestVoiceRepliesTest {
     private val enabled = MutableStateFlow(true)
     private val outcomes = MutableStateFlow<List<LatestVoiceReplies.Outcome>>(emptyList())
 
-    private suspend fun TestScope.rig(authority: Boolean = false, history: String = rows(), live: Boolean = false): Rig {
+    private suspend fun TestScope.rig(
+        authority: Boolean = false, history: String = rows(), live: Boolean = false, watchAsk: Boolean = false,
+    ): Rig {
         val rest = Rest(this).also {
             it.history = history
             if (live) it.liveMode = "gpt-live"
         }
         val socket = Socket(authority)
-        val connection = GatewayConnection(AuthApi(rest.client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> socket }, backgroundScope)
+        val store = InMemoryKeyValueStore()
+        val tokens = NativeTokens(store)
+        if (watchAsk) tokens.set(url, NativeSession("test-access", "test-refresh"))
+        val auth = AuthApi(rest.client, PersistentCookiesStorage(store), tokens)
+        val connection = GatewayConnection(auth, { _, _ -> socket }, backgroundScope)
         connection.start(url)
         connection.state.first { it is ConnectionState.Connected }
         val sessions = SessionsApi(rest.client)
@@ -363,12 +391,14 @@ class LatestVoiceRepliesTest {
             Call().also { call -> readerCalls.update { it + call } }
         }
         val watch = Watch()
+        val watchPlayer = Player()
+        var relay: WatchRelay? = null
         val reopened = mutableListOf<ChatSession>()
         val reader = LatestVoiceReplies(
             readerVoice, backgroundScope, enabled,
             account = { accountGate?.await(); if (accountUnknown) error("The gateway is out of reach"); account },
             talksLive = { _, _ -> rest.liveMode == "gpt-live" },
-            watch = { watch },
+            watch = { relay?.laterReplies ?: watch },
             host = host,
             reopen = { gateway, storedId, profile ->
                 if (gateway != url) {
@@ -382,13 +412,32 @@ class LatestVoiceRepliesTest {
             },
             onOutcome = { outcomes.update { all -> all + it } },
         )
+        if (watchAsk) {
+            val gateways = GatewayRepository(store).apply { save(SavedGateway(url.value)) }
+            val bots = BotsApi(connection)
+            val outbox = object : WatchOutbox {
+                override suspend fun send(node: String, path: String, data: ByteArray) = true
+
+                override suspend fun stream(node: String, path: String, data: ByteArray): Boolean {
+                    val clip = WearPaths.parseSpeech(path) ?: return false
+                    watchPlayer.play(SpokenAudio(data, clip.mimeType))
+                    return true
+                }
+            }
+            relay = WatchRelay(
+                gateways, auth, ProfileStore(store), connection, sessions, audio, host, backgroundScope,
+                outbox, bots, BotChats(bots), SettingsStore(store, backgroundScope), ProfilesApi(rest.client),
+                latestInput = reader,
+            )
+        }
         val microphone = Microphone()
         val chatPlayer = Player()
         val screenCalls = MutableStateFlow<List<Call>>(emptyList())
         val chatVoice = VoiceController(audio, microphone, chatPlayer, backgroundScope, backgroundScope, latestInput = reader) {
             Call().also { call -> screenCalls.update { it + call } }
         }
-        return Rig(host, chat, socket, rest, chatVoice, microphone, chatPlayer, screenCalls, reader, readerVoice, readerPlayer, readerCalls, keeper, connection, watch, reopened)
+        return Rig(host, chat, socket, rest, chatVoice, microphone, chatPlayer, screenCalls, reader, readerVoice, readerPlayer,
+            readerCalls, keeper, connection, watch, relay, watchPlayer, reopened)
     }
 
     private suspend fun TestScope.openChat(connection: GatewayConnection, rest: Rest, stored: String, runtime: String): ChatSession {
@@ -571,7 +620,6 @@ class LatestVoiceRepliesTest {
         runCurrent()
         r.watch.session.value = r.chat
         r.watch.busy.value = true
-        assertFalse(r.watch.asking.value)
 
         r.socket.turn("Done, it's set for 3 pm.")
         settled(r.chat)
@@ -633,15 +681,64 @@ class LatestVoiceRepliesTest {
     }
 
     @Test
-    fun aBusyWatchAskKeepsItsReplyAfterASpokenClarificationOnThePhone() = runTest {
-        val r = rig()
-        val watchChat = openChat(r.connection, r.rest, "stored-9", "rt9")
-        r.watch.session.value = watchChat
-        r.watch.busy.value = true
-        r.watch.asking.value = true
-        assertTrue(watchChat.send("Remind me in 15 minutes"))
+    fun aWatchAskKeepsItsFinalWhileThePhoneVoiceChatStaysOpenAfterClarifying() = runTest {
+        val r = rig(watchAsk = true)
+        answerWatchAskInPhoneVoiceChat(r)
+
+        r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""")
+        r.watchPlayer.started.first { it.isNotEmpty() }
+        runCurrent()
+        assertEquals(listOf(CLARIFIED_FINAL), r.watchPlayer.started.value)
+        assertEquals(listOf("When should I remind you?"), r.chatPlayer.started.value)
+        assertTrue(r.readerPlayer.started.value.isEmpty())
+        assertEquals(VoicePhase.Listening, r.chatVoice.chat.value.phase)
+        r.chatVoice.stopChat()
+    }
+
+    @Test
+    fun aWatchAskKeepsItsFinalWhenThePhoneVoiceChatEndsAfterClarifying() = runTest {
+        val r = rig(watchAsk = true)
+        answerWatchAskInPhoneVoiceChat(r)
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        runCurrent()
+
+        val phoneFinal = async(start = CoroutineStart.UNDISPATCHED) {
+            r.chat.laterTurns.filterIsInstance<ChatSession.LaterTurn.Final>().first()
+        }
+        val outcomesBeforeFinal = outcomes.value
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Off), outcomesBeforeFinal)
+        r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""")
+        r.watchPlayer.started.first { it.isNotEmpty() }
+        runCurrent()
+        assertEquals(listOf(CLARIFIED_FINAL), r.watchPlayer.started.value)
+        assertEquals(listOf("When should I remind you?"), r.chatPlayer.started.value)
+        assertTrue(r.readerPlayer.started.value.isEmpty())
+        assertTrue(r.readerCalls.value.isEmpty())
+        assertTrue(phoneFinal.await().voiceClaimed)
+        assertEquals(outcomesBeforeFinal, outcomes.value)
+        assertSame(r.chat, r.reader.armedChat)
+
+        // The next request is spoken on the phone, and its final arrives after hanging up again.
+        r.chatVoice.startChat(r.chat, url, null)
+        r.microphone.say()
+        r.socket.submits.first { it == 2 }
+        runCurrent()
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        runCurrent()
+
+        r.socket.turn("Tomorrow at 9.")
+        outcome(2)
+        runCurrent()
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Off, LatestVoiceReplies.Outcome.Read), outcomes.value)
+        assertEquals(listOf("Tomorrow at 9."), r.readerPlayer.started.value)
+    }
+
+    private suspend fun TestScope.answerWatchAskInPhoneVoiceChat(r: Rig) {
+        r.relay!!.ask("node-1", WatchAsk("ask-1", "Remind me in 15 minutes", "stored-9", speak = true))
+        r.socket.submits.first { it == 1 }
         r.socket.event("message.start")
-        r.chat.state.first { it.running }
         r.socket.clarify()
         r.chat.state.first { it.inputRequests.isNotEmpty() }
         r.chatVoice.startChat(r.chat, url, null)
@@ -651,21 +748,138 @@ class LatestVoiceRepliesTest {
         runCurrent()
         assertSame(r.chat, r.reader.armedChat)
         assertEquals(1, r.socket.submits.value)
+    }
 
-        r.chatVoice.stopChat()
-        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+    @Test
+    fun aWatchCallKeepsItsFinalAfterThePhoneAnswersAndHangsUp() = runTest {
+        val r = rig(live = true)
+        withWatchCall(r) { watchCall, _ ->
+            startWatchTurn(r, watchCall)
+            val phoneCall = answerInPhoneCall(r)
+            r.chatVoice.stopChat()
+            r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+            runCurrent()
+
+            r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""")
+            watchCall.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull == CLARIFIED_FINAL } }
+            runCurrent()
+            // If the automatic reader opened a second call, let its voice receive the result as well.
+            r.readerCalls.value.forEach { it.receive(LIVE_STARTED) }
+            runCurrent()
+            assertEquals(1, watchCall.told().count { it == CLARIFIED_FINAL })
+            assertEquals(0, phoneCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertEquals(0, r.readerCalls.value.sumOf { call -> call.told().count { it.endsWith(CLARIFIED_FINAL) } })
+            assertTrue(r.readerCalls.value.isEmpty())
+            assertTrue(r.readerPlayer.started.value.isEmpty())
+            assertTrue(r.rest.said.isEmpty())
+        }
+    }
+
+    @Test
+    fun aPhoneCallThatOnlyAnswersTheClarificationLeavesTheFinalToTheWatchCall() = runTest {
+        val r = rig(authority = true, live = true, history = rows("""{"id":1,"role":"user","content":"Remind me in 15 minutes"}"""))
+        withWatchCall(r) { watchCall, _ ->
+            startWatchTurn(r, watchCall, admission = "own1")
+            val phoneCall = answerInPhoneCall(r, admission = "own1")
+
+            r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""", admission = "own1")
+            watchCall.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull == CLARIFIED_FINAL } }
+            runCurrent()
+            assertEquals(1, watchCall.told().count { it == CLARIFIED_FINAL })
+            assertEquals(0, phoneCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertTrue(r.readerCalls.value.isEmpty())
+            assertTrue(r.readerPlayer.started.value.isEmpty())
+            r.chatVoice.stopChat()
+        }
+    }
+
+    @Test
+    fun aWatchCallThatHangsUpLeavesTheClarifiedFinalToThePhoneCall() = runTest {
+        val r = rig(live = true, history = rows("""{"id":1,"role":"user","content":"Remind me in 15 minutes"}"""))
+        withWatchCall(r) { watchCall, hangUp ->
+            startWatchTurn(r, watchCall)
+            val phoneCall = answerInPhoneCall(r)
+            hangUp()
+
+            r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""")
+            phoneCall.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull == CLARIFIED_FINAL } }
+            runCurrent()
+            assertEquals(1, phoneCall.told().count { it == CLARIFIED_FINAL })
+            assertEquals(0, watchCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertTrue(r.readerCalls.value.isEmpty())
+            assertTrue(r.readerPlayer.started.value.isEmpty())
+            assertTrue(r.rest.said.isEmpty())
+            r.chatVoice.stopChat()
+        }
+    }
+
+    @Test
+    fun anIdleWatchCallLeavesTheClarifiedFinalForTheAutomaticPhoneCall() = runTest {
+        val r = rig(live = true)
+        withWatchCall(r) { watchCall, _ ->
+            r.socket.event("message.start")
+            r.chat.state.first { it.running }
+            val phoneCall = answerInPhoneCall(r)
+            r.chatVoice.stopChat()
+            r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+            runCurrent()
+
+            r.socket.event("message.complete", """{"text":"$CLARIFIED_FINAL","status":"complete"}""")
+            val readerCall = r.readerCalls.first { it.isNotEmpty() }.single()
+            readerCall.receive(LIVE_STARTED)
+            assertEquals(listOf(LatestVoiceReplies.Outcome.Called), outcome(1))
+            assertEquals(1, readerCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertEquals(0, watchCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertEquals(0, phoneCall.told().count { it.endsWith(CLARIFIED_FINAL) })
+            assertTrue(r.rest.said.isEmpty())
+        }
+    }
+
+    private suspend fun TestScope.withWatchCall(r: Rig, test: suspend (Call, suspend () -> Unit) -> Unit) {
+        val watchChat = openChat(r.connection, r.rest, "stored-9", "rt9")
+        val call = Call()
+        val conversation = LiveConversation(call, watchChat, MutableStateFlow(VoiceChatState(VoicePhase.Connecting, live = true)))
+        conversation.follow(SpokenInputs(r.reader, url, null, watch = "node-1"))
+        r.watch.session.value = watchChat
+        r.watch.busy.value = true
+        VoicedChats.on(call, watchChat, conversation, watch = "node-1")
+        val running = backgroundScope.launch { conversation.run { } }
+        call.receive(LIVE_STARTED)
+        val hangUp: suspend () -> Unit = {
+            running.cancelAndJoin()
+            VoicedChats.off(call)
+            r.watch.busy.value = false
+        }
+        try {
+            test(call, hangUp)
+        } finally {
+            hangUp()
+        }
+    }
+
+    private suspend fun TestScope.startWatchTurn(r: Rig, call: Call, admission: String? = null) {
+        call.receive("""{"type":"session.input_transcript.delta","delta":"Remind me in 15 minutes","start_ms":0,"end_ms":900}""")
+        call.receive("""{"type":"session.delegation.created","delegation":{"id":"watch-turn"}}""")
+        r.socket.submits.first { it == 1 }
+        r.socket.event("message.start", admission = admission)
+        r.chat.state.first { it.running }
         runCurrent()
-        r.socket.event("message.complete", """{"text":"Set for 3:15.","status":"complete"}""")
-        settled(r.chat)
-        assertTrue(r.readerPlayer.started.value.isEmpty())
-        assertSame(r.chat, r.reader.armedChat)
+    }
 
-        r.watch.busy.value = false
-        r.watch.asking.value = false
-        assertTrue(r.chat.send("And tomorrow?"))
-        r.socket.turn("Tomorrow at 9.")
-        assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcome(1))
-        assertEquals(listOf("Tomorrow at 9."), r.readerPlayer.started.value)
+    private suspend fun TestScope.answerInPhoneCall(r: Rig, admission: String? = null): Call {
+        r.socket.clarify(admission)
+        r.chat.state.first { it.inputRequests.isNotEmpty() }
+        r.chatVoice.startChat(r.chat, url, null)
+        val call = r.screenCalls.first { it.isNotEmpty() }.single()
+        call.receive(LIVE_STARTED)
+        call.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull?.contains("When should I remind you?") == true } }
+        call.receive("""{"type":"session.output_transcript.delta","delta":"When should I remind you?","start_ms":1000,"end_ms":1700}""")
+        call.receive("""{"type":"session.input_transcript.delta","delta":"At 3:15.","start_ms":2000,"end_ms":2600}""")
+        call.receive("""{"type":"session.delegation.created","delegation":{"id":"phone-answer"}}""")
+        r.chat.state.first { it.inputRequests.isEmpty() }
+        runCurrent()
+        assertSame(r.chat, r.reader.armedChat)
+        return call
     }
 
     @Test
@@ -1480,6 +1694,9 @@ class LatestVoiceRepliesTest {
     }
 
     private companion object {
+        const val LIVE_STARTED = """{"type":"session.started","session":{"id":"live-1"}}"""
+        const val CLARIFIED_FINAL = "Set for 3:15."
+
         /** A cron result as the gateway stores it in a local chat: an `internal_notification` note whose producer is `cron`. */
         fun note(id: Long, body: String): String {
             val text = "Cronjob Response: reminder\n(job_id: 0a1b2c3d4e5f)\n-------------\n\n$body"

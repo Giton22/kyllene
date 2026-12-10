@@ -12,9 +12,6 @@ interface WatchLater {
     /** The watch's own ask or call is going on. */
     val busy: StateFlow<Boolean>
 
-    /** The watch's own ask is being answered or read aloud. */
-    val asking: StateFlow<Boolean>
-
     /**
      * Tells the watch [node] a reply that came later in its chat [chatId], while it's still [wanted]; false when it
      * couldn't be sent or wasn't wanted any more.

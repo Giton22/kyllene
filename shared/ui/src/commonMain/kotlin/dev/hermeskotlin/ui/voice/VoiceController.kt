@@ -761,6 +761,10 @@ class VoiceController(
         streamed: Boolean,
     ): Turn {
         val pointedAt = mutableSetOf<String>()
+        val opening = session.state.value
+        val voiceTurn = opening.inputRequests.firstOrNull(VoiceAnswers::canAsk)?.let {
+            session.turnVoices.forAnswer(session, opening, it)
+        }
         var stopped = false
         while (true) {
             // The microphone listens over the agent at work, but not while it asks: that takes the microphone itself. Nor
@@ -807,7 +811,7 @@ class VoiceController(
             streamed -> speakableText(unsentSpeech(voicedSoFar, speakableSoFar(replyText(messages, from), complete = true)))
             else -> (messages.drop(from).lastOrNull { it is ChatMessage.Assistant } as? ChatMessage.Assistant)?.text?.let(::speakableText).orEmpty()
         }.trim()
-        if (text.isEmpty()) return Turn.Done
+        if (text.isEmpty() || session.turnVoices.claimed(voiceTurn)) return Turn.Done
 
         // An error left from asking (an unclear last try, answered elsewhere after) isn't this reading's.
         _chat.update { it.copy(phase = VoicePhase.Speaking, caption = text, captionIsVoice = true, error = null) }
@@ -1450,9 +1454,6 @@ internal object VoicedChats {
     /** The live call going on in [chat]'s conversation on the [watch] (null: the phone), if one does. */
     fun call(chat: ChatSession, watch: String?): LiveConversation? =
         all.value.lastOrNull { it.call != null && it.watch == watch && same(it.chat, chat) }?.call
-
-    /** Whether a live call goes on in [chat] on any watch. */
-    fun watchCall(chat: ChatSession): Boolean = all.value.any { it.call != null && it.watch != null && same(it.chat, chat) }
 
     private fun same(a: ChatSession, b: ChatSession): Boolean {
         if (a === b) return true

@@ -205,9 +205,9 @@ class ChatSession(
     sealed interface LaterTurn {
         /**
          * [identity] is the turn's admission or the note's stored row; a legacy gateway's turn has only its place. [own]:
-         * the reply to a turn this device sent or resumed by voice.
+         * the reply to a turn this device sent or resumed by voice. [voiceClaimed]: a voice already has this turn's reply.
          */
-        data class Final(val identity: String, val body: String, val own: Boolean = false) : LaterTurn
+        data class Final(val identity: String, val body: String, val own: Boolean = false, val voiceClaimed: Boolean = false) : LaterTurn
 
         /** Someone else's input (another device's prompt), or one this socket can't tell from one. */
         data object OtherInput : LaterTurn
@@ -225,7 +225,12 @@ class ChatSession(
     /** [LaterTurn]s as they happen; a collector sees only what happens after it started collecting. */
     val laterTurns: SharedFlow<LaterTurn> = _laterTurns.asSharedFlow()
 
-    private data class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean, val note: Boolean = false)
+    val turnVoices: TurnVoices get() = connection.turnVoices
+
+    private data class LiveStart(
+        val key: String, val client: JsonRpcClient, val voiceTurn: TurnVoices.Key,
+        val own: Boolean, val gateways: Boolean, val note: Boolean = false,
+    )
 
     /** A legacy gateway's turn whose start this socket saw last: known only by being the one running. Under [streamMutex]. */
     private var legacyStart: LiveStart? = null
@@ -3323,7 +3328,7 @@ class ChatSession(
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
         if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) return
-        observeLaterTurns(event)
+        val voiceTurn = observeLaterTurns(event)
         if (event.type == "session.info" || event.type == "session.updated") {
             val payload = event.payload as? JsonObject
             // A receipt names its session; only ever forward, as a replayed older one must not rewind it.
@@ -3344,7 +3349,14 @@ class ChatSession(
             stashedTurnStartedAtMillis = null
             rebuiltToolIds = emptySet()
         }
-        _state.update { it.reduce(event, now, toolStartedAt) }
+        _state.update { previous ->
+            val next = previous.reduce(event, now, toolStartedAt)
+            when (event.type) {
+                "message.start" -> next.copy(voiceTurn = voiceTurn)
+                "message.complete" -> next.copy(voiceTurn = null)
+                else -> next
+            }
+        }
         when (event.type) {
             // Timed here, not on screen, so it ends on time even while the chat isn't showing. A notice that
             // replaced this one by the time it runs out has its own timer.
@@ -3890,17 +3902,21 @@ class ChatSession(
      * and so is one when a note's own turn (`display_kind` `internal_notification`) starts or ends. Failed turns tell no
      * final. Called under [streamMutex].
      */
-    private fun observeLaterTurns(event: GatewayEvent) {
-        val runtime = event.sessionId ?: return
-        val client = connectedClient() ?: return
-        if (liveRuntimeId(client) != runtime) return
+    private fun observeLaterTurns(event: GatewayEvent): TurnVoices.Key? {
+        val runtime = event.sessionId ?: return null
+        val client = connectedClient() ?: return null
+        if (liveRuntimeId(client) != runtime) return null
         val payload = event.payload as? JsonObject
         val admission = (event.admissionId ?: payload.string("admission_id"))?.takeIf { it.isNotBlank() }
-        val key = admission ?: if (client.sessionAuthority) return else LEGACY_TURN
+        val key = admission ?: if (client.sessionAuthority) return null else LEGACY_TURN
         when (event.type) {
             "message.start" -> {
                 val kind = payload.string("display_kind")
-                val start = LiveStart(key, client, own = ownTurnsPending > 0, gateways = !kind.isNullOrBlank(), note = kind == "internal_notification")
+                val seq = event.seq
+                val epoch = seqEpoch
+                val identity = admission ?: if (seq != null && epoch != null) TurnVoices.LegacySequence(epoch, seq) else TurnVoices.LegacyStart(event)
+                val voiceTurn = TurnVoices.Key(gateway, profile, _state.value.storedSessionId ?: runtime, identity)
+                val start = LiveStart(key, client, voiceTurn, own = ownTurnsPending > 0, gateways = !kind.isNullOrBlank(), note = kind == "internal_notification")
                 // A note arriving: the rows read on its start look for it.
                 if (start.note) noteScan++
                 if (admission == null) {
@@ -3910,6 +3926,7 @@ class ChatSession(
                     liveStarts[admission] = start
                     while (liveStarts.size > LIVE_STARTS_KEPT) liveStarts.remove(liveStarts.keys.first())
                 }
+                return admission?.let { liveStarts[it]?.voiceTurn } ?: voiceTurn
             }
             "message.complete" -> {
                 // No start seen for it (one already running on attach, say): nothing to tell, and what it stored
@@ -3917,7 +3934,7 @@ class ChatSession(
                 val start = if (admission != null) liveStarts.remove(admission) else legacyStart?.takeIf { it.client === client }
                 if (start == null) {
                     noteLosses++
-                    return
+                    return null
                 }
                 if (admission == null) legacyStart = null
                 // And on its end, for one stored after it started.
@@ -3927,7 +3944,8 @@ class ChatSession(
                 val body = payload.string("text")?.takeIf { it.isNotBlank() && !TranscriptRows.isSilence(it) }
                 fun final(own: Boolean) {
                     val words = body ?: return
-                    _laterTurns.tryEmit(LaterTurn.Final(admission?.let { "admission:$it" } ?: "legacy:$runtime:${legacyLaterTurns++}", words, own))
+                    val identity = admission?.let { "admission:$it" } ?: "legacy:$runtime:${legacyLaterTurns++}"
+                    _laterTurns.tryEmit(LaterTurn.Final(identity, words, own, voiceClaimed = own && turnVoices.claimed(start.voiceTurn)))
                 }
                 when {
                     start.own -> if (success) final(own = true)
@@ -3938,6 +3956,7 @@ class ChatSession(
                 }
             }
         }
+        return null
     }
 
     /**
@@ -4150,6 +4169,7 @@ class ChatSession(
             state.copy(
                 attachment = Attachment.Attached(runtimeId),
                 running = running,
+                voiceTurn = state.voiceTurn.takeIf { resumable },
                 turnStartedAtMillis = nextTurnStart,
                 turnStartSource = nextSource,
                 // Picking up replays the turn itself; otherwise the reply shows as far as the gateway has it,
