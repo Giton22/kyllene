@@ -15,8 +15,14 @@ import dev.hermeskotlin.core.models.SubscriptionUsage
 import dev.hermeskotlin.core.models.SubscriptionWindow
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
+import dev.hermeskotlin.ui.LocalAppLocale
+import dev.hermeskotlin.ui.applyAppLanguage
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
+import kotlin.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @OptIn(ExperimentalTestApi::class)
 class SubscriptionUsageViewTest {
@@ -64,13 +70,45 @@ class SubscriptionUsageViewTest {
 
     @Test
     fun pooledAccountsDoNotBecomeOneProviderPercentage() = runDesktopComposeUiTest(width = 360, height = 780) {
-        val accounts = listOf(SubscriptionAccount("Work", listOf(SubscriptionWindow("Weekly", 20.0))),
+        val reset = Instant.parse("2099-01-02T00:00:00Z").toEpochMilliseconds()
+        val accounts = listOf(SubscriptionAccount("Work", listOf(SubscriptionWindow("Weekly", 20.0)),
+            limited = true, resetsAtMillis = reset),
             SubscriptionAccount("", emptyList()))
         val usage = listOf(SubscriptionUsage("openai-codex", name = "Codex", accounts = accounts))
         themed { SubscriptionUsageView(usage, "Demo data", {}, {}) }
-        for (text in listOf("Subscription usage", "Work", "Account 2", "80.0% remaining · 20.0% used", "Unavailable")) {
+        for (text in listOf("Subscription usage", "Work", "Account 2", "Account limited", "80.0% remaining · 20.0% used", "Unavailable")) {
             onNodeWithText(text).assertExists()
         }
+        onNodeWithText("Resets ", substring = true).assertExists()
+    }
+
+    @Test
+    fun roundedPercentagesAreComplementaryAndLocalized() = runDesktopComposeUiTest(width = 360, height = 780) {
+        val usage = listOf(SubscriptionUsage("provider", listOf(SubscriptionWindow("Weekly", 33.35))))
+        try {
+            themed {
+                CompositionLocalProvider(LocalAppLocale provides "de") { SubscriptionUsageView(usage, null, {}, {}) }
+            }
+            onNodeWithText("66,6% verbleibend · 33,4% verbraucht").assertExists()
+        } finally {
+            applyAppLanguage(null)
+        }
+    }
+
+    @Test
+    fun resetLabelFollowsTheInjectedClockAcrossMidnightAndExpires() = runDesktopComposeUiTest(width = 360, height = 780) {
+        val midnight = LocalDate.of(2099, 1, 2).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        var now = midnight - 1000
+        val clock = object : Clock { override fun now() = Instant.fromEpochMilliseconds(now) }
+        val usage = listOf(SubscriptionUsage("provider", listOf(SubscriptionWindow("Weekly", 25.0, midnight + 2000))))
+        themed { SubscriptionUsageView(usage, null, {}, {}, clock = clock) }
+        onNodeWithText("Resets tomorrow at", substring = true).assertExists()
+        runOnIdle { now = midnight }
+        mainClock.advanceTimeBy(1000)
+        onNodeWithText("Resets at", substring = true).assertExists()
+        runOnIdle { now = midnight + 2000 }
+        mainClock.advanceTimeBy(2000)
+        onNodeWithText("Unavailable").assertExists()
     }
 
     @Test

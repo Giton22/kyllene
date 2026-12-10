@@ -627,6 +627,7 @@
     <string name="chat_cmd_help_failed">无法加载命令列表。输入 / 重试。</string>
     <string name="chat_cmd_help_group">命令</string>
     <string name="chat_usage_subscription_unavailable">不可用</string>
+    <string name="chat_usage_subscription_limited">账户受限</string>
     <string name="chat_usage_subscription_percent">剩余 %1$s% · 已用 %2$s%</string>
     <string name="chat_usage_subscription_cached">订阅用量</string>
     <string name="chat_usage_subscription_account">账户 %1$s</string>

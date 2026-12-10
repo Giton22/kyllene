@@ -43,24 +43,43 @@ class SubscriptionUsageTest {
         val absent = parse("""{"providers":[{"slug":"openai-codex","models":["codex"]}]}""")
         assertTrue(absent.isEmpty())
         val malformed = parse("""{"providers":[{"slug":"anthropic","usage":{"windows":[
-            {"label":"invalid","used_percent":"25"},{"label":"negative","used_percent":-1},
-            {"label":"too much","used_percent":101},{"label":{},"used_percent":30},null
+            {"label":"invalid","used_percent":"25"},
+            {"label":"overflow","used_percent":1e999},{"label":{},"used_percent":30},null
         ]}}]}""")
         assertTrue(malformed.isEmpty())
+    }
+
+    @Test
+    fun finiteOutOfRangePercentagesAreClamped() {
+        val usage = parse("""{"providers":[{"slug":"openai-codex","usage":{"windows":[
+            {"label":"Weekly","used_percent":100.6},{"label":"Session","used_percent":-0.01}
+        ]}}]}""")
+        assertEquals(listOf(100.0, 0.0), usage.single().windows.map { it.usedPercent })
+    }
+
+    @Test
+    fun slugCollisionKeepsOnlyUnambiguousUsage() {
+        val catalogOnly = """{"slug":"openai-codex","name":"Custom","is_user_defined":true}"""
+        val quota = """{"slug":"openai-codex","name":"Codex","usage":{"windows":[{"label":"Weekly","used_percent":40}]}}"""
+        assertEquals("Codex", parse("""{"providers":[$catalogOnly,$quota]}""").single().name)
+        assertEquals("Codex", parse("""{"providers":[$quota,$catalogOnly]}""").single().name)
+        assertTrue(parse("""{"providers":[$quota,${quota.replace("40", "60")}]}""").isEmpty())
     }
 
     @Test
     fun pooledAccountsStaySeparateAndUnknownOrUnavailableRowsHaveNoGauges() {
         val usage = parse("""{"providers":[{"slug":"openai-codex","usage":{"windows":[{"label":"bogus aggregate","used_percent":1}],"accounts":[
             {"id":"one","label":"Work","state":"ready","windows":[{"label":"Weekly","used_percent":20}]},
-            {"id":"two","label":"Personal","state":"limited","windows":[{"label":"Weekly","used_percent":100}]},
+            {"id":"two","label":"Personal","state":"limited","resets_at":"2099-01-02T00:00:00+00:00","windows":[{"label":"Weekly","used_percent":40,"resets_at":"2099-01-01T00:00:00Z"}]},
             {"id":"stale","label":"","state":"unknown","windows":[{"label":"stale","used_percent":3}]},
             {"id":"dead","label":"","state":"unavailable","windows":[]}
         ]}}]}""").first()
         assertTrue(usage.windows.isEmpty())
         val accounts = usage.accounts!!
         assertEquals(listOf("Work", "Personal", "", ""), accounts.map { it.label })
-        assertEquals(listOf(20.0, 100.0), accounts.take(2).map { it.windows.single().usedPercent })
+        assertEquals(listOf(20.0, 40.0), accounts.take(2).map { it.windows.single().usedPercent })
+        assertEquals(listOf(false, true, false, false), accounts.map { it.limited })
+        assertEquals(kotlin.time.Instant.parse("2099-01-02T00:00:00Z").toEpochMilliseconds(), accounts[1].resetsAtMillis)
         assertTrue(accounts.drop(2).all { it.windows.isEmpty() })
     }
 }

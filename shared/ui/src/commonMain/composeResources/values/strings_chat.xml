@@ -678,6 +678,7 @@
     <string name="chat_cmd_help_failed">Couldn’t load the command list. Type / to try again.</string>
     <string name="chat_cmd_help_group">Commands</string>
     <string name="chat_usage_subscription_unavailable">Unavailable</string>
+    <string name="chat_usage_subscription_limited">Account limited</string>
     <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
     <string name="chat_usage_subscription_cached">Subscription usage</string>
     <string name="chat_usage_subscription_account">Account %1$s</string>
