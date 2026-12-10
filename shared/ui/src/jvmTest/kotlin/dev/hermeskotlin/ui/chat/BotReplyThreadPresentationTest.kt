@@ -93,13 +93,13 @@ class BotReplyThreadPresentationTest {
     }
 
     @Test
-    fun mainChatShowsOnlyTheLiveToolTimelineAndTheThreadKeepsTheTurn() = runComposeUiTest {
+    fun onlyMainChatShowsTheLiveToolTimelineAndTheThreadKeepsTheTurn() = runComposeUiTest {
         val tool = ToolActivity("turn-tool", "terminal", detail = "Checking the fixture keyboard", running = true)
         val live = ChatMessage.Assistant(
             "live-turn", text = "The new thread reply.", commentary = listOf("Thread progress note."),
             tools = listOf(tool), streaming = true, replyThreadRoot = 1,
         )
-        var shown by mutableStateOf(state.copy(running = true, messages = state.messages.take(2) + live))
+        var shown by mutableStateOf(state.copy(running = true, messages = state.messages + live))
         var openedRoot by mutableStateOf<Long?>(null)
         var interrupts = 0
         val actions = object : ChatActions by PreviewChatActions() {
@@ -120,10 +120,11 @@ class BotReplyThreadPresentationTest {
         onNode(liveTool and !inThread).assertExists()
         onNodeWithText("The new thread reply.").assertDoesNotExist()
         onNodeWithText("Thread progress note.").assertDoesNotExist()
-        onNodeWithText("Running in thread").performClick()
+        onNodeWithText("Running in thread").assertDoesNotExist()
+        onNodeWithText("View thread", substring = true).performClick()
         runOnIdle { assertEquals(1L, openedRoot) }
         onNode(liveTool and !inThread).assertExists()
-        onNode(liveTool and inThread).assertExists()
+        onNode(liveTool and inThread).assertDoesNotExist()
         onNode(hasText("Thread progress note.") and inThread).assertExists()
         onNode(hasText("The new thread reply.") and inThread).assertExists()
         onNode(hasContentDescription("Stop the task") and inThread).performClick()
