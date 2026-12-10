@@ -539,12 +539,6 @@ fun ChatScreen(
     val threadRoot = replyThread.takeIf { ownsTranscript && target.bot != null && state.replyThreads != null }
     val latest = state.messages.lastOrNull { it is ChatMessage.User || it is ChatMessage.Assistant }
     val latestThread = latest?.replyThreadRoot(state.replyThreads)
-    val openedLatestThread = threadRoot != null && threadRoot == latestThread
-    LaunchedEffect(openedLatestThread, latest?.key, state.running, readPosition, connected, screenShown) {
-        if (openedLatestThread && readPosition != null && screenShown && connected && state.historyRead && !state.running) {
-            viewModel.readLatest(target, state)
-        }
-    }
     val editing = viewModel.editing.collectAsStateWithLifecycle().value
     val readAloud = viewModel.voice.reading.collectAsStateWithLifecycle().value
     val voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value
@@ -566,6 +560,9 @@ fun ChatScreen(
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
                     editing = editing, readAloud = readAloud,
                     canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
+                    onReadLatest = if (root == latestThread && readPosition != null && screenShown && connected && state.historyRead && !state.running) {
+                        { viewModel.readLatest(target, state) }
+                    } else null,
                     loadSubagentTranscript = { id, cursor ->
                         if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
                     },
@@ -808,7 +805,7 @@ fun ChatScreen(
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
         keysEnabled = keysEnabled && !dialogOpen && (isDesktop || threadPane == null),
-        onCloseReplyThread = if (isDesktop && threadPane != null) ({ replyThread = null }) else null,
+        onCloseReplyThread = if (threadPane != null) ({ replyThread = null }) else null,
         onOpenReplyThread = if (ownsTranscript && target.bot != null && state.replyThreads != null) {
             { id ->
                 if (docked) previewing = null
@@ -822,6 +819,7 @@ fun ChatScreen(
             replyThread = null
         },
         onDetailRailWidthChange = { width -> detailWidthStore?.update { it.copy(detailRailWidth = width) } },
+        threadOverlay = threadPane?.takeUnless { isDesktop },
         rail = threadPane?.takeIf { isDesktop } ?: railFile?.let { file ->
             {
                 FileViewer(file, onDismiss = { previewing = null }, load = { viewModel.previewFile(it, target) },
@@ -831,8 +829,6 @@ fun ChatScreen(
     )
     }
     }
-
-    if (!isDesktop) threadPane?.invoke()
 
     AttachSheet(visible = attachOpen, onDismiss = { attachOpen = false }, picker = attachmentPicker)
     PetSheet(
@@ -1008,12 +1004,13 @@ internal fun ChatView(
     imagePaste: Modifier = Modifier,
     /** A panel at the right, beside the conversation: the desktop's file rail. */
     rail: (@Composable () -> Unit)? = null,
+    threadOverlay: (@Composable () -> Unit)? = null,
     onOpenSubagentTranscript: () -> Unit = {},
     loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
     onOpenToolDetails: () -> Unit = {},
     onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
-    ShortcutHandler(enabled = keysEnabled && onCloseReplyThread != null) { shortcut ->
+    ShortcutHandler(enabled = isDesktop && keysEnabled && onCloseReplyThread != null) { shortcut ->
         (shortcut == Shortcut.Escape).also { if (it) onCloseReplyThread?.invoke() }
     }
     val composerFocus = remember { FocusRequester() }
@@ -1035,6 +1032,20 @@ internal fun ChatView(
             override fun highlights(messageKey: String) =
                 comments.filter { it.source.messageKey == messageKey }.flatMap { it.highlights }
         }
+    }
+    val closeThread by rememberUpdatedState(onCloseReplyThread)
+    val threadComments = remember(commentHost) {
+        commentHost?.let { host ->
+            object : CommentHost by host {
+                override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
+                    host.onSelection(action, source, anchor)
+                    closeThread?.invoke()
+                }
+            }
+        }
+    }
+    if (threadOverlay != null) {
+        CompositionLocalProvider(LocalCommentHost provides threadComments, content = threadOverlay)
     }
     var selectedDelegationReply by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
     var selectedSubagentKey by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
@@ -1150,7 +1161,11 @@ internal fun ChatView(
                 Modifier.align(Alignment.TopEnd).width(railWidth).fillMaxHeight()
                     .background(Theme[colors][background]).border(1.dp, Theme[colors][stroke]),
             ) {
-                if (desktopRail != null) desktopRail()
+                if (desktopRail != null) {
+                    if (onCloseReplyThread != null) {
+                        CompositionLocalProvider(LocalCommentHost provides threadComments, content = desktopRail)
+                    } else desktopRail()
+                }
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
                     CompositionLocalProvider(LocalCommentHost provides commentHost) {
                         ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = isDesktop) {

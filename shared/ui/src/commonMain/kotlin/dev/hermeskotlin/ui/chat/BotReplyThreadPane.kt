@@ -22,6 +22,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -91,6 +92,7 @@ internal fun BotReplyThreadPane(
     editing: String? = null,
     readAloud: ReadAloudState = ReadAloudState(),
     canReadAloud: Boolean = false,
+    onReadLatest: (() -> Unit)? = null,
     loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
     openFile: (GatewayFile) -> Unit = {},
     fileDetail: (@Composable (GatewayFile, () -> Unit) -> Unit)? = null,
@@ -105,9 +107,28 @@ internal fun BotReplyThreadPane(
     var viewport by remember(root) { mutableStateOf<TranscriptViewport?>(null) }
     var detail by remember(root) { mutableStateOf<ThreadDetail?>(null) }
     val closeDetail = { detail = null }
-    // Edits use the conversation's existing edit composer, which the full-screen thread covers on mobile.
-    LaunchedEffect(editing) {
-        if (!docked && editing != null && messages.any { it.key == editing }) onClose()
+    // Edits and rewinds use the same composer and transcript as inline chat.
+    LaunchedEffect(editing, root) {
+        if (editing != null && messages.any { it.key == editing }) onClose()
+    }
+    val leaveThread by rememberUpdatedState(onClose)
+    val threadActions = remember(actions) {
+        object : ChatActions by actions {
+            override fun regenerate(key: String) {
+                actions.regenerate(key)
+                leaveThread()
+            }
+
+            override fun editLastPrompt(key: String) {
+                actions.editLastPrompt(key)
+                leaveThread()
+            }
+
+            override fun editMessage(key: String) {
+                actions.editMessage(key)
+                leaveThread()
+            }
+        }
     }
     val canSend = connected && draft.text.isNotBlank() && messages.isNotEmpty() && state.inputRequests.isEmpty()
     val send = {
@@ -149,9 +170,9 @@ internal fun BotReplyThreadPane(
                             olderMessages = false, loadingOlder = false,
                             savedCopy = state.savedCopyAt != null,
                             bottomInset = 0.dp, controlsInset = 0.dp, controlHaze = null,
-                            fold = remember { ComposerFold() }, actions = actions, connected = connected,
+                            fold = remember { ComposerFold() }, actions = threadActions, connected = connected,
                             canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
-                            replaceable = state.replaceableAdmissions - state.replacingAdmissions,
+                            replaceable = state.replaceableAdmissions - state.replacingAdmissions, onReadLatest = onReadLatest,
                             reading = readAloud.key, readingPaused = readAloud.paused, canReadAloud = canReadAloud,
                             showLiveTools = !docked, replyReactionsSupported = state.replyReactionsSupported,
                         )

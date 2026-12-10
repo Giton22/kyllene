@@ -220,17 +220,28 @@ class BotReplyThreadPresentationTest {
     }
 
     @Test
-    fun openingAThreadToolReplacesTheTranscriptAndClosingReturnsToIt() = runComposeUiTest {
+    fun openingADockedThreadToolReplacesTheTranscriptAndClosingReturnsToIt() = assertThreadToolNavigation(docked = true)
+
+    @Test
+    fun openingAFullPageThreadToolReplacesTheTranscriptAndBackReturnsToIt() = assertThreadToolNavigation(docked = false)
+
+    private fun assertThreadToolNavigation(docked: Boolean) = runComposeUiTest {
         val tool = ToolActivity("fixture-tool", "terminal", detail = "Check fixture", output = "Fixture result")
         val replies = state.messages.dropLast(1) + (state.messages.last() as ChatMessage.Assistant).copy(tools = listOf(tool))
-        setContent { DesktopChat { ThreadPane(state.copy(messages = replies)) } }
+        setContent {
+            DesktopChat {
+                CompositionLocalProvider(LocalDesktopLayout provides docked) {
+                    ThreadPane(state.copy(messages = replies), docked = docked)
+                }
+            }
+        }
 
         onNodeWithText("Ran 1 tool").performClick()
         onNodeWithText("Check fixture").performClick()
         onNodeWithText("Tool details").assertIsDisplayed()
         onNodeWithText("Fixture result").assertIsDisplayed()
         onNodeWithText("The newest threaded answer.").assertDoesNotExist()
-        onNode(hasContentDescription("Close")).performClick()
+        onNode(hasContentDescription(if (docked) "Close" else "Back")).performClick()
         onNodeWithText("The newest threaded answer.").assertIsDisplayed()
     }
 
@@ -254,13 +265,46 @@ class BotReplyThreadPresentationTest {
         onNodeWithText("The newest threaded answer.").assertIsDisplayed()
     }
 
+    @Test
+    fun regeneratingATurnFromTheThreadReturnsToTheMainChat() = runComposeUiTest {
+        val prompt = (state.messages[4] as ChatMessage.User).copy(text = "Follow up", sentText = "Follow up")
+        val shown = state.copy(storedSessionId = "stored", messages = state.messages.toMutableList().apply { this[4] = prompt })
+        var regenerated: String? = null
+        var opened by mutableStateOf(true)
+        val actions = object : ChatActions by PreviewChatActions() {
+            override fun regenerate(key: String) { regenerated = key }
+        }
+        setContent {
+            DesktopChat {
+                if (opened) {
+                    BotReplyThreadPane(
+                        state = shown, root = 1L, draft = remember { TextFieldState() }, connected = true,
+                        actions = actions, onClose = { opened = false }, onSend = { _, _ -> }, onRetrySync = {},
+                    )
+                } else {
+                    Conversation(shown, actions, rail = null)
+                }
+            }
+        }
+
+        onNode(hasContentDescription("More")).performClick()
+        onNodeWithText("Regenerate").performClick()
+        runOnIdle { assertEquals("row-6", regenerated) }
+        onNodeWithText("Thread").assertDoesNotExist()
+        onNodeWithText("Bot Chat").assertIsDisplayed()
+    }
+
     @Composable
-    private fun ThreadPane(state: ChatState = this.state, actions: ChatActions = remember { PreviewChatActions() }) {
+    private fun ThreadPane(
+        state: ChatState = this.state,
+        actions: ChatActions = remember { PreviewChatActions() },
+        docked: Boolean = true,
+    ) {
         Box(Modifier.testTag("thread-pane")) {
             BotReplyThreadPane(
                 state = state, root = 1L, draft = remember { TextFieldState() },
                 connected = true, actions = actions,
-                onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true,
+                onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = docked,
             )
         }
     }
