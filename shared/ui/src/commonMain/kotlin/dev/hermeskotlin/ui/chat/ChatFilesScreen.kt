@@ -166,7 +166,7 @@ internal fun ChatFilesScreen(
                             } else {
                                 items(documents, key = { it.media.source }, span = { GridItemSpan(maxLineSpan) }) { entry ->
                                     val widget = widgetFile(entry.media)
-                                    val file = widget ?: GatewayFile.fromLink(entry.media.source)
+                                    val file = widget ?: deliveredFilePreview(entry.media.source)
                                     ReplyFile(
                                         entry.media,
                                         download = if (widget != null && widgetFiles != null) {
@@ -238,3 +238,9 @@ internal fun chatFileImages(media: List<ReplyMedia>): List<ReplyMedia> =
     replyGalleryImages(media).map { item ->
         if (item.generated && webHost(item.source) != null) item.copy(generated = false) else item
     }
+
+/** A delivery path names the file verbatim, including characters that a Markdown link would decode. */
+internal fun deliveredFilePreview(source: String): GatewayFile? = when {
+    source.startsWith("~/") || (source.startsWith("/") && !source.startsWith("//")) -> GatewayFile(source)
+    else -> GatewayFile.fromLink(source)
+}
