@@ -5,7 +5,10 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.lifecycle.ViewModelStore
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.auth.AuthApi
@@ -47,6 +50,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -67,12 +71,14 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /**
  * On a phone, Back with Find in chat open closes the bar, before the chat list behind the chat takes it (#560); under the
- * drawer, Back stays the drawer's.
+ * drawer, Back stays the drawer's. Find's load of the whole chat belongs to the open bar and its chat, and each chat
+ * has its own words in the bar.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
@@ -82,6 +88,10 @@ class FindBackTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val gateway = SavedGateway("https://fixture.example")
     private lateinit var viewModel: ChatViewModel
+
+    /** Older pages asked for, and those given up on while the gateway held them. */
+    private val olderAsked = AtomicInteger()
+    private val olderCancelled = AtomicInteger()
 
     @get:Rule
     val rules: TestRule = RuleChain.outerRule(TestRule { base, _ ->
@@ -173,6 +183,52 @@ class FindBackTest {
         assertEquals(true, listOpened)
     }
 
+    @Test
+    fun findWithNoWordsLoadsNoOlderPages() {
+        var request by mutableStateOf<FindRequest?>(null)
+        showChat(findRequest = { request }, inFront = { true }, olderPages = true) {}
+        composeRule.runOnIdle { request = FindRequest() }
+        composeRule.waitForIdle()
+
+        // A load would have marked older rows loading before its request left, on this thread.
+        assertFalse(viewModel.state.value.loadingOlder)
+        assertEquals(0, olderAsked.get())
+    }
+
+    @Test
+    fun closingFindStopsTheWholeChatLoad() {
+        var request by mutableStateOf<FindRequest?>(null)
+        showChat(findRequest = { request }, inFront = { true }, olderPages = true) {}
+        composeRule.runOnIdle { request = FindRequest(query = "needle words") }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { olderAsked.get() == 1 }
+
+        back()
+
+        composeRule.waitUntil(5_000) { olderCancelled.get() == 1 }
+        assertEquals(1, olderAsked.get())
+    }
+
+    @Test
+    fun anotherChatStopsTheLoadAndOpensFindWithoutTheLastWords() {
+        var request by mutableStateOf<FindRequest?>(null)
+        var target by mutableStateOf(ChatTarget(gateway, "stored", "Find test"))
+        showChat(findRequest = { request }, inFront = { true }, target = { target }, olderPages = true) {}
+        composeRule.runOnIdle { request = FindRequest(query = "needle words") }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { olderAsked.get() == 1 }
+
+        composeRule.runOnIdle { target = ChatTarget(gateway, "other", "Another chat") }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { olderCancelled.get() == 1 }
+        // The other chat's options open the bar: empty, not on the last chat's search.
+        composeRule.runOnIdle { request = FindRequest() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Close find").assertExists()
+        composeRule.onAllNodesWithText("needle words").assertCountEquals(0)
+    }
+
     private fun back() {
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
@@ -185,6 +241,8 @@ class FindBackTest {
         target: () -> ChatTarget = { ChatTarget(gateway, "stored", "Find test") },
         /** Whether to wait for the stored chat's history; a new chat has none. */
         loaded: Boolean = true,
+        /** The stored chat's first page is full, so there are older ones; the gateway holds those until given up on. */
+        olderPages: Boolean = false,
         behind: @androidx.compose.runtime.Composable () -> Unit,
     ) {
         val store = InMemoryKeyValueStore()
@@ -192,9 +250,20 @@ class FindBackTest {
         val client = createHttpClient(MockEngine { request ->
             val body = when (request.url.encodedPath) {
                 "/api/auth/ws-ticket" -> """{"ticket":"fixture","ttl_seconds":30}"""
-                "/api/sessions/stored/messages" -> """{"session_id":"stored","messages":[
-                    {"id":1,"role":"user","content":"Say hi"},
-                    {"id":2,"role":"assistant","content":"Hi"}]}"""
+                "/api/sessions/stored/messages" -> when {
+                    !olderPages -> """{"session_id":"stored","messages":[
+                        {"id":1,"role":"user","content":"Say hi"},
+                        {"id":2,"role":"assistant","content":"Hi"}]}"""
+                    request.url.parameters["offset"] == null -> fullPage()
+                    else -> {
+                        olderAsked.incrementAndGet()
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            olderCancelled.incrementAndGet()
+                        }
+                    }
+                }
                 else -> "{}"
             }
             respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
@@ -241,6 +310,11 @@ class FindBackTest {
         if (loaded) composeRule.waitUntil(5_000) {
             viewModel.state.value.let { it.model == "fixture-model" && it.historyLoaded && it.messages.isNotEmpty() }
         }
+    }
+
+    /** A first page as long as the app asks for: the gateway has older ones. */
+    private fun fullPage(): String = (1..60).joinToString(",", """{"session_id":"stored","messages":[""", "]}") { id ->
+        if (id % 2 == 1) """{"id":$id,"role":"user","content":"Question $id"}""" else """{"id":$id,"role":"assistant","content":"Answer $id"}"""
     }
 
     private class FixtureSocket : RpcTransport {

@@ -1156,7 +1156,8 @@ internal fun ChatView(
             LaunchedEffect(findClosed) {
                 if (findClosed > 0 && isDesktop) runCatching { composerFocus.requestFocus() }
             }
-            val findQuery = remember { TextFieldState() }
+            // Each chat's own: another chat's bar doesn't open on the last one's words.
+            val findQuery = remember(chatKey) { TextFieldState() }
             val findFocus = remember { FocusRequester() }
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
@@ -1172,12 +1173,17 @@ internal fun ChatView(
             // Matches that come in later (older pages loading, a search result's chat still opening) give the bar one
             // to show; the one shown stays while it's still a match.
             LaunchedEffect(matches) { if (foundKey !in matches) foundKey = matches.lastOrNull() }
-            // Find looks through the whole conversation, not only the newest pages loaded so far.
-            // Asked again as the chat comes up (its history read, a saved copy replaced, the link back), so a search
-            // result's chat, opened with the bar, is searched whole too. Never while the link is down: that would put an
-            // error over the chat.
-            LaunchedEffect(findOpen, connected, state.storedSessionId, state.olderMessages, state.savedCopyAt == null) {
-                if (findOpen && connected) actions.loadWholeChat()
+            // Find looks through the whole conversation, not only the newest pages loaded so far, once there are words to
+            // look for. Asked again as the chat comes up (its history read, a saved copy replaced, the link back), so a
+            // search result's chat, opened with the bar, is searched whole too. Never while the link is down: that would
+            // put an error over the chat.
+            val findLoads = findOpen && connected && findText.isNotBlank()
+            LaunchedEffect(findLoads, chatKey, state.storedSessionId, state.olderMessages, state.savedCopyAt == null) {
+                if (findLoads) actions.loadWholeChat()
+            }
+            // The load is the open bar's: closing it, emptying it, another chat or leaving the chat stops it.
+            DisposableEffect(findLoads, chatKey) {
+                onDispose { if (findLoads) actions.stopWholeChat() }
             }
             // The chat's options and a search result open the bar from outside; a result's words go in it, for its chat
             // once that one is open. The keyboard stays down for a result, so the match it shows isn't covered.

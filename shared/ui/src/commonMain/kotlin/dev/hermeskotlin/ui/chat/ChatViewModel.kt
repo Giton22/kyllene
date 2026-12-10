@@ -1689,6 +1689,11 @@ class ChatViewModel(
         wholeChat = chat to viewModelScope.launch { chat.loadAllHistory() }
     }
 
+    override fun stopWholeChat() {
+        wholeChat?.second?.cancel()
+        wholeChat = null
+    }
+
     override fun dismissError() {
         session.value?.dismissError()
     }
