@@ -168,6 +168,9 @@ class AssistantPanelModel(
     /** Kyllene picked another profile on the panel's gateway since [bind] read it: the next call-up takes it up. */
     private val profileMoved = MutableStateFlow(false)
 
+    /** Counts call-ups, so a read of the pick that one overtook is read again ([readPick]). */
+    private var callUps = 0
+
     // Above init: bind() may run before the constructor gets past it, and a later initializer would undo it.
     private var speakerJob: Job? = null
 
@@ -202,12 +205,28 @@ class AssistantPanelModel(
         gateway = saved
         // Cleared before the read, so a pick that lands while it's read still moves the next call-up.
         profileMoved.value = false
+        val seen = callUps
         profile = profiles.get(saved.gatewayUrl)
+        // Kyllene moved to another gateway while this one was read, or a call-up came that may follow a pick saved
+        // meanwhile: start again from what's current now.
+        if (gateways.current()?.url != saved.url || seen != callUps) return bind()
         // Already running when Kyllene is open; otherwise the panel brings the socket up while the user speaks.
         connection.start(saved.gatewayUrl)
         newChat()
         _phase.value = AssistantPhase.Ready
         readSpeaker(saved, profile)
+    }
+
+    /**
+     * The profile picked on [saved], read again when a call-up came while it was read: that call-up may follow a pick
+     * saved meanwhile, before the store's change reaches the panel.
+     */
+    private suspend fun readPick(saved: SavedGateway): String? {
+        while (true) {
+            val seen = callUps
+            val picked = profiles.get(saved.gatewayUrl)
+            if (seen == callUps) return picked
+        }
     }
 
     /**
@@ -255,6 +274,7 @@ class AssistantPanelModel(
      * [expectScreenshot] say which parts the platform will send, so a quick question waits for them.
      */
     fun begin(expectText: Boolean, expectScreenshot: Boolean) {
+        callUps++
         voice.cancelDictation()
         composer.clearText()
         _includeScreen.value = false
@@ -274,19 +294,43 @@ class AssistantPanelModel(
         // shared, so the chat must move along with it, and answer as the profile picked now.
         val current = gateways.list.value.current
         val moved = current?.url != gateway?.url || profileMoved.value
-        if (_phase.value != AssistantPhase.Loading && moved) {
-            // Loading until the new chat is up, so nothing on this call-up (its listening, a send) goes to the old one,
-            // and what waits on Ready runs again once it is.
-            _phase.value = AssistantPhase.Loading
-            scope.launch { bind() }
-        }
-        else {
-            // The last call-up's chat goes on in the sessions list; an unused one is simply kept.
-            if (_session.value?.state?.value?.hasConversation == true) newChat()
-            // Couldn't tell last time which bot answers, or get its picture (offline, say): ask again now.
-            gateway?.takeIf { !speakerSettled && speakerJob?.isActive != true }?.let { readSpeaker(it, profile) }
+        when {
+            _phase.value == AssistantPhase.Loading -> keepChat()
+            moved -> {
+                // Loading until the new chat is up, so nothing on this call-up (its listening, a send) goes to the old
+                // one, and what waits on Ready runs again once it is.
+                _phase.value = AssistantPhase.Loading
+                scope.launch { bind() }
+            }
+            gateway == null -> keepChat()
+            else -> {
+                // A pick saved just before this call-up may not have reached the panel's watch on the store yet, so the
+                // store itself says which profile is picked now. Loading while it's read, as for a switch: nothing on
+                // this call-up goes to the chat until it's settled, and another call-up meanwhile starts no second read.
+                _phase.value = AssistantPhase.Loading
+                scope.launch {
+                    val bound = gateway
+                    val picked = bound?.let { readPick(it) }
+                    // Still the gateway and profile picked now, read after the wait: anything else takes the new ones up.
+                    val same = bound != null && bound.url == gateways.list.value.current?.url && !profileMoved.value && picked == profile
+                    if (same) {
+                        keepChat()
+                        _phase.value = AssistantPhase.Ready
+                    } else {
+                        bind()
+                    }
+                }
+            }
         }
         _shows.update { it + 1 }
+    }
+
+    /** A call-up on the gateway and profile the panel holds: the chat goes on unless it was used. */
+    private fun keepChat() {
+        // The last call-up's chat goes on in the sessions list; an unused one is simply kept.
+        if (_session.value?.state?.value?.hasConversation == true) newChat()
+        // Couldn't tell last time which bot answers, or get its picture (offline, say): ask again now.
+        gateway?.takeIf { !speakerSettled && speakerJob?.isActive != true }?.let { readSpeaker(it, profile) }
     }
 
     /** Back after stepping aside (for Android's microphone prompt): the same chat and screen, listening again. */

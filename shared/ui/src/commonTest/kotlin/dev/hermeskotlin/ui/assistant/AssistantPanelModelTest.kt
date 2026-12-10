@@ -10,6 +10,7 @@ import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
@@ -21,6 +22,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.Cookie
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -61,11 +63,28 @@ class AssistantPanelModelTest {
         override suspend fun play(audio: SpokenAudio) = Unit
     }
 
-    private fun TestScope.model(): AssistantPanelModel {
+    private fun TestScope.model(profiles: ProfileStore = this@AssistantPanelModelTest.profiles): AssistantPanelModel {
         val connection = GatewayConnection(auth, openSocket = { _, _ -> error("no socket in tests") }, scope = backgroundScope)
         return AssistantPanelModel(
             gateways, auth, profiles, connection, SessionsApi(client), AudioApi(client), Silent, Silent, backgroundScope,
         )
+    }
+
+    /** [store], with the picked profiles' reads held while [hold]'s answer is open, holding what they read. */
+    private class HeldStore(private val store: KeyValueStore) : KeyValueStore {
+        private var held: CompletableDeferred<Unit>? = null
+
+        fun hold(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { held = it }
+
+        override suspend fun get(key: String): String? {
+            val value = store.get(key)
+            if (key.startsWith("profile.")) held?.await()
+            return value
+        }
+
+        override suspend fun put(key: String, value: String) = store.put(key, value)
+
+        override suspend fun remove(key: String) = store.remove(key)
     }
 
     private suspend fun signedIn(gateway: SavedGateway) =
@@ -101,7 +120,32 @@ class AssistantPanelModelTest {
         model.phase.first { it == AssistantPhase.Ready }
 
         model.begin(expectText = false, expectScreenshot = false)
+        model.phase.first { it == AssistantPhase.Ready }
 
+        assertEquals(first, model.session.value)
+        model.close()
+    }
+
+    @Test
+    fun aCallUpWaitsInLoadingWhileThePickIsReadThenKeepsTheChat() = runTest {
+        // The pick read from storage takes a while (a keystore read on Android): held here until let go.
+        val slow = HeldStore(store)
+        gateways.save(home)
+        signedIn(home)
+        ProfileStore(slow).set(home.gatewayUrl, "coder")
+        val model = model(ProfileStore(slow))
+        val first = model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        val read = slow.hold()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        // Nothing on this call-up reaches the chat before the pick is known.
+        assertEquals(AssistantPhase.Loading, model.phase.value)
+
+        read.complete(Unit)
+        model.phase.first { it == AssistantPhase.Ready }
         assertEquals(first, model.session.value)
         model.close()
     }
@@ -137,6 +181,73 @@ class AssistantPanelModelTest {
     }
 
     @Test
+    fun aCallUpRightAfterAProfileSwitchStartsTheChatInTheNewOne() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        profiles.set(home.gatewayUrl, "coder")
+        val model = model()
+        val first = model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        // The call-up comes straight after the pick is saved, before the store's change reaches the panel.
+        profiles.set(home.gatewayUrl, "writer")
+        model.begin(expectText = false, expectScreenshot = false)
+        // Not Ready on the old chat meanwhile: the call-up's listening and sends wait for the pick to be read.
+        assertEquals(AssistantPhase.Loading, model.phase.value)
+        model.phase.first { it == AssistantPhase.Ready }
+
+        assertNotSame(first, model.session.value)
+        assertEquals("writer", model.session.value?.profile)
+        model.close()
+    }
+
+    @Test
+    fun aCallUpDuringTheReadOfAnOldPickTakesUpTheNewOne() = runTest {
+        val slow = HeldStore(store)
+        gateways.save(home)
+        signedIn(home)
+        ProfileStore(slow).set(home.gatewayUrl, "coder")
+        val model = model(ProfileStore(slow))
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        // A call-up's read has "coder" in hand when "writer" is saved (its change not seen by the panel yet), and
+        // the user calls the assistant up again before that read returns.
+        val read = slow.hold()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        ProfileStore(store).set(home.gatewayUrl, "writer")
+        model.begin(expectText = false, expectScreenshot = false)
+        read.complete(Unit)
+
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals("writer", model.session.value?.profile)
+        model.close()
+    }
+
+    @Test
+    fun aGatewaySwitchWhileThePanelTakesUpTheLastOneEndsOnTheNewOne() = runTest {
+        val slow = HeldStore(store)
+        gateways.save(work)
+        gateways.save(home)
+        signedIn(home)
+        signedIn(work)
+        // The panel's first bind reads the pick on home; Kyllene moves to work meanwhile.
+        val read = slow.hold()
+        val model = model(ProfileStore(slow))
+        runCurrent()
+        gateways.select(work.url)
+        read.complete(Unit)
+
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals(work.gatewayUrl, model.session.value?.gateway)
+        model.close()
+    }
+
+    @Test
     fun aProfilePickedOnAnotherGatewayKeepsTheChat() = runTest {
         gateways.save(home)
         signedIn(home)
@@ -148,7 +259,7 @@ class AssistantPanelModelTest {
         profiles.set(work.gatewayUrl, "writer")
         runCurrent()
         model.begin(expectText = false, expectScreenshot = false)
-        runCurrent()
+        model.phase.first { it == AssistantPhase.Ready }
 
         assertEquals(first, model.session.value)
         model.close()
