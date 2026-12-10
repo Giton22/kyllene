@@ -545,6 +545,11 @@ fun ChatScreen(
             viewModel.readLatest(target, state)
         }
     }
+    val editing = viewModel.editing.collectAsStateWithLifecycle().value
+    val readAloud = viewModel.voice.reading.collectAsStateWithLifecycle().value
+    val voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value
+    val dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value
+    var notice by remember { mutableStateOf<String?>(null) }
     val threadPane = threadRoot?.let { root ->
         val draft = threadDrafts.getOrPut(root) { TextFieldState() }
         val content: @Composable () -> Unit = {
@@ -553,12 +558,22 @@ fun ChatScreen(
                 LocalWidgetFiles provides transcript.widgetFiles,
                 LocalLinkPreviewLoader provides viewModel::loadLinkPreview,
                 LocalOpenImage provides { viewing = it },
-                LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let { previewing = it } },
+                LocalNotice provides { notice = it },
             ) {
                 BotReplyThreadPane(
                     state, root, draft, connected, viewModel, onClose = { replyThread = null },
                     onSend = { text, result -> viewModel.sendReplyInThread(target, root, text, result) },
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
+                    editing = editing, readAloud = readAloud,
+                    canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
+                    loadSubagentTranscript = { id, cursor ->
+                        if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
+                    },
+                    openFile = { file -> previewing = file },
+                    fileDetail = { file, close ->
+                        FileViewer(file, close, load = { viewModel.previewFile(it, target) },
+                            download = { viewModel.downloadFile(it, target) }, docked = true)
+                    },
                 )
             }
         }
@@ -568,7 +583,6 @@ fun ChatScreen(
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
     }
-    var notice by remember { mutableStateOf<String?>(null) }
     val unconfirmedThread = stringResource(Res.string.chat_reply_thread_link_unconfirmed)
     LaunchedEffect(ownsTranscript, state.unconfirmedThreadNoticeKey, threadPane != null) {
         if (ownsTranscript && state.unconfirmedThreadNoticeKey != null && threadPane == null) notice = unconfirmedThread
@@ -684,7 +698,6 @@ fun ChatScreen(
     val refs = if (isDesktop) refChoices(mention, pathRef, pathEntries) else emptyList()
     val density = LocalDensity.current
     val modelPillBounds = remember { mutableStateOf<Rect?>(null) }
-    val editing = viewModel.editing.collectAsStateWithLifecycle().value
     // On a phone, Back leaves an edit as Esc does on the desktop, before the chat list behind the chat takes it.
     PlatformBackHandler(enabled = !isDesktop && editing != null) { viewModel.cancelEdit() }
     val imagePaste = if (ownsTranscript && connected && keysEnabled && !dialogOpen && editing == null &&
@@ -730,9 +743,9 @@ fun ChatScreen(
         attachments = attachments,
         attachmentError = attachmentError,
         comments = viewModel.comments.collectAsStateWithLifecycle().value,
-        voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value,
-        dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value,
-        readAloud = viewModel.voice.reading.collectAsStateWithLifecycle().value,
+        voiceChat = voiceChat,
+        dictation = dictation,
+        readAloud = readAloud,
         suggestions = viewModel.suggestions.collectAsStateWithLifecycle().value,
         suggestedReply = viewModel.nextPrompt.suggestion.collectAsStateWithLifecycle().value,
         mentions = mentions,
@@ -1029,15 +1042,7 @@ internal fun ChatView(
         selectedDelegationReply = null
         selectedSubagentKey = null
     }
-    val subagents = remember(state.messages, state.subagents) {
-        if (state.subagents.isEmpty()) state.subagents else {
-            val owners = state.messages.asSequence().filterIsInstance<ChatMessage.Assistant>()
-                .flatMap { it.tools.asSequence() }.filter { it.name == "delegate_task" }
-                .flatMap { call -> call.tasks.mapNotNull { task -> task.transcriptId?.let { it to call.id } } }
-                .toMap()
-            state.subagents.map { child -> owners[child.id]?.let { child.copy(toolId = it) } ?: child }
-        }
-    }
+    val subagents = rememberSubagentToolOwners(state)
     val inspected = remember(state.messages, subagents, selectedDelegationReply, selectedSubagentKey) {
         val reply = selectedDelegationReply ?: return@remember null
         val selected = selectedSubagentKey ?: return@remember null
@@ -1443,6 +1448,7 @@ internal fun ChatView(
                                     replyThreads = state.replyThreads,
                                     runningThreadReplyKey = runningThreadReplyKey,
                                     replyThreadCount = state::replyThreadCount,
+                                    replyReactionsSupported = state.replyReactionsSupported,
                                 )
                             }
                         }
@@ -2258,7 +2264,7 @@ internal fun List<ChatMessage>.lastReplyKey(): String? = lastOrNull {
 }?.key
 
 @Composable
-private fun Messages(
+internal fun Messages(
     messages: List<ChatMessage>,
     transcript: List<ChatMessage>,
     conversationKey: Any?,
@@ -2297,6 +2303,8 @@ private fun Messages(
     replyThreads: BotReplyThreads? = null,
     runningThreadReplyKey: String? = null,
     replyThreadCount: (Long) -> Int = { 0 },
+    showLiveTools: Boolean = true,
+    replyReactionsSupported: Boolean = true,
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
     val lastPrompt = (transcript.lastOrNull { it is ChatMessage.User } as? ChatMessage.User)?.takeUnless { it.hidden }?.key
@@ -2610,11 +2618,12 @@ private fun Messages(
                                     readingPaused = readingPaused,
                                     onReadAloud = if (canReadAloud) ({ text -> actions.readAloud(message.key, text) }) else null,
                                     onStopReading = actions::stopReading,
-                                    onReact = if (connected && chat.replyReactionsSupported) {
+                                    onReact = if (connected && replyReactionsSupported) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
                                     onPauseReading = actions::pauseReading,
                                     onResumeReading = actions::resumeReading,
+                                    showLiveTools = showLiveTools,
                                 )
                             }
                             // An answer to another bot's message folds under it; never while it's still being written.
@@ -3496,7 +3505,10 @@ internal fun AssistantReply(
     ) {
         ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        if (showReasoning) {
+            val openReasoning = LocalOpenThreadReasoning.current
+            Reasoning(message.reasoning, message.streaming, onOpen = openReasoning?.let { open -> { open(message.key) } })
+        }
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
@@ -4142,17 +4154,22 @@ internal fun Disclosure(
 
 /** The reply's reasoning, folded; live progress is the dock's to show. Opened, it stays open when the activity is made again. */
 @Composable
-internal fun Reasoning(text: String, streaming: Boolean) {
+internal fun Reasoning(text: String, streaming: Boolean, onOpen: (() -> Unit)? = null) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Disclosure(
         icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_usage_reasoning),
         expanded = expanded,
-        onToggle = { expanded = !expanded },
+        onToggle = onOpen ?: { expanded = !expanded },
     ) {
-        PlatformCommentableSelection(onAction = null) {
-            MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
-        }
+        ReasoningBody(text, streaming)
+    }
+}
+
+@Composable
+internal fun ReasoningBody(text: String, streaming: Boolean) {
+    PlatformCommentableSelection(onAction = null) {
+        MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
     }
 }
 

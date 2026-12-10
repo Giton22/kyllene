@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,11 +11,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -35,25 +39,43 @@ import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.MESSAGE_AGENT_TOOL
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.replyThreadMessages
 import dev.hermeskotlin.core.chat.runningReplyThread
+import dev.hermeskotlin.core.media.GatewayFile
+import dev.hermeskotlin.core.media.GatewayFileKind
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.LocalFileLinks
+import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.designsystem.heading
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.DialogStatusBarAppearance
+import dev.hermeskotlin.ui.LocalAppSettings
+import dev.hermeskotlin.ui.PlatformBackHandler
+import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.fullScreenDialogProperties
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+
+internal val LocalOpenThreadReasoning = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+private sealed interface ThreadDetail {
+    data class Tools(val reply: String, val tool: String) : ThreadDetail
+    data class Subagent(val reply: String, val selected: String) : ThreadDetail
+    data class Reasoning(val reply: String) : ThreadDetail
+    data class File(val file: GatewayFile) : ThreadDetail
+}
 
 @Composable
 internal fun BotReplyThreadPane(
@@ -66,12 +88,27 @@ internal fun BotReplyThreadPane(
     onSend: (String, (SendOutcome) -> Unit) -> Unit,
     onRetrySync: suspend () -> Unit,
     docked: Boolean = isDesktop,
+    editing: String? = null,
+    readAloud: ReadAloudState = ReadAloudState(),
+    canReadAloud: Boolean = false,
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
+    openFile: (GatewayFile) -> Unit = {},
+    fileDetail: (@Composable (GatewayFile, () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = remember(root) { FocusRequester() }
-    val messages = remember(state.messages, state.replyThreads, root) { state.replyThreadMessages(root) }
-    val lastReply = remember(state.messages) { state.messages.lastReplyKey() }
-    val list = rememberLazyListState()
+    val settings = LocalAppSettings.current
+    val messages = remember(state.messages, state.replyThreads, root, settings.showReasoning) {
+        state.replyThreadMessages(root).withoutBlankReplies(settings.showReasoning)
+    }
+    val subagents = rememberSubagentToolOwners(state)
+    var viewport by remember(root) { mutableStateOf<TranscriptViewport?>(null) }
+    var detail by remember(root) { mutableStateOf<ThreadDetail?>(null) }
+    val closeDetail = { detail = null }
+    // Edits use the conversation's existing edit composer, which the full-screen thread covers on mobile.
+    LaunchedEffect(editing) {
+        if (!docked && editing != null && messages.any { it.key == editing }) onClose()
+    }
     val canSend = connected && draft.text.isNotBlank() && messages.isNotEmpty() && state.inputRequests.isEmpty()
     val send = {
         val value = draft.text.toString()
@@ -91,34 +128,33 @@ internal fun BotReplyThreadPane(
     val backgroundColor = Theme[colors][background]
     val page = @Composable {
         LaunchedEffect(root) { focus.requestFocus() }
-        LaunchedEffect(messages.lastOrNull()?.key) {
-            if (messages.size > 1) list.scrollToItem(messages.lastIndex)
-        }
-
         Column(
-            Modifier.fillMaxSize().background(backgroundColor)
-                .then(if (docked) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
-                .padding(12.dp),
+            Modifier.fillMaxSize().background(backgroundColor).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onClose)
-                Text(stringResource(Res.string.chat_reply_thread), Modifier.weight(1f), style = Theme[typography][heading])
-                if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onClose)
-            }
-            LazyColumn(
-                state = list,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(messages, key = { it.key }) { message ->
-                    when (message) {
-                        is ChatMessage.User -> UserBubble(message, actions, connected, "", null, null, editing = false)
-                        is ChatMessage.Assistant -> AssistantReply(
-                            message, onBranch = null, onRegenerate = null, last = message.key == lastReply,
-                            showLiveTools = !docked,
+            ThreadHeader(stringResource(Res.string.chat_reply_thread), docked, onClose)
+            Box(Modifier.weight(1f)) {
+                CompositionLocalProvider(
+                    LocalOpenToolDetails provides { reply, tool -> detail = ThreadDetail.Tools(reply, tool) },
+                    LocalOpenThreadReasoning provides { reply -> detail = ThreadDetail.Reasoning(reply) },
+                    LocalSubagents provides SubagentContext(
+                        subagents,
+                        onStop = (actions::stopSubagent).takeIf { connected && state.runtimeSessionId != null },
+                    ) { reply, selected -> detail = ThreadDetail.Subagent(reply, selected) },
+                ) {
+                    key(root) {
+                        Messages(
+                            messages, transcript = state.messages, conversationKey = root,
+                            savedViewport = { viewport }, onSaveViewport = { viewport = it },
+                            olderMessages = false, loadingOlder = false,
+                            savedCopy = state.savedCopyAt != null,
+                            bottomInset = 0.dp, controlsInset = 0.dp, controlHaze = null,
+                            fold = remember { ComposerFold() }, actions = actions, connected = connected,
+                            canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
+                            replaceable = state.replaceableAdmissions - state.replacingAdmissions,
+                            reading = readAloud.key, readingPaused = readAloud.paused, canReadAloud = canReadAloud,
+                            showLiveTools = !docked, replyReactionsSupported = state.replyReactionsSupported,
                         )
-                        else -> Unit
                     }
                 }
             }
@@ -155,12 +191,75 @@ internal fun BotReplyThreadPane(
             }
         }
     }
-    if (docked) {
-        page()
-    } else {
-        Dialog(onDismissRequest = onClose, properties = fullScreenDialogProperties()) {
-            DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
-            page()
+    val content = @Composable {
+        val selected = detail
+        val reply = when (selected) {
+            is ThreadDetail.Tools -> selected.reply
+            is ThreadDetail.Reasoning -> selected.reply
+            else -> null
+        }?.let { key -> messages.firstOrNull { it.key == key } as? ChatMessage.Assistant }
+        val toolList = reply?.tools?.filter { it.name != MESSAGE_AGENT_TOOL }.orEmpty()
+        val subagent = (selected as? ThreadDetail.Subagent)?.let {
+            selectedDelegationRow(messages, subagents, it.reply, it.selected)
         }
+        val visible = when (selected) {
+            is ThreadDetail.Tools -> settings.showToolActivity && toolList.any { it.id == selected.tool }
+            is ThreadDetail.Reasoning -> settings.showReasoning && !reply?.reasoning.isNullOrBlank()
+            is ThreadDetail.Subagent -> subagent != null
+            is ThreadDetail.File -> fileDetail != null
+            null -> false
+        }
+        LaunchedEffect(selected, visible) { if (selected != null && !visible) closeDetail() }
+        PlatformBackHandler(enabled = visible && (selected is ThreadDetail.Reasoning || selected is ThreadDetail.Subagent), onBack = closeDetail)
+        if (!visible) {
+            page()
+        } else when (selected) {
+            is ThreadDetail.Tools -> key(selected.reply) {
+                ToolDetailsViewer(
+                    toolList, selected.reply, selected.tool, docked = true, showBack = !docked, onDismiss = closeDetail,
+                )
+            }
+            is ThreadDetail.Subagent -> key(selected) {
+                SubagentInspector(
+                    selected = requireNotNull(subagent), runtimeId = state.runtimeSessionId.takeIf { connected },
+                    load = loadSubagentTranscript, onStop = actions::stopSubagent, onDismiss = closeDetail,
+                    desktop = docked, modifier = Modifier.fillMaxSize(),
+                )
+            }
+            is ThreadDetail.Reasoning -> Column(Modifier.fillMaxSize().padding(12.dp)) {
+                ThreadHeader(stringResource(Res.string.chat_usage_reasoning), docked, closeDetail)
+                Box(Modifier.weight(1f).verticalScrollWithBar()) {
+                    ReasoningBody(requireNotNull(reply).reasoning, reply.streaming)
+                }
+            }
+            is ThreadDetail.File -> fileDetail?.invoke(selected.file, closeDetail)
+            null -> Unit
+        }
+    }
+    CompositionLocalProvider(
+        LocalFileLinks provides { link ->
+            GatewayFile.fromLink(link)?.let { file ->
+                if (file.kind == GatewayFileKind.Image || fileDetail == null) openFile(file)
+                else detail = ThreadDetail.File(file)
+            }
+        },
+    ) {
+        if (docked) {
+            content()
+        } else {
+            Dialog(onDismissRequest = { if (detail != null) closeDetail() else onClose() }, properties = fullScreenDialogProperties()) {
+                DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
+                Box(Modifier.fillMaxSize().background(backgroundColor).windowInsetsPadding(WindowInsets.safeDrawing)) { content() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadHeader(title: String, docked: Boolean, onClose: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onClose)
+        Text(title, Modifier.weight(1f), style = Theme[typography][heading])
+        if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onClose)
     }
 }

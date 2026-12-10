@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -31,11 +32,14 @@ import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.hermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
+import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.LocalShortcuts
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutBus
@@ -180,6 +184,74 @@ class BotReplyThreadPresentationTest {
         field.performTextInput("Numpad")
         field.performKeyInput { pressKey(Key.NumPadEnter) }
         runOnIdle { assertEquals(listOf("First line\nSecond line", "Numpad"), sent) }
+    }
+
+    @Test
+    fun threadedRepliesOfferMoreWithoutOfferingNestedThreads() = runComposeUiTest {
+        val reactions = mutableListOf<Pair<String, ReplyReaction>>()
+        val actions = object : ChatActions by PreviewChatActions() {
+            override fun reactToReply(key: String, reaction: ReplyReaction) {
+                reactions += key to reaction
+            }
+        }
+        setContent { DesktopChat { ThreadPane(actions = actions) } }
+
+        onNode(hasSetTextAction()).performTextInput("An unsent draft")
+        onNode(hasContentDescription("More")).performClick()
+        onNodeWithText("Reply in thread").assertDoesNotExist()
+        onNodeWithText("Got it").performClick()
+        runOnIdle { assertEquals(listOf("row-6" to ReplyReaction.Acknowledge), reactions) }
+    }
+
+    @Test
+    fun aStreamingReplyFollowsTheBottomAsTheSameRowGrows() = runComposeUiTest {
+        val reply = ChatMessage.Assistant("growing", text = "Starting the thread reply.", streaming = true, replyThreadRoot = 1)
+        var shown by mutableStateOf(state.copy(messages = state.messages + reply, running = true))
+        setContent { DesktopChat { ThreadPane(shown) } }
+
+        onNodeWithText(reply.text).assertIsDisplayed()
+        runOnIdle {
+            val paragraphs = (1..65).joinToString("\n\n") { "Paragraph $it of the thread reply." }
+            shown = shown.copy(messages = state.messages + reply.copy(text = "$paragraphs\n\nTail of the thread reply."))
+        }
+        val tail = hasText("Tail of the thread reply.")
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(tail).fetchSemanticsNodes().isNotEmpty() }
+        onNode(tail).assertIsDisplayed()
+    }
+
+    @Test
+    fun openingAThreadToolReplacesTheTranscriptAndClosingReturnsToIt() = runComposeUiTest {
+        val tool = ToolActivity("fixture-tool", "terminal", detail = "Check fixture", output = "Fixture result")
+        val replies = state.messages.dropLast(1) + (state.messages.last() as ChatMessage.Assistant).copy(tools = listOf(tool))
+        setContent { DesktopChat { ThreadPane(state.copy(messages = replies)) } }
+
+        onNodeWithText("Ran 1 tool").performClick()
+        onNodeWithText("Check fixture").performClick()
+        onNodeWithText("Tool details").assertIsDisplayed()
+        onNodeWithText("Fixture result").assertIsDisplayed()
+        onNodeWithText("The newest threaded answer.").assertDoesNotExist()
+        onNode(hasContentDescription("Close")).performClick()
+        onNodeWithText("The newest threaded answer.").assertIsDisplayed()
+    }
+
+    @Test
+    fun reasoningOpensInTheThreadSpaceAndReturnsToTheDraft() = runComposeUiTest {
+        val reply = (state.messages.last() as ChatMessage.Assistant).copy(reasoning = "Reasoning from the fixture.")
+        setContent {
+            DesktopChat {
+                CompositionLocalProvider(LocalAppSettings provides AppSettings(showReasoning = true)) {
+                    ThreadPane(state.copy(messages = state.messages.dropLast(1) + reply))
+                }
+            }
+        }
+
+        onNode(hasSetTextAction()).performTextInput("A draft for later")
+        onNodeWithText("Reasoning").performClick()
+        onNodeWithText("Reasoning from the fixture.").assertIsDisplayed()
+        onNode(hasSetTextAction()).assertDoesNotExist()
+        onNode(hasContentDescription("Close")).performClick()
+        onNodeWithText("A draft for later").assertIsDisplayed()
+        onNodeWithText("The newest threaded answer.").assertIsDisplayed()
     }
 
     @Composable
