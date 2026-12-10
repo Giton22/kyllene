@@ -41,8 +41,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
-    var attempt by remember { mutableIntStateOf(0) }
+internal fun GenUiPageCard(boardId: String, source: GenUiBoardSource, reload: Int) {
+    var attempt by remember(reload) { mutableIntStateOf(0) }
     val theme = currentWidgetTheme()
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     BoxWithConstraints(
@@ -50,9 +50,9 @@ internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
             .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface]),
     ) {
         val width = maxWidth
-        key(attempt) {
+        key(reload, attempt) {
             val page by produceState<GenUiPage?>(null) {
-                value = withTimeoutOrNull(20_000) { load(boardId) } ?: GenUiPage.TimedOut
+                value = withTimeoutOrNull(20_000) { source.api.page(source.gateway, source.profile, boardId) } ?: GenUiPage.TimedOut
             }
             var browserFailure by remember(theme) { mutableStateOf<String?>(null) }
             val document = page

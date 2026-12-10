@@ -28,7 +28,6 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
 import dev.hermeskotlin.core.media.GatewayFile
-import dev.hermeskotlin.core.plugins.GenUiPage
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.background
@@ -52,7 +51,7 @@ internal data class WidgetFiles(
     val load: suspend (GatewayFile) -> FileLoad,
     val download: suspend (GatewayFile) -> FileDownload,
     val cache: WidgetPreviewCache = WidgetPreviewCache(),
-    val loadGenUi: (suspend (String) -> GenUiPage)? = null,
+    val genUi: GenUiBoardSource? = null,
 )
 
 internal data class WidgetPreviewKey(val messageKey: String, val file: GatewayFile)
