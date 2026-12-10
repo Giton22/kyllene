@@ -226,6 +226,7 @@
     <string name="plugins_genui_preview_unavailable">This dashboard has no embedded preview.</string>
     <string name="plugins_genui_snapshot">Last snapshot: %1$s</string>
     <string name="plugins_genui_check_status">Check status</string>
+    <string name="plugins_genui_refresh_unconfirmed">Couldn’t confirm the refresh.</string>
     <string name="plugins_genui_refreshing">Refreshing dashboard…</string>
     <string name="plugins_genui_refresh">Refresh dashboard</string>
     <string name="plugins_close_page">Close the page</string>

@@ -6,8 +6,6 @@ import dev.hermeskotlin.core.network.createHttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -40,11 +38,20 @@ class GenUiDashboardsTest {
             assertNull(assertIs<ApiResult.Success<GenUiDashboardStatus?>>(api.dashboardStatus(gateway, "work", "today")).value)
             val pages = assertIs<ApiResult.Success<List<GenUiDashboard>>>(api.dashboards(gateway, "work")).value
             assertEquals(listOf(GenUiDashboard("sales", "Sales", "dashboard")), pages)
-            assertEquals(ApiResult.Success(GenUiDashboardStatus()), api.dashboardStatus(gateway, "work", "sales"))
+            assertEquals(ApiResult.Success(GenUiDashboardStatus(refreshing = false)), api.dashboardStatus(gateway, "work", "sales"))
             assertEquals(ApiResult.Success(GenUiDashboardStatus(refreshing = true)), api.refreshDashboard(gateway, "work", "sales"))
             assertIs<ApiResult.Failed>(api.refreshDashboard(gateway, "work", "../elsewhere"))
             assertEquals(listOf("GET dashboard/head?profile=work", "GET dashboard?profile=work", "GET pages?profile=work",
                 "GET pages/sales?profile=work", "POST pages/sales/refresh?profile=work"), calls)
         }
     }
+    @Test
+    fun unknownRefreshRepliesCannotBeTreatedAsAnIdleDashboard() = runTest {
+        createHttpClient(MockEngine { respond("{}", headers = json) }).use { client ->
+            val api = GenUiApi(client)
+            assertIs<ApiResult.Failed>(api.refreshDashboard(gateway, "work", "sales"))
+            assertIs<ApiResult.Failed>(api.dashboardStatus(gateway, "work", "sales"))
+        }
+    }
+
 }

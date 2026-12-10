@@ -220,6 +220,7 @@
     <string name="plugins_genui_preview_unavailable">Für dieses Dashboard gibt es keine eingebettete Vorschau.</string>
     <string name="plugins_genui_snapshot">Letzter Stand: %1$s</string>
     <string name="plugins_genui_check_status">Status prüfen</string>
+    <string name="plugins_genui_refresh_unconfirmed">Die Aktualisierung konnte nicht bestätigt werden.</string>
     <string name="plugins_genui_refreshing">Dashboard wird aktualisiert…</string>
     <string name="plugins_genui_refresh">Dashboard aktualisieren</string>
     <string name="plugins_close_page">Seite schließen</string>

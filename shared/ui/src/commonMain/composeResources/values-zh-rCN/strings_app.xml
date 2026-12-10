@@ -217,6 +217,7 @@
     <string name="plugins_genui_preview_unavailable">此仪表板没有嵌入式预览。</string>
     <string name="plugins_genui_snapshot">上次快照：%1$s</string>
     <string name="plugins_genui_check_status">查看状态</string>
+    <string name="plugins_genui_refresh_unconfirmed">无法确认刷新状态。</string>
     <string name="plugins_genui_refreshing">正在刷新仪表板…</string>
     <string name="plugins_genui_refresh">刷新仪表板</string>
     <string name="plugins_close_page">关闭页面</string>

@@ -220,6 +220,7 @@
     <string name="plugins_genui_preview_unavailable">Ce tableau de bord n’a pas d’aperçu intégré.</string>
     <string name="plugins_genui_snapshot">Dernier instantané : %1$s</string>
     <string name="plugins_genui_check_status">Vérifier l’état</string>
+    <string name="plugins_genui_refresh_unconfirmed">Impossible de confirmer l’actualisation.</string>
     <string name="plugins_genui_refreshing">Actualisation du tableau de bord…</string>
     <string name="plugins_genui_refresh">Actualiser le tableau de bord</string>
     <string name="plugins_close_page">Fermer la page</string>

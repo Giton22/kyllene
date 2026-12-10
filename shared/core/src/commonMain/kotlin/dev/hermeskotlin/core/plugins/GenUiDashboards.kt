@@ -22,7 +22,7 @@ data class GenUiDashboard(val slug: String, val title: String, val kind: String)
 @Serializable
 data class GenUiDashboardStatus(
     val at: String? = null,
-    val refreshing: Boolean = false,
+    val refreshing: Boolean,
     val error: String? = null,
 )
 

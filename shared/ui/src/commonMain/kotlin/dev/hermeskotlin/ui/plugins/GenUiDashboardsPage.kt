@@ -141,7 +141,7 @@ private fun GenUiDashboardStatusPage(
             }
             snapshot?.error?.let { error -> item { DashboardText(error) } }
             if (readFailed || refreshFailed) item {
-                DashboardText(stringResource(if (refreshFailed) Res.string.sessions_config_refresh_failed else Res.string.plugins_page_failed))
+                DashboardText(stringResource(if (refreshFailed) Res.string.plugins_genui_refresh_unconfirmed else Res.string.plugins_page_failed))
                 Button(stringResource(Res.string.plugins_genui_check_status), {
                     checking = true
                     check++

@@ -220,6 +220,7 @@
     <string name="plugins_genui_preview_unavailable">Este painel não tem uma prévia integrada.</string>
     <string name="plugins_genui_snapshot">Último instantâneo: %1$s</string>
     <string name="plugins_genui_check_status">Verificar status</string>
+    <string name="plugins_genui_refresh_unconfirmed">Não foi possível confirmar a atualização.</string>
     <string name="plugins_genui_refreshing">Atualizando painel…</string>
     <string name="plugins_genui_refresh">Atualizar painel</string>
     <string name="plugins_close_page">Fechar a página</string>

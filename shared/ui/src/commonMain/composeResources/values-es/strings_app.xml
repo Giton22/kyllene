@@ -220,6 +220,7 @@
     <string name="plugins_genui_preview_unavailable">Este panel no tiene una vista previa integrada.</string>
     <string name="plugins_genui_snapshot">Última captura: %1$s</string>
     <string name="plugins_genui_check_status">Consultar estado</string>
+    <string name="plugins_genui_refresh_unconfirmed">No se pudo confirmar la actualización.</string>
     <string name="plugins_genui_refreshing">Actualizando el panel…</string>
     <string name="plugins_genui_refresh">Actualizar panel</string>
     <string name="plugins_close_page">Cerrar la página</string>

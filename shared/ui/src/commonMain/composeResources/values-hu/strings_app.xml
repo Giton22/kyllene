@@ -220,6 +220,7 @@
     <string name="plugins_genui_preview_unavailable">Ehhez az irányítópulthoz nincs beágyazott előnézet.</string>
     <string name="plugins_genui_snapshot">Utolsó pillanatkép: %1$s</string>
     <string name="plugins_genui_check_status">Állapot ellenőrzése</string>
+    <string name="plugins_genui_refresh_unconfirmed">A frissítést nem sikerült megerősíteni.</string>
     <string name="plugins_genui_refreshing">Irányítópult frissítése…</string>
     <string name="plugins_genui_refresh">Irányítópult frissítése</string>
     <string name="plugins_close_page">Az oldal bezárása</string>
