@@ -137,7 +137,10 @@ fun ChatState.replyThreadMessages(root: Long?, runningTimelineKey: String? = nul
             addAll(message.otherReplyThreadRows())
         }
     }
-    return messages.filter { message -> message.key == runningTimelineKey || message.replyThreadRoot(replyThreads) !in loaded }
+    return messages.filter { message ->
+        message is ChatMessage.User && message.queued ||
+            message.key == runningTimelineKey || message.replyThreadRoot(replyThreads) !in loaded
+    }
 }
 
 /** Counts replies with synced row IDs even when history has only loaded the root's page. */

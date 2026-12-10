@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -292,6 +293,32 @@ class BotReplyThreadPresentationTest {
         runOnIdle { assertEquals("row-6", regenerated) }
         onNodeWithText("Thread").assertDoesNotExist()
         onNodeWithText("Bot Chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun queuedThreadReplyAppearsInTheMobileThreadAndDesktopMainChat() = runComposeUiTest {
+        val queued = ChatMessage.User("local-queue", "Waiting for compaction", queued = true, replyThreadRoot = 1)
+        val shown = state.copy(messages = state.messages + queued, running = true)
+        var docked by mutableStateOf(false)
+        val inThread = hasAnyAncestor(hasTestTag("thread-pane"))
+        setContent {
+            DesktopChat {
+                CompositionLocalProvider(LocalDesktopLayout provides docked) {
+                    Conversation(
+                        shown, remember { PreviewChatActions() },
+                        rail = if (docked) ({ ThreadPane(shown) }) else null,
+                    )
+                    if (!docked) ThreadPane(shown, docked = false)
+                }
+            }
+        }
+
+        val inDialog = hasAnyAncestor(isDialog())
+        onNode(hasText(queued.text) and inDialog).assertIsDisplayed()
+        onNode(hasText("Queued", substring = true) and inDialog).assertIsDisplayed()
+        runOnIdle { docked = true }
+        onNode(hasText(queued.text) and !inThread).assertIsDisplayed()
+        onNode(hasText(queued.text) and inThread).assertDoesNotExist()
     }
 
     @Composable

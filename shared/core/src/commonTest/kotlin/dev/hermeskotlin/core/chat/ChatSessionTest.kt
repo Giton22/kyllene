@@ -5028,7 +5028,7 @@ class ChatSessionTest {
     }
 
     @Test
-    fun aStandaloneQueuedThreadWithoutAnAcknowledgedRowStaysInline() = runTest {
+    fun aStandaloneQueuedReplyStaysInItsThreadUntilTheUnidentifiedTurnStarts() = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "prompt.submit" to """{"status":"queued"}""",
             "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
@@ -5036,13 +5036,27 @@ class ChatSessionTest {
         ))
         chat.refreshReplyThreads()
         assertEquals(SendOutcome.Sent, chat.submit("Same words", replyThreadRoot = 2))
+        val waiting = chat.state.value
+        assertEquals(null, waiting.unconfirmedThreadNoticeKey)
+        val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(queued.queued)
+        assertEquals("Same words", queued.text)
+        assertTrue(queued in waiting.replyThreadMessages(null))
+
+        // The previous turn's end can arrive during compaction. It cannot settle this queued reply.
+        transport.push(event("message.complete", "rt1",
+            """{"text":"","status":"complete","persisted_turn":{"user_row_id":1,"final_assistant_row_id":2}}"""))
+        testScheduler.runCurrent()
+        assertEquals(null, chat.state.value.unconfirmedThreadNoticeKey)
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.key == queued.key })
         transport.push(event("message.start", "rt1"))
         transport.push(event("message.complete", "rt1",
             """{"text":"An answer","status":"complete","persisted_turn":{"user_row_id":3,"user_row_ids":[3],"final_assistant_row_id":4}}"""))
         chat.state.first { state -> state.messages.any { it.textOf() == "An answer" } && !state.running }
         assertNotNull(chat.state.value.unconfirmedThreadNoticeKey)
         assertEquals(listOf("hello", "Hi! What next?", "Same words", "An answer"),
-            chat.state.value.replyThreadMessages(null).map { it.textOf() })
+            chat.state.value.replyThreadMessages(null).map { it.textOf() }.filter { it.isNotEmpty() })
+        assertFalse(chat.state.value.replyThreadMessages(2).any { it.key == queued.key })
         assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
     }
 
@@ -5161,14 +5175,21 @@ class ChatSessionTest {
             ),
         ) { it.rewound() }
 
-        assertEquals(SendOutcome.Sent, chat.submit("Keyboard question", replyThreadRoot = 2))
+        assertEquals(SendOutcome.Sent, chat.submit("Keyboard question", queue = true, replyThreadRoot = 2))
         val prompt = transport.sent.value.single { it.isCall("prompt.submit") }
         val submission = assertNotNull(prompt.param("submission_id"))
         assertEquals("stored-1", prompt.param("session_id"))
         assertEquals("Keyboard question", prompt.param("text"))
         assertEquals(null, prompt.param("reply_to_message_id"))
-        transport.push(event("message.start", "stored-1"))
-        transport.push(event("message.complete", "stored-1",
+        val waiting = chat.state.value
+        val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(queued.queued)
+        assertTrue(queued in waiting.replyThreadMessages(null))
+        assertEquals(null, waiting.unconfirmedThreadNoticeKey)
+        transport.push(authorityEvent("message.start", "a1"))
+        val running = chat.state.first { it.runningReplyThread()?.second == 2L }
+        assertFalse(running.replyThreadMessages(null).any { it.key == queued.key })
+        transport.push(authorityEvent("message.complete", "a1",
             """{"text":"Keyboard answer","status":"complete","persisted_turn":{"user_row_id":9,"final_assistant_row_id":10,"submission_id":"$submission"}}"""))
 
         chat.state.first { it.replyThreads?.membersOf(2L) == listOf(9L, 10L) }

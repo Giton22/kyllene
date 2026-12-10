@@ -746,6 +746,7 @@ class ChatSession(
                 }
                 _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(submissionId = submissionId) }) }
             }
+            val standaloneStartsBeforeSubmit = if (standaloneThread) streamMutex.withLock { standaloneTurnStarts } else null
             submitted = true
             val result = client.request(
                 "prompt.submit",
@@ -833,9 +834,13 @@ class ChatSession(
                         onThreadSubmission(standaloneKey)
                         if (early != null) settleStandaloneReplyThread(early)
                         else if (buffered.isNotEmpty()) checkStandaloneSettlement(standaloneRow, reload = false)
-                    } else {
+                    } else if (status != "queued" || standaloneStartsBeforeSubmit != standaloneTurnStarts ||
+                        connectedClient() !== client
+                    ) {
                         showStandaloneThreadInline(key)
                     }
+                    // A legacy queued acknowledgment has no row. Keep the local thread association while
+                    // it waits. A start that raced the acknowledgment makes even that position ambiguous.
                 }
             }
             SendOutcome.Sent

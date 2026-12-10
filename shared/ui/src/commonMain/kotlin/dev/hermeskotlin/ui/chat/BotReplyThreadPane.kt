@@ -100,8 +100,10 @@ internal fun BotReplyThreadPane(
     val scope = rememberCoroutineScope()
     val focus = remember(root) { FocusRequester() }
     val settings = LocalAppSettings.current
-    val messages = remember(state.messages, state.replyThreads, root, settings.showReasoning) {
-        state.replyThreadMessages(root).withoutBlankReplies(settings.showReasoning)
+    val messages = remember(state.messages, state.replyThreads, root, docked, settings.showReasoning) {
+        state.replyThreadMessages(root)
+            .filterNot { docked && it is ChatMessage.User && it.queued }
+            .withoutBlankReplies(settings.showReasoning)
     }
     val subagents = rememberSubagentToolOwners(state)
     var viewport by remember(root) { mutableStateOf<TranscriptViewport?>(null) }
