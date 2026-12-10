@@ -34,6 +34,16 @@ class HistoryPagesTest {
     }
 
     @Test
+    fun theFirstHiddenReactionStartsACompleteTurnOnThePage() {
+        val reaction = SessionMessage(
+            id = 5, role = "user", content = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Reply"))), displayKind = "hidden",
+        )
+        val page = listOf(row(4, "assistant"), reaction, row(6, "assistant"), row(7, "user"))
+
+        assertEquals(listOf(5L, 6L, 7L), ids(page.fromFirstTurn()))
+    }
+
+    @Test
     fun aCompactionReminderIsNoTurnStart() {
         val taskList = SessionMessage(id = 5, role = "user", content = JsonPrimitive(
             "[Your active task list was preserved across context compression]\n- [>] 1. Draft (in_progress)"))
