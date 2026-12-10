@@ -10,17 +10,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.hermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
@@ -87,12 +92,59 @@ class BotReplyThreadPresentationTest {
         }
     }
 
+    @Test
+    fun mainChatShowsOnlyTheLiveToolTimelineAndTheThreadKeepsTheTurn() = runComposeUiTest {
+        val tool = ToolActivity("turn-tool", "terminal", detail = "Checking the fixture keyboard", running = true)
+        val live = ChatMessage.Assistant(
+            "live-turn", text = "The new thread reply.", commentary = listOf("Thread progress note."),
+            tools = listOf(tool), streaming = true, replyThreadRoot = 1,
+        )
+        var shown by mutableStateOf(state.copy(running = true, messages = state.messages.take(2) + live))
+        var openedRoot by mutableStateOf<Long?>(null)
+        var interrupts = 0
+        val actions = object : ChatActions by PreviewChatActions() {
+            override fun interrupt() { interrupts++ }
+        }
+        val inThread = hasAnyAncestor(hasTestTag("thread-pane"))
+        setContent {
+            DesktopChat {
+                Conversation(
+                    shown, actions,
+                    onOpenReplyThread = { openedRoot = it },
+                    rail = if (openedRoot == 1L) ({ ThreadPane(shown, actions) }) else null,
+                )
+            }
+        }
+        val liveTool = hasText("Checking the fixture keyboard") and
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Still running…")
+        onNode(liveTool and !inThread).assertExists()
+        onNodeWithText("The new thread reply.").assertDoesNotExist()
+        onNodeWithText("Thread progress note.").assertDoesNotExist()
+        onNodeWithText("Running in thread").performClick()
+        runOnIdle { assertEquals(1L, openedRoot) }
+        onNode(liveTool and !inThread).assertExists()
+        onNode(liveTool and inThread).assertExists()
+        onNode(hasText("Thread progress note.") and inThread).assertExists()
+        onNode(hasText("The new thread reply.") and inThread).assertExists()
+        onNode(hasContentDescription("Stop the task") and inThread).performClick()
+        runOnIdle { assertEquals(1, interrupts) }
+
+        runOnIdle {
+            val complete = live.copy(streaming = false, tools = listOf(tool.copy(running = false)))
+            shown = shown.copy(running = false, messages = shown.messages.dropLast(1) + complete)
+        }
+        onNodeWithText("Running in thread").assertDoesNotExist()
+        onNode(hasText("The new thread reply.") and !inThread).assertDoesNotExist()
+        onNode(hasText("The new thread reply.") and inThread).assertExists()
+        onNode(hasText("Ran 1 tool") and inThread).assertExists()
+    }
+
     @Composable
-    private fun ThreadPane() {
+    private fun ThreadPane(state: ChatState = this.state, actions: ChatActions = remember { PreviewChatActions() }) {
         Box(Modifier.testTag("thread-pane")) {
             BotReplyThreadPane(
                 state = state, root = 1L, draft = remember { TextFieldState() },
-                connected = true, actions = remember { PreviewChatActions() },
+                connected = true, actions = actions,
                 onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true,
             )
         }
@@ -111,13 +163,14 @@ class BotReplyThreadPresentationTest {
         actions: ChatActions,
         onOpenModels: () -> Unit = {},
         onCloseReplyThread: (() -> Unit)? = null,
+        onOpenReplyThread: (Long) -> Unit = {},
         rail: (@Composable () -> Unit)?,
     ) {
         ChatView(
             title = "Bot Chat", state = state, picker = ModelPickerState(), connected = true,
             attachments = emptyList(), attachmentError = null, voiceChat = VoiceChatState(),
             dictation = DictationState(), suggestions = emptyList(), sprite = null, placeholder = "Message",
-            notice = null, actions = actions, onOpenReplyThread = {}, onOpenSidebar = {},
+            notice = null, actions = actions, onOpenReplyThread = onOpenReplyThread, onOpenSidebar = {},
             onNewChat = null, onOpenMenu = null, onOpenModels = onOpenModels, onAttach = {}, onDictate = {},
             onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {}, rail = rail,
             onCloseReplyThread = onCloseReplyThread,

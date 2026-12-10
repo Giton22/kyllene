@@ -112,8 +112,24 @@ fun ChatState.hasRunningReplyThread(): Boolean {
     return prompt.replyThreadRoot != null && prompt.admissionId != null && prompt.rowId == null
 }
 
+/** The active reply can expose its tools in Bot Chat while its content stays in the thread. */
+fun ChatState.runningReplyThread(): Pair<String, Long>? {
+    if (!running) return null
+    val reply = messages.lastOrNull { it is ChatMessage.Assistant && it.streaming } as? ChatMessage.Assistant
+    val root = reply?.replyThreadRoot ?: return null
+    return (reply.key to root).takeIf { messages.any { it.hasReplyThreadRow(root) } }
+}
+
+/** Adds a provisional thread to the open reply, leaving earlier replies untouched. */
+internal fun ChatState.withLiveReplyThread(root: Long?): ChatState {
+    val index = messages.indexOfLast { it is ChatMessage.Assistant && it.streaming }
+    val reply = messages.getOrNull(index) as? ChatMessage.Assistant ?: return this
+    if (reply.replyThreadRoot == root) return this
+    return copy(messages = messages.toMutableList().apply { set(index, reply.copy(replyThreadRoot = root)) })
+}
+
 /** Projects the normal transcript into either the main chat or a thread. */
-fun ChatState.replyThreadMessages(root: Long?): List<ChatMessage> {
+fun ChatState.replyThreadMessages(root: Long?, runningTimelineKey: String? = null): List<ChatMessage> {
     if (root != null) return messages.filter { it.hasReplyThreadRow(root) || it.replyThreadRoot(replyThreads) == root }
     val loaded = buildSet {
         messages.forEach { message ->
@@ -121,7 +137,7 @@ fun ChatState.replyThreadMessages(root: Long?): List<ChatMessage> {
             addAll(message.otherReplyThreadRows())
         }
     }
-    return messages.filter { message -> message.replyThreadRoot(replyThreads) !in loaded }
+    return messages.filter { message -> message.key == runningTimelineKey || message.replyThreadRoot(replyThreads) !in loaded }
 }
 
 /** Counts replies with synced row IDs even when history has only loaded the root's page. */

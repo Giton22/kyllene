@@ -4860,12 +4860,19 @@ class ChatSessionTest {
         ))
         chat.refreshReplyThreads()
         assertEquals(SendOutcome.Sent, chat.submit("My threaded question", replyThreadRoot = 2))
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.interim", "rt1", """{"text":"Checking the keyboard."}"""))
+        transport.push(event("tool.start", "rt1", """{"tool_id":"my-tool","name":"terminal"}"""))
         transport.push(event("message.complete", "rt1",
             """{"text":"Older answer","status":"complete","persisted_turn":{"user_row_id":10,"user_row_ids":[10],"final_assistant_row_id":11}}"""))
         testScheduler.runCurrent()
         assertTrue(chat.state.value.running)
         assertEquals(null, chat.state.value.unconfirmedThreadNoticeKey)
         assertTrue(chat.state.value.replyThreadMessages(2).any { it.textOf() == "My threaded question" })
+        val live = chat.state.value.replyThreadMessages(2).filterIsInstance<ChatMessage.Assistant>().single { it.streaming }
+        assertTrue(live.text.contains("Checking the keyboard."))
+        assertEquals("my-tool", live.tools.single { it.running }.id)
+        assertFalse(chat.state.value.replyThreadMessages(null).any { it.key == live.key })
         assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
 
         transport.push(event("message.complete", "rt1",
@@ -4975,6 +4982,7 @@ class ChatSessionTest {
         transport.push(event("message.start", "rt1"))
         transport.push(event("message.delta", "rt1", """{"text":"Keyboard"}"""))
         chat.state.first { state -> state.messages.filterIsInstance<ChatMessage.Assistant>().any { it.streaming && it.text == "Keyboard" } }
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.textOf() == "Keyboard" })
         history = history.removeSuffix("]}") + """,
             {"id":3,"role":"user","content":"Keyboard question"},
             {"id":4,"role":"assistant","content":"Keyboard answer"}]}"""

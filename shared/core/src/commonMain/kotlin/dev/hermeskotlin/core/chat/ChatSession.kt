@@ -244,7 +244,7 @@ class ChatSession(
                 standaloneThreadRoots.update { it - row }
                 clearTurnTiming()
                 _state.update {
-                    it.reduce(GatewayEvent("message.complete", null, runtime, null), nowSeconds())
+                    it.withLiveReplyThread(null).reduce(GatewayEvent("message.complete", null, runtime, null), nowSeconds())
                         .copy(inputRequests = emptyList())
                 }
                 showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
@@ -790,20 +790,17 @@ class ChatSession(
                             submissionId = standaloneKey ?: it.submissionId,
                         )
                     }
-                    // A start can arrive before the submit reply names its admission.
-                    val liveRows = if (replyThreadRoot != null && admissionId != null && admissionId == state.startedAdmissions.lastOrNull()) {
-                        val replyKey = shown.lastOrNull { it is ChatMessage.Assistant && it.streaming }?.key
-                        shown.map { row ->
-                            if (row is ChatMessage.Assistant && row.key == replyKey) row.copy(replyThreadRoot = replyThreadRoot) else row
-                        }
-                    } else shown
                     val sent = state.copy(
-                        // A turn whose start was read first has said whether it still runs, its end too.
                         running = nextRunning,
                         turnStartedAtMillis = nextStart,
                         turnStartSource = nextSource,
-                        messages = liveRows,
-                    )
+                        messages = shown,
+                    ).let {
+                        // The start can reach us before either transport acknowledges its prompt.
+                        if (replyThreadRoot != null && (standaloneRow != null && early == null ||
+                                admissionId != null && admissionId == state.startedAdmissions.lastOrNull())
+                        ) it.withLiveReplyThread(replyThreadRoot) else it
+                    }
                     // What streamed before the correction stays above it; the rest of the turn continues below.
                     if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
                 }
@@ -3139,7 +3136,10 @@ class ChatSession(
                 val abandoned = standaloneThreadRoots.getAndUpdate { emptyMap() }
                 abandoned.keys.forEach { showStandaloneThreadInline(standaloneReplyThreadKey(it), it) }
                 connectionAttach.value = null
-                _state.update { it.copy(attachment = Attachment.Detached) }
+                _state.update {
+                    val state = if (abandoned.isEmpty()) it else it.withLiveReplyThread(null)
+                    state.copy(attachment = Attachment.Detached)
+                }
                 return@collectLatest
             }
             if (!rowExists) { // a new chat attaches on first send
@@ -3554,7 +3554,13 @@ class ChatSession(
             stashedTurnStartedAtMillis = null
             rebuiltToolIds = emptySet()
         }
-        _state.update { it.reduce(event, now, toolStartedAt) }
+        _state.update { state ->
+            val root = standaloneRow?.let { standaloneThreadRoots.value[it] }
+            // Only the exact completion receipt can turn the provisional standalone link into a saved link.
+            val before = if (root != null && event.type == "message.complete") state.withLiveReplyThread(null) else state
+            val after = before.reduce(event, now, toolStartedAt)
+            if (root != null && event.type == "message.start") after.withLiveReplyThread(root) else after
+        }
         when (event.type) {
             // Timed here, not on screen, so it ends on time even while the chat isn't showing. A notice that
             // replaced this one by the time it runs out has its own timer.

@@ -646,6 +646,7 @@
     <string name="chat_cmd_help_group">Comandos</string>
     <string name="chat_reply_in_thread">Responder no tópico</string>
     <string name="chat_view_reply_thread">Ver tópico (%1$d)</string>
+    <string name="chat_running_in_thread">Em andamento no tópico</string>
     <string name="chat_reply_thread">Tópico</string>
     <string name="chat_reply_thread_sync_failed">A mensagem foi enviada. Sincronize o tópico novamente.</string>
     <string name="chat_reply_thread_link_unconfirmed">Não foi possível confirmar o vínculo com o tópico. Confira a resposta no chat do bot.</string>

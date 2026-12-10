@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.chat.replyThreadCount
 import dev.hermeskotlin.core.chat.replyThreadMessages
 import dev.hermeskotlin.core.chat.replyThreadRowId
 import dev.hermeskotlin.core.chat.replyThreadRoot
+import dev.hermeskotlin.core.chat.runningReplyThread
 
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.PlatformBackHandler
@@ -1223,8 +1224,13 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val listed = remember(state.messages, state.replyThreads, showReasoning, findOpen, onOpenReplyThread != null) {
-                val shown = if (onOpenReplyThread != null && !findOpen) state.replyThreadMessages(root = null) else state.messages
+            val runningThread = remember(state.messages, state.running, findOpen, onOpenReplyThread != null) {
+                if (onOpenReplyThread != null && !findOpen) state.runningReplyThread() else null
+            }
+            val listed = remember(state.messages, state.replyThreads, showReasoning, findOpen, onOpenReplyThread != null, runningThread) {
+                val shown = if (onOpenReplyThread != null && !findOpen) {
+                    state.replyThreadMessages(root = null, runningTimelineKey = runningThread?.first)
+                } else state.messages
                 shown.withoutBlankReplies(showReasoning)
             }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
@@ -1435,6 +1441,7 @@ internal fun ChatView(
                                     gatewayCards = gatewayCards,
                                     onOpenReplyThread = onOpenReplyThread,
                                     replyThreads = state.replyThreads,
+                                    runningThread = runningThread,
                                     replyThreadCount = state::replyThreadCount,
                                 )
                             }
@@ -2288,6 +2295,7 @@ private fun Messages(
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
     onOpenReplyThread: ((Long) -> Unit)? = null,
     replyThreads: BotReplyThreads? = null,
+    runningThread: Pair<String, Long>? = null,
     replyThreadCount: (Long) -> Int = { 0 },
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
@@ -2583,7 +2591,19 @@ private fun Messages(
                             editing = editing == message.key,
                             onOpenReplyThread = openThread,
                         )
-                        is ChatMessage.Assistant -> {
+                        is ChatMessage.Assistant -> if (runningThread?.first == message.key && onOpenReplyThread != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(
+                                    stringResource(Res.string.chat_running_in_thread),
+                                    onClick = { onOpenReplyThread(runningThread.second) },
+                                    variant = ButtonVariant.Secondary,
+                                    leadingIcon = Lucide.MessageSquare,
+                                )
+                                if (LocalAppSettings.current.showToolActivity) {
+                                    LiveSteps(message.tools.filter { it.name != MESSAGE_AGENT_TOOL }, message.key)
+                                }
+                            }
+                        } else {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,

@@ -28,6 +28,7 @@ import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Square
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
@@ -35,6 +36,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.replyThreadMessages
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
@@ -134,6 +136,9 @@ internal fun BotReplyThreadPane(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ComposerTextInput(draft, Modifier.weight(1f).focusRequester(focus), onSend = send) {
                     Text(stringResource(Res.string.chat_reply_in_thread), color = Theme[colors][textSecondary])
+                }
+                if (state.runningReplyThread()?.second == root) {
+                    ComposerButton(Lucide.Square, stringResource(Res.string.chat_stop_task), onClick = actions::interrupt, enabled = connected)
                 }
                 ComposerButton(Lucide.ArrowUp, stringResource(Res.string.chat_send), onClick = send, enabled = canSend)
             }

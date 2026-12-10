@@ -646,6 +646,7 @@
     <string name="chat_cmd_help_group">Befehle</string>
     <string name="chat_reply_in_thread">Im Thread antworten</string>
     <string name="chat_view_reply_thread">Thread öffnen (%1$d)</string>
+    <string name="chat_running_in_thread">Läuft im Thread</string>
     <string name="chat_reply_thread">Thread</string>
     <string name="chat_reply_thread_sync_failed">Die Nachricht wurde gesendet. Synchronisiere den Thread erneut.</string>
     <string name="chat_reply_thread_link_unconfirmed">Die Thread-Verknüpfung konnte nicht bestätigt werden. Die Antwort findest du im Bot-Chat.</string>
