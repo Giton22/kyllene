@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.ArrowLeft
@@ -47,6 +48,7 @@ import dev.hermeskotlin.designsystem.heading
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.DialogStatusBarAppearance
+import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.fullScreenDialogProperties
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
@@ -135,7 +137,15 @@ internal fun BotReplyThreadPane(
                 Button(stringResource(Res.string.chat_try_again), onClick = { scope.launch { onRetrySync() } }, variant = ButtonVariant.Secondary)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ComposerTextInput(draft, Modifier.weight(1f).focusRequester(focus), onSend = send) {
+                ComposerTextInput(
+                    draft,
+                    Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { event ->
+                        if (!enterSends || composerKey(event) != ComposerKey.Send) return@onPreviewKeyEvent false
+                        send()
+                        true
+                    },
+                    onSend = send,
+                ) {
                     Text(stringResource(Res.string.chat_reply_in_thread), color = Theme[colors][textSecondary])
                 }
                 if (state.runningReplyThread()?.second == root) {

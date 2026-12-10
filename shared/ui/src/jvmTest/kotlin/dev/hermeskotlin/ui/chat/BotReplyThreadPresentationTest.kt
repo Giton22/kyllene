@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -16,15 +17,21 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.withKeyDown
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.hermesTheme
@@ -138,6 +145,41 @@ class BotReplyThreadPresentationTest {
         onNode(hasText("The new thread reply.") and !inThread).assertDoesNotExist()
         onNode(hasText("The new thread reply.") and inThread).assertExists()
         onNode(hasText("Ran 1 tool") and inThread).assertExists()
+    }
+
+    @Test
+    fun desktopThreadEnterSendsAndShiftEnterKeepsWriting() = runComposeUiTest {
+        val draft = TextFieldState()
+        val sent = mutableListOf<String>()
+        setContent {
+            DesktopChat {
+                BotReplyThreadPane(
+                    state = state, root = 1L, draft = draft, connected = true,
+                    actions = remember { PreviewChatActions() }, onClose = {},
+                    onSend = { text, result ->
+                        sent += text
+                        result(SendOutcome.Sent)
+                    },
+                    onRetrySync = {}, docked = true,
+                )
+            }
+        }
+
+        val field = onNode(hasSetTextAction())
+        field.performTextInput("First line")
+        field.performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        field.performTextInput("Second line")
+        runOnIdle { assertTrue(sent.isEmpty()) }
+
+        field.performKeyInput { pressKey(Key.Enter) }
+        runOnIdle {
+            assertEquals(listOf("First line\nSecond line"), sent)
+            assertEquals("", draft.text.toString())
+        }
+        field.performKeyInput { pressKey(Key.Enter) }
+        field.performTextInput("Numpad")
+        field.performKeyInput { pressKey(Key.NumPadEnter) }
+        runOnIdle { assertEquals(listOf("First line\nSecond line", "Numpad"), sent) }
     }
 
     @Composable
