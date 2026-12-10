@@ -237,6 +237,15 @@ internal data class AssistantCardState(
 )
 
 /** What the card does: [AssistantPanelModel]'s calls, or nothing in a preview. */
+/**
+ * Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what was
+ * being said is lost. The screen stays on while the panel listens and while the answer is being written. It goes back
+ * to the normal timeout while the turn waits on the person (an approval or a question), and when the connection is
+ * gone, which can leave a turn marked running.
+ */
+internal fun holdsScreen(listening: Boolean, chat: ChatState, connection: ConnectionState): Boolean =
+    listening || chat.running && chat.inputRequests.isEmpty() && connection is ConnectionState.Connected
+
 internal interface AssistantActions {
     val composer: TextFieldState
     fun send()
@@ -267,10 +276,7 @@ private fun Card(
     val dictation by model.voice.dictation.collectAsState()
     val shows by model.shows.collectAsState()
     val speaker by model.speaker.collectAsState()
-    // Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what
-    // was being said is lost. It stays on while the panel listens and while the answer is being written, unless the
-    // connection is gone, which can leave a turn marked running.
-    KeepScreenOn(dictation.active || chat.running && connection is ConnectionState.Connected)
+    KeepScreenOn(holdsScreen(dictation.active, chat, connection))
 
     // Calling the assistant up is asking to talk: listen straight away, on every call-up, when the app may.
     if (phase == AssistantPhase.Ready) {
