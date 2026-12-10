@@ -303,6 +303,79 @@ class WatchCallsTest {
     }
 
     @Test
+    fun aSecondCallIdCannotConsumeTheFirstCallsWakeClaim() = runBlocking {
+        assertAnotherStartWithTheClaimIsRefused("watch")
+    }
+
+    @Test
+    fun anotherNodeCannotConsumeTheFirstCallsWakeClaim() = runBlocking {
+        assertAnotherStartWithTheClaimIsRefused("other-watch")
+    }
+
+    private suspend fun assertAnotherStartWithTheClaimIsRefused(node: String) {
+        val connecting = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        val outbox = RecordingOutbox { path, data ->
+            if (path == WearPaths.CALL_UPDATE) {
+                val update = WearJson.decode<CallUpdate>(data)
+                if (update?.phase == CallPhase.Connecting && update.scope == null) {
+                    connecting.complete(Unit)
+                    proceed.await()
+                }
+            }
+        }
+        val h = harness(outbox = outbox)
+        try {
+            val start = h.grantedWakeCall()
+            val other = start.copy(id = "other-call")
+            h.calls.start("watch", start)
+            withTimeout(5_000) { connecting.await() }
+
+            h.calls.start(node, other)
+            waitUntil { outbox.callUpdates().any { it.callId == other.id } }
+            // The reply to this event arrives after the refusal's cleanup on the call dispatcher.
+            h.calls.events("watch", CallEvents("after-refusal", 1, emptyList()))
+            waitUntil { outbox.callUpdates().any { it.callId == "after-refusal" } }
+            assertEquals(CallPhase.Ended, outbox.callUpdates().single { it.callId == other.id }.phase)
+
+            proceed.complete(Unit)
+            waitUntil { outbox.callUpdates().any { it.callId == start.id && it.phase != CallPhase.Connecting } }
+            assertEquals(CallPhase.Live, outbox.callUpdates().first { it.callId == start.id && it.phase != CallPhase.Connecting }.phase)
+            assertEquals(start.chatId, h.relay.session.value?.state?.value?.storedSessionId)
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
+    fun hangingUpBeforeSetupClosesTheUnusedWakeGrant() = runBlocking {
+        val startAndHangUp = CompletableDeferred<() -> Unit>()
+        val outbox = RecordingOutbox { path, data ->
+            if (path == WearPaths.CALL_UPDATE && WearJson.decode<CallUpdate>(data)?.callId == "before-start") {
+                // Queue both messages on the call dispatcher before it can launch the setup job.
+                startAndHangUp.await().invoke()
+            }
+        }
+        val h = harness(outbox = outbox)
+        try {
+            val start = h.grantedWakeCall()
+            startAndHangUp.complete {
+                h.calls.start("watch", start)
+                h.calls.end(CallEnd(start.id))
+            }
+            h.calls.events("watch", CallEvents("before-start", 1, emptyList()))
+            waitUntil { outbox.callUpdates().any { it.callId == "before-start" } && !h.relay.onCall }
+
+            assertTrue(outbox.callUpdates().none { it.callId == start.id })
+            assertNull(h.relay.session.value)
+            assertFalse(h.relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "1", at = 0L))
+            assertTrue(h.relay.wakeClaims.claim(WatchRelay.PHONE_CLAIM_PREFIX + "2", at = Long.MAX_VALUE))
+        } finally {
+            h.close()
+        }
+    }
+
+    @Test
     fun wakeCallForAChatDeletedDuringLiveStatusDoesNotStartLive() = runBlocking {
         val deleted = CompletableDeferred<Unit>()
         val h = harness(chatExists = { !deleted.isCompleted }, onLiveStatus = { deleted.complete(Unit) })

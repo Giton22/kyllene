@@ -90,18 +90,23 @@ class WatchCalls(
         while (true) {
             val before = starts.value
             if (wake && before.any { it.id == start.id && it.node == node }) return
+            held.reservedWakeClaim = start.wakeClaim?.takeUnless { claim ->
+                before.any { it.node == node && it.reservedWakeClaim == claim }
+            }
             if (starts.compareAndSet(before, before + held)) break
         }
-        relay.callStarted()
+        val claimAlreadyReserved = start.wakeClaim != null && held.reservedWakeClaim == null
+        // Keep the owning call's setup free to proceed while the refusal is being sent.
+        if (!claimAlreadyReserved) relay.callStarted()
         scope.launch(start = CoroutineStart.ATOMIC) {
             val previous = running
-            if (wake && previous?.isCompleted == false) {
+            if (claimAlreadyReserved || wake && previous?.isCompleted == false) {
                 try {
-                    start.wakeClaim?.let { relay.refuseWakeStart(node, it) }
+                    held.reservedWakeClaim?.let { relay.refuseWakeStart(node, it) }
                     val refused = CallUpdate(start.id, CallPhase.Ended, seq = 1, error = CatalogueWatchCallWords.say(WatchCallLine.OnAnotherCall))
                     outbox.sendSafely(node, WearPaths.CALL_UPDATE, WearJson.encode(refused))
                 } finally {
-                    finish(held)
+                    finish(held, counted = !claimAlreadyReserved)
                 }
                 return@launch
             }
@@ -117,13 +122,16 @@ class WatchCalls(
                     if (call === held) call = null
                 }
             }
-            job.invokeOnCompletion { finish(held) }
+            job.invokeOnCompletion {
+                if (held.chat == null) held.reservedWakeClaim?.let { relay.refuseWakeStart(node, it) }
+                finish(held)
+            }
             running = job
         }
     }
 
-    private fun finish(held: WatchHeldCall) {
-        relay.callEnded(held.chat)
+    private fun finish(held: WatchHeldCall, counted: Boolean = true) {
+        if (counted) relay.callEnded(held.chat)
         starts.update { it - held }
     }
 
@@ -279,6 +287,7 @@ class WatchCalls(
 
     /** The watch's call as [LiveConversation] sees it: the model's events come from the watch, and go back to it. */
     private inner class WatchHeldCall(val id: String, val node: String, private val offer: String) : LiveCall {
+        var reservedWakeClaim: String? = null
         var chat: CallChat.Ready? = null
         var onAnswer: (suspend (String) -> Unit)? = null
 
