@@ -121,13 +121,29 @@ class WatchRelay(
      * the app's own ([LatestInput.app]).
      */
     private val latestInput: LatestInput? = null,
-) : WatchLater {
+) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
     private val _busy = MutableStateFlow(false)
+    private val _asking = MutableStateFlow(false)
 
     /** A watch ask is being answered or read aloud, or a call is on; the app keeps its connection up meanwhile. */
-    override val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** The relay's side of reading later replies. */
+    val laterReplies: WatchLater = object : WatchLater {
+        override val session get() = this@WatchRelay.session
+        override val busy get() = this@WatchRelay.busy
+        override val asking: StateFlow<Boolean> = _asking.asStateFlow()
+
+        override suspend fun tellLater(node: String, chatId: String?, text: String, gateway: GatewayUrl, profile: String?, wanted: () -> Boolean) =
+            this@WatchRelay.tellLater(node, chatId, text, gateway, profile, wanted)
+
+        override suspend fun callForLater(node: String, chatId: String, title: String?, gateway: GatewayUrl, profile: String?) =
+            this@WatchRelay.callForLater(node, chatId, title, gateway, profile)
+
+        override fun hushLater() = this@WatchRelay.hushLater()
+    }
 
     // Set at once, not through a flow: busy has to be true before the caller returns (see ask). Atomic, as the
     // watch's messages arrive on their own thread. Calls are counted: a new one starts before the last has ended.
@@ -150,13 +166,15 @@ class WatchRelay(
     /** Busy while asking, calling or listing, or in a turn sent from the phone; re-check writes made on another thread. */
     private fun refreshBusy() {
         while (true) {
-            val wanted = wantsBusy()
+            val isAsking = askingNow.load()
+            val wanted = wantsBusy(isAsking)
+            _asking.value = isAsking
             _busy.value = wanted
-            if (wanted == wantsBusy()) return
+            if (isAsking == askingNow.load() && wanted == wantsBusy(isAsking)) return
         }
     }
 
-    private fun wantsBusy() = askingNow.load() || calls.load() > 0 || lists.load() > 0 || phoneTurns.load() > 0
+    private fun wantsBusy(isAsking: Boolean) = isAsking || calls.load() > 0 || lists.load() > 0 || phoneTurns.load() > 0
 
     /** What each profile of the current gateway said of its live voice, and when: the watch's chat and the ringer ask for different ones. */
     private class LiveVoice(val on: Boolean, val at: Long)
@@ -165,7 +183,7 @@ class WatchRelay(
     private val _session = MutableStateFlow<ChatSession?>(null)
 
     /** The watch's chat, for answering its approvals and questions from the phone. */
-    override val session: StateFlow<ChatSession?> = _session.asStateFlow()
+    val session: StateFlow<ChatSession?> = _session.asStateFlow()
 
     private var sessionGateway: GatewayUrl? = null
     private var sessionProfile: String? = null
@@ -762,7 +780,7 @@ class WatchRelay(
      * the last one, and is read in the gateway's voice when the watch's last ask said it reads replies aloud. False when
      * it couldn't be sent.
      */
-    override suspend fun tellLater(node: String, chatId: String?, text: String, gateway: GatewayUrl, profile: String?, wanted: () -> Boolean): Boolean {
+    suspend fun tellLater(node: String, chatId: String?, text: String, gateway: GatewayUrl, profile: String?, wanted: () -> Boolean = { true }): Boolean {
         laterNodes.update { it + node }
         // Numbered before it's looked at: text sent from here on hushes it on the watch even if it gets there later.
         val id = WearPaths.laterId(laterBase, laterIds.incrementAndFetch().toLong())
@@ -789,13 +807,13 @@ class WatchRelay(
         return true
     }
 
-    override suspend fun callForLater(node: String, chatId: String, title: String?, gateway: GatewayUrl, profile: String?): Boolean {
+    suspend fun callForLater(node: String, chatId: String, title: String?, gateway: GatewayUrl, profile: String?): Boolean {
         laterNodes.update { it + node }
         val call = LaterCall(WearPaths.LATER_CALL_ID_PREFIX + WearPaths.laterId(laterBase, laterIds.incrementAndFetch().toLong()), chatId, title?.takeIf { it.isNotBlank() } ?: "Hermes", WatchScope(gateway.value, profile))
         return outbox.sendSafely(node, WearPaths.LATER_CALL, WearJson.encode(call))
     }
 
-    override fun hushLater() {
+    fun hushLater() {
         val nodes = laterNodes.value
         if (nodes.isEmpty()) return
         val hush = LaterHush(laterBase, laterIds.load().toLong())

@@ -149,7 +149,7 @@ val uiModule = module {
             },
             talksLive = { url, profile -> liveCalls != null && (audio.voiceLiveStatus(url, profile) as? ApiResult.Success)?.value?.live == true },
             // Built after this one (it tells this one of the watch's input), so looked up when needed.
-            watch = { koin.getOrNull<WatchRelay>() },
+            watch = { koin.getOrNull<WatchRelay>()?.laterReplies },
             host = host,
             // The chat followed once the screen and the watch let it go, as the host opens one, on the gateway connected now.
             // On another gateway now: not followed. Not connected a moment: followed, and attached once it is.

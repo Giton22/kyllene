@@ -84,18 +84,20 @@ class LatestVoiceRepliesTest {
             trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":${if (authority) """{"session_authority":true}""" else "{}"}}}""")
         }
         val submits = MutableStateFlow(0)
+        var submitReplyGate: CompletableDeferred<Unit>? = null
         override val incoming: Flow<String> = inbound.receiveAsFlow()
 
         override suspend fun send(text: String) {
             val message = Json.parseToJsonElement(text).jsonObject
             val id = message["id"] ?: return
-            val result = when (message["method"]?.jsonPrimitive?.contentOrNull) {
+            val result = when (message["method"]?.jsonPrimitive?.contentOrNull ?: return) {
                 "session.resume" -> {
                     val stored = message["params"]?.jsonObject?.get("session_id")?.jsonPrimitive?.contentOrNull
                     """{"session_id":"${if (stored == "stored-b") "rtb" else "rt9"}","running":false,"execution_generation":1}"""
                 }
                 "prompt.submit" -> {
                     submits.update { it + 1 }
+                    submitReplyGate?.await()
                     if (authority) """{"admission_id":"own${submits.value}","status":"queued","authority_epoch":1}""" else """{"status":"streaming"}"""
                 }
                 else -> "{}"
@@ -109,6 +111,10 @@ class LatestVoiceRepliesTest {
         fun event(type: String, payload: String = "{}", admission: String? = null, session: String = "rt9") {
             val stamp = admission?.let { ""","admission_id":"$it","authority_epoch":1,"execution_generation":2""" }.orEmpty()
             inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","session_id":"$session"$stamp,"payload":$payload}}""")
+        }
+
+        fun clarify() {
+            inbound.trySend("""{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"rt9","question":"When should I remind you?"}}""")
         }
 
         /** A turn the gateway starts in the chat on its own (a background process finishing), ending in [text]. */
@@ -277,6 +283,7 @@ class LatestVoiceRepliesTest {
     private class Watch : WatchLater {
         override val session = MutableStateFlow<ChatSession?>(null)
         override val busy = MutableStateFlow(false)
+        override val asking = MutableStateFlow(false)
         val told = MutableStateFlow<List<String>>(emptyList())
         /** The calls asked of the watch, as "node chat". */
         val calls = MutableStateFlow<List<String>>(emptyList())
@@ -532,11 +539,133 @@ class LatestVoiceRepliesTest {
         r.chatVoice.stopChat()
         r.chatVoice.chat.first { it.phase == VoicePhase.Off }
         runCurrent()
+        // The watch joined the same chat without taking the phone's request.
+        r.watch.session.value = r.chat
+        r.watch.busy.value = true
+        val held = Any()
+        val call = LiveConversation(Call(), r.chat, MutableStateFlow(VoiceChatState(VoicePhase.Listening, live = true)))
+        VoicedChats.on(held, r.chat, call, watch = "node-1")
+        try {
+            r.socket.turn("Done, it's set for 3 pm.")
+            r.readerPlayer.started.first { it == listOf("Done, it's set for 3 pm.") }
+            assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcome(1))
+            assertEquals(listOf("Set."), r.chatPlayer.started.value)
+            assertEquals(listOf("Set.", "Done, it's set for 3 pm."), r.rest.said)
+            assertTrue(r.watch.told.value.isEmpty())
+        } finally {
+            VoicedChats.off(held)
+        }
+    }
+
+    @Test
+    fun thePhoneReadsItsOwnFinalOnceAfterHangupWhileTheWatchListsChats() = runTest {
+        val r = rig()
+        r.chatVoice.startChat(r.chat, url, null)
+        r.microphone.say()
+        r.socket.submits.first { it == 1 }
+        runCurrent()
+        assertSame(r.chat, r.reader.armedChat)
+
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        runCurrent()
+        r.watch.session.value = r.chat
+        r.watch.busy.value = true
+        assertFalse(r.watch.asking.value)
+
         r.socket.turn("Done, it's set for 3 pm.")
-        r.readerPlayer.started.first { it == listOf("Done, it's set for 3 pm.") }
+        settled(r.chat)
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcomes.value)
+        assertEquals(listOf("Done, it's set for 3 pm."), r.readerPlayer.started.value)
+        assertEquals(listOf("Done, it's set for 3 pm."), r.rest.said)
+    }
+
+    @Test
+    fun thePhoneVoiceReadsItsOwnFinalEvenWhenItArrivesBeforeTheSubmitReceipt() = runTest {
+        val r = rig(authority = true)
+        r.reader.voiceSent(r.reader.voiceInput(), r.chat, url, null)
+        val receipt = CompletableDeferred<Unit>()
+        r.socket.submitReplyGate = receipt
+        r.chatVoice.startChat(r.chat, url, null)
+        r.microphone.say()
+        r.socket.submits.first { it == 1 }
+        r.socket.event("message.start", admission = "own1")
+        r.chat.state.first { it.running }
+        r.socket.event("message.complete", """{"text":"Set.","status":"complete"}""", admission = "own1")
+        settled(r.chat)
+        assertEquals(VoicePhase.Thinking, r.chatVoice.chat.value.phase)
+
+        receipt.complete(Unit)
+        r.chatPlayer.started.first { it == listOf("Set.") }
+        r.chatVoice.chat.first { it.phase == VoicePhase.Listening }
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(listOf("Set."), r.rest.said)
+        assertTrue(r.readerPlayer.started.value.isEmpty())
+        assertTrue(outcomes.value.isEmpty())
+    }
+
+    @Test
+    fun aSpokenClarificationArmsTheForeignTurnAndItsFinalIsReadOnceAfterHangup() = runTest {
+        val r = rig()
+        r.socket.event("message.start")
+        r.chat.state.first { it.running }
+        r.socket.clarify()
+        r.chat.state.first { it.inputRequests.isNotEmpty() }
+        r.chatVoice.startChat(r.chat, url, null)
+        r.chatPlayer.started.first { it == listOf("When should I remind you?") }
+        r.microphone.say()
+        r.chat.state.first { it.inputRequests.isEmpty() }
+        runCurrent()
+        assertSame(r.chat, r.reader.armedChat)
+        assertEquals(0, r.socket.submits.value)
+
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        runCurrent()
+        r.socket.event("message.complete", """{"text":"Set for 3:15.","status":"complete"}""")
+        r.readerPlayer.started.first { it.isNotEmpty() }
         assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcome(1))
-        assertEquals(listOf("Set."), r.chatPlayer.started.value)
-        assertEquals(listOf("Set.", "Done, it's set for 3 pm."), r.rest.said)
+        assertEquals(listOf("Set for 3:15."), r.readerPlayer.started.value)
+        assertSame(r.chat, r.reader.armedChat)
+    }
+
+    @Test
+    fun aBusyWatchAskKeepsItsReplyAfterASpokenClarificationOnThePhone() = runTest {
+        val r = rig()
+        val watchChat = openChat(r.connection, r.rest, "stored-9", "rt9")
+        r.watch.session.value = watchChat
+        r.watch.busy.value = true
+        r.watch.asking.value = true
+        assertTrue(watchChat.send("Remind me in 15 minutes"))
+        r.socket.event("message.start")
+        r.chat.state.first { it.running }
+        r.socket.clarify()
+        r.chat.state.first { it.inputRequests.isNotEmpty() }
+        r.chatVoice.startChat(r.chat, url, null)
+        r.chatPlayer.started.first { it == listOf("When should I remind you?") }
+        r.microphone.say()
+        r.chat.state.first { it.inputRequests.isEmpty() }
+        runCurrent()
+        assertSame(r.chat, r.reader.armedChat)
+        assertEquals(1, r.socket.submits.value)
+
+        r.chatVoice.stopChat()
+        r.chatVoice.chat.first { it.phase == VoicePhase.Off }
+        runCurrent()
+        r.socket.event("message.complete", """{"text":"Set for 3:15.","status":"complete"}""")
+        settled(r.chat)
+        assertTrue(r.readerPlayer.started.value.isEmpty())
+        assertSame(r.chat, r.reader.armedChat)
+
+        r.watch.busy.value = false
+        r.watch.asking.value = false
+        assertTrue(r.chat.send("And tomorrow?"))
+        r.socket.turn("Tomorrow at 9.")
+        assertEquals(listOf(LatestVoiceReplies.Outcome.Read), outcome(1))
+        assertEquals(listOf("Tomorrow at 9."), r.readerPlayer.started.value)
     }
 
     @Test

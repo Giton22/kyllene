@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -153,6 +155,56 @@ class LaterTurnsTest {
         val r = rig(canonical = true)
         r.socket.push(stamped("message.start", "other", 3, "{}"))
         r.socket.push(stamped("message.complete", "other", 3, """{"admission_id":"other","text":"Someone else's answer.","status":"complete"}"""))
+        settled(r)
+        assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.OtherInput), r.told)
+    }
+
+    @Test
+    fun aSpokenAnswerMakesTheForeignAdmissionItsOwn() = runTest(timeout = 10.seconds) {
+        val r = rig(canonical = true)
+        r.socket.push(stamped("message.start", "other", 3, "{}"))
+        r.socket.push(stamped("clarify.request", "other", 3, """{"prompt_id":"q1","execution_generation":3,"question":"Which room?"}"""))
+        val request = r.chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single() as InputRequest.Clarify
+        assertTrue(r.chat.answer(request, InputAnswers.clarify(request, listOf(listOf("Kitchen"))), spoken = true))
+        r.socket.push(stamped("message.complete", "other", 3, """{"text":"Kitchen it is.","status":"complete"}"""))
+        settled(r)
+        assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.Final("admission:other", "Kitchen it is.", own = true)), r.told)
+    }
+
+    @Test
+    fun aForeignTurnCanFinishWhileTheSpokenAnswerRpcIsPending() = runTest(timeout = 10.seconds) {
+        val r = rig(canonical = true)
+        val canned = r.gw.answer
+        r.gw.answer = { if (it.method == "clarify.respond") null else canned(it) }
+        r.socket.push(stamped("message.start", "other", 3, "{}"))
+        r.socket.push(stamped("clarify.request", "other", 3, """{"prompt_id":"q1","execution_generation":3,"question":"Which room?"}"""))
+        val request = r.chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single() as InputRequest.Clarify
+        val answer = async { r.chat.answer(request, InputAnswers.clarify(request, listOf(listOf("Kitchen"))), spoken = true) }
+        runCurrent()
+        val call = r.gw.sent("clarify.respond").single()
+
+        r.socket.push(stamped("message.complete", "other", 3, """{"text":"Kitchen it is.","status":"complete"}"""))
+        r.chat.state.first { !it.running }
+        runCurrent()
+        assertFalse(answer.isCompleted)
+        assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.Final("admission:other", "Kitchen it is.", own = true)), r.told)
+
+        r.socket.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"resolved"}}""")
+        assertTrue(answer.await())
+    }
+
+    @Test
+    fun aRefusedSpokenAnswerLeavesTheTurnForeign() = runTest(timeout = 10.seconds) {
+        val r = rig(canonical = true)
+        val canned = r.gw.answer
+        r.gw.answer = { if (it.method == "clarify.respond") it.error(-32000) else canned(it) }
+        r.socket.push(stamped("message.start", "other", 3, "{}"))
+        r.socket.push(stamped("clarify.request", "other", 3, """{"prompt_id":"q1","execution_generation":3,"question":"Which room?"}"""))
+        val request = r.chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single() as InputRequest.Clarify
+        assertFalse(r.chat.answer(request, InputAnswers.clarify(request, listOf(listOf("Kitchen"))), spoken = true))
+        assertEquals(1, r.gw.sent("clarify.respond").size)
+
+        r.socket.push(stamped("message.complete", "other", 3, """{"text":"Someone else answered.","status":"complete"}"""))
         settled(r)
         assertEquals(listOf<ChatSession.LaterTurn>(ChatSession.LaterTurn.OtherInput), r.told)
     }

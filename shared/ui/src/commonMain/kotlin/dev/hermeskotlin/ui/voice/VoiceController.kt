@@ -324,7 +324,7 @@ class VoiceController(
         chatJob = job
         // However it ends, even before it started: a report its voice didn't get is given back.
         liveReport?.let { told -> job.invokeOnCompletion { told.result.complete(false) } }
-        // A voice goes on in this chat: the reply to what's said in it is its own to read.
+        // A voice goes on in this chat: keep its session while it needs it.
         VoicedChats.on(job, session)
         job.invokeOnCompletion { VoicedChats.off(job) }
         // One chat at a time, app-wide. This one counts as on first, so another screen's, ending at once inside
@@ -937,7 +937,7 @@ class VoiceController(
         // A spoken answer is a request spoken here too.
         val inputs = spokenTo()
         val spoken = inputs?.voiceInput()
-        if (!session.answer(request, answer)) {
+        if (!session.answer(request, answer, spoken = true)) {
             _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send_answer)) }
             return false
         }
@@ -1424,8 +1424,8 @@ internal object VoiceUse {
 }
 
 /**
- * The chats a voice chat or a live call goes on in, on the phone or the watch, for [LatestVoiceReplies]: the reply to
- * what's said there is that voice's own to read, and a reply from elsewhere in the chat is told in its call.
+ * The chats a voice chat or a live call goes on in, on the phone or the watch. [LatestVoiceReplies] uses this to leave
+ * own replies to the device's voice, tell later results in its call, and see when a session of its own can close.
  */
 internal object VoicedChats {
     private class Voiced(val owner: Any, val chat: ChatSession, val call: LiveConversation?, val watch: String?)
@@ -1444,9 +1444,15 @@ internal object VoicedChats {
     /** Whether a voice chat or a call goes on in [chat], or in another session of the same chat. */
     fun voices(chat: ChatSession): Boolean = all.value.any { same(it.chat, chat) }
 
+    /** Whether a voice in the chat goes on on [watch], or on the phone when [watch] is null. */
+    fun voices(chat: ChatSession, watch: String?): Boolean = all.value.any { it.watch == watch && same(it.chat, chat) }
+
     /** The live call going on in [chat]'s conversation on the [watch] (null: the phone), if one does. */
     fun call(chat: ChatSession, watch: String?): LiveConversation? =
         all.value.lastOrNull { it.call != null && it.watch == watch && same(it.chat, chat) }?.call
+
+    /** Whether a live call goes on in [chat] on any watch. */
+    fun watchCall(chat: ChatSession): Boolean = all.value.any { it.call != null && it.watch != null && same(it.chat, chat) }
 
     private fun same(a: ChatSession, b: ChatSession): Boolean {
         if (a === b) return true

@@ -1215,7 +1215,7 @@ class ChatViewModel(
     private fun runCommand(chat: ChatSession, command: SlashCommand) {
         viewModelScope.launch {
             val arg = command.arg
-            suspend fun onGateway() = chat.runCommand(command)?.let { text ->
+            suspend fun onGateway() = chat.runCommand(command, latestVoiceReplies)?.let { text ->
                 if (composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
             }
             when (val route = SlashRoute.of(command.name, catalog())) {
@@ -1408,7 +1408,7 @@ class ChatViewModel(
             runCommand(chat, command)
             return
         }
-        // A message typed and sent (a slash command isn't one).
+        // A message typed and sent. The gateway's slash path counts its prompt when it submits one.
         val order = textSent()
         composer.clearText()
         _attachments.value = emptyList()

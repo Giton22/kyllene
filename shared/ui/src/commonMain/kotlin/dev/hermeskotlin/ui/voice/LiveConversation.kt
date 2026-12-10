@@ -558,7 +558,7 @@ internal class LiveConversation(
         answering = request.id
         val order = inputs?.latest?.voiceInput()
         val answered = try {
-            session.answer(request, answer)
+            session.answer(request, answer, spoken = true)
         } finally {
             answering = null
         }

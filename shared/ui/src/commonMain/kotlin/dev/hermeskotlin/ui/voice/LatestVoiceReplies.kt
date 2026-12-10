@@ -310,12 +310,22 @@ class LatestVoiceReplies(
 
     private fun take(entry: Armed, chat: ChatSession, turn: ChatSession.LaterTurn.Final, key: String) {
         if (!live(entry)) return
-        // The reply to what was said in a voice chat or a call going on there, or to the watch's own ask (the watch reads
-        // its replies, or was told not to): that voice's to read. Said in a watch call that's over: read here.
-        if (turn.own && (VoicedChats.voices(chat) || watch()?.session?.value === chat && !entry.inWatchCall)) return
         if (key in entry.told) return
         entry.told.addLast(key)
         while (entry.told.size > TOLD_KEPT) entry.told.removeFirst()
+        if (turn.own) {
+            val node = entry.watch
+            val alreadyVoiced = if (node == null) {
+                VoicedChats.voices(chat, null) || watch()?.let { relay ->
+                    // The watch ask still reads its reply after a clarification answered on the phone.
+                    val watchChat = relay.session.value
+                    relay.asking.value && watchChat != null && same(chat, watchChat) && !VoicedChats.watchCall(chat)
+                } == true
+            } else {
+                VoicedChats.call(chat, node) != null || watch()?.session?.value === chat && !entry.inWatchCall
+            }
+            if (alreadyVoiced) return
+        }
         scope.launch(entry.dues) { onOutcome(due(entry, chat, turn)) }
     }
 

@@ -217,6 +217,71 @@ class ChatViewModelTest {
         assertNull(reader.armedChat, "a sent message didn't count as input")
     }
 
+    @Test
+    fun aSlashCommandThatSubmitsAPromptCountsAsTextUnlessRefused() = runTest(dispatcher) {
+        val reader = laterResults()
+        var refuse = true
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "slash.exec" -> """{"type":"send","message":"Start working on the goal."}"""
+                "prompt.submit" -> if (refuse) ReadyGateway.HOLD else """{"status":"streaming"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        runCurrent()
+        assertSame(chat, reader.armedChat)
+
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal Tidy the docs")
+        vm.send(null)
+        runCurrent()
+        assertNull(reader.armedChat)
+        val submit = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        socket!!.push("""{"jsonrpc":"2.0","id":${submit["id"]},"error":{"code":-32000,"message":"Not now."}}""")
+        runCurrent()
+        assertSame(chat, reader.armedChat)
+
+        refuse = false
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal Tidy the docs")
+        vm.send(null)
+        runCurrent()
+        assertEquals(2, sentMethods().count { it == "prompt.submit" })
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.User>().any { !it.pending })
+        assertNull(reader.armedChat)
+    }
+
+    @Test
+    fun aSlashCommandThatOnlyOutputsLeavesTheSpokenRequestArmed() = runTest(dispatcher) {
+        val reader = laterResults()
+        val (vm, host) = viewModel(latestVoiceReplies = reader) {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "slash.exec" -> """{"output":"No goal is set."}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "c1", "Chat"))
+        vm.state.first { it.runtimeSessionId == "rt1" }
+        val chat = assertNotNull(host.session.value)
+        reader.voiceSent(reader.voiceInput(), chat, gateway.gatewayUrl, null)
+        runCurrent()
+
+        vm.composer.setTextAndPlaceCursorAtEnd("/goal")
+        vm.send(null)
+        runCurrent()
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.Command>().any { it.output == "No goal is set." })
+        assertTrue("prompt.submit" !in sentMethods())
+        assertSame(chat, reader.armedChat)
+    }
+
     /** Text the gateway turns down wasn't sent: the spoken request is the latest input again, and its chat stays armed. */
     @Test
     fun aMessageTheGatewayTurnsDownLeavesTheSpokenRequestTheLatestInput() = runTest(dispatcher) {

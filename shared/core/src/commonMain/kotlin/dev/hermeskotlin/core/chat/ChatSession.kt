@@ -205,7 +205,7 @@ class ChatSession(
     sealed interface LaterTurn {
         /**
          * [identity] is the turn's admission or the note's stored row; a legacy gateway's turn has only its place. [own]:
-         * the reply to a prompt this device sent, which the voice that sent it may be reading already.
+         * the reply to a turn this device sent or resumed by voice.
          */
         data class Final(val identity: String, val body: String, val own: Boolean = false) : LaterTurn
 
@@ -225,7 +225,7 @@ class ChatSession(
     /** [LaterTurn]s as they happen; a collector sees only what happens after it started collecting. */
     val laterTurns: SharedFlow<LaterTurn> = _laterTurns.asSharedFlow()
 
-    private class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean, val note: Boolean = false)
+    private data class LiveStart(val key: String, val client: JsonRpcClient, val own: Boolean, val gateways: Boolean, val note: Boolean = false)
 
     /** A legacy gateway's turn whose start this socket saw last: known only by being the one running. Under [streamMutex]. */
     private var legacyStart: LiveStart? = null
@@ -1148,8 +1148,9 @@ class ChatSession(
      * Runs [command] on the gateway the way Desktop does: `slash.exec` first (built-ins, quick and
      * plugin commands), then `command.dispatch` for what the slash worker won't take (skills, bundles).
      * Output shows under the command in the chat. Returns text to put back in the composer (`/undo`).
+     * A command that submits a prompt counts as typed text for [latestInput], unless the prompt is refused.
      */
-    suspend fun runCommand(command: SlashCommand): String? {
+    suspend fun runCommand(command: SlashCommand, latestInput: LatestInput? = null): String? {
         val key = addCommand("/${command.name}")
         val client = connectedClient() ?: return finishCommand(key, NOT_CONNECTED, failed = true).let { null }
         val runtimeId = try {
@@ -1214,12 +1215,17 @@ class ChatSession(
             }
             is SlashResult.Alias -> {
                 removeMessage(key)
-                runCommand(SlashCommand(result.target.lowercase(), command.arg))
+                runCommand(SlashCommand(result.target.lowercase(), command.arg), latestInput)
             }
             is SlashResult.Send -> {
                 result.notice?.takeIf { it.isNotBlank() }?.let { finishCommand(key, it.trim()) } ?: removeMessage(key)
                 val display = result.display?.takeIf { it.isNotBlank() } ?: skillInvocationText(result.message) ?: "/${command.line}"
-                send(result.message, display = display)
+                if (result.message.isNotBlank()) {
+                    val order = latestInput?.textInput()
+                    if (submit(result.message, display = display) == SendOutcome.NotSent) {
+                        order?.let { latestInput?.textRefused(it) }
+                    }
+                }
                 null
             }
             is SlashResult.Prefill -> {
@@ -2871,23 +2877,55 @@ class ChatSession(
 
     /**
      * Sends [result] as the answer to [request] (see [InputAnswers]). The request leaves the state
-     * once the answer is out; another client may have answered first, which the gateway ignores.
+     * once the answer is out; another client may have answered first, which the gateway ignores. A [spoken] answer
+     * makes the turn it resumes the speaker's own.
      */
-    suspend fun answer(request: InputRequest, result: JsonObject): Boolean {
+    suspend fun answer(request: InputRequest, result: JsonObject, spoken: Boolean = false): Boolean {
         val client = connectedClient() ?: run {
             _state.update { it.copy(error = "Not connected to the gateway. Answer again once it reconnects.") }
             return false
         }
         return try {
-            val delivery = request.delivery
             val method = InputRequest.respondMethod(request)
-            if (delivery is InputRequestDelivery.PendingControl && method != null) {
+            val params = if (request.delivery is InputRequestDelivery.PendingControl && method != null) {
                 // Refused before attaching, so nothing at all goes out.
                 InputRequest.pendingControlRefusal(request, result)?.let { throw IllegalArgumentException(it) }
                 val runtimeId = liveRuntimeId(client) ?: ensureAttached(client)
-                client.request(method, InputRequest.pendingControlParams(request, runtimeId, result))
-            } else {
-                client.respond(request.id, result)
+                InputRequest.pendingControlParams(request, runtimeId, result)
+            } else null
+
+            // The resumed turn can finish before the answer RPC comes back.
+            val promotion = if (spoken) streamMutex.withLock {
+                val state = _state.value
+                if (state.inputRequests.none { it.id == request.id }) return@withLock null
+                val start = if (client.sessionAuthority) {
+                    state.startedAdmissions.lastOrNull()?.let { liveStarts[it] }
+                } else {
+                    legacyStart?.takeIf { it.client === client }
+                }
+                if (start == null || start.own) return@withLock null
+                val promoted = start.copy(own = true)
+                if (client.sessionAuthority) liveStarts[start.key] = promoted else legacyStart = promoted
+                start to promoted
+            } else null
+
+            try {
+                if (method != null && params != null) {
+                    client.request(method, params)
+                } else {
+                    client.respond(request.id, result)
+                }
+            } catch (e: Throwable) {
+                promotion?.let { (start, promoted) ->
+                    withContext(NonCancellable) {
+                        streamMutex.withLock<Unit> {
+                            // A finished turn or a newer start must stay as it is.
+                            if (legacyStart === promoted) legacyStart = start
+                            if (liveStarts[start.key] === promoted) liveStarts[start.key] = start
+                        }
+                    }
+                }
+                throw e
             }
             _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it.id == request.id }) }
             true
@@ -3846,11 +3884,11 @@ class ChatSession(
 
     /**
      * Replies and other inputs of this chat ([laterTurns]), from live events on this socket only. A turn this device
-     * submitted tells its final as its own; one the gateway started itself (`message.start` names a `display_kind`)
-     * tells its final; anyone else's that ends with words is another input. One that ends without a word (a scheduled
-     * job's note is written that way) is looked for in the stored rows read next ([observeNotes]), and so is one when a
-     * note's own turn (`display_kind` `internal_notification`) starts or ends. Failed turns tell no final. Called under
-     * [streamMutex].
+     * submitted or resumed by voice tells its final as its own. A turn the gateway started itself (`message.start`
+     * names a `display_kind`) tells its final; anyone else's that ends with words is another input. One that ends without
+     * a word (a scheduled job's note is written that way) is looked for in the stored rows read next ([observeNotes]),
+     * and so is one when a note's own turn (`display_kind` `internal_notification`) starts or ends. Failed turns tell no
+     * final. Called under [streamMutex].
      */
     private fun observeLaterTurns(event: GatewayEvent) {
         val runtime = event.sessionId ?: return
