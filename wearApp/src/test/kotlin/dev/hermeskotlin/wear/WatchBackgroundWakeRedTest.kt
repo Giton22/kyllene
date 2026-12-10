@@ -334,7 +334,8 @@ class WatchBackgroundWakeRedTest {
 
         var claimResult = true
         var claims = 0
-        val claimAges = mutableListOf<Long>()
+        val claimedFor = mutableListOf<WatchChatChoice>()
+        var onClaim: () -> Unit = {}
         var listeningAtClaim: Boolean? = null
         wake = WatchWake(
             context = app,
@@ -342,10 +343,11 @@ class WatchBackgroundWakeRedTest {
             standby = standby,
             speaking = MutableStateFlow(false),
             callActiveFlow = MutableStateFlow(false),
-            claimWake = { ageMs ->
+            claimWake = { chat ->
                 claims++
-                claimAges += ageMs
+                claimedFor += chat
                 listeningAtClaim = wake.listening.value
+                onClaim()
                 claimResult
             },
             backgroundCommand = { commandScope, endMs, claim -> owner.dispatch(commandScope, endMs, claim) },
@@ -486,18 +488,25 @@ class WatchBackgroundWakeRedTest {
         onProfileSync = {}
         submittedWorkActive = false
 
-        // The phone took a while to confirm the profile: the claim says how long ago the phrase was heard, so the phone
-        // can tell it's for the utterance it may have started on itself (and here turns it down).
-        val claimsBeforeSlowSync = claims
-        claimResult = false
-        profileDelayMs = 6_000L
+        // Another chat chosen while the phone confirms the profile: the start was for the chat the phrase was heard in,
+        // which isn't selected now, so nothing is claimed or started.
+        val claimsBeforeSwitch = claims
+        onProfileSync = { store.setChat("chat-2", "Other", scope = scope) }
+        profileDelayMs = 2_000L
         matchHiddenWake()
-        idle(8_000L)
-        assertEquals(claimsBeforeSlowSync + 1, claims)
-        assertTrue(claimAges.last() >= 6_000L, "the claim says how long ago the phrase was heard")
+        idle(3_000L)
+        assertEquals(claimsBeforeSwitch, claims, "nothing claimed for a chat no longer selected")
         assertEquals(2, submittedAudio.size)
-        claimResult = true
+        onProfileSync = {}
         profileDelayMs = 0L
+        // Chosen while the claim is out: claimed for the chat heard in, and nothing starts.
+        store.setChat("chat-1", "Work", scope = scope)
+        onClaim = { store.setChat("chat-2", "Other", scope = scope) }
+        matchHiddenWake()
+        assertEquals("chat-1", claimedFor.last().id, "claimed for the chat the phrase was heard in")
+        assertEquals(2, submittedAudio.size)
+        onClaim = {}
+        store.setChat("chat-1", "Work", scope = scope)
 
         // Showing the app while status is suspended cancels the hidden handoff, not merely the recognizer.
         stallProfile = true
@@ -1053,13 +1062,15 @@ class WatchBackgroundWakeRedTest {
 
         val store = WatchStore(app)
         val releases = mutableListOf<Boolean>()
+        val claimedFor = mutableListOf<WatchChatChoice>()
+        var onClaim: () -> Unit = {}
         val wake = WatchWake(
             context = app,
             store = store,
             standby = app.wakeStandby,
             speaking = MutableStateFlow(false),
             callActiveFlow = MutableStateFlow(false),
-            claimWake = { _ -> true },
+            claimWake = { chat -> claimedFor += chat; onClaim(); true },
             backgroundCommand = { _, _, _ -> false },
             releaseClaim = { started -> releases += started },
         ).also { activeWakes += it }
@@ -1079,7 +1090,8 @@ class WatchBackgroundWakeRedTest {
                 true
             }
         }
-        wake.inApp = { _ -> starts++; setup() }
+        val startedIn = mutableListOf<WatchChatChoice>()
+        wake.inApp = { _, chat -> starts++; startedIn += chat; setup() }
         wake.appShown()
         fun heard() {
             idle(WAKE_PLAYBACK_COOLDOWN_MS + 1_000L)
@@ -1116,6 +1128,17 @@ class WatchBackgroundWakeRedTest {
         assertEquals(3, starts)
         idle(5_100)
         assertEquals(listOf(true, false, false), releases)
+
+        // Another chat chosen while the claim is out: claimed for, and handed to the app's start as, the chat the phrase
+        // was heard in, which the app's start then finds isn't selected any more.
+        val workScope = WatchScope("https://hermes.example")
+        store.setChat("chat-a", "A", scope = workScope)
+        onClaim = { store.setChat("chat-b", "B", scope = workScope) }
+        setup = { activityScope.async { false } }
+        heard()
+        assertEquals(4, starts)
+        assertEquals("chat-a", claimedFor.last().id)
+        assertEquals("chat-a", startedIn.last().id, "the start is for the chat heard in, not the one chosen meanwhile")
         activityScope.cancel()
     }
 

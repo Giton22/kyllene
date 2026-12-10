@@ -138,22 +138,31 @@ class WakeWordTest {
         assertNull(WearJson.decode<WakeClaim>("""{"id":"w"}""".encodeToByteArray())!!.granted)
         assertEquals(WakeClaim("w", withdrawn = true), WearJson.decode<WakeClaim>(WearJson.encode(WakeClaim("w", withdrawn = true))))
         assertFalse(WearJson.decode<WakeClaim>("""{"id":"w","ageMs":5}""".encodeToByteArray())!!.withdrawn)
+        // The watch's claim names the chat it was heard in.
+        val target = WakeClaim("w", chatId = "chat-1", scope = WatchScope("https://hermes.example", "work"))
+        assertEquals(target, WearJson.decode<WakeClaim>(WearJson.encode(target)))
     }
 
     @Test
-    fun aClaimIsForTheUtteranceItWasHeardInHoweverLateItComes() {
+    fun claimsAreJudgedByWhenThePhoneGotThem() {
         var t = 0L
         val claims = WakeClaims { t }
         assertTrue(claims.claim("phone-1"))
-        // The watch heard the same utterance, but its claim comes 11 s on: still that utterance's, which the phone has.
-        t = 11_000
-        assertFalse(claims.claim("watch-1", ageMs = 11_000))
-        // A new utterance now is its own.
+        // The watch heard the same utterance, its claim 1.5 s on its way: the phone has that utterance.
+        t = 1_500
+        assertFalse(claims.claim("watch-1"))
+        // Past the claim's time, a new utterance is its own.
+        t = WAKE_CLAIM_TTL_MS
         assertTrue(claims.claim("watch-2"))
         assertTrue(claims.claim("watch-2"), "the same claim asked again gets the same answer")
-        // One heard before the utterance held now is over.
-        t = 12_000
-        assertFalse(claims.claim("phone-old", ageMs = 11_500))
+        // A claim checked a while before it's asked counts from when it came: one that came before the one held is
+        // turned down, and one that came after holds from then.
+        t = WAKE_CLAIM_TTL_MS + 3_000
+        assertFalse(claims.claim("phone-old", at = WAKE_CLAIM_TTL_MS - 500))
+        t = 3 * WAKE_CLAIM_TTL_MS
+        assertTrue(claims.claim("watch-3", at = 2 * WAKE_CLAIM_TTL_MS + 5_000))
+        t = 3 * WAKE_CLAIM_TTL_MS + 4_000
+        assertFalse(claims.claim("phone-2"), "within the claim's time of when the watch's came")
     }
 
     /** A recognizer that plays [script]: each session gets the next step. */

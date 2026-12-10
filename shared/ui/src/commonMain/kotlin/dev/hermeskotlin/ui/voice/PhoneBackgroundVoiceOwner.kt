@@ -26,7 +26,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Forces hidden capture to have *actual* foreground microphone authority. A queued voice-service promotion is
@@ -133,10 +135,10 @@ class PhoneBackgroundVoiceOwner(
         deviceLock = deviceLock,
         liveCalls = liveCalls,
         ownsKeepAlive = true,
-        beforeWakeCapture = { captureAllowed?.invoke() == true },
-        beforeWakePrompt = { captureAllowed?.invoke() == true },
+        beforeWakeCapture = { captureAllowed?.invoke() == true && chatAttached() },
+        beforeWakePrompt = { captureAllowed?.invoke() == true && chatAttached() },
         onWakePromptSent = { committed = true },
-        beforeWakeLive = { captureAllowed?.invoke() == true && keepAlive.holdLive() },
+        beforeWakeLive = { captureAllowed?.invoke() == true && chatAttached() && keepAlive.holdLive() },
         onWakeLiveStarted = {
             liveStarted = true
             keepAlive.liveStarted()
@@ -163,13 +165,22 @@ class PhoneBackgroundVoiceOwner(
      * no mic/privacy/standby/playback).
      */
     /**
-     * Whether [startWake] would take a wake phrase now: a verified chat, free to start. Asked before the claim.
+     * Whether [startWake] would take a wake phrase now: a verified chat, free to start, signed in to its gateway and
+     * attached there (the link, let go out of view, made again first, and waited for a while). Asked before the claim, so
+     * a phone that can't start never takes the utterance from the watch.
      * [sustained]: heard in Always listen (or while charging), which listens with the phone locked.
      */
-    fun canStartWake(sustained: Boolean = false): Boolean {
+    suspend fun canStartWake(sustained: Boolean = false): Boolean {
         if (pendingLaunchJob?.isActive == true) return false
         val session = host.session.value ?: return false
-        return passesSyncGates(session, host.ownerVersion.value, sustained)
+        val expectedOwner = host.ownerVersion.value
+        if (!passesSyncGates(session, expectedOwner, sustained, attaching = true)) return false
+        if (gateways.current()?.gatewayUrl != session.gateway || !auth.hasStoredSession(session.gateway)) return false
+        if (connection.state.value is ConnectionState.Idle) connection.start(session.gateway)
+        withTimeoutOrNull(WAKE_ATTACH_MS) {
+            session.state.first { it.attachment is Attachment.Attached || it.attachment is Attachment.Failed }
+        }
+        return pendingLaunchJob?.isActive != true && passesSyncGates(session, expectedOwner, sustained)
     }
 
     /** A start [startWake] made is still on its way: its voice isn't up yet, and it hasn't come to nothing. */
@@ -202,7 +213,7 @@ class PhoneBackgroundVoiceOwner(
                 // charging one plugged in), and may go on locked.
                 captureAllowed = {
                     val current = settings.settings.value
-                    !captureRevoked && sessionStillBound(session, expectedOwner) && canRecord() &&
+                    !captureRevoked && sessionStillBound(session, expectedOwner, attaching = true) && canRecord() &&
                         (if (!sustained) !deviceLock.locked() else if (underAlways) current?.phoneWakeAlways == true else current?.phoneWakeCharging == true && charging()) &&
                         standbyArmed.value && current?.phoneWake == true && current.phoneWakeBackground &&
                         current.wakePhrases.isNotBlank()
@@ -253,22 +264,31 @@ class PhoneBackgroundVoiceOwner(
 
     private fun isUnsent(): Boolean = voice.chat.value.phase != VoicePhase.Off && !committed && !liveStarted
 
-    private fun sessionStillBound(session: ChatSession, expectedOwner: Long): Boolean {
+    /** The woken chat (the host's, as [captureAllowed] checks) is attached at its gateway now. */
+    private fun chatAttached(): Boolean = host.session.value?.state?.value?.attachment is Attachment.Attached
+
+    /**
+     * [attaching]: the chat may still be on its way to being attached (not yet, or again after the link dropped), for
+     * what's asked before that's waited for and while a capture goes on; otherwise it has to be attached now.
+     */
+    private fun sessionStillBound(session: ChatSession, expectedOwner: Long, attaching: Boolean = false): Boolean {
         if (host.session.value !== session) return false
         if (session.ownerVersion != expectedOwner || host.ownerVersion.value != expectedOwner) return false
         if (session.state.value.storedSessionId.isNullOrBlank()) return false
         // A chat the gateway has no row for yet (its first prompt never went in) would be made again on attach.
         if (!session.resumable) return false
-        // One the gateway turned down as it was opened (deleted elsewhere, say) isn't the chat to wake.
-        if (session.state.value.attachment is Attachment.Failed) return false
+        // One the gateway turned down as it was opened (deleted elsewhere, say) isn't the chat to wake, nor one it hasn't
+        // taken (still opening, or the link let go): that may yet be turned down.
+        val attachment = session.state.value.attachment
+        if (attachment is Attachment.Failed || !attaching && attachment !is Attachment.Attached) return false
         val connState = connection.state.value
         if (connState is ConnectionState.SessionExpired) return false
         val connectedGateway = (connState as? ConnectionState.Connected)?.gateway
         return connectedGateway == null || connectedGateway == session.gateway
     }
 
-    private fun passesSyncGates(session: ChatSession, expectedOwner: Long, sustained: Boolean = false): Boolean =
-        sessionStillBound(session, expectedOwner) && (if (sustained) sustainedModeNow() else !deviceLock.locked()) && canRecord() && standbyArmed.value &&
+    private fun passesSyncGates(session: ChatSession, expectedOwner: Long, sustained: Boolean = false, attaching: Boolean = false): Boolean =
+        sessionStillBound(session, expectedOwner, attaching) && (if (sustained) sustainedModeNow() else !deviceLock.locked()) && canRecord() && standbyArmed.value &&
             canPlaySpeech() && !VoiceMedia.busyNow() && !VoiceChats.on && voice.chat.value.phase == VoicePhase.Off
 
     private fun watchSessionIntegrity(session: ChatSession, expectedOwner: Long) {
@@ -276,7 +296,7 @@ class PhoneBackgroundVoiceOwner(
         watchJob = voiceScope.launch {
             while (isUnsent()) {
                 if (captureAllowed?.invoke() != true || gateways.current()?.gatewayUrl != session.gateway ||
-                    !sessionStillBound(session, expectedOwner)) {
+                    !sessionStillBound(session, expectedOwner, attaching = true)) {
                     if (isUnsent()) voice.stopChat()
                     break
                 }
@@ -286,3 +306,6 @@ class PhoneBackgroundVoiceOwner(
         }
     }
 }
+
+/** How long a wake out of view waits for its chat to be attached (the link made again first) before it claims. */
+private const val WAKE_ATTACH_MS = 5_000L

@@ -53,10 +53,10 @@ class PhoneWakeController(
     private val standby: PhoneWakeStandbyKeeper = PhoneWakeStandbyKeeper(context),
     private val backgroundWake: (endMs: Int) -> Boolean = { false },
     /** Whether [backgroundWake] could start now; asked before the phone claims the utterance. */
-    private val backgroundReady: () -> Boolean = { true },
+    private val backgroundReady: suspend () -> Boolean = { true },
     /** Heard in Always listen (or while charging) out of sight: as [backgroundWake], the phone may be locked. */
     private val sustainedWake: (endMs: Int) -> Boolean = backgroundWake,
-    private val sustainedReady: () -> Boolean = backgroundReady,
+    private val sustainedReady: suspend () -> Boolean = backgroundReady,
     /** A start [sustainedWake] made is still on its way to the voice (not up yet, and not given up). */
     private val sustainedStarting: () -> Boolean = { true },
     private val onStopBackgroundCapture: () -> Unit = {},

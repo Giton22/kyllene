@@ -84,15 +84,15 @@ class PhoneWakeRunner(
     private val backgroundWake: (endMs: Int) -> Boolean = { false },
     /** Extra platform privacy/lock/permission guard for hidden background wake. */
     private val backgroundAllowed: () -> Boolean = { true },
-    /** Whether [backgroundWake] could start now (a verified chat to take it): asked before the claim, so a phone that
-     * can't start doesn't take the utterance from the watch. */
-    private val backgroundReady: () -> Boolean = { true },
+    /** Whether [backgroundWake] could start now (a verified chat to take it, signed in and attached): asked before the
+     * claim, so a phone that can't start doesn't take the utterance from the watch. */
+    private val backgroundReady: suspend () -> Boolean = { true },
     /** The phone is charging, for Listen while charging. */
     private val charging: StateFlow<Boolean> = MutableStateFlow(false),
     /** The platform's checks for sustained listening: microphone allowed and not muted, the standby notification seen. */
     private val sustainedAllowed: () -> Boolean = backgroundAllowed,
     /** As [backgroundReady], for a start from sustained listening (the phone may be locked then). */
-    private val sustainedReady: () -> Boolean = backgroundReady,
+    private val sustainedReady: suspend () -> Boolean = backgroundReady,
     /** Heard in sustained listening: as [backgroundWake], the phone may be locked and its screen off. */
     private val sustainedWake: (endMs: Int) -> Boolean = backgroundWake,
     /** A start [sustainedWake] made is still on its way to the voice: false once that voice is up or it came to nothing. */

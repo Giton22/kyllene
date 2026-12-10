@@ -23,7 +23,7 @@ import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.AppSettings
-import dev.hermeskotlin.wearlink.WAKE_CLAIM_OPEN_MAX_MS
+import dev.hermeskotlin.wearlink.WAKE_CLAIM_TIMEOUT_MS
 import dev.hermeskotlin.wearlink.WakeClaim
 import dev.hermeskotlin.wearlink.WakeClaims
 import dev.hermeskotlin.wearlink.WakeEndSilence
@@ -328,7 +328,7 @@ class WatchRelay(
             wake = settings.settings.value?.let(::watchWakeSettings)) to gateway
     }
 
-    /** The phone's own voice is going (a wake phrase's start among them); set by the phone's wake phrase. */
+    /** The phone's own voice is going (a wake phrase's start, or Voice started by hand); set by the phone's wake phrase. */
     var phoneVoiceGoing: () -> Boolean = { false }
 
     /** The clock wake phrase claims are judged by: monotonic milliseconds (a test's own, in tests). */
@@ -343,14 +343,19 @@ class WatchRelay(
         now = { claimClock() },
     )
 
-    /** The watch's claim granted and not yet let go: its capture, request or reply may still be going on the watch. */
+    /**
+     * The watch's claim granted and not yet let go, with the watch that has it: its capture, request or reply may still
+     * be going there, however long that takes.
+     */
     @kotlin.concurrent.Volatile
-    private var openWatchClaim: Pair<String, Long>? = null
+    private var openWatchClaim: Pair<String, String>? = null
 
-    private fun watchClaimOpen(id: String): Boolean =
-        openWatchClaim?.let { (open, at) -> open == id && claimClock() - at < WAKE_CLAIM_OPEN_MAX_MS } == true
+    private fun watchClaimOpen(id: String): Boolean = openWatchClaim?.first == id
 
-    /** Answers the watch [node]'s [claim] to start on its wake phrase. */
+    /**
+     * Answers the watch [node]'s [claim] to start on its wake phrase: judged by when it came here, and granted only with
+     * the phone's own voice off and for a chat the watch can start in ([wakeTargetReady]), checked before it's claimed.
+     */
     fun wakeClaim(node: String, claim: WakeClaim) {
         if (claim.withdrawn || claim.over) {
             if (openWatchClaim?.first == claim.id) openWatchClaim = null
@@ -358,10 +363,43 @@ class WatchRelay(
             if (claim.withdrawn) wakeClaims.withdraw(claim.id)
             return
         }
-        val granted = wakeClaims.claim(claim.id, claim.ageMs)
-        if (granted) openWatchClaim = claim.id to claimClock()
-        scope.launch { outbox.sendSafely(node, WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(claim.id, granted))) }
+        val came = claimClock()
+        // A new claim from the watch that has one open: what that one started is over there, its word of it lost.
+        openWatchClaim?.let { (open, from) -> if (from == node && open != claim.id) openWatchClaim = null }
+        scope.launch {
+            // Phone Voice going (started by hand, say): the watch doesn't start beside it, whatever claim is held.
+            val granted = wakeTargetReady(claim) && !phoneVoiceGoing() && wakeClaims.claim(claim.id, came)
+            if (granted) openWatchClaim = claim.id to node
+            outbox.sendSafely(node, WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(claim.id, granted)))
+        }
     }
+
+    /**
+     * Whether the watch's wake [claim] can start in the chat it names, the one selected there as the phrase was heard: on
+     * the gateway and profile signed in here, and still there (a bot's, still the bot's chat). Never makes one. Not
+     * known within the watch's wait for the answer: no.
+     */
+    private suspend fun wakeTargetReady(claim: WakeClaim): Boolean = withTimeoutOrNull(WAKE_CLAIM_TIMEOUT_MS) {
+        val saved = gateways.current() ?: return@withTimeoutOrNull false
+        val gateway = saved.gatewayUrl
+        if (!auth.hasStoredSession(gateway) || connection.state.value is ConnectionState.SessionExpired) return@withTimeoutOrNull false
+        if (!verifiedBackgroundScope(gateway, claim.scope, claim.chatId, claim.botProfile)) return@withTimeoutOrNull false
+        val bot = claim.botProfile
+        if (bot == null) {
+            val chatId = claim.chatId ?: return@withTimeoutOrNull false
+            return@withTimeoutOrNull sessions.messages(gateway, chatId, limit = 1, profile = claim.scope?.profile) is ApiResult.Success
+        }
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected && it.gateway == gateway }
+        try {
+            openBot(bot, create = false, selected = claim.chatId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    } == true
 
     /** Tells the watch [node] how the phone stands unasked, for its wake phrase settings changed here. */
     fun wakeSettings(node: String) {
@@ -460,7 +498,7 @@ class WatchRelay(
             if (calls.load() > 1 || backgroundWake && hasIncumbentTurn()) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
             val storedId = try {
-                if (botProfile != null) openBot(botProfile, create = !backgroundWake) else incomingChatId
+                if (botProfile != null) openBot(botProfile, create = !backgroundWake, selected = chatId) else incomingChatId
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
@@ -674,12 +712,18 @@ class WatchRelay(
         return ChatList(chats, if (result is ApiResult.Success) null else result.errorMessage ?: "Couldn't read your chats.", rows, botError, scope = WatchScope(saved.gatewayUrl.value, profile))
     }
 
-    /** [profile]'s chat; with [create] false (a hidden wake) only one that exists already, never a new one. */
-    private suspend fun openBot(profile: String, create: Boolean = true): String {
+    /**
+     * [profile]'s chat; with [create] false (a wake) only one that exists already, never a new one, and with [selected]
+     * (the chat the watch has for the bot) only that one, not another the bot's chat has become.
+     */
+    private suspend fun openBot(profile: String, create: Boolean = true, selected: String? = null): String {
         val roster = bots.roster().bots
         botChats.note(roster)
         val bot = roster.firstOrNull { it.name == profile } ?: throw CallRefused(WatchCallLine.BotUnavailable)
-        if (!create) return botChats.existing(bot) ?: throw CallRefused(WatchCallLine.ConversationChanged)
+        if (!create) {
+            return botChats.existing(bot)?.takeIf { selected == null || it == selected }
+                ?: throw CallRefused(WatchCallLine.ConversationChanged)
+        }
         return botChats.open(bot)
     }
 
@@ -726,7 +770,7 @@ class WatchRelay(
                 connection.retry()
                 return fail("Kyllene can't reach your gateway right now.")
             }
-            openBot(botProfile, create = !ask.backgroundWake)
+            openBot(botProfile, create = !ask.backgroundWake, selected = ask.chatId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: CallRefused) {

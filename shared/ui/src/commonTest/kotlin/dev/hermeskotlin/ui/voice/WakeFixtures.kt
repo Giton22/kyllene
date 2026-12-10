@@ -64,6 +64,8 @@ internal object WakeFixtures {
         var refusePrompts = false
         /** Turns opening the chat down as the gateway does for one deleted elsewhere. */
         var refuseResume = false
+        /** Takes opening the chat without answering, as a gateway slow to: the chat stays attaching. */
+        var holdResume = false
         /** Takes prompts without answering them, as a gateway slow to does; [answerHeld] answers them. */
         var holdPrompts = false
         private val held = mutableListOf<String>()
@@ -78,6 +80,7 @@ internal object WakeFixtures {
                 held += id.toString()
                 return
             }
+            if (method == "session.resume" && holdResume) return
             if (method == "session.resume" && refuseResume) {
                 inbound.trySend("""{"jsonrpc":"2.0","id":$id,"error":{"code":4007,"message":"session not found"}}""")
                 return

@@ -2,6 +2,7 @@ package dev.hermeskotlin.wear
 
 import android.Manifest
 import android.os.Looper
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +17,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -37,9 +40,12 @@ class WakeInAppStartTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     /** The phone has confirmed the watch's profile: the check the app's start makes first passes. */
-    private fun profileConfirmed() {
+    private fun profileConfirmed() = profileConfirmation(CompletableDeferred(true))
+
+    /** The phone's confirmation of the watch's profile, as [answer] gives it: until then the app's start waits on it. */
+    private fun profileConfirmation(answer: CompletableDeferred<Boolean>) {
         WatchLink::class.java.getDeclaredField("statusRequest").apply { isAccessible = true }
-            .set(app.link, "confirmed" to CompletableDeferred(true))
+            .set(app.link, "confirmed" to answer)
     }
 
     @Test
@@ -53,14 +59,52 @@ class WakeInAppStartTest {
         CoroutineScope(Dispatchers.Main.immediate).launch { held = app.wake.acquireForegroundMic() }
         idle()
         val other = assertNotNull(held)
-        val refused = assertNotNull(start(2_500))
+        val refused = assertNotNull(start(2_500, app.store.chat.value))
         idle()
         assertTrue(refused.isCompleted)
         assertEquals(false, runBlocking { refused.await() }, "no microphone, no request: the claim is withdrawn")
 
         // The microphone free: the request records, so it started.
         other.close()
-        val started = assertNotNull(start(2_500))
+        val started = assertNotNull(start(2_500, app.store.chat.value))
+        idle()
+        assertTrue(started.isCompleted)
+        assertEquals(true, runBlocking { started.await() })
+
+        screen.stop().destroy()
+        idle()
+    }
+
+    @Test
+    fun theAppsStartIsOnlyInTheChatThePhraseWasHeardIn() {
+        val screen = Robolectric.buildActivity(MainActivity::class.java).create().start()
+        val start = assertNotNull(app.wake.inApp)
+        val scope = WatchScope("https://hermes.example")
+        app.store.setChat("chat-a", "A", scope = scope)
+        val heardIn = app.store.chat.value
+
+        // Another chat chosen while the claim was out: nothing starts.
+        app.store.setChat("chat-b", "B", scope = scope)
+        profileConfirmed()
+        assertNull(start(2_500, heardIn))
+
+        // Chosen while the phone confirms the profile, before the microphone opens: it doesn't record.
+        app.store.setChat("chat-a", "A", scope = scope)
+        val confirming = CompletableDeferred<Boolean>()
+        profileConfirmation(confirming)
+        val setup = assertNotNull(start(2_500, heardIn))
+        idle()
+        assertFalse(setup.isCompleted, "still waiting on the phone")
+        app.store.setChat("chat-b", "B", scope = scope)
+        confirming.complete(true)
+        idle()
+        assertTrue(setup.isCompleted)
+        assertEquals(false, runBlocking { setup.await() }, "another chat selected: nothing records")
+
+        // Still the chat it was heard in: it records.
+        app.store.setChat("chat-a", "A", scope = scope)
+        profileConfirmed()
+        val started = assertNotNull(start(2_500, heardIn))
         idle()
         assertTrue(started.isCompleted)
         assertEquals(true, runBlocking { started.await() })

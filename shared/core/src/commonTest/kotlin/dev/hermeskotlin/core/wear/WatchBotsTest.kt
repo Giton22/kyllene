@@ -28,6 +28,7 @@ import dev.hermeskotlin.wearlink.HistoryPage
 import dev.hermeskotlin.wearlink.HistoryRequest
 import dev.hermeskotlin.wearlink.WatchScope
 import dev.hermeskotlin.wearlink.WatchAsk
+import dev.hermeskotlin.wearlink.WakeClaim
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
 import io.ktor.http.HttpStatusCode
@@ -360,6 +361,33 @@ class WatchBotsTest {
         assertIs<CallChat.Failed>(s.relay.chatForCall("gone", scope = scope, backgroundWake = true))
         assertTrue(s.gateway.sent("prompt.submit").isEmpty(), "nothing is sent to a chat that's gone")
         assertTrue(s.gateway.sent("session.create").isEmpty(), "nor is one made in its place")
+    }
+
+    @Test
+    fun aWakeForABotWhoseChatIsNowAnotherOneStartsNothing() = runTest {
+        // The watch has the bot's chat "tip" selected; the bot's chat is now another one.
+        val s = setup("""{"profiles":[{"name":"assistant","display_name":"Assistant","canonical_session":{"id":"other","resolved_id":"other"}}]}""")
+        val scope = WatchScope(FakeGateway.URL.value, "assistant")
+        fun granted(id: String) = s.outbox.messages.lastOrNull {
+            it.first == WearPaths.WAKE_CLAIM && it.second["id"]?.jsonPrimitive?.content == id
+        }?.second?.get("granted")?.jsonPrimitive?.content
+        s.relay.wakeClaim("watch", WakeClaim("w1", chatId = "tip", botProfile = "assistant", scope = scope))
+        until { granted("w1") != null }
+        assertEquals("false", granted("w1"), "not claimed for a chat that isn't the one selected")
+        s.relay.ask("watch", ask("assistant").copy(id = "wake", chatId = "tip", scope = scope, backgroundWake = true))
+        until {
+            s.outbox.messages.any {
+                it.first == WearPaths.REPLY && it.second["askId"]?.jsonPrimitive?.content == "wake" && it.second["phase"]?.jsonPrimitive?.content == "Failed"
+            }
+        }
+        assertIs<CallChat.Failed>(s.relay.chatForCall("tip", "assistant", node = "watch", scope = scope, backgroundWake = true))
+        assertTrue(s.gateway.sent("prompt.submit").isEmpty(), "nothing is sent to the bot's other chat")
+        assertTrue(s.gateway.sent("session.resume").isEmpty(), "nor is it opened")
+        assertTrue(s.gateway.sent("session.create").isEmpty())
+        // The bot's chat the one selected: the watch may start in it.
+        s.relay.wakeClaim("watch", WakeClaim("w2", chatId = "other", botProfile = "assistant", scope = scope))
+        until { granted("w2") != null }
+        assertEquals("true", granted("w2"))
     }
 
     /** A turn's event on the session authority, which names the admission the turn runs. */

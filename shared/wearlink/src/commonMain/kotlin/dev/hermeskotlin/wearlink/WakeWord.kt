@@ -119,11 +119,11 @@ const val WAKE_PLAYBACK_COOLDOWN_MS = 4_000L
 /** A claim stands this long: the other device hearing the same words then is turned down. */
 const val WAKE_CLAIM_TTL_MS = 10_000L
 
-/** The watch waits this long for the phone's answer to its claim. */
-const val WAKE_CLAIM_TIMEOUT_MS = 2_500L
-
-/** A claim the watch won holds at the phone until the watch says what it started is over, or this long at most. */
-const val WAKE_CLAIM_OPEN_MAX_MS = 60_000L
+/**
+ * The watch waits this long for the phone's answer to its claim, which the phone gives once it has checked the chat the
+ * claim is for (connecting to the gateway first, if it must).
+ */
+const val WAKE_CLAIM_TIMEOUT_MS = 6_000L
 
 /** Withdrawn claims remembered, in case one comes after its withdrawal. */
 private const val WITHDRAWN_KEPT = 8
@@ -143,48 +143,50 @@ data class WatchWakeSettings(
 
 /**
  * Watch → phone: the wake word was heard on the watch; may it start? Phone → watch: the same [id], [granted] or not. The
- * phone grants the first claim among those heard within [WAKE_CLAIM_TTL_MS] of each other, its own included, and turns
- * the others down.
+ * phone grants the first claim of the last [WAKE_CLAIM_TTL_MS] as it gets them, its own included, and turns the others
+ * down; the watch's only for a chat the phone finds it can start in.
  */
 @Serializable
 data class WakeClaim(
     val id: String,
     val granted: Boolean? = null,
-    /** How long before the claim was sent its phrase was heard: the claim is for that utterance, however late it comes. */
-    val ageMs: Long = 0,
+    /** Watch → phone: the chat selected as the phrase was heard ([chatId], or [botProfile]'s), in [scope]. */
+    val chatId: String? = null,
+    val botProfile: String? = null,
+    val scope: WatchScope? = null,
     /** Watch → phone: it got no answer in time and didn't start, so the claim [id] no longer holds. Not answered. */
     val withdrawn: Boolean = false,
     /**
-     * Watch → phone: what the claim [id] started is over. It still stands for [WAKE_CLAIM_TTL_MS] from when its phrase
-     * was heard, so the same words heard late on the phone aren't a second start. Not answered.
+     * Watch → phone: what the claim [id] started is over. It still stands for [WAKE_CLAIM_TTL_MS] from when the phone
+     * got it, so the same words heard late on the phone aren't a second start. Not answered.
      */
     val over: Boolean = false,
 )
 
 /**
  * The first claim of the last [WAKE_CLAIM_TTL_MS] wins; the same claim asked again gets the same answer. On the phone,
- * for its own wake word and the watch's alike. A claim also holds for as long as what it started is going
- * ([stillGoing], asked with the held claim's id): one voice at a time across the two devices, and an utterance heard
- * late on the other device isn't a second start. A claim [withdraw]n (its device gave up and didn't start) no longer
- * holds. [now]: a monotonic clock in milliseconds.
+ * for its own wake word and the watch's alike, judged by when the phone got each ([at]: when the watch's came, though it
+ * was checked a while before it's asked). A claim also holds for as long as what it started is going ([stillGoing],
+ * asked with the held claim's id): one voice at a time across the two devices, and an utterance heard late on the other
+ * device isn't a second start. A claim [withdraw]n (its device gave up and didn't start) no longer holds. [now]: a
+ * monotonic clock in milliseconds.
  */
 @OptIn(ExperimentalAtomicApi::class)
 class WakeClaims(private val stillGoing: (String) -> Boolean = { false }, private val now: () -> Long) {
     // Asked from the phone's main thread and the relay's coroutines alike: one compare-and-set decides.
     private val holder = AtomicReference<Pair<String, Long>?>(null)
 
-    fun claim(id: String, ageMs: Long = 0): Boolean {
+    fun claim(id: String, at: Long = now()): Boolean {
         while (true) {
-            // When its phrase was heard, not when the claim came: a claim that was a while coming is for that utterance.
-            val t = now() - ageMs.coerceAtLeast(0)
             if (id in withdrawnIds.load()) return false
             val current = holder.load()
             if (current != null) {
                 if (current.first == id) return true
-                // The same utterance as the one held, or one heard before it, or the start it won still going: the first stands.
-                if (t - current.second < WAKE_CLAIM_TTL_MS || stillGoing(current.first)) return false
+                // Within the claim's time of the one held (the same utterance), or before it, or the start it won still
+                // going: the first stands.
+                if (at - current.second < WAKE_CLAIM_TTL_MS || stillGoing(current.first)) return false
             }
-            if (holder.compareAndSet(current, id to t)) return true
+            if (holder.compareAndSet(current, id to at)) return true
         }
     }
 

@@ -84,11 +84,13 @@ class WatchBackgroundCommandOwner(
 
     /**
      * Dispatches one background wake command on [scope]. Returns true if a verified Live call or ask was started.
-     * [claim] (one start per utterance across the phone and the watch) is asked only once the target is verified, so
-     * a watch that can't start never takes the utterance from the phone.
+     * [claim] (one start per utterance across the phone and the watch) is asked, for the chat selected as the phrase was
+     * heard, only once the target is verified, so a watch that can't start never takes the utterance from the phone.
      */
-    suspend fun dispatch(scope: CoroutineScope, endMs: Int, claim: suspend () -> Boolean = { true }, sustained: Boolean = false): Boolean {
+    suspend fun dispatch(scope: CoroutineScope, endMs: Int, claim: suspend (WatchChatChoice) -> Boolean = { true }, sustained: Boolean = false): Boolean {
         if (unsentJob != null || _capturing.value || callActive()) return false
+        // The chat selected as the phrase was heard: the start is for it, not for one chosen while the phone is asked.
+        val choice = store.chat.value
         // Heard in Always listen (or while charging): it goes on with the screen off and the watch locked, while the
         // option it was heard under still holds.
         this.sustained = sustained
@@ -98,11 +100,10 @@ class WatchBackgroundCommandOwner(
         if (!synchronizeProfile()) return false
         if (profileReset() != genBefore) return false
         val phoneScope = store.phoneScope ?: return false
-        val choice = store.chat.value
         if (!choice.isVerifiedWakeTarget(phoneScope)) return false
         fun ownsTarget(): Boolean = profileReset() == genBefore && store.phoneScope == phoneScope && store.chat.value == choice
         if (!passesSyncGates() || !ownsTarget()) return false
-        if (!claim() || !passesSyncGates() || !ownsTarget()) return false
+        if (!claim(choice) || !passesSyncGates() || !ownsTarget()) return false
         if (liveVoice() && store.live.value) {
             // Once the link reserves this call, its own call state is no longer a competing owner.
             return startLiveCall { hasWakeAuthority() && ownsTarget() && liveVoice() && store.live.value }
@@ -210,12 +211,15 @@ class WatchWake(
     private val standby: WatchWakeStandbyKeeper,
     private val speaking: StateFlow<Boolean>,
     private val callActiveFlow: StateFlow<Boolean>,
-    /** May it start on the utterance heard [ageMs] ago? One start per utterance across the phone and the watch. */
-    private val claimWake: suspend (ageMs: Long) -> Boolean,
-    /** Heard while hidden: verifies its target, then claims (the last argument) and starts. */
-    private val backgroundCommand: suspend (CoroutineScope, Int, suspend () -> Boolean) -> Boolean,
+    /**
+     * May it start on the utterance just heard, in the chat selected as it was heard? One start per utterance across the
+     * phone and the watch.
+     */
+    private val claimWake: suspend (WatchChatChoice) -> Boolean,
+    /** Heard while hidden: verifies its target, then claims it (the last argument) and starts. */
+    private val backgroundCommand: suspend (CoroutineScope, Int, suspend (WatchChatChoice) -> Boolean) -> Boolean,
     /** Heard in Always listen (or while charging): as [backgroundCommand], with the screen off or the watch locked. */
-    private val sustainedCommand: suspend (CoroutineScope, Int, suspend () -> Boolean) -> Boolean = backgroundCommand,
+    private val sustainedCommand: suspend (CoroutineScope, Int, suspend (WatchChatChoice) -> Boolean) -> Boolean = backgroundCommand,
     /** The capture or call now out of the app was started by [sustainedCommand]. */
     private val captureIsSustained: () -> Boolean = { false },
     /** The option that capture was heard under still holds; null: whichever option ([sustainedMode]). */
@@ -292,10 +296,11 @@ class WatchWake(
     private var receiver: BroadcastReceiver? = null
 
     /**
-     * The app's own start while it shows; the end of the request's quiet spell given. Its setup (true once it records or
-     * calls, false or cancelled when it couldn't), or null when it didn't start. Null: the app isn't showing.
+     * The app's own start while it shows; the end of the request's quiet spell given, and the chat selected as the phrase
+     * was heard (it starts only in that one). Its setup (true once it records or calls, false or cancelled when it
+     * couldn't), or null when it didn't start. Null: the app isn't showing.
      */
-    var inApp: ((endMs: Int) -> Deferred<Boolean>?)? = null
+    var inApp: ((endMs: Int, chat: WatchChatChoice) -> Deferred<Boolean>?)? = null
 
     /** The app's recording, which the activity reports. */
     val appRecording = MutableStateFlow(false)
@@ -312,7 +317,7 @@ class WatchWake(
         standby = app.wakeStandby,
         speaking = app.speech.speaking,
         callActiveFlow = owner.callActive,
-        claimWake = { ageMs -> app.link.claimWake(ageMs) },
+        claimWake = { chat -> app.link.claimWake(chat) },
         backgroundCommand = { commandScope, endMs, claim -> owner.owner.dispatch(commandScope, endMs, claim) },
         sustainedCommand = { commandScope, endMs, claim -> owner.owner.dispatch(commandScope, endMs, claim, sustained = true) },
         captureIsSustained = { owner.owner.sustained },
@@ -623,9 +628,11 @@ class WatchWake(
             _listening.value = false
         }
         screenWindowUntil = null
-        if (end == WakeWindowEnd.Matched && mayListenForeground() && claimWake(0)) {
+        // The chat selected as the phrase was heard: claimed for it, and started only in it.
+        val chat = store.chat.value
+        if (end == WakeWindowEnd.Matched && mayListenForeground() && claimWake(chat)) {
             val start = inApp?.takeIf { mayListenForeground() }
-            val setup = start?.invoke(WakeEndSilence.clamp(store.wake.value.endSilenceMs))
+            val setup = start?.invoke(WakeEndSilence.clamp(store.wake.value.endSilenceMs), chat)
             startedOrReleased(setup != null, setup)
         }
     }
@@ -643,11 +650,9 @@ class WatchWake(
         screenWindowUntil = null
         if (end == WakeWindowEnd.Unavailable) backgroundUnavailable.value = true
         if (end == WakeWindowEnd.Matched && mayListenBackground()) {
-            val heardAt = now()
             val endMs = WakeEndSilence.clamp(store.wake.value.endSilenceMs)
-            // Claimed once the target is verified, not before: a watch that can't start doesn't win the utterance. The
-            // claim says how long ago it was heard, so a late one is still for that utterance at the phone.
-            startedOrReleased(backgroundCommand(scope, endMs) { claimWake(now() - heardAt) && mayListenBackground() })
+            // Claimed once the target is verified, not before: a watch that can't start doesn't win the utterance.
+            startedOrReleased(backgroundCommand(scope, endMs) { chat -> claimWake(chat) && mayListenBackground() })
         }
     }
 
@@ -712,9 +717,8 @@ class WatchWake(
                 // Started, the watch is busy and this stops; it listens again once the watch is idle. Not started, it
                 // listens again at once.
                 WakeWindowEnd.Matched -> if (mayListenSustained()) {
-                    val heardAt = now()
                     val endMs = WakeEndSilence.clamp(store.wake.value.endSilenceMs)
-                    startedOrReleased(sustainedCommand(scope, endMs) { claimWake(now() - heardAt) && mayListenSustained() })
+                    startedOrReleased(sustainedCommand(scope, endMs) { chat -> claimWake(chat) && mayListenSustained() })
                 }
                 // Cut short by a check.
                 null -> delay(SUSTAINED_RETRY_MS)

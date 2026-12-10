@@ -131,10 +131,10 @@ enum class PhoneState {
 
 /**
  * One wake claim's exchange with the phone, all within [timeoutMs]: [send] it (null when it went, else why not) and wait
- * for the phone's [answer]. Sending counts against the wait too: the age a claim carries is right to within it, and one
- * that took longer to go out doesn't start, whatever the phone makes of it. The answer counts as soon as it's here,
- * even before the send call itself returns. No answer in time (or the send failed), or a grant that came as the wait was
- * cancelled: [onGaveUp], so the phone can let the claim go rather than hold the utterance for a watch that didn't start.
+ * for the phone's [answer]. Sending counts against the wait too: one that took longer to go out doesn't start, whatever
+ * the phone makes of it. The answer counts as soon as it's here, even before the send call itself returns. No answer in
+ * time (or the send failed), or a grant that came as the wait was cancelled: [onGaveUp], so the phone can let the claim
+ * go rather than hold the utterance for a watch that didn't start.
  */
 internal suspend fun exchangeClaim(
     timeoutMs: Long,
@@ -383,15 +383,15 @@ class WatchLink(
     }
 
     /**
-     * The watch heard its wake phrase; may it start? The phone answers for both devices, so one utterance starts
-     * once. No answer in time and nothing starts: a phone that may have started on the same utterance (one that has
-     * sent wake settings, this process or before it) isn't overruled by its silence, and a request from the watch
-     * goes through the phone anyway.
+     * The watch heard its wake phrase with [chat] selected; may it start there? The phone answers for both devices, so
+     * one utterance starts once, and grants it only for a chat it finds the watch can start in. No answer in time and
+     * nothing starts: a phone that may have started on the same utterance (one that has sent wake settings, this process
+     * or before it) isn't overruled by its silence, and a request from the watch goes through the phone anyway.
      */
-    suspend fun claimWake(ageMs: Long = 0): Boolean {
+    suspend fun claimWake(chat: WatchChatChoice): Boolean {
         val id = "watch-" + UUID.randomUUID()
         try {
-            return claimWake(id, ageMs)
+            return claimWake(id, chat)
         } catch (e: CancellationException) {
             // Granted just as the wake gave way: nothing starts on it, so the phone isn't left holding the utterance.
             withContext(NonCancellable + main) { if (grantedClaim == id) releaseWakeClaim(started = false) }
@@ -399,13 +399,13 @@ class WatchLink(
         }
     }
 
-    private suspend fun claimWake(id: String, ageMs: Long): Boolean = withContext(main) {
+    private suspend fun claimWake(id: String, chat: WatchChatChoice): Boolean = withContext(main) {
         val answer = CompletableDeferred<Boolean>()
         wakeClaim = id to answer
         try {
             val granted = exchangeClaim(
                 WAKE_CLAIM_TIMEOUT_MS,
-                { send(WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(id, ageMs = ageMs))) },
+                { send(WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(id, chatId = chat.id, botProfile = chat.botProfile, scope = chat.scope))) },
                 answer,
                 // Gave up: the phone is told, so the claim doesn't keep the phone from starting on the same words.
                 onGaveUp = { scope.launch { send(WearPaths.WAKE_CLAIM, WearJson.encode(WakeClaim(id, withdrawn = true))) } },

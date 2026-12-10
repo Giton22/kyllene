@@ -28,6 +28,7 @@ import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -37,6 +38,7 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
+import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -60,13 +62,22 @@ import dev.hermeskotlin.wearlink.WAKE_PLAYBACK_COOLDOWN_MS
 import dev.hermeskotlin.wearlink.WakeSessionEnd
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -172,6 +183,25 @@ class PhoneBackgroundWakeRedTest {
         override suspend fun play(audio: SpokenAudio) = Unit
     }
 
+    /** The gateway's socket: it says it's ready, opens the remembered chat, and answers whatever else with nothing. */
+    private class GatewaySocket : RpcTransport {
+        private val inbound = Channel<String>(Channel.UNLIMITED).apply {
+            trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
+        }
+        override val incoming: Flow<String> = inbound.receiveAsFlow()
+        override suspend fun send(text: String) {
+            val message = Json.parseToJsonElement(text).jsonObject
+            val id = message["id"] ?: return
+            val result = if (message["method"]?.jsonPrimitive?.contentOrNull == "session.resume") {
+                """{"session_id":"rt1","running":false}"""
+            } else {
+                "{}"
+            }
+            inbound.trySend("""{"jsonrpc":"2.0","id":$id,"result":$result}""")
+        }
+        override suspend fun close(code: Short, reason: String) = Unit
+    }
+
     private class Harness(
         val scope: CoroutineScope,
         val settings: SettingsStore,
@@ -200,9 +230,20 @@ class PhoneBackgroundWakeRedTest {
         val visibility = AppVisibility(app)
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val tokens = NativeTokens(InMemoryKeyValueStore())
-        val http = createHttpClient(MockEngine { respond("", HttpStatusCode.ServiceUnavailable) }, cookies)
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val http = createHttpClient(
+            MockEngine { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("api/auth/ws-ticket") -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
+                    path.startsWith("/api/sessions") -> respond("""{"session_id":"chat-verified-1","messages":[]}""", HttpStatusCode.OK, json)
+                    else -> respond("", HttpStatusCode.ServiceUnavailable)
+                }
+            },
+            cookies,
+        )
         val auth = AuthApi(http, cookies, tokens)
-        val connection = GatewayConnection(auth, { _, _ -> awaitCancellation() }, scope)
+        val connection = GatewayConnection(auth, { _, _ -> GatewaySocket() }, scope)
         val sessions = SessionsApi(http)
         val audio = AudioApi(http)
         val host = ChatHost(connection, sessions, scope)
@@ -270,6 +311,14 @@ class PhoneBackgroundWakeRedTest {
             }
             host.open(gateway, storedSessionId = "chat-verified-1", title = "Work")
             idle()
+            // Attached at the gateway, as a chat the wake phrase starts in has to be. Its answers may come on another
+            // thread: waited for a moment at a time.
+            connection.start(gateway)
+            val until = System.currentTimeMillis() + 5_000
+            while (host.session.value?.state?.value?.attachment !is Attachment.Attached && System.currentTimeMillis() < until) {
+                idle()
+                Thread.sleep(10)
+            }
         }
         val controller = PhoneWakeController(
             context = app,
