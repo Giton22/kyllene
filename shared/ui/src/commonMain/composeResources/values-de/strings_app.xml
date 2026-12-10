@@ -248,6 +248,12 @@
     <string name="gateways_same_machine_detail">Wenn „%1$s“ nicht mehr antwortet, wechselt Kyllene zu einer anderen Adresse, die für denselben Rechner gespeichert ist.</string>
     <string name="gateways_same_machine_none">Keiner</string>
     <string name="gateways_same_machine_as">Gleicher Rechner wie %1$s</string>
+    <string name="gateways_home_address">Adresse zu Hause</string>
+    <string name="gateways_home_address_title">Adresse zu Hause</string>
+    <string name="gateways_home_address_detail">Die Adresse, unter der „%1$s“ im eigenen Netzwerk erreichbar ist, etwa ein LAN- oder Tailnet-Name. Chats, Profile und Anmeldung bleiben dieselben.</string>
+    <string name="gateways_connected_at">Verbunden über %1$s</string>
+    <string name="gateways_via_home">Adresse zu Hause</string>
+    <string name="gateways_via_public">öffentliche Adresse</string>
     <string name="gateways_failed_over">%1$s war nicht erreichbar. Zu %2$s gewechselt.</string>
 
     <string name="connect_welcome">Willkommen bei Kyllene</string>

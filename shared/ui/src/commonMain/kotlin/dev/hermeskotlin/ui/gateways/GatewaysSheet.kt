@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.EllipsisVertical
+import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Network
 import com.composables.icons.lucide.Pencil
@@ -109,6 +111,8 @@ fun GatewaysSheet(
     choices: GatewayChoices,
     /** The gateway on screen, which may not be saved yet (signing in to a new one). */
     activeUrl: String?,
+    /** The address the live socket is on, when one is connected: the gateway's own-network one while at home. */
+    connectedAt: String? = null,
     onDismiss: () -> Unit,
     onSwitch: (SavedGateway) -> Unit,
     onAdd: () -> Unit,
@@ -118,11 +122,14 @@ fun GatewaysSheet(
     onSetClientCert: (SavedGateway, String?) -> Unit,
     /** Saves the first as the same machine as the second; null takes it out of its group. */
     onSetSameMachine: (SavedGateway, SavedGateway?) -> Unit,
+    /** The address this gateway is reached at on its own network; blank goes back to the public one. */
+    onSetLocalUrl: (SavedGateway, String?) -> Unit = { _, _ -> },
 ) {
     var renameTarget by remember { mutableStateOf<SavedGateway?>(null) }
     var machineTarget by remember { mutableStateOf<SavedGateway?>(null) }
     var removeTarget by remember { mutableStateOf<SavedGateway?>(null) }
     var certTarget by remember { mutableStateOf<SavedGateway?>(null) }
+    var homeTarget by remember { mutableStateOf<SavedGateway?>(null) }
     val list = choices.list
 
     BottomSheet(visible = visible, onDismiss = onDismiss) {
@@ -143,6 +150,7 @@ fun GatewaysSheet(
                     // With one gateway saved, "Primary" says nothing.
                     showPrimary = list.gateways.size > 1,
                     active = gateway.url == activeUrl,
+                    connectedAt = connectedAt.takeIf { gateway.url == activeUrl },
                     signedIn = gateway.url in choices.signedIn,
                     sameMachine = list.sameMachine(gateway.url).map { it.label },
                     onClick = { onDismiss(); onSwitch(gateway) },
@@ -152,6 +160,7 @@ fun GatewaysSheet(
                     onClientCert = { certTarget = gateway },
                     // With nothing else saved, there's no other address to pick.
                     onSameMachine = { machineTarget = gateway }.takeIf { list.gateways.size > 1 },
+                    onLocalUrl = { homeTarget = gateway },
                 )
             }
         }
@@ -169,6 +178,7 @@ fun GatewaysSheet(
         onDismiss = { machineTarget = null },
         onPick = { gateway, other -> machineTarget = null; onSetSameMachine(gateway, other) },
     )
+    HomeAddressDialog(homeTarget, onDismiss = { homeTarget = null }, onSet = { gateway, url -> homeTarget = null; onSetLocalUrl(gateway, url) })
 }
 
 @Composable
@@ -177,6 +187,8 @@ private fun GatewayRow(
     primary: Boolean,
     showPrimary: Boolean,
     active: Boolean,
+    /** The address the live socket is on, when this is the gateway in use and one is connected. */
+    connectedAt: String?,
     signedIn: Boolean,
     /** What the other addresses for the same machine are called; empty when it's in no group. */
     sameMachine: List<String>,
@@ -186,6 +198,7 @@ private fun GatewayRow(
     onRemove: () -> Unit,
     onClientCert: () -> Unit,
     onSameMachine: (() -> Unit)?,
+    onLocalUrl: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     // The same choices as the ⋮ menu, at the pointer from a right-click on the desktop.
@@ -194,11 +207,13 @@ private fun GatewayRow(
     val rename = stringResource(Res.string.gateways_rename)
     val remove = stringResource(Res.string.common_remove)
     val sameMachineAs = stringResource(Res.string.gateways_same_machine)
+    val homeAddress = stringResource(Res.string.gateways_home_address)
     RowContextMenu(contextOpen, onDismiss = { contextOpen = false }) {
         listOfNotNull(
             RowMenuItem(makePrimary, Lucide.Star, run = onSetPrimary).takeIf { !primary },
             RowMenuItem(rename, Lucide.Pencil, run = onRename),
             onSameMachine?.let { RowMenuItem(sameMachineAs, Lucide.Network, run = it) },
+            RowMenuItem(homeAddress, Lucide.House, run = onLocalUrl),
             RowMenuItem(remove, Lucide.Trash2, destructive = true, run = onRemove),
         )
     }
@@ -262,7 +277,8 @@ private fun GatewayRow(
                             address,
                             style = Theme[typography][code].copy(fontSize = 11.5.sp),
                             color = Theme[colors][textTertiary],
-                            maxLines = 1,
+                            // Two lines: a LAN name beside the buttons does not fit on one.
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
@@ -286,6 +302,25 @@ private fun GatewayRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            // Which of its two addresses the socket is on right now, and which kind that is.
+            if (connectedAt != null) {
+                Text(
+                    stringResource(Res.string.gateways_connected_at, connectedAt),
+                    style = Theme[typography][caption].copy(fontSize = 11.5.sp),
+                    color = Theme[colors][textSecondary],
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // Through the parsed address: the socket's is normalised, the setting is as typed.
+                val atHome = connectedAt == gateway.localGatewayUrl?.value
+                Text(
+                    stringResource(if (atHome) Res.string.gateways_via_home else Res.string.gateways_via_public),
+                    style = Theme[typography][caption].copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = Theme[colors][if (atHome) accentText else textTertiary],
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+            }
         }
         // The row says it's the one in use as selected; the check stays silent.
         if (active) UnstyledIcon(Lucide.Check, contentDescription = null, tint = Theme[colors][accentText], modifier = Modifier.size(20.dp))
@@ -302,13 +337,22 @@ private fun GatewayRow(
                 MenuAction(remove, Lucide.Trash2, onClick = { menuOpen = false; onRemove() })
             },
         ) {
-            IconButton(Lucide.EllipsisVertical, contentDescription = stringResource(Res.string.gateways_more_for, gateway.label), onClick = { menuOpen = true })
+            val moreFor = stringResource(Res.string.gateways_more_for, gateway.label)
+            // 30dp rather than IconButton's 48dp box: that box was most of what read as a gap after the check, and
+            // it came out of the address beside it.
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).handCursor().clickable { menuOpen = true }
+                    .semantics { contentDescription = moreFor },
+                contentAlignment = Alignment.Center,
+            ) {
+                UnstyledIcon(Lucide.EllipsisVertical, contentDescription = null, tint = Theme[colors][textSecondary], modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRename: (SavedGateway, String) -> Unit) {
+internal fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRename: (SavedGateway, String) -> Unit) {
     var shown by remember { mutableStateOf(gateway) }
     if (gateway != null) shown = gateway
     val g = shown ?: return
@@ -340,8 +384,44 @@ private fun RenameGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, o
     }
 }
 
+/**
+ * The address [gateway] is reached at on its own network — a LAN or Tailnet name — typed in. Blank, or the same as
+ * its public address, goes back to using the public one everywhere.
+ */
 @Composable
-private fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRemove: (SavedGateway) -> Unit) {
+private fun HomeAddressDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onSet: (SavedGateway, String?) -> Unit) {
+    var shown by remember { mutableStateOf(gateway) }
+    if (gateway != null) shown = gateway
+    val g = shown ?: return
+    val address = rememberTextFieldState(g.localUrl.orEmpty())
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(gateway != null, g.url) { if (gateway != null) address.resetTo(g.localUrl.orEmpty(), inputMode) }
+    val submit = {
+        onDismiss()
+        onSet(g, address.text.toString())
+    }
+    Dialog(
+        visible = gateway != null,
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.gateways_home_address_title),
+        message = stringResource(Res.string.gateways_home_address_detail, g.url.substringAfter("://")),
+        actions = {
+            Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+            Button(stringResource(Res.string.app_save), onClick = submit, size = ButtonSize.Small)
+        },
+    ) {
+        TextField(
+            state = address,
+            placeholder = "http://hermes.lan",
+            autofocus = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            onKeyboardAction = { submit() },
+        )
+    }
+}
+
+@Composable
+internal fun RemoveGatewayDialog(gateway: SavedGateway?, onDismiss: () -> Unit, onRemove: (SavedGateway) -> Unit) {
     var shown by remember { mutableStateOf(gateway) }
     if (gateway != null) shown = gateway
     val g = shown ?: return
