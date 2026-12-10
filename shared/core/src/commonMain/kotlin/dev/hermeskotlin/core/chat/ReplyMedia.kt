@@ -68,7 +68,10 @@ private const val CODE_MASK = ''
 // Braces and brackets are escaped everywhere: Android's ICU regex rejects a bare `}` that the JVM allows.
 private val PREVIEW_DIRECTIVE = Regex("""(?m)^[ \t]*::preview\{[^\}]*?file="([^"]+)"[^\}]*\}[ \t]*$""")
 
-/** A board directive must be on its own line, outside Markdown code and quotes. */
+// A lazy transcript row mounts its children together. Bound the browser views and page loads a single reply can start.
+private const val MAX_GENUI_BOARDS_PER_REPLY = 3
+
+/** A standalone board directive, without a quote prefix or code indentation. */
 private val GENUI_DIRECTIVE = Regex("""(?m)^ {0,3}::blocks\{id="($GENUI_BOARD_ID_PATTERN)"\}[ \t]*$""")
 
 private val TRAILING_SPACE = Regex("""(?m)[ \t]+$""")
@@ -78,13 +81,20 @@ private val BLANK_LINES = Regex("""\n{3,}""")
 /** Splits GenUI board references from display text without changing the stored reply. */
 fun extractGenUiBoards(text: String): Pair<String, List<String>> {
     if ("::blocks" !in text) return text to emptyList()
-    val boards = mutableListOf<String>()
+    val boards = linkedSetOf<String>()
     val display = GENUI_DIRECTIVE.replaceOutsideCode(text.replace("\r\n", "\n")) { groups ->
-        boards += groups[1]
-        ""
+        val id = groups[1]
+        when {
+            id in boards -> ""
+            boards.size == MAX_GENUI_BOARDS_PER_REPLY -> groups[0]
+            else -> {
+                boards += id
+                ""
+            }
+        }
     }
     if (boards.isEmpty()) return text to emptyList()
-    return BLANK_LINES.replaceOutsideCode(display) { "\n\n" }.trim('\n') to boards.distinct()
+    return BLANK_LINES.replaceOutsideCode(display) { "\n\n" }.trim('\n') to boards.toList()
 }
 
 private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "svg")
