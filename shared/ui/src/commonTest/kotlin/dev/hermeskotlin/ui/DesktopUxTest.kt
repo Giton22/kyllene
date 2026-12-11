@@ -25,6 +25,19 @@ import kotlin.test.assertNull
 class DesktopUxTest {
 
     @Test
+    fun quickEntryHelpOnlyShowsAnAssignedShortcut() {
+        val keys = "Ctrl+Shift+Space"
+        assertEquals(keys, quickEntryKeys(keys, enabled = true, mac = false, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = false, mac = false, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = true, mac = true, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = true, mac = false, taken = true, status = null))
+        val bound = QuickEntryHotkey.Status(QuickEntryHotkey.State.Bound, "Super+H")
+        assertEquals("Super+H", quickEntryKeys(keys, true, false, false, bound))
+        assertNull(quickEntryKeys(keys, true, false, false, bound.copy(state = QuickEntryHotkey.State.Declined)))
+        assertNull(quickEntryKeys(keys, true, false, false, bound.copy(trigger = null)))
+    }
+
+    @Test
     fun rowClicksByKeysHeld() {
         assertEquals(RowClick.Open, rowClick(shift = false, primary = false, alt = false))
         assertEquals(RowClick.Pin, rowClick(shift = true, primary = false, alt = false))

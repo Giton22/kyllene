@@ -1063,7 +1063,7 @@ private fun Home(
             sessions.query.setTextAndPlaceCursorAtEnd(text)
         },
     )
-    ShortcutsDialog(visible = shortcutsOpen, onDismiss = { shortcutsOpen = false })
+    ShortcutsDialog(visible = shortcutsOpen, quickEntry = settings.quickEntry, onDismiss = { shortcutsOpen = false })
 
     // Something shared from another app waits here for its chat: one already open, or a new one. The list is read
     // only while the sheet is up, as the palette's is: it changes on every status poll.

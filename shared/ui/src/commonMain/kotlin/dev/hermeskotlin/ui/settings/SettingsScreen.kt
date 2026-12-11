@@ -222,6 +222,7 @@ import dev.hermeskotlin.ui.hasVoice
 import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.isDesktop
+import dev.hermeskotlin.ui.macKeys
 import dev.hermeskotlin.ui.PageRowHeight
 import dev.hermeskotlin.ui.keysLabel
 import dev.hermeskotlin.ui.QuickEntryHotkey
@@ -534,6 +535,7 @@ internal fun SettingsView(
     onRemoveWallpaper: () -> Unit = {},
     onOpenPhoneTools: () -> Unit = {},
     desktopAgentCards: @Composable () -> Unit = {},
+    quickEntryAvailable: Boolean = !macKeys,
     botFaces: BotFaces = BotFaces(),
     onChooseCallTarget: () -> Unit = {},
     appIcon: AppIcon = AppIcon.Blue,
@@ -905,20 +907,22 @@ internal fun SettingsView(
                         icon = Lucide.AppWindow,
                     )
                     Divider()
-                    SwitchRow(
-                        title = stringResource(Res.string.settings_quick_entry),
-                        detail = quickEntryDetail() +
-                            // Windows gives a hotkey to one app at a time: say so rather than leave it on and silent.
-                            if (settings.quickEntry && QuickEntryHotkey.taken) {
-                                " " + stringResource(Res.string.settings_quick_entry_taken)
-                            } else {
-                                ""
-                            },
-                        checked = settings.quickEntry,
-                        onCheckedChange = { on -> onUpdate { it.copy(quickEntry = on) } },
-                        icon = Lucide.Keyboard,
-                    )
-                    Divider()
+                    if (quickEntryAvailable) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_quick_entry),
+                            detail = quickEntryDetail() +
+                                // Windows gives a hotkey to one app at a time: say so rather than leave it on and silent.
+                                if (settings.quickEntry && QuickEntryHotkey.taken) {
+                                    " " + stringResource(Res.string.settings_quick_entry_taken)
+                                } else {
+                                    ""
+                                },
+                            checked = settings.quickEntry,
+                            onCheckedChange = { on -> onUpdate { it.copy(quickEntry = on) } },
+                            icon = Lucide.Keyboard,
+                        )
+                        Divider()
+                    }
                     Field(
                         stringResource(Res.string.settings_zoom),
                         detail = stringResource(
