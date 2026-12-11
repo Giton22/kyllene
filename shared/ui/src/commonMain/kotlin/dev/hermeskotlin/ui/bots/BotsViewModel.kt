@@ -33,8 +33,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import dev.hermeskotlin.core.cron.CronApi
 import dev.hermeskotlin.core.cron.CronJob
-import dev.hermeskotlin.core.cron.isRoutineOf
-import dev.hermeskotlin.core.cron.problem
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.models.ModelOption
@@ -129,13 +127,17 @@ class BotsViewModel(
     /** Bots that can't work until something is fixed, by profile: the roster's ⚠. */
     val troubles: StateFlow<Map<String, BotTrouble>> = health.troubles
 
-    private val _failingRoutines = MutableStateFlow<Map<String, CronJob>>(emptyMap())
+    private val routineJobs = MutableStateFlow<List<CronJob>>(emptyList())
 
     /** Each bot's routine whose last run went wrong, by profile: a quiet routine isn't always a healthy one. */
-    val failingRoutines: StateFlow<Map<String, CronJob>> = _failingRoutines.asStateFlow()
+    val failingRoutines: StateFlow<Map<String, CronJob>> = combine(_state, routineJobs) { state, jobs ->
+        failingRoutines(state.all, jobs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyMap())
 
     /** When the routines were last read, in epoch ms; they're read less often than the roster. */
     private var routinesReadAt = 0L
+    private var routineReads = 0L
+    private var gatewayBinding = 0L
 
     /** Whether the sidebar is on screen ([setVisible]); it stays composed while closed. */
     private val visible = MutableStateFlow(false)
@@ -149,8 +151,8 @@ class BotsViewModel(
      */
     val needsYou: StateFlow<List<NeedsYou>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
-        combine(_state, attention.waiting, troubles, _failingRoutines) { state, waiting, troubles, routines ->
-            needsYou(state.all, waiting, troubles, routines)
+        combine(_state, attention.waiting, troubles, routineJobs) { state, waiting, troubles, jobs ->
+            needsYou(state.all, waiting, troubles, failingRoutines(state.all, jobs))
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
@@ -191,8 +193,12 @@ class BotsViewModel(
         // While the roster shows, or a Desktop room's copy read from it: read it now, then on every change
         // the gateway reports, and slowly besides.
         viewModelScope.launch {
-            combine(gateway, visible, _mode, desktopRoomOpen, connection.state) { url, shown, mode, desktop, conn ->
-                url != null && (shown && mode == SidebarMode.Bots || desktop) && conn is ConnectionState.Connected
+            // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert.
+            val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
+                mode == SidebarMode.Bots || routines.isNotEmpty()
+            }.distinctUntilChanged()
+            combine(gateway, visible, watchRoster, desktopRoomOpen, connection.state) { url, shown, watch, desktop, conn ->
+                url != null && (shown && watch || desktop) && conn is ConnectionState.Connected
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     refreshNow()
@@ -265,9 +271,11 @@ class BotsViewModel(
         if (gateway.value == url) return
         // Another gateway's bots are other bots, whatever their names.
         if (gateway.value != null) health.reset()
+        gatewayBinding++
         gateway.value = url
         _state.value = BotsUiState()
-        _failingRoutines.value = emptyMap()
+        routineJobs.value = emptyList()
+        routineReads++
         routinesReadAt = 0L
         _avatars.value = emptyMap()
         avatarsAsked.clear()
@@ -306,11 +314,34 @@ class BotsViewModel(
 
     fun dismissNotice() = _state.update { it.copy(notice = null) }
 
+    fun dismissRoutineFailure(url: GatewayUrl, item: NeedsYou.Routine) {
+        if (gateway.value != url || _state.value.all.none { it.name == item.bot.name }) return
+        val occurrence = item.job.routineFailureOccurrence ?: return
+        val jobKey = item.job.routineDismissalKey
+        if (routineJobs.value.none { it.routineDismissalKey == jobKey && it.routineFailureOccurrence == occurrence }) return
+        val binding = gatewayBinding
+        viewModelScope.launch {
+            if (gatewayBinding != binding) return@launch
+            try {
+                api.dismissRoutineFailure(url, item.bot.name, jobKey, occurrence)
+                if (gatewayBinding != binding) return@launch
+                dropRosterReadsInFlight()
+                refreshNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gatewayBinding == binding) {
+                    _state.update { it.copy(notice = words(Res.string.bots_routine_dismiss_failed)) }
+                }
+            }
+        }
+    }
+
     /** Reads the routines again now, e.g. after the user fixed, paused or removed one. */
     fun refreshRoutines() {
         val url = gateway.value ?: return
         routinesReadAt = 0L
-        viewModelScope.launch { readRoutines(url, _state.value.all) }
+        viewModelScope.launch { readRoutines(url) }
     }
 
     /**
@@ -627,7 +658,7 @@ class BotsViewModel(
             watch(ordered)
             unreadRefreshes.trySend(url)
             health.checkOnce(ordered.map { it.name })
-            readRoutines(url, ordered)
+            readRoutines(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
@@ -647,17 +678,13 @@ class BotsViewModel(
     }
 
     /** Finds each bot's failing routine, at most once a minute; a failed read keeps what was known. */
-    private suspend fun readRoutines(url: GatewayUrl, bots: List<Bot>) {
+    private suspend fun readRoutines(url: GatewayUrl) {
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - routinesReadAt < ROUTINES_EVERY_MS) return
         routinesReadAt = now
+        val read = ++routineReads
         val jobs = (cron.jobs(url) as? ApiResult.Success)?.value ?: return
-        if (gateway.value != url) return
-        _failingRoutines.value = bots.mapNotNull { bot ->
-            // One the user paused is set aside, not failing; one the scheduler paused over a problem says why.
-            jobs.firstOrNull { it.isRoutineOf(bot.name) && it.problem != null && (!it.paused || !it.pausedReason.isNullOrBlank()) }
-                ?.let { bot.name to it }
-        }.toMap()
+        if (gateway.value == url && read == routineReads) routineJobs.value = jobs
     }
 
     private fun BotsUiState.regroup(ordered: List<Bot>): BotsUiState {
