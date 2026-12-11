@@ -20,8 +20,8 @@ class GenUiApiTest {
     @Test
     fun missingBoardsDoNotPreventOtherBoardsFromLoadingOnTheirOwningProfile() = runTest {
         val seen = mutableListOf<String>()
-        // The renderer makes a standalone board larger than an ordinary 512 KiB file preview.
-        val fixture = "<!doctype html><button>Fixture board</button><!--" + "x".repeat(720_000) + "-->"
+        // A valid standalone page can exceed 2 MiB after the renderer and escaped board data are added.
+        val fixture = "<!doctype html><button>Fixture board</button><!--" + "x".repeat(2_200_000) + "-->"
         createHttpClient(MockEngine { request ->
             seen += request.url.encodedPath + "?" + request.url.encodedQuery
             if (request.url.encodedPath.endsWith("0badc0de/page")) respond("", HttpStatusCode.NotFound)
@@ -44,7 +44,7 @@ class GenUiApiTest {
             if (request.url.encodedPath.endsWith("0badc0de/page")) {
                 respond("<html>Log in</html>", headers = headersOf(HttpHeaders.ContentType, "text/html"))
             } else {
-                respond("a".repeat(2 * 1024 * 1024 + 1), headers = headers)
+                respond("a".repeat(4_000_001), headers = headers)
             }
         }).use { client ->
             val api = GenUiApi(client)
