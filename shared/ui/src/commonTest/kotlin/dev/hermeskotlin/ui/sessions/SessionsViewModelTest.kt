@@ -1326,6 +1326,30 @@ class SessionsViewModelTest {
     }
 
     @Test
+    fun bulkExpiryDoesNotSignOutAnotherGateway() = runTest(dispatcher) {
+        for (action in listOf("archive", "delete", "pin")) {
+            val gate = CompletableDeferred<Unit>()
+            val vm = viewModel(
+                patchStatus = HttpStatusCode.Unauthorized,
+                deleteStatus = HttpStatusCode.Unauthorized,
+                beforeMutate = { gate.await() },
+            )
+            vm.bind(gateway)
+            val rows = vm.awaitLoaded().sessions
+            when (action) {
+                "archive" -> vm.setArchivedMany(rows, archived = true)
+                "delete" -> vm.deleteMany(rows)
+                "pin" -> vm.setPinnedMany(rows, pinned = true)
+            }
+            vm.bind(SavedGateway("https://other.example.ts.net"))
+            vm.awaitLoaded()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertFalse(vm.state.value.sessionExpired, action)
+        }
+    }
+
+    @Test
     fun bulkArchiveSessionExpiredPropagatesEvenAfterFilterChanges() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val vm = viewModel(

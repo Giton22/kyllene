@@ -839,7 +839,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -891,7 +891,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -947,7 +947,7 @@ class SessionsViewModel(
                     }
                 }
                 if (bound.value != scope) {
-                    if (expired) _state.update { it.copy(sessionExpired = true) }
+                    if (expired && gateway?.gatewayUrl == url) _state.update { it.copy(sessionExpired = true) }
                     return@launch
                 }
                 val sameFilter = _state.value.filter == before.filter
@@ -1073,7 +1073,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
