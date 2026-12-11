@@ -166,4 +166,6 @@
     <string name="bots_deleted">已删除 %1$s。</string>
     <string name="bots_delete_failed">无法删除 %1$s。</string>
     <string name="bots_change_failed">无法更改 %1$s。</string>
+    <string name="bots_dismiss_routine_failure">关闭例程失败提醒</string>
+    <string name="bots_routine_dismiss_failed">无法关闭例程失败提醒。</string>
 </resources>
