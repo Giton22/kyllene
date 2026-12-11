@@ -168,4 +168,6 @@
     <string name="bots_deleted">%1$s eliminado.</string>
     <string name="bots_delete_failed">No se pudo eliminar %1$s.</string>
     <string name="bots_change_failed">No se pudo cambiar %1$s.</string>
+    <string name="bots_dismiss_routine_failure">Descartar el fallo de la rutina</string>
+    <string name="bots_routine_dismiss_failed">No se pudo descartar el fallo de la rutina.</string>
 </resources>

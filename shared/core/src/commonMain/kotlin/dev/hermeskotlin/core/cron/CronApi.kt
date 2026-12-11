@@ -51,6 +51,7 @@ data class CronJob(
      * Read it through [lastFireError].
      */
     @SerialName("last_fire_error") val fireError: JsonElement? = null,
+    @SerialName("paused_at") val pausedAt: String? = null,
     /** Why the scheduler paused the job by itself, when it did. */
     @SerialName("paused_reason") val pausedReason: String? = null,
     /** The profile whose cron store holds the job, as the cross-profile list tags it. */

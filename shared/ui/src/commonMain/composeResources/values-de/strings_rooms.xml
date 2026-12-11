@@ -168,4 +168,6 @@
     <string name="bots_deleted">%1$s gelöscht.</string>
     <string name="bots_delete_failed">%1$s konnte nicht gelöscht werden.</string>
     <string name="bots_change_failed">%1$s konnte nicht geändert werden.</string>
+    <string name="bots_dismiss_routine_failure">Routinenfehler ausblenden</string>
+    <string name="bots_routine_dismiss_failed">Der Routinenfehler konnte nicht ausgeblendet werden.</string>
 </resources>

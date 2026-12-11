@@ -168,4 +168,6 @@
     <string name="bots_deleted">%1$s törölve.</string>
     <string name="bots_delete_failed">Nem sikerült törölni: %1$s.</string>
     <string name="bots_change_failed">Nem sikerült módosítani: %1$s.</string>
+    <string name="bots_dismiss_routine_failure">Rutinhiba elvetése</string>
+    <string name="bots_routine_dismiss_failed">Nem sikerült elvetni a rutin hibajelzését.</string>
 </resources>

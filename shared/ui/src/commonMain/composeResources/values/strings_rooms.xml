@@ -171,4 +171,6 @@
     <string name="bots_deleted">Deleted %1$s.</string>
     <string name="bots_delete_failed">Couldn’t delete %1$s.</string>
     <string name="bots_change_failed">Couldn’t change %1$s.</string>
+    <string name="bots_dismiss_routine_failure">Dismiss routine failure</string>
+    <string name="bots_routine_dismiss_failed">Couldn’t dismiss the routine failure.</string>
 </resources>

@@ -518,13 +518,11 @@ fun SessionsSidebar(
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
     val pageInMain = mainPage?.enabled == true
     fun closePages() {
+        // Both scheduled views can change a bot's routines.
+        if (scheduledOpen || routinesOf != null) bots.refreshRoutines()
         scheduledOpen = false
         inboxOpen = false
-        if (routinesOf != null) {
-            routinesOf = null
-            // What was fixed there shows on the roster at once.
-            bots.refreshRoutines()
-        }
+        routinesOf = null
         capabilitiesOpen = false
         configOpen = false
         pluginsOpen = false
@@ -1023,6 +1021,7 @@ fun SessionsSidebar(
                             },
                             onRetry = bots::refresh,
                             onDismissNotice = bots::dismissNotice,
+                            onDismissRoutine = { bots.dismissRoutineFailure(gateway.gatewayUrl, it) },
                             troubles = troubles,
                             failingRoutines = failingRoutines,
                             needsYou = needsYou,
