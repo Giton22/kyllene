@@ -57,7 +57,7 @@ class GenUiApi(private val client: HttpClient) {
 
     private companion object {
         val boardIdPattern = Regex(GENUI_BOARD_ID_PATTERN)
-        // A standalone page includes the renderer as well as the board and saved state.
-        const val MAX_PAGE_BYTES = 2L * 1024 * 1024
+        // Match the standalone page contract, including the renderer, escaped board data, and saved state.
+        const val MAX_PAGE_BYTES = 4_000_000L
     }
 }
