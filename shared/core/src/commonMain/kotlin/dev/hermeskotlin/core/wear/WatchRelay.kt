@@ -10,6 +10,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.chat.hasReplyThreadRow
 import dev.hermeskotlin.core.chat.toolInProgress
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -669,6 +670,45 @@ class WatchRelay(
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
+        val root = ask.replyThreadRoot
+        if (root != null && (botProfile == null || ask.chatId != storedId || root <= 0)) {
+            return fail("The conversation changed. Reopen the thread on your watch.")
+        }
+        if (root != null) {
+            val (outcome, submission) = session.submitWatchReplyInThread(text, root)
+            if (outcome == dev.hermeskotlin.core.chat.SendOutcome.NotSent) {
+                return fail(session.state.value.error ?: "Couldn't send that.")
+            }
+            if (submission == null) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            }
+            val standaloneRow = submission.takeIf { it.startsWith("row:") }?.substringAfter(':')?.toLongOrNull()
+            tell(last.copy(phase = ReplyPhase.Working))
+            val settled = withTimeoutOrNull(300_000) {
+                session.state.first { state ->
+                    val user = state.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.submissionId == submission }
+                    (standaloneRow ?: user?.agentReactionRowId)?.let { state.replyThreads?.rootOf(it) == root } == true ||
+                        state.unconfirmedThreadNoticeKey == submission ||
+                        (standaloneRow != null && state.unconfirmedStandaloneThreadRow == standaloneRow)
+                }
+            }
+            if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            session.refreshReplyThreads(retry = true)
+            val latest = session.state.value
+            val user = standaloneRow ?: (latest.messages + settled.messages).filterIsInstance<ChatMessage.User>()
+                .firstNotNullOfOrNull { message -> message.agentReactionRowId.takeIf { message.submissionId == submission } }
+            if (user == null || latest.unconfirmedThreadNoticeKey == submission || latest.replyThreads?.rootOf(user) != root) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            }
+            val answerRow = latest.replyThreads.answerOf(root, user)
+            val reply = answerRow?.let { id ->
+                latest.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.hasReplyThreadRow(id) }
+            }
+            return tell(last.copy(
+                phase = ReplyPhase.Done, text = clipForWatch(reply?.text.orEmpty()),
+                error = "The message was sent. Sync the thread again.".takeIf { session.state.value.replyThreadSyncNeeded } ?: reply?.error,
+            ))
+        }
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
 
@@ -785,7 +825,10 @@ class WatchRelay(
         sessionScope = childScope
         sessionGateway = gateway
         sessionProfile = profile
-        return ChatSession(gateway, chatId, null, connection, sessions, childScope, profile, startInstruction = host.startInstruction).also {
+        return ChatSession(
+            gateway, chatId, null, connection, sessions, childScope, profile,
+            startInstruction = host.startInstruction, replyThreadJournal = host.replyThreadJournal,
+        ).also {
             it.start()
             _session.value = it
         }
@@ -799,6 +842,7 @@ class WatchRelay(
     }
 
     companion object {
+        private const val CHECK_CONVERSATION = "Refresh the conversation to check for the reply."
         val SIGNED_OUT = WatchCallLine.SignedOut.english
         const val NOTHING_HEARD = "I didn't catch that."
         private const val CHAT_LIST_SIZE = 15

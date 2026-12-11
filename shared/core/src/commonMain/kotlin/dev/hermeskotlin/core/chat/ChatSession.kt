@@ -108,6 +108,7 @@ class ChatSession(
     private val active: ActiveSessions? = null,
     /** When a running turn left behind on this device began (epoch ms), kept by [ChatHost] across chat switches. */
     initialTurnStartedAtMillis: Long? = null,
+    private val replyThreadJournal: BotReplyThreadJournal? = null,
 ) {
     /** Consumed once an idle resume or any turn lifecycle event supersedes the stashed start time. */
     @kotlin.concurrent.Volatile private var stashedTurnStartedAtMillis: Long? = initialTurnStartedAtMillis
@@ -122,6 +123,215 @@ class ChatSession(
         ),
     )
     val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    private val replyThreadsApi = BotReplyThreadsApi(connection)
+    private val replyThreadProfile get() = profile ?: "default"
+    private val replyThreadsLock = Mutex()
+    private val pendingThreadRoots = MutableStateFlow<Map<String, Long>>(emptyMap())
+    // Standalone start events have no row ID. Protect the turn from steering while waiting for its receipt.
+    private val standaloneThreadRoots = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    private val standaloneEarlyReceipts = MutableStateFlow<List<GatewayEvent>?>(null)
+    private var standaloneTurnStarts = 0L // guarded by streamMutex
+    private var standaloneSettlementCheck: Job? = null // guarded by streamMutex
+    val replyThreadRunning: Boolean get() = _state.value.hasRunningReplyThread() ||
+        (_state.value.running && (standaloneEarlyReceipts.value != null || _state.value.messages.any {
+            it is ChatMessage.User && it.replyThreadRoot != null && it.agentReactionRowId in standaloneThreadRoots.value
+        }))
+    private val unsavedThreadTurns = MutableStateFlow<Map<String, BotReplyThreadTurn>>(emptyMap())
+
+    /** Refreshes links from other clients. Pending links are retried without resending the prompt. */
+    suspend fun refreshReplyThreads(retry: Boolean = false) {
+        val client = connectedClient() ?: return
+        // Opening, reconnecting or explicitly retrying can recover a lost acknowledgement.
+        // Ordinary metadata polls must leave the transcript and its loaded pages alone.
+        if (retry) {
+            replyThreadsLock.withLock {
+                val pending = replyThreadJournal?.pending(gateway, replyThreadProfile).orEmpty()
+                pendingThreadRoots.update { pending + it }
+            }
+            if (pendingThreadRoots.value.keys.any { it !in unsavedThreadTurns.value } && !_state.value.running) {
+                // An unopened session reads as idle locally until the gateway says whether it is running.
+                try {
+                    ensureAttached(client)
+                    loadHistory()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A reconnect or a later refresh can recover this link.
+                }
+            }
+        }
+        replyThreadsLock.withLock {
+            try {
+                if (retry) saveReplyThreadTurns()
+                val saved = replyThreadsApi.read(gateway, replyThreadProfile)
+                _state.update { it.copy(replyThreads = saved?.let(::withUnsavedThreadTurns)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (unsavedThreadTurns.value.isNotEmpty()) _state.update { it.copy(replyThreadSyncNeeded = true) }
+            }
+        }
+    }
+
+    private fun withUnsavedThreadTurns(saved: BotReplyThreads): BotReplyThreads =
+        unsavedThreadTurns.value.values.fold(saved) { links, turn -> links.withTurn(turn.root, turn.user, turn.answer) }
+
+    private suspend fun saveReplyThreadTurns() {
+        for (turn in unsavedThreadTurns.value.values) {
+            val (saved, capacityReached) = try {
+                replyThreadsApi.link(gateway, replyThreadProfile, turn.root, turn.user, turn.answer) to false
+            } catch (e: BotReplyThreadsAtCapacity) {
+                e.existing to true
+            }
+            val savedEntry = unsavedThreadTurns.getAndUpdate {
+                if (it[turn.submission] == turn) it - turn.submission else it
+            }[turn.submission]
+            if (savedEntry != turn) continue
+            replyThreadJournal?.change(gateway, replyThreadProfile, turn.submission, root = null)
+            pendingThreadRoots.update { it - turn.submission }
+            _state.update { state ->
+                state.copy(
+                    replyThreads = withUnsavedThreadTurns(saved),
+                    replyThreadSyncNeeded = false,
+                    unconfirmedThreadNoticeKey = if (capacityReached) turn.submission else state.unconfirmedThreadNoticeKey,
+                    unconfirmedStandaloneThreadRow = turn.user
+                        .takeIf { capacityReached && standaloneReplyThreadKey(it) == turn.submission }
+                        ?: state.unconfirmedStandaloneThreadRow,
+                    messages = state.messages.map { message ->
+                        when (message) {
+                            is ChatMessage.User -> if (message.replyThreadRoot != null &&
+                                (message.agentReactionRowId == turn.user || message.submissionId == turn.submission)
+                            ) message.copy(replyThreadRoot = null) else message
+                            is ChatMessage.Assistant -> if (message.replyThreadRoot != null &&
+                                turn.answer?.let(message::hasReplyThreadRow) == true
+                            ) message.copy(replyThreadRoot = null) else message
+                            else -> message
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    /** Returns whether the receipt names this submission but needs history to identify the assistant row. */
+    private fun settleReplyThread(event: GatewayEvent): Boolean {
+        val roots = pendingThreadRoots.value
+        val turn = event.botReplyThreadTurn(roots)
+        if (turn != null) {
+            recordReplyThreadTurns(listOf(turn))
+            return false
+        }
+        val receipt = (event.payload as? JsonObject)?.get("persisted_turn") as? JsonObject
+        return receipt.string("submission_id") in roots
+    }
+
+    private fun GatewayEvent.standaloneReceiptRow(): Long? =
+        ((payload as? JsonObject)?.get("persisted_turn") as? JsonObject).long("user_row_id")
+
+    /** An anonymous or mismatched receipt cannot settle our prompt. Check whether the attached turn is still active. */
+    private fun checkStandaloneSettlement(row: Long, reload: Boolean) {
+        val client = connectedClient() ?: return
+        val runtime = liveRuntimeId(client) ?: return
+        val started = standaloneTurnStarts
+        standaloneSettlementCheck?.cancel()
+        standaloneSettlementCheck = scope.launch {
+            if (!legacyRuntimeIdle(client, runtime) { connectedClient() === client }) return@launch
+            val ended = streamMutex.withLock {
+                if (liveRuntimeId(client) != runtime || connectedClient() !== client ||
+                    started != standaloneTurnStarts || row !in standaloneThreadRoots.value
+                ) return@withLock false
+                standaloneThreadRoots.update { it - row }
+                clearTurnTiming()
+                _state.update {
+                    it.withLiveReplyThread(null).reduce(GatewayEvent("message.complete", null, runtime, null), nowSeconds())
+                        .copy(inputRequests = emptyList())
+                }
+                showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
+                true
+            }
+            if (ended && reload) loadHistory()
+        }
+    }
+
+    private fun settleStandaloneReplyThread(event: GatewayEvent): Boolean {
+        val receipt = (event.payload as? JsonObject)?.get("persisted_turn") as? JsonObject
+        val row = receipt.long("user_row_id")
+        val root = row?.let { standaloneThreadRoots.value[it] } ?: return false
+        standaloneThreadRoots.update { it - row }
+        val userRows = receipt?.get("user_row_ids") as? JsonArray
+        val answer = receipt.long("final_assistant_row_id")?.takeIf { it > 0 && it != row && it != root }
+        val onlyThisPrompt = if (userRows == null) {
+            receipt.boolean("complete") == true
+        } else {
+            (userRows.singleOrNull() as? JsonPrimitive)?.longOrNull == row
+        }
+        val key = standaloneReplyThreadKey(row)
+        val storedRows = (receipt?.get("row_ids") as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet()
+        when {
+            onlyThisPrompt && answer != null -> recordReplyThreadTurns(listOf(BotReplyThreadTurn(key, root, row, answer)))
+            onlyThisPrompt && row in storedRows && storedRows.size > 1 -> scope.launch {
+                loadHistory()
+                val confirmed = rows.filter { it.id in storedRows }
+                val reply = historyToMessages(confirmed).filterIsInstance<ChatMessage.Assistant>()
+                    .lastOrNull()?.replyThreadRowId()?.takeUnless { it == root || it == row }
+                if (confirmed.filter { it.role == "user" }.singleOrNull()?.id == row && reply != null) {
+                    recordReplyThreadTurns(listOf(BotReplyThreadTurn(key, root, row, reply)))
+                } else {
+                    showStandaloneThreadInline(key, row)
+                }
+            }
+            else -> showStandaloneThreadInline(key, row)
+        }
+        return true
+    }
+
+    private fun showStandaloneThreadInline(identity: String, row: Long? = null) {
+        _state.update { state ->
+            state.copy(
+                unconfirmedThreadNoticeKey = identity,
+                unconfirmedStandaloneThreadRow = row ?: state.unconfirmedStandaloneThreadRow,
+                messages = state.messages.map { message ->
+                    if (message is ChatMessage.User && (message.key == identity || message.submissionId == identity)) {
+                        message.copy(replyThreadRoot = null)
+                    } else message
+                },
+            )
+        }
+    }
+
+    private fun recordReplyThreadTurns(turns: List<BotReplyThreadTurn>) {
+        if (turns.isEmpty()) return
+        unsavedThreadTurns.update { links ->
+            links + turns.associate { turn ->
+                turn.submission to if (turn.answer == null) links[turn.submission] ?: turn else turn
+            }
+        }
+        _state.update { state ->
+            val links = state.replyThreads ?: BotReplyThreads.fromMetadata(null)
+            state.copy(
+                replyThreads = withUnsavedThreadTurns(links),
+                unconfirmedThreadNoticeKey = state.unconfirmedThreadNoticeKey?.takeUnless { key ->
+                    turns.any { it.submission == key }
+                },
+                unconfirmedStandaloneThreadRow = state.unconfirmedStandaloneThreadRow?.takeUnless { row ->
+                    turns.any { it.user == row }
+                },
+            )
+        }
+        scope.launch {
+            replyThreadsLock.withLock {
+                try {
+                    saveReplyThreadTurns()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _state.update { it.copy(replyThreadSyncNeeded = true) }
+                }
+            }
+        }
+    }
 
     /**
      * The stored row exists only after the first accepted prompt, or once a chat seeded with a starting instruction is
@@ -322,7 +532,17 @@ class ChatSession(
         display: String? = null,
         queue: Boolean = false,
         voiceLive: VoiceLiveTurn? = null,
-    ): SendOutcome = submitPrompt(text, attachments, display, queue, voiceLive, resent = emptyList())
+        replyThreadRoot: Long? = null,
+    ): SendOutcome = submitPrompt(text, attachments, display, queue, voiceLive, resent = emptyList(), replyThreadRoot = replyThreadRoot)
+
+    internal suspend fun submitWatchReplyInThread(text: String, root: Long): Pair<SendOutcome, String?> {
+        var submission: String? = null
+        val outcome = submitPrompt(
+            text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(),
+            replyThreadRoot = root, onThreadSubmission = { submission = it },
+        )
+        return outcome to submission
+    }
 
     /** A card answer has no composer draft to restore on an idle send's refusal. */
     suspend fun submitCardAnswer(text: String): SendOutcome =
@@ -430,6 +650,8 @@ class ChatSession(
         resent: List<Pair<String, ShownAttachment>>,
         resentImages: List<Pair<StagedImage, ShownAttachment>> = emptyList(),
         keepRejected: Boolean = false,
+        replyThreadRoot: Long? = null,
+        onThreadSubmission: (String) -> Unit = {},
         hidden: Boolean = false,
         replyReactionRowId: Long? = null,
     ): SendOutcome {
@@ -451,6 +673,7 @@ class ChatSession(
             }
             else -> 0
         }
+        val protectThread = replyThreadRunning
         val key = "local-${_state.value.keySeq}"
         _state.update {
             it.copy(
@@ -462,10 +685,12 @@ class ChatSession(
                     replyReactionRowId = replyReactionRowId,
                     attachments = resent.map { (_, shown) -> shown } + resentImages.map { (_, shown) -> shown } + attachments.map { a -> a.toShown() },
                     timestamp = nowSeconds(),
+                    replyThreadRoot = replyThreadRoot,
                 ),
                 keySeq = it.keySeq + 1,
                 error = null,
                 refused = null,
+                unconfirmedThreadNoticeKey = it.unconfirmedThreadNoticeKey.takeIf { replyThreadRoot == null },
             )
         }
         // One prompt's uploads and submit at a time: images queued on the session ride with the next
@@ -475,7 +700,7 @@ class ChatSession(
         if (waited) sendMutex.lock()
         // Sent while nothing ran, then held behind a prompt that started a turn: it runs after that turn,
         // as it would have alone, rather than going in as a correction to a turn it wasn't meant for.
-        val queued = queue || (waited && _state.value.running)
+        val queued = queue || ((replyThreadRoot != null || waited || protectThread) && _state.value.running)
         // Counted before submitting: the turn's message.start can arrive before the prompt.submit reply.
         ownTurnsPending++
         // Images queued on the session: if the prompt never goes out they would ride along
@@ -490,6 +715,8 @@ class ChatSession(
         val promptsBefore = _state.value.takeIf { it.historyRead }
             ?.messages?.count { it is ChatMessage.User && !it.pending && it.check == null && !it.hidden }
         var submitted = false
+        var standaloneThread = false
+        var threadSubmission: String? = null
         // The files' references in the workspace, each with its card, kept for a resend.
         val files = resent.toMutableList()
         // Staged images (path + mime) for session-authority prompt.submit `attachments`, kept for a resend.
@@ -500,6 +727,8 @@ class ChatSession(
                 throw RpcException(JsonRpcClient.MESSAGE_TOO_LARGE, "${it.name} is larger than ${OutgoingAttachment.MAX_SIZE}, too large to send.")
             }
             val client = connectedClient() ?: throw RpcException(0, "Not connected to the gateway. Your message will need resending.")
+            standaloneThread = replyThreadRoot != null && !client.sessionAuthority
+            if (standaloneThread) standaloneEarlyReceipts.value = emptyList()
             val runtimeId = ensureAttached(client)
             uploadClient = client
             uploadRuntimeId = runtimeId
@@ -509,8 +738,15 @@ class ChatSession(
             // On the bubble before it goes: a short turn can end before this reads the reply.
             val submissionId = if (client.sessionAuthority) newRequestId() else null
             if (submissionId != null) {
+                if (replyThreadRoot != null) {
+                    threadSubmission = submissionId
+                    replyThreadJournal?.change(gateway, replyThreadProfile, submissionId, replyThreadRoot)
+                    pendingThreadRoots.update { it + (submissionId to replyThreadRoot) }
+                    onThreadSubmission(submissionId)
+                }
                 _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(submissionId = submissionId) }) }
             }
+            val standaloneStartsBeforeSubmit = if (standaloneThread) streamMutex.withLock { standaloneTurnStarts } else null
             submitted = true
             val result = client.request(
                 "prompt.submit",
@@ -530,7 +766,7 @@ class ChatSession(
                             }
                         }
                     }
-                    if (queued) put("queued", true)
+                    if (queued || standaloneThread) put("queued", true)
                     if (voiceLive != null) {
                         put("surface", "voice-live")
                         if (voiceLive.context.isNotBlank()) put("voice_context", voiceLive.context)
@@ -549,29 +785,63 @@ class ChatSession(
             val forwardedReaction = hidden && result.boolean("forwarded") == true
             val admissionId = result.string("admission_id")?.takeIf { client.sessionAuthority || forwardedReaction }
             stashedTurnStartedAtMillis = null
-            _state.update { state ->
-                // The session authority answers every prompt "queued", one that starts a turn too. Marked so, a prompt
-                // whose turn began before this read the reply would wait for a start that has already come.
-                val started = admissionId != null && admissionId in state.startedAdmissions
-                val held = status == "queued" && (forwardedReaction || !(client.sessionAuthority && startsTurn)) && !started
-                val nextRunning = state.running || !started
-                val nextStart = if (nextRunning) state.turnStartedAtMillis ?: nowMillis() else null
-                val nextSource = when {
-                    !nextRunning -> TurnStartSource.None
-                    state.turnStartedAtMillis != null -> state.turnStartSource
-                    else -> TurnStartSource.Authoritative
+            streamMutex.withLock {
+                val standaloneRow = rowId?.takeIf {
+                    standaloneThread && connectedClient() === client && it > 0 && it != replyThreadRoot && status == "streaming"
                 }
-                val sent = state.copy(
-                    // A turn whose start was read first has said whether it still runs, its end too.
-                    running = nextRunning,
-                    turnStartedAtMillis = nextStart,
-                    turnStartSource = nextSource,
-                    messages = state.messages.updateUser(key) {
-                        it.copy(pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId)
-                    },
-                )
-                // What streamed before the correction stays above it; the rest of the turn continues below.
-                if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
+                val standaloneKey = standaloneRow?.let(::standaloneReplyThreadKey)
+                val buffered = standaloneEarlyReceipts.value.orEmpty()
+                val early = standaloneRow?.let { row -> buffered.lastOrNull { it.standaloneReceiptRow() == row } }
+                if (standaloneThread) standaloneEarlyReceipts.value = null
+                _state.update { state ->
+                    // The session authority answers every prompt "queued", one that starts a turn too. Marked so, a prompt
+                    // whose turn began before this read the reply would wait for a start that has already come.
+                    val started = admissionId != null && admissionId in state.startedAdmissions
+                    val held = status == "queued" && (forwardedReaction || !(client.sessionAuthority && startsTurn)) && !started
+                    val nextRunning = state.running || (!started && early == null)
+                    val nextStart = if (nextRunning) state.turnStartedAtMillis ?: nowMillis() else null
+                    val nextSource = when {
+                        !nextRunning -> TurnStartSource.None
+                        state.turnStartedAtMillis != null -> state.turnStartSource
+                        else -> TurnStartSource.Authoritative
+                    }
+                    val shown = state.messages.updateUser(key) {
+                        it.copy(
+                            pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId,
+                            submissionId = standaloneKey ?: it.submissionId,
+                        )
+                    }
+                    val sent = state.copy(
+                        running = nextRunning,
+                        turnStartedAtMillis = nextStart,
+                        turnStartSource = nextSource,
+                        messages = shown,
+                    ).let {
+                        // The start can reach us before either transport acknowledges its prompt.
+                        if (replyThreadRoot != null && (standaloneRow != null && early == null ||
+                                admissionId != null && admissionId == state.startedAdmissions.lastOrNull())
+                        ) it.withLiveReplyThread(replyThreadRoot) else it
+                    }
+                    // What streamed before the correction stays above it; the rest of the turn continues below.
+                    if (status in CORRECTION_STATUSES) sent.sealReplyBefore(key, sameResponse = status != "redirected") else sent
+                }
+                if (standaloneThread) {
+                    if (standaloneRow != null && standaloneKey != null && replyThreadRoot != null) {
+                        standaloneSettlementCheck?.cancel()
+                        standaloneSettlementCheck = null
+                        val previous = standaloneThreadRoots.getAndUpdate { mapOf(standaloneRow to replyThreadRoot) }
+                        previous.keys.filter { it != standaloneRow }.forEach { showStandaloneThreadInline(standaloneReplyThreadKey(it), it) }
+                        onThreadSubmission(standaloneKey)
+                        if (early != null) settleStandaloneReplyThread(early)
+                        else if (buffered.isNotEmpty()) checkStandaloneSettlement(standaloneRow, reload = false)
+                    } else if (status != "queued" || standaloneStartsBeforeSubmit != standaloneTurnStarts ||
+                        connectedClient() !== client
+                    ) {
+                        showStandaloneThreadInline(key)
+                    }
+                    // A legacy queued acknowledgment has no row. Keep the local thread association while
+                    // it waits. A start that raced the acknowledgment makes even that position ambiguous.
+                }
             }
             SendOutcome.Sent
         } catch (e: CancellationException) {
@@ -581,16 +851,22 @@ class ChatSession(
             // An owner relay timeout can follow a durable enqueue; its error is not a refusal to send.
             val forwardingUnconfirmed = hidden && (e as? RpcException)?.reason == "SESSION_OWNER_UNCONFIRMED"
             if (submitted && (e !is RpcException || forwardingUnconfirmed)) {
-                val arrived = if (startsTurn && !forwardingUnconfirmed) {
-                    findInTranscript(visible, key, promptsBefore, copiesBefore.takeIf { hidden })
+                if (standaloneThread) showStandaloneThreadInline(key)
+                val arrived = if (!standaloneThread && !forwardingUnconfirmed && (startsTurn || threadSubmission != null)) {
+                    findInTranscript(visible, key, promptsBefore, threadSubmission, copiesBefore.takeIf { hidden })
                 } else null
                 val prompt = UnsettledPrompt(
                     text, display, startsTurn, files.toList(), stagedImages.toList(), keepRejected, copiesBefore,
                     hidden = hidden, forwardingUnconfirmed = forwardingUnconfirmed,
                 )
-                return settleUnanswered(key, arrived, prompt) {
+                val unknownCheck = if (standaloneThread) SendCheck.UnconfirmedThread else SendCheck.Unknown
+                return settleUnanswered(key, arrived, prompt, unknownCheck = unknownCheck) {
                     detach(uploadClient, uploadRuntimeId, queuedImages)
                 }
+            }
+            threadSubmission?.let { id ->
+                pendingThreadRoots.update { it - id }
+                replyThreadJournal?.change(gateway, replyThreadProfile, id, root = null)
             }
             detach(uploadClient, uploadRuntimeId, queuedImages)
             val refused = SessionRefusal.of(e)
@@ -611,6 +887,7 @@ class ChatSession(
                 SendOutcome.NotSent
             }
         } finally {
+            if (standaloneThread) standaloneEarlyReceipts.value = null
             sendMutex.unlock()
         }
     }
@@ -618,13 +895,14 @@ class ChatSession(
     /**
      * Settles a prompt that went out without a reply, once the transcript had its say ([arrived]). In it:
      * sent, and the stored rows take over. Missing from it: the caller gets the text back as for any
-     * failure. Can't tell: the bubble stays, marked, so a resend is made knowing it may already be running.
+     * failure. Can't tell: the bubble stays marked with the actions the gateway contract can support.
      */
     private suspend fun settleUnanswered(
         key: String,
         arrived: Boolean?,
         prompt: UnsettledPrompt,
         unknownError: String = LOST_WHILE_SENDING,
+        unknownCheck: SendCheck = SendCheck.Unknown,
         takeBack: suspend () -> Unit,
     ): SendOutcome {
         when (arrived) {
@@ -647,11 +925,11 @@ class ChatSession(
                 }
             }
             null -> {
-                unsettled[key] = prompt
+                if (unknownCheck == SendCheck.Unknown) unsettled[key] = prompt
                 _state.update { state ->
                     state.copy(
-                        error = unknownError,
-                        messages = state.messages.updateUser(key) { it.copy(pending = false, check = SendCheck.Unknown) },
+                        error = unknownError.takeUnless { unknownCheck == SendCheck.UnconfirmedThread },
+                        messages = state.messages.updateUser(key) { it.copy(pending = false, check = unknownCheck) },
                     )
                 }
             }
@@ -683,7 +961,7 @@ class ChatSession(
      */
     suspend fun checkDelivery(key: String) {
         val bubble = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return
-        if (bubble.check == null || bubble.check == SendCheck.Checking) return
+        if (bubble.check != SendCheck.Unknown && bubble.check != SendCheck.NotReceived) return
         // Reloaded first only when it never loaded, since the count below needs it: a reload settles any
         // prompt whose text the transcript has anywhere, an earlier one alike, so it can't be the check.
         if (!_state.value.historyRead) loadHistory()
@@ -694,7 +972,11 @@ class ChatSession(
             messages.take(index).count { m -> m is ChatMessage.User && !m.pending && m.check == null && !m.hidden }
         }
         val prompt = unsettled[key]
-        val arrived = findInTranscript(bubble.text, key, before, prompt?.takeIf { it.hidden }?.copiesBefore)
+        val arrived = findInTranscript(
+            bubble.text, key, before,
+            submission = bubble.submissionId.takeIf { bubble.replyThreadRoot != null },
+            hiddenCopiesBefore = prompt?.takeIf { it.hidden }?.copiesBefore,
+        )
         // A steer the agent read is kept in no user row, so a miss can't say it's safe to send again, mid-turn or after.
         val steerUnseen = arrived == false && prompt?.steer == true
         // A correction or a queued prompt is written only once the turn takes it in, so mid-turn a miss proves nothing.
@@ -737,10 +1019,25 @@ class ChatSession(
 
     private fun removeUnsettledPrompt(key: String, allowHidden: Boolean): String? {
         val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return null
-        if ((!allowHidden && message.hidden) || message.check == null || message.check == SendCheck.Checking) return null
-        unsettled.remove(key)
-        _state.update { state -> state.copy(messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices()) }
+        if (!allowHidden && message.hidden) return null
+        if (message.check != SendCheck.Unknown && message.check != SendCheck.NotReceived) return null
+        removeUnsettledBubble(key)
         return message.text
+    }
+
+    fun dismissUnconfirmedSend(key: String) {
+        val message = _state.value.messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return
+        if (message.check == SendCheck.UnconfirmedThread) removeUnsettledBubble(key)
+    }
+
+    private fun removeUnsettledBubble(key: String) {
+        unsettled.remove(key)
+        _state.update { state ->
+            state.copy(
+                messages = state.messages.filterNot { it.key == key }.coalescingLiveNotices(),
+                unconfirmedThreadNoticeKey = state.unconfirmedThreadNoticeKey.takeUnless { it == key },
+            )
+        }
     }
 
     /**
@@ -764,6 +1061,7 @@ class ChatSession(
             resent = prompt?.files.orEmpty(),
             resentImages = prompt?.images.orEmpty(),
             keepRejected = keepRejected,
+            replyThreadRoot = message.replyThreadRoot,
             hidden = message.hidden,
             replyReactionRowId = message.replyReactionRowId,
         )
@@ -976,16 +1274,21 @@ class ChatSession(
      * turn starts, so a few looks a moment apart cover a slow start. Null when the transcript couldn't be read.
      */
     private suspend fun findInTranscript(
-        visible: String, key: String, before: Int?, hiddenCopiesBefore: Int? = null,
+        visible: String, key: String, before: Int?, submission: String? = null, hiddenCopiesBefore: Int? = null,
     ): Boolean? {
         _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(pending = false, check = SendCheck.Checking) }) }
-        before ?: return null
+        if (before == null && submission == null && hiddenCopiesBefore == null) return null
         val id = _state.value.storedSessionId ?: return null
         var read = false
         repeat(DELIVERY_LOOKS) { look ->
             if (look > 0) delay(DELIVERY_LOOK_INTERVAL_MS)
             when (val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)) {
                 is ApiResult.Success -> {
+                    if (submission != null) {
+                        if (result.value.messages.any { it.threadSubmissionId() == submission }) return true
+                        // An admitted turn may still be waiting and have no row. It cannot be declared safe to resend.
+                        return@repeat
+                    }
                     // Counted over the same stretch as the prompts shown: the loaded rows, brought up to date.
                     val stored = rows.afterNewestPage(result.value.messages) ?: return@repeat
                     read = true
@@ -996,14 +1299,14 @@ class ChatSession(
                     val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>().filterNot { it.hidden }
                     // Any prompt past the ones shown before it: later prompts may follow it by a later check.
                     // A file sent with no words: every text contains "", so only a prompt with attachments of its own counts.
-                    if (prompts.drop(before).any { it.text.contains(visible) && (visible.isNotEmpty() || it.attachments.isNotEmpty()) }) return true
+                    if (prompts.drop(before ?: 0).any { it.text.contains(visible) && (visible.isNotEmpty() || it.attachments.isNotEmpty()) }) return true
                 }
                 // A new chat's stored row only appears with its first prompt.
                 is ApiResult.Failed -> if (result.status == 404 && !rowExists) read = true
                 else -> {}
             }
         }
-        return if (read) false else null
+        return if (read && submission == null) false else null
     }
 
     /**
@@ -2895,8 +3198,28 @@ class ChatSession(
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
             if (connectionState !is ConnectionState.Connected || connectionState.gateway != gateway) {
+                val abandoned = standaloneThreadRoots.getAndUpdate { emptyMap() }
+                abandoned.keys.forEach { showStandaloneThreadInline(standaloneReplyThreadKey(it), it) }
                 connectionAttach.value = null
-                _state.update { it.copy(attachment = Attachment.Detached) }
+                _state.update {
+                    val state = if (abandoned.isEmpty()) it else it.withLiveReplyThread(null)
+                    val unidentified = state.messages.filterIsInstance<ChatMessage.User>().lastOrNull { it.isQueuedThreadWithoutIdentity }
+                    if (unidentified == null) {
+                        state.copy(attachment = Attachment.Detached)
+                    } else {
+                        // Its anonymous start may happen off this socket. Keep the accepted prompt in Bot Chat
+                        // without leaving a bubble waiting in the thread after a start we cannot recover.
+                        state.copy(
+                            attachment = Attachment.Detached,
+                            unconfirmedThreadNoticeKey = unidentified.key,
+                            messages = state.messages.map { message ->
+                                if (message is ChatMessage.User && message.isQueuedThreadWithoutIdentity) {
+                                    message.copy(replyThreadRoot = null)
+                                } else message
+                            },
+                        )
+                    }
+                }
                 return@collectLatest
             }
             if (!rowExists) { // a new chat attaches on first send
@@ -3263,12 +3586,34 @@ class ChatSession(
         pendingGapClient = null
     }
 
+    private fun clearTurnTiming() {
+        turnStartedAt = null
+        rebuiltToolIds = emptySet()
+        turnReplyKey = null
+        stashedTurnStartedAtMillis = null
+    }
+
     private fun apply(event: GatewayEvent, toolStartedAt: Double?) {
         event.seq?.let { lastSeq = it }
         // The session authority stamps a turn's events with its generation beside the payload; a few payloads carry it
         // too. Only ever forward, as Desktop keeps it: a replayed or late event of an older turn must not rewind it.
         (event.executionGeneration ?: (event.payload as? JsonObject).long("execution_generation"))?.let { seen ->
             executionGeneration = maxOf(executionGeneration ?: seen, seen)
+        }
+        if (event.type == "message.start") {
+            standaloneTurnStarts++
+            standaloneSettlementCheck?.cancel()
+        }
+        val standaloneRow = standaloneThreadRoots.value.keys.singleOrNull()
+        if (standaloneRow != null) {
+            if (event.type == "message.complete" && event.standaloneReceiptRow() != standaloneRow) {
+                checkStandaloneSettlement(standaloneRow, reload = true)
+                return
+            }
+            // A slow gateway may still be busy when the first check runs. Its settled update arrives after release.
+            if (standaloneSettlementCheck != null && event.type == "session.info" &&
+                (event.payload as? JsonObject).boolean("running") == false
+            ) checkStandaloneSettlement(standaloneRow, reload = true)
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
         if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) return
@@ -3284,15 +3629,18 @@ class ChatSession(
         if (event.type == "session.control.update" && (event.payload as? JsonObject)?.get("control") is JsonObject) controlWrites++
         // Cleared before the turn's end lands, so no rows laid out meanwhile still take it as running.
         if (event.type == "message.complete") {
-            turnStartedAt = null
-            rebuiltToolIds = emptySet()
-            turnReplyKey = null
-            stashedTurnStartedAtMillis = null
+            clearTurnTiming()
         } else if (event.type == "message.start") {
             stashedTurnStartedAtMillis = null
             rebuiltToolIds = emptySet()
         }
-        _state.update { it.reduce(event, now, toolStartedAt) }
+        _state.update { state ->
+            val root = standaloneRow?.let { standaloneThreadRoots.value[it] }
+            // Only the exact completion receipt can turn the provisional standalone link into a saved link.
+            val before = if (root != null && event.type == "message.complete") state.withLiveReplyThread(null) else state
+            val after = before.reduce(event, now, toolStartedAt)
+            if (root != null && event.type == "message.start") after.withLiveReplyThread(root) else after
+        }
         when (event.type) {
             // Timed here, not on screen, so it ends on time even while the chat isn't showing. A notice that
             // replaced this one by the time it runs out has its own timer.
@@ -3336,10 +3684,14 @@ class ChatSession(
             }
             // Swap the live copy for the stored rows, which now hold the other client's prompt for sure.
             "message.complete" -> {
+                val threadNeedsHistory = settleReplyThread(event)
+                if (!settleStandaloneReplyThread(event)) {
+                    standaloneEarlyReceipts.update { it?.let { buffered -> (buffered + event).takeLast(8) } }
+                }
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
                 _state.update { it.copy(inputRequests = emptyList()) }
-                val reread = foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)
+                val reread = foreignTurn || rewound || threadNeedsHistory || stoppedUnnamed(event.payload as? JsonObject)
                 // The receipt just named the prompt's row, so a reaction held during the turn can land now. One it
                 // didn't name is read from the transcript, by the read below when there is one.
                 landHeldReactions(now).takeUnless { reread }?.forEach { held -> scope.launch { loadHistory(reaction = held) } }
@@ -3460,6 +3812,10 @@ class ChatSession(
                 rowsSessionId = result.value.sessionId
                 olderSkew = 0
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
+                if (pendingThreadRoots.value.isNotEmpty()) {
+                    val attached = connectedClient()?.let(::liveRuntimeId) != null
+                    recordReplyThreadTurns(rows.recoverBotReplyThreadTurns(pendingThreadRoots.value, !attached || _state.value.running))
+                }
                 saveCopy(id, rows, rowsSessionId)
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
                 if (heldReactions.value.isNotEmpty()) scope.launch {
@@ -3670,6 +4026,11 @@ class ChatSession(
             live.filterNot { message ->
                 if (message !is ChatMessage.User || message.check == null) return@filterNot false
                 if (message.hidden && message.check == SendCheck.NotReceived) return@filterNot false
+                if (message.check == SendCheck.UnconfirmedThread) return@filterNot false
+                val submission = message.submissionId
+                if (message.replyThreadRoot != null && submission != null) {
+                    return@filterNot rows.any { it.threadSubmissionId() == submission }
+                }
                 val prompt = unsettled[message.key]
                 // A reaction's follow-up can repeat an earlier one word for word: it arrived once the transcript
                 // holds one more copy than when it went.
@@ -4044,11 +4405,17 @@ class ChatSession(
     /** The legacy gateway publishes completion before it clears running. Let that turn settle before checking again. */
     private suspend fun legacyTurnEnded(
         client: JsonRpcClient, stored: String, runtimeId: String, boundary: ResumeBoundary,
+    ): Boolean = legacyRuntimeIdle(client, runtimeId, stored) {
+        if (connectedClient() !== client) throw StaleResume()
+        !boundary.hasLaterTurn
+    }
+
+    private suspend fun legacyRuntimeIdle(
+        client: JsonRpcClient, runtimeId: String, stored: String? = null, stillCurrent: () -> Boolean,
     ): Boolean = withTimeoutOrNull(3_000) {
         for (wait in LEGACY_END_RECHECK_DELAYS) {
             if (wait > 0) delay(wait)
-            if (connectedClient() !== client) throw StaleResume()
-            if (boundary.hasLaterTurn) return@withTimeoutOrNull false
+            if (!stillCurrent()) return@withTimeoutOrNull false
             val result = try {
                 client.request("session.active_list") as? JsonObject
             } catch (e: CancellationException) {
@@ -4057,7 +4424,7 @@ class ChatSession(
                 return@withTimeoutOrNull false
             }
             val row = (result?.get("sessions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-                .firstOrNull { it.string("id") == runtimeId && it.string("session_key") == stored }
+                .firstOrNull { it.string("id") == runtimeId && (stored == null || it.string("session_key") == stored) }
             when (row.string("status")) {
                 "idle" -> return@withTimeoutOrNull true
                 "working" -> continue

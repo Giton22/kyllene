@@ -395,6 +395,7 @@ internal fun ToolDetailsViewer(
     messageKey: String,
     selectedToolId: String,
     docked: Boolean = false,
+    showBack: Boolean = !docked,
     onDismiss: () -> Unit,
 ) {
     var expandedIds by rememberSaveable { mutableStateOf(arrayOf(selectedToolId)) }
@@ -421,13 +422,13 @@ internal fun ToolDetailsViewer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
+                if (showBack) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
                 Text(
                     stringResource(Res.string.chat_tool_details_page),
-                    modifier = if (docked) Modifier.weight(1f) else Modifier,
+                    modifier = if (showBack) Modifier else Modifier.weight(1f),
                     style = Theme[typography][title], color = Theme[colors][text],
                 )
-                if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
+                if (!showBack) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScrollWithBar().padding(horizontal = 16.dp, vertical = 8.dp),

@@ -111,6 +111,9 @@ interface ChatActions {
     /** Takes an unsettled prompt back into the composer to change it. */
     fun editMessage(key: String)
 
+    /** Dismisses the local copy when a standalone thread prompt's delivery could not be confirmed. */
+    fun dismissUnconfirmedSend(key: String)
+
     fun retry()
 
     /** Loads the page of the conversation before what's shown, as the reader scrolls to the top. */

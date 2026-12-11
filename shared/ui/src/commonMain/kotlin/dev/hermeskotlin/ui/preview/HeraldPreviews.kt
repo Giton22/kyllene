@@ -152,6 +152,8 @@ import dev.hermeskotlin.ui.update.LocalSupportOffer
 import dev.hermeskotlin.ui.update.SupportOffer
 import androidx.compose.ui.tooling.preview.Preview
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.models.PickerScope
 import dev.hermeskotlin.core.settings.AppSettings
@@ -162,6 +164,7 @@ import dev.hermeskotlin.designsystem.hermesTheme
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
+import dev.hermeskotlin.ui.chat.BotReplyThreadPane
 import dev.hermeskotlin.ui.chat.ModelSheet
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.core.voice.LiveAudioOutput
@@ -176,6 +179,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    BotReplyThread("A reply thread in Bot Chat"),
     ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
@@ -295,6 +299,20 @@ fun HeraldPreview(
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.BotReplyThread -> {
+                    val state = remember {
+                        ChatState(
+                            messages = listOf(
+                                ChatMessage.Assistant("row-1", "A quiet 75% keyboard leaves room for the trackpad.", reactionRowId = 1),
+                                ChatMessage.User("row-2", "Can I swap the switches later?", rowId = 2),
+                                ChatMessage.Assistant("row-3", "Yes, look for a hot-swappable board.", reactionRowId = 3),
+                            ),
+                            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(root = 1, user = 2, answer = 3),
+                        )
+                    }
+                    BotReplyThreadPane(state, 1, remember { TextFieldState() }, connected = true,
+                        actions = remember { PreviewChatActions() }, onClose = {}, onSend = { _, _ -> }, onRetrySync = {})
+                }
                 PreviewScene.ImageGallery -> SampleChat(
                     ChatSamples.imageGallery,
                     previewImageViewer = true,

@@ -46,7 +46,10 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             val fresh = if (before.messages.openReplyIndex() >= 0) before else before.copy(responseStart = null)
             val keepExistingStart = before.running && before.turnStartedAtMillis != null
             val stampedStart = now?.let { (it * 1000.0).toLong() }
-            fresh.withOpenReply { it }.copy(
+            val thread = event.admissionId?.let { admission ->
+                before.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.admissionId == admission }?.replyThreadRoot
+            }
+            fresh.withOpenReply { it.copy(replyThreadRoot = thread) }.copy(
                 running = true,
                 turnStartedAtMillis = if (keepExistingStart) before.turnStartedAtMillis else stampedStart,
                 turnStartSource = when {
@@ -316,6 +319,8 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
     val index = messages.openReplyIndex().takeIf { it >= 0 }
         ?: if (finalText.isBlank() && error == null && warning == null) return endTurn(messages, finalUsage) else messages.size
     val base = messages.getOrNull(index) as? ChatMessage.Assistant ?: ChatMessage.Assistant(key = "live-$keySeq")
+    val storedReplyRowId = (payload?.get("persisted_turn") as? JsonObject)
+        .long("final_assistant_row_id")?.takeIf { it > 0 }
     val reply = base.copy(
         // What streamed holds every segment, so it stays. A completed turn's final text is its last response, which
         // fills in what didn't stream (a non-streaming provider, deltas missed). A stopped or failed turn's may be the
@@ -341,8 +346,8 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
         warning = warning,
         timestamp = now ?: base.timestamp,
         // The completion receipt names the committed row even after the session rotates.
-        reactionRowId = (payload?.get("persisted_turn") as? JsonObject)
-            .long("final_assistant_row_id")?.takeIf { it > 0 } ?: base.reactionRowId,
+        reactionRowId = storedReplyRowId ?: base.reactionRowId,
+        storedReplyRowId = storedReplyRowId ?: base.storedReplyRowId,
     )
     // A turn that ended with nothing to show (e.g. interrupted at once) leaves no bubble, unless it failed or warns.
     val empty = reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty() && reply.error == null && warning == null
@@ -598,7 +603,15 @@ private fun ChatState.releaseQueuedInOrder(eligible: (ChatMessage.User) -> Boole
     if (messages.openReplyIndex() >= 0) return this
     val index = messages.indexOfFirst { it is ChatMessage.User && it.queued && eligible(it) }
     if (index < 0) return this
-    return copy(messages = messages.toMutableList().apply { set(index, (get(index) as ChatMessage.User).copy(queued = false)) })
+    val prompt = messages[index] as ChatMessage.User
+    // Legacy queue order can release the waiting bubble, but the anonymous start cannot prove which
+    // saved reply will belong to that prompt. Leave the running turn inline.
+    val unconfirmedThread = prompt.isQueuedThreadWithoutIdentity
+    val released = prompt.copy(queued = false, replyThreadRoot = prompt.replyThreadRoot.takeUnless { unconfirmedThread })
+    return copy(
+        messages = messages.toMutableList().apply { set(index, released) },
+        unconfirmedThreadNoticeKey = if (unconfirmedThread) prompt.key else unconfirmedThreadNoticeKey,
+    )
 }
 
 /** Applies [change] to the reply being streamed, or opens a new one at the end. */
@@ -732,6 +745,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         key,
                         text,
                         attachments = attachments,
+                        submissionId = row.threadSubmissionId(),
                         rowId = row.id?.takeIf { cuttable },
                         reactionRowId = row.id?.takeIf { !cuttable && restated == null },
                         agentReaction = row.agentReaction.takeIf { restated == null },
@@ -783,17 +797,26 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 }
                 // Like the completing receipt: use the final assistant row without calls. A silence marker
                 // can close the reply after visible text, but cannot make a standalone reply reactable.
-                val reactionRow = row.id?.takeIf {
-                    it > 0 && tools.isEmpty() && (text.isNotEmpty() || (silent && previous?.text?.isNotEmpty() == true))
+                val storedReplyRowId = row.id?.takeIf { it > 0 }
+                val reactionRow = storedReplyRowId?.takeIf {
+                    tools.isEmpty() && (text.isNotEmpty() || (silent && previous?.text?.isNotEmpty() == true))
                 }
                 if (previous != null) {
                     // A later step with no reaction of its own (a goal's continuation, say) leaves the reply on the
                     // row that holds the user's reaction, so it still shows and a tap changes that one.
                     val keepTarget = reactionRow == null || (row.userReaction == null && previous.userReaction != null)
+                    // Keep a textual row as the anchor when a later tool step joins the bubble.
+                    val threadRow = if (reactionRow == null && previous.reactionRowId != null) previous.storedReplyRowId
+                        else storedReplyRowId ?: previous.storedReplyRowId
+                    val otherRow = (if (threadRow == storedReplyRowId) previous.storedReplyRowId else storedReplyRowId)
+                        ?.takeUnless { it == threadRow }
                     messages[messages.lastIndex] = previous.copy(
                         text = listOf(previous.text, text).filter { it.isNotEmpty() }.joinToString("\n\n"),
                         reasoning = listOf(previous.reasoning, reasoning).filter { it.isNotEmpty() }.joinToString("\n\n"),
                         reactionRowId = if (keepTarget) previous.reactionRowId else reactionRow,
+                        storedReplyRowId = threadRow,
+                        otherStoredReplyRows = otherRow?.let { previous.otherStoredReplyRows + it }
+                            ?: previous.otherStoredReplyRows,
                         userReaction = if (keepTarget) previous.userReaction else row.userReaction,
                         commentary = (previous.commentary + commentary).distinctCommentary(),
                         tools = previous.tools + tools,
@@ -807,6 +830,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         text = text,
                         reasoning = reasoning,
                         reactionRowId = reactionRow,
+                        storedReplyRowId = storedReplyRowId,
                         userReaction = row.userReaction.takeIf { reactionRow != null },
                         commentary = commentary,
                         tools = tools,

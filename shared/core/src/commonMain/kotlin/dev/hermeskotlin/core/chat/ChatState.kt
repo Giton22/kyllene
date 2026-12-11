@@ -59,6 +59,9 @@ enum class SendCheck {
     /** The transcript couldn't tell: it may be running, so it shouldn't simply be sent again. */
     Unknown,
 
+    /** The standalone gateway did not return an identifier that could verify this send. */
+    UnconfirmedThread,
+
     /** The gateway rejected the prompt or a transcript check found it missing, so it's safe to resend. */
     NotReceived,
 }
@@ -155,6 +158,7 @@ sealed interface ChatMessage {
         val agentReactionRevision: Int = 0,
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
+        val replyThreadRoot: Long? = null,
         /** Hide a generated reaction prompt unless delivery needs attention. */
         val hidden: Boolean = false,
         /** The assistant row that prompted a locally generated reaction follow-up. */
@@ -186,6 +190,11 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        val replyThreadRoot: Long? = null,
+        /** The preferred stable thread row, including a stored fallback for tool-only replies. */
+        internal val storedReplyRowId: Long? = reactionRowId,
+        /** Earlier and later assistant steps merged into this bubble can already have saved thread links. */
+        internal val otherStoredReplyRows: List<Long> = emptyList(),
     ) : ChatMessage
 
     /**
@@ -248,6 +257,10 @@ enum class TurnStartSource { None, Fallback, Stashed, Authoritative }
 data class ChatState(
     /** The durable `sessions` row id; null for a new chat until `session.create` answers. */
     val storedSessionId: String? = null,
+    val replyThreads: BotReplyThreads? = null,
+    val replyThreadSyncNeeded: Boolean = false,
+    val unconfirmedThreadNoticeKey: String? = null,
+    val unconfirmedStandaloneThreadRow: Long? = null,
     val title: String? = null,
     val model: String? = null,
     /** Provider slug of [model]. */

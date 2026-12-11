@@ -140,4 +140,26 @@ class HistoryPagerTest {
         assertEquals(listOf(row("new")), pager.page!!.messages)
     }
 
+    @Test
+    fun aBotThreadKeepsAnOlderRootWhenTheFirstReplyAdoptsTheStoredChatId() {
+        val pager = HistoryPager()
+        val first = request().copy(chatId = null, botProfile = "work")
+        val root = row("10").copy(replyThreadRow = 10, replyThreadCount = 1)
+        val reply = row("12").copy(replyThreadRow = 12, replyThreadRoot = 10)
+        pager.begin(first)
+        assertTrue(pager.accept(HistoryPage(first, "canonical", listOf(root, reply))))
+        pager.openThread = 10
+
+        assertFalse(pager.select(owner, "canonical", "work"))
+        val refresh = first.copy(requestId = "refresh", chatId = "canonical")
+        pager.begin(refresh)
+        val earlier = row("11").copy(replyThreadRow = 11, replyThreadRoot = 10)
+        assertTrue(pager.accept(HistoryPage(refresh, "canonical", listOf(earlier, reply))))
+        assertEquals(listOf("10", "11", "12"), pager.page!!.messages.map { it.id })
+
+        assertTrue(pager.select(owner.copy(profile = "other"), null, "other"))
+        assertEquals(null, pager.openThread)
+        assertEquals(null, pager.page)
+    }
+
 }

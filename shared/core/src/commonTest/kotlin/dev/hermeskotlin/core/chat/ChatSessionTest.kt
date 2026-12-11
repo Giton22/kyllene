@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -4937,6 +4938,311 @@ class ChatSessionTest {
         // It may be running: the authority writes the prompt's row only once its turn starts.
         assertEquals(SendCheck.Unknown, assertIs<ChatMessage.User>(shown.messages.last()).check)
         assertTrue(shown.error!!.contains("Check that it isn't running"))
+    }
+
+    @Test
+    fun aStandaloneThreadMatchesTheSavedPromptEvenWhenCompletionBeatsAcknowledgment() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to SILENT,
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        assertNotNull(chat.state.value.replyThreads)
+        val sending = backgroundScope.async { chat.submit("Keyboard question", replyThreadRoot = 2) }
+        val prompt = transport.awaitSent { it.isCall("prompt.submit") }
+        assertEquals(null, prompt.param("submission_id"))
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1",
+            """{"text":"Keyboard answer","status":"complete","persisted_turn":{"user_row_id":3,"user_row_ids":[3],"final_assistant_row_id":4}}"""))
+        chat.state.first { state -> state.messages.any { it.textOf() == "Keyboard answer" } && !state.running }
+        transport.push("""{"jsonrpc":"2.0","id":${prompt["id"]},"result":{"status":"streaming","user_row_id":3}}""")
+        assertEquals(SendOutcome.Sent, sending.await())
+        transport.awaitSent { it.isCall("profiles.configure") }
+        assertEquals(listOf(3L, 4L), chat.state.value.replyThreads?.membersOf(2))
+        assertEquals(false, chat.state.value.running)
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+
+        // The server no longer has the link. Even the live bubbles return to the main transcript.
+        chat.refreshReplyThreads()
+        assertEquals(listOf("hello", "Hi! What next?", "Keyboard question", "Keyboard answer"),
+            chat.state.value.replyThreadMessages(null).map { it.textOf() })
+    }
+
+    @Test
+    fun aStandaloneThreadStaysRunningWhenAnOlderCompletionArrivesBeforeItsAcknowledgment() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to SILENT,
+            "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        val send = backgroundScope.async { chat.submit("My threaded question", replyThreadRoot = 2) }
+        val prompt = transport.awaitSent { it.isCall("prompt.submit") }
+        transport.push(event("message.complete", "rt1",
+            """{"text":"Older answer","status":"complete","persisted_turn":{"user_row_id":10,"user_row_ids":[10],"final_assistant_row_id":11}}"""))
+        testScheduler.runCurrent()
+        transport.push("""{"jsonrpc":"2.0","id":${prompt["id"]},"result":{"status":"streaming","user_row_id":12}}""")
+        assertEquals(SendOutcome.Sent, send.await())
+        assertTrue(chat.state.value.running)
+        assertTrue(chat.replyThreadRunning)
+        assertEquals(null, chat.state.value.unconfirmedThreadNoticeKey)
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.textOf() == "My threaded question" })
+
+        transport.push(event("message.complete", "rt1",
+            """{"text":"My answer","status":"complete","persisted_turn":{"user_row_id":12,"user_row_ids":[12],"final_assistant_row_id":13}}"""))
+        transport.awaitSent { it.isCall("profiles.configure") }
+        assertEquals(listOf(12L, 13L), chat.state.value.replyThreads?.membersOf(2))
+    }
+
+    @Test
+    fun aStandaloneThreadIgnoresAnUnrelatedCompletionAfterAcknowledgmentWhileTheGatewayIsBusy() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":12}""",
+            "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("My threaded question", replyThreadRoot = 2))
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.interim", "rt1", """{"text":"Checking the keyboard."}"""))
+        transport.push(event("tool.start", "rt1", """{"tool_id":"my-tool","name":"terminal"}"""))
+        transport.push(event("message.complete", "rt1",
+            """{"text":"Older answer","status":"complete","persisted_turn":{"user_row_id":10,"user_row_ids":[10],"final_assistant_row_id":11}}"""))
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.running)
+        assertEquals(null, chat.state.value.unconfirmedThreadNoticeKey)
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.textOf() == "My threaded question" })
+        val live = chat.state.value.replyThreadMessages(2).filterIsInstance<ChatMessage.Assistant>().single { it.streaming }
+        assertTrue(live.text.contains("Checking the keyboard."))
+        assertEquals("my-tool", live.tools.single { it.running }.id)
+        assertFalse(chat.state.value.replyThreadMessages(null).any { it.key == live.key })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+
+        transport.push(event("message.complete", "rt1",
+            """{"text":"My answer","status":"complete","persisted_turn":{"user_row_id":12,"user_row_ids":[12],"final_assistant_row_id":13}}"""))
+        transport.awaitSent { it.isCall("profiles.configure") }
+        assertEquals(listOf(12L, 13L), chat.state.value.replyThreads?.membersOf(2))
+    }
+
+    @Test
+    fun aStandaloneQueuedReplyStaysInItsThreadUntilTheUnidentifiedTurnStarts() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"queued"}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("Same words", replyThreadRoot = 2))
+        val waiting = chat.state.value
+        assertEquals(null, waiting.unconfirmedThreadNoticeKey)
+        val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(queued.queued)
+        assertEquals("Same words", queued.text)
+        assertTrue(queued in waiting.replyThreadMessages(null))
+
+        // The previous turn's end can arrive during compaction. It cannot settle this queued reply.
+        transport.push(event("message.complete", "rt1",
+            """{"text":"","status":"complete","persisted_turn":{"user_row_id":1,"final_assistant_row_id":2}}"""))
+        testScheduler.runCurrent()
+        assertEquals(null, chat.state.value.unconfirmedThreadNoticeKey)
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.key == queued.key })
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1",
+            """{"text":"An answer","status":"complete","persisted_turn":{"user_row_id":3,"user_row_ids":[3],"final_assistant_row_id":4}}"""))
+        chat.state.first { state -> state.messages.any { it.textOf() == "An answer" } && !state.running }
+        assertNotNull(chat.state.value.unconfirmedThreadNoticeKey)
+        assertEquals(listOf("hello", "Hi! What next?", "Same words", "An answer"),
+            chat.state.value.replyThreadMessages(null).map { it.textOf() }.filter { it.isNotEmpty() })
+        assertFalse(chat.state.value.replyThreadMessages(2).any { it.key == queued.key })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
+    fun aStandaloneQueuedReplyReturnsInlineIfItsStartCouldBeMissedDuringDisconnect() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"queued"}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("Queued question", replyThreadRoot = 2))
+        val waiting = chat.state.value.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(waiting.queued)
+
+        transport.serverClose(1006)
+        val detached = chat.state.first { it.attachment == Attachment.Detached }
+        assertEquals(waiting.key, detached.unconfirmedThreadNoticeKey)
+        assertFalse(detached.replyThreadMessages(2).any { it.key == waiting.key })
+        assertTrue(detached.replyThreadMessages(null).any { it.key == waiting.key })
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
+    fun aStandaloneThreadWithALostAcknowledgmentDoesNotClaimAnIdenticalSavedPrompt() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf("prompt.submit" to SILENT))
+        val sending = backgroundScope.async { chat.submit("Same words", replyThreadRoot = 2) }
+        transport.awaitSent { it.isCall("prompt.submit") }
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","content":"Same words"}]}"""
+        testScheduler.advanceTimeBy(30_001)
+        assertEquals(SendOutcome.Unsettled, sending.await())
+        val unknown = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+            .single { it.check == SendCheck.UnconfirmedThread }
+        chat.checkDelivery(unknown.key)
+        chat.retry()
+        testScheduler.runCurrent()
+        assertEquals(SendCheck.UnconfirmedThread, chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+            .single { it.key == unknown.key }.check)
+        val resending = backgroundScope.async { chat.resend(unknown.key) }
+        testScheduler.runCurrent()
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+        assertNull(resending.await())
+        chat.dismissUnconfirmedSend(unknown.key)
+        assertEquals(listOf("row-3"), chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+            .filter { it.text == "Same words" }.map { it.key })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
+    fun aStandaloneToolOnlyThreadReadsOnlyTheRowsNamedByItsReceipt() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":3}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("Run a tool", replyThreadRoot = 2))
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"user","content":"Run a tool"},
+            {"id":4,"role":"assistant","content":"","tool_calls":[{"id":"call","function":{"name":"terminal","arguments":"{}"}}]},
+            {"id":5,"role":"tool","tool_call_id":"call","content":"Done"},
+            {"id":6,"role":"user","content":"Unrelated"},{"id":7,"role":"assistant","content":"Unrelated answer"}]}"""
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1",
+            """{"text":"","status":"complete","persisted_turn":{"user_row_id":3,"user_row_ids":[3],"row_ids":[3,4,5]}}"""))
+        transport.awaitSent { it.isCall("profiles.configure") }
+        assertEquals(listOf(3L, 4L), chat.state.value.replyThreads?.membersOf(2))
+        assertEquals(null, chat.state.value.replyThreads?.rootOf(7))
+    }
+
+    @Test
+    fun aStandaloneThreadWithAnAnonymousEarlyCompletionReturnsInlineAndDoesNotStayBusy() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to SILENT,
+            "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+        ))
+        chat.refreshReplyThreads()
+        val sending = backgroundScope.async { chat.submit("Keyboard question", replyThreadRoot = 2) }
+        val prompt = transport.awaitSent { it.isCall("prompt.submit") }
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1", """{"text":"Keyboard answer","status":"complete"}"""))
+        chat.state.first { state -> state.messages.any { it.textOf() == "Keyboard answer" } && !state.running }
+        transport.push("""{"jsonrpc":"2.0","id":${prompt["id"]},"result":{"status":"streaming","user_row_id":3}}""")
+        assertEquals(SendOutcome.Sent, sending.await())
+        chat.state.first { !it.running && it.unconfirmedThreadNoticeKey != null }
+        assertEquals(false, chat.state.value.running)
+        assertNotNull(chat.state.value.unconfirmedThreadNoticeKey)
+        assertEquals(listOf("hello", "Hi! What next?", "Keyboard question", "Keyboard answer"),
+            chat.state.value.replyThreadMessages(null).map { it.textOf() })
+    }
+
+    @Test
+    fun anAnonymousStandaloneCompletionReloadsOneClosedInlineReplyAfterAcknowledgment() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":3}""",
+            "session.active_list" to SILENT,
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+        ))
+        chat.refreshReplyThreads()
+        assertEquals(SendOutcome.Sent, chat.submit("Keyboard question", replyThreadRoot = 2))
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"Keyboard"}"""))
+        chat.state.first { state -> state.messages.filterIsInstance<ChatMessage.Assistant>().any { it.streaming && it.text == "Keyboard" } }
+        assertTrue(chat.state.value.replyThreadMessages(2).any { it.textOf() == "Keyboard" })
+        history = history.removeSuffix("]}") + """,
+            {"id":3,"role":"user","content":"Keyboard question"},
+            {"id":4,"role":"assistant","content":"Keyboard answer"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"Unverified completion text","status":"complete"}"""))
+        val firstProbe = transport.awaitSent { it.isCall("session.active_list") }
+        transport.push("""{"jsonrpc":"2.0","id":${firstProbe["id"]},"result":{"sessions":[{"id":"rt1","session_key":"stored-1","status":"working"}]}}""")
+        testScheduler.runCurrent()
+        assertTrue(chat.state.value.running)
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().any { it.streaming && it.text == "Keyboard" })
+        val idleProbe = transport.awaitSent { it.isCall("session.active_list") && it["id"] != firstProbe["id"] }
+        transport.push("""{"jsonrpc":"2.0","id":${idleProbe["id"]},"result":{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}}""")
+        val shown = withTimeoutOrNull(1_000) { chat.state.first { state -> state.messages.any { it.key == "row-4" } } }
+        assertNotNull(shown)
+        assertFalse(shown.running)
+        assertFalse(shown.messages.filterIsInstance<ChatMessage.Assistant>().any { it.streaming })
+        assertEquals(listOf("hello", "Hi! What next?", "Keyboard question", "Keyboard answer"),
+            shown.replyThreadMessages(null).map { it.textOf() })
+        assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
+    fun aBotThreadSendUsesTheSamePromptRpcAndLinksOnlyItsCommittedTurn() = runTest {
+        history = threeTurns
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf(
+                "prompt.submit" to """{"admission_id":"a1","status":"queued"}""",
+                "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+                "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+            ),
+        ) { it.rewound() }
+
+        assertEquals(SendOutcome.Sent, chat.submit("Keyboard question", queue = true, replyThreadRoot = 2))
+        val prompt = transport.sent.value.single { it.isCall("prompt.submit") }
+        val submission = assertNotNull(prompt.param("submission_id"))
+        assertEquals("stored-1", prompt.param("session_id"))
+        assertEquals("Keyboard question", prompt.param("text"))
+        assertEquals(null, prompt.param("reply_to_message_id"))
+        val waiting = chat.state.value
+        val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
+        assertTrue(queued.queued)
+        assertTrue(queued in waiting.replyThreadMessages(null))
+        assertEquals(null, waiting.unconfirmedThreadNoticeKey)
+        transport.push(authorityEvent("message.start", "a1"))
+        val running = chat.state.first { it.runningReplyThread()?.second == 2L }
+        assertFalse(running.replyThreadMessages(null).any { it.key == queued.key })
+        transport.push(authorityEvent("message.complete", "a1",
+            """{"text":"Keyboard answer","status":"complete","persisted_turn":{"user_row_id":9,"final_assistant_row_id":10,"submission_id":"$submission"}}"""))
+
+        chat.state.first { it.replyThreads?.membersOf(2L) == listOf(9L, 10L) }
+        val save = transport.awaitSent { it.isCall("profiles.configure") }
+        assertEquals("default", save.param("name"))
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
+    }
+
+    @Test
+    fun aToolOnlyThreadCompletionReadsItsPersistedAnswerWithoutScreenPolling() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf(
+                "prompt.submit" to """{"admission_id":"a1","status":"queued"}""",
+                "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+                "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+            ),
+        ) { it.rewound() }
+
+        val (outcome, submission) = chat.submitWatchReplyInThread("Run a tool", root = 2)
+        assertEquals(SendOutcome.Sent, outcome)
+        assertNotNull(submission)
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"user","content":"Run a tool","display_metadata":{"submission_id":"$submission"}},
+            {"id":4,"role":"assistant","content":"","tool_calls":[{"id":"call","function":{"name":"terminal","arguments":"{}"}}]},
+            {"id":5,"role":"tool","tool_call_id":"call","content":"Done"}]}"""
+        transport.push(authorityEvent("message.start", "a1"))
+        transport.push(authorityEvent("message.complete", "a1",
+            """{"text":"","status":"complete","persisted_turn":{"user_row_id":3,"row_ids":[3,4,5],"submission_id":"$submission"}}"""))
+
+        val state = withTimeoutOrNull(1_000) { chat.state.first { it.replyThreads?.rootOf(4) == 2L } }
+        assertEquals(listOf(3L, 4L), state?.replyThreads?.membersOf(2))
     }
 
     @Test

@@ -61,6 +61,7 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.Subagent
 import dev.hermeskotlin.core.chat.SubagentRow
 import dev.hermeskotlin.core.chat.SubagentStatus
@@ -105,6 +106,19 @@ internal class SubagentContext(
 )
 
 internal val LocalSubagents = compositionLocalOf { SubagentContext(emptyList()) { _, _ -> } }
+
+@Composable
+internal fun rememberSubagentToolOwners(state: ChatState): List<Subagent> {
+    return remember(state.messages, state.subagents) {
+        if (state.subagents.isEmpty()) state.subagents else {
+            val owners = state.messages.asSequence().filterIsInstance<ChatMessage.Assistant>()
+                .flatMap { it.tools.asSequence() }.filter { it.name == "delegate_task" }
+                .flatMap { call -> call.tasks.mapNotNull { task -> task.transcriptId?.let { it to call.id } } }
+                .toMap()
+            state.subagents.map { child -> owners[child.id]?.let { child.copy(toolId = it) } ?: child }
+        }
+    }
+}
 
 internal data class InspectorRow(val key: String, val task: SubagentRow, val depth: Int = 0) {
     val selectionKey: String get() = task.transcriptId?.let { "child:$it" } ?: key

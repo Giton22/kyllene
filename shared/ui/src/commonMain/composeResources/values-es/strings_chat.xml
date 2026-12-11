@@ -644,4 +644,9 @@
     <string name="chat_cmd_profile_already">Ya estás en %1$s.</string>
     <string name="chat_cmd_help_failed">No se pudo cargar la lista de comandos. Escribe / para reintentar.</string>
     <string name="chat_cmd_help_group">Comandos</string>
+    <string name="chat_reply_in_thread">Responder en el hilo</string>
+    <string name="chat_view_reply_thread">Ver hilo (%1$d)</string>
+    <string name="chat_reply_thread">Hilo</string>
+    <string name="chat_reply_thread_sync_failed">El mensaje se envió. Vuelve a sincronizar el hilo.</string>
+    <string name="chat_reply_thread_link_unconfirmed">No se pudo confirmar el enlace del hilo. Busca la respuesta en el chat del bot.</string>
 </resources>

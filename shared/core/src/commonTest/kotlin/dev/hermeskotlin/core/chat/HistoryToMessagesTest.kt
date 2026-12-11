@@ -363,10 +363,35 @@ class HistoryToMessagesTest {
                     text = "There is one file.",
                     tools = listOf(ToolActivity("c-terminal", "terminal", output = "a.txt", completed = true)),
                     reactionRowId = 4,
+                    otherStoredReplyRows = listOf(2),
                 ),
             ),
             messages,
         )
+    }
+
+    @Test
+    fun aThreadKeepsTheReplyNamedByItsReceiptAfterLaterAssistantSteps() {
+        val rows = listOf(
+            SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("Thread root")),
+            SessionMessage(id = 2, role = "user", content = JsonPrimitive("List files")),
+            SessionMessage(id = 3, role = "assistant", content = JsonPrimitive("There is one file.")),
+            SessionMessage(id = 4, role = "assistant", toolCalls = toolCall("terminal")),
+            SessionMessage(id = 5, role = "tool", content = JsonPrimitive("a.txt"), toolCallId = "c-terminal"),
+            SessionMessage(id = 6, role = "assistant", content = JsonPrimitive("The file is a.txt.")),
+        )
+        val links = BotReplyThreads.fromMetadata(null).withTurn(root = 1, user = 2, answer = 3)
+        for (take in listOf(5, 6)) {
+            val state = ChatState(messages = historyToMessages(rows.take(take)), replyThreads = links)
+            assertEquals(listOf("row-1"), state.replyThreadMessages(root = null).map { it.key })
+            assertEquals(listOf("row-1", "row-2", "row-3"), state.replyThreadMessages(root = 1).map { it.key })
+        }
+
+        val reloaded = historyToMessages(rows)
+        val existingRoot = BotReplyThreads.fromMetadata(null).withTurn(root = 3, user = 8, answer = 9)
+        assertEquals(3L, reloaded.last().replyThreadRowId(existingRoot))
+        assertEquals(listOf("row-3"), ChatState(messages = reloaded, replyThreads = existingRoot)
+            .replyThreadMessages(root = 3).map { it.key })
     }
 
     @Test
