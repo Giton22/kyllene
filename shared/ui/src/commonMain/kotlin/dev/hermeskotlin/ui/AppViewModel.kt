@@ -246,7 +246,12 @@ class AppViewModel(
             // Before anything connects: drops tokens entered for an address that was tested but never signed in to.
             forgetUnusedAccessTokens()
             val list = gateways.all()
-            val saved = list.current ?: list.primary?.also { gateways.select(it.url) }
+            // A gateway asked for from outside before the app was up (the home-screen widget) is where it starts.
+            val asked = links.pendingGateway.value?.let { url ->
+                links.consumeGateway(url)
+                list.find(url)?.also { gateways.select(it.url) }
+            }
+            val saved = asked ?: list.current ?: list.primary?.also { gateways.select(it.url) }
             _route.value = when {
                 saved == null -> Route.Connect()
                 auth.hasStoredSession(saved.gatewayUrl) -> home(saved).also { connection.start(saved.gatewayUrl) }
@@ -271,6 +276,17 @@ class AppViewModel(
         }
         viewModelScope.launch {
             _route.collect { cancelPendingCall() }
+        }
+        // A gateway asked for from outside (the home-screen widget): switched to once the app knows where it is. One
+        // since removed is let go, and the one already open stays as it is, with a call that is opening.
+        viewModelScope.launch {
+            combine(links.pendingGateway, _route) { url, route -> url?.takeIf { route !is Route.Loading } }
+                .filterNotNull()
+                .collect { url ->
+                    links.consumeGateway(url)
+                    if (url == signedInGateway()?.url) return@collect
+                    gateways.all().find(url)?.let(::switchGateway)
+                }
         }
         // A tapped notification names its chat; open it once signed in (it waits through Loading).
         viewModelScope.launch {

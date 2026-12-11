@@ -65,10 +65,12 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -612,6 +614,79 @@ class AppViewModelTest {
 
         vm.setSameMachine(work, null)
         assertTrue(vm.gatewayChoices.first { it.list.gateways.all { g -> g.group == null } }.list.sameMachine(home.url).isEmpty())
+    }
+
+    @Test
+    fun aGatewayAskedForFromOutsideOpensWhereItWasLeft() = runTest {
+        gateways.save(home)
+        gateways.save(work)
+        signedIn(home)
+        signedIn(work)
+        lastChats.set(home.gatewayUrl, LastChat("h1"))
+        val vm = viewModel()
+        vm.awaitChat(work)
+
+        links.openGateway(home.url)
+
+        assertEquals("h1", vm.awaitChat(home).target.storedSessionId)
+        assertEquals(home, gateways.current())
+        assertNull(links.pendingGateway.value)
+    }
+
+    @Test
+    fun aGatewayAskedForBeforeTheAppIsUpIsWhereItStarts() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        gateways.save(work)
+        signedIn(home)
+        signedIn(work)
+        links.openGateway(home.url)
+        val vm = viewModel()
+        val seen = mutableListOf<Route>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.route.toList(seen) }
+        advanceUntilIdle()
+
+        // Never the gateway it was left on, on the way.
+        assertEquals(listOf(home.url), seen.filterIsInstance<Route.Chat>().map { it.gateway.url }.distinct())
+        assertEquals(home, gateways.current())
+        assertNull(links.pendingGateway.value)
+    }
+
+    @Test
+    fun theGatewayInUseAskedForLeavesACallThatIsOpening() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        runCurrent()
+        sessionGate = CompletableDeferred()
+        callSettings.update { it.copy(callTargets = mapOf(home.url to CallTarget(sessionId = "s1"))) }
+        links.follow(AppLink.VoiceChat)
+        runCurrent()
+        assertTrue(vm.openingCall.value)
+
+        links.openGateway(home.url)
+        runCurrent()
+
+        assertNull(links.pendingGateway.value)
+        assertTrue(vm.openingCall.value)
+        sessionGate!!.complete(Unit)
+        runCurrent()
+        assertFalse(vm.openingCall.value)
+    }
+
+    @Test
+    fun aGatewayRemovedSinceIsLetGo() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+
+        links.openGateway("https://gone.example")
+
+        assertNull(links.pendingGateway.first { it == null })
+        assertEquals(home, gateways.current())
+        assertEquals(home.url, (vm.route.value as Route.Chat).gateway.url)
     }
 
     @Test
