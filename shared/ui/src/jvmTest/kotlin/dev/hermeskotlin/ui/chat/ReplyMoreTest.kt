@@ -86,15 +86,17 @@ class ReplyMoreTest {
         val reply = onNodeWithContentDescription("Reply in thread")
         val more = onNodeWithContentDescription("More")
         repeat(2) {
-            onNodeWithText("Reply").assertIsDisplayed()
             val bounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(bounds.right - bounds.left > (if (desktop.value) 32.dp else 48.dp))
             assertTrue(copy.getUnclippedBoundsInRoot().right <= bounds.left)
             assertTrue(bounds.right <= more.getUnclippedBoundsInRoot().left)
             if (it == 0) runOnIdle { desktop.value = false }
         }
+        val labelledBounds = reply.getUnclippedBoundsInRoot()
         runOnIdle { compact.value = true }
-        onNodeWithText("Reply").assertDoesNotExist()
-        reply.assertIsDisplayed().performClick()
+        val compactBounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(compactBounds.right - compactBounds.left < labelledBounds.right - labelledBounds.left)
+        reply.performClick()
         runOnIdle {
             assertEquals(1, opened)
             compact.value = false
@@ -103,8 +105,8 @@ class ReplyMoreTest {
         onNodeWithText("Branch from here").assertIsDisplayed()
         onNodeWithText("Reply in thread").assertDoesNotExist()
         runOnIdle { language.value = "de" }
-        onNodeWithText("Antworten").assertIsDisplayed()
-        onNodeWithContentDescription("Im Thread antworten").assertHasClickAction()
+        val german = onNodeWithContentDescription("Im Thread antworten").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(german.right - german.left > 48.dp)
     }
 
     @Test
