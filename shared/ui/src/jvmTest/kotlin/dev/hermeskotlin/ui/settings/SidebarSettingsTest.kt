@@ -23,6 +23,21 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class SidebarSettingsTest {
+    @Test
+    fun keepRunningRequiresASystemTray() = runComposeUiTest {
+        var available by mutableStateOf(true)
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                SettingsView(AppSettings(closeToTray = true), GatewayInfo(), "https://fixture.example", {}, {}, {}, {}, trayAvailable = available)
+            }
+        }
+        val row = onNodeWithText("Keep running in the tray")
+        row.performScrollTo().assertIsOn()
+        runOnIdle { available = false }
+        onNodeWithText("Zoom").performScrollTo().assertExists()
+        row.assertDoesNotExist()
+    }
+
 
     @Test
     fun theSectionGoesWithOneSwitchAndEachPageWithItsOwn() = runComposeUiTest {

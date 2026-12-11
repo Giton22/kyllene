@@ -223,6 +223,7 @@ import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.macKeys
+import dev.hermeskotlin.ui.systemTraySupported
 import dev.hermeskotlin.ui.PageRowHeight
 import dev.hermeskotlin.ui.keysLabel
 import dev.hermeskotlin.ui.QuickEntryHotkey
@@ -536,6 +537,7 @@ internal fun SettingsView(
     onOpenPhoneTools: () -> Unit = {},
     desktopAgentCards: @Composable () -> Unit = {},
     quickEntryAvailable: Boolean = !macKeys,
+    trayAvailable: Boolean = systemTraySupported,
     botFaces: BotFaces = BotFaces(),
     onChooseCallTarget: () -> Unit = {},
     appIcon: AppIcon = AppIcon.Blue,
@@ -899,14 +901,16 @@ internal fun SettingsView(
 
                 if (isDesktop) Section(stringResource(Res.string.settings_section_desktop)) {
                     desktopAgentCards()
-                    SwitchRow(
-                        title = stringResource(Res.string.settings_keep_running),
-                        detail = stringResource(Res.string.settings_keep_running_detail),
-                        checked = settings.closeToTray,
-                        onCheckedChange = { on -> onUpdate { it.copy(closeToTray = on) } },
-                        icon = Lucide.AppWindow,
-                    )
-                    Divider()
+                    if (trayAvailable) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_keep_running),
+                            detail = stringResource(Res.string.settings_keep_running_detail),
+                            checked = settings.closeToTray,
+                            onCheckedChange = { on -> onUpdate { it.copy(closeToTray = on) } },
+                            icon = Lucide.AppWindow,
+                        )
+                        Divider()
+                    }
                     if (quickEntryAvailable) {
                         SwitchRow(
                             title = stringResource(Res.string.settings_quick_entry),
