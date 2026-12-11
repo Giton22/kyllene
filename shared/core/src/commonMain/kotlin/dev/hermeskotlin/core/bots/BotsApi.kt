@@ -85,32 +85,30 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
      * revision so a concurrent edit from Desktop isn't overwritten; a lost race reads again and retries.
      */
     suspend fun updateMeta(name: String, changes: Map<String, JsonElement?>) {
-        updateMeta(client(), name, BotMeta.KEY) { block ->
+        val gateway = (connection.state.value as? ConnectionState.Connected)?.gateway
+            ?: throw RpcException(0, "The gateway is disconnected.")
+        updateMeta(gateway, name, BotMeta.KEY) { block ->
             JsonObject((block + changes.mapValues { it.value ?: JsonNull }).filterValues { it !is JsonNull })
         }
     }
 
-    @OptIn(ExperimentalTime::class)
     suspend fun dismissRoutineFailure(gateway: GatewayUrl, name: String, jobKey: String, occurrence: String) {
-        val connected = connection.state.value as? ConnectionState.Connected
-        if (connected?.gateway != gateway) throw RpcException(0, "The gateway is disconnected.")
-        updateMeta(connected.client, name, ROUTINE_DISMISSALS_META_KEY) { block ->
-            val previous = (block[jobKey] as? JsonPrimitive)?.contentOrNull
-            // Another device may already have dismissed a newer run of this same job.
-            val previousAt = previous?.let { runCatching { Instant.parse(it.substringAfter(':')) }.getOrNull() }
-            val occurrenceAt = Instant.parse(occurrence.substringAfter(':'))
-            if (previousAt != null && previousAt > occurrenceAt) block
-            else JsonObject(block + (jobKey to JsonPrimitive(occurrence)))
+        updateMeta(gateway, name, ROUTINE_DISMISSALS_META_KEY) { block ->
+            if (block.coversRoutineFailure(jobKey, occurrence)) block
+            else JsonObject(block + (routineFailureSlot(jobKey, occurrence) to JsonPrimitive(occurrence)))
         }
     }
 
     private suspend fun updateMeta(
-        client: JsonRpcClient,
+        gateway: GatewayUrl,
         name: String,
         key: String,
         update: (JsonObject) -> JsonObject,
     ) {
         repeat(UI_META_ATTEMPTS) {
+            val connected = connection.state.value as? ConnectionState.Connected
+            if (connected?.gateway != gateway) throw RpcException(0, "The gateway is disconnected.")
+            val client = connected.client
             val bot = roster(client).bots.firstOrNull { it.name == name } ?: throw RpcException(4064, "No bot named $name.")
             val block = bot.uiMeta?.get(key) as? JsonObject ?: JsonObject(emptyMap())
             val updated = update(block)
@@ -356,3 +354,20 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
 }
 
 const val ROUTINE_DISMISSALS_META_KEY = "kyllene-routine-dismissals"
+
+private fun routineFailureSlot(jobKey: String, occurrence: String): String =
+    "$jobKey:${occurrence.substringBefore(':')}"
+
+/** Newer dismissals cover stale copies of a problem, only within the same kind for this job. */
+@OptIn(ExperimentalTime::class)
+fun JsonObject.coversRoutineFailure(jobKey: String, occurrence: String): Boolean {
+    val kind = occurrence.substringBefore(':')
+    val at = runCatching { Instant.parse(occurrence.substringAfter(':')) }.getOrNull() ?: return false
+    // Older clients can still record an acknowledgment in the original job slot.
+    return sequenceOf(get(routineFailureSlot(jobKey, occurrence)), get(jobKey)).any { stored ->
+        val acknowledged = (stored as? JsonPrimitive)?.contentOrNull ?: return@any false
+        if (acknowledged.substringBefore(':') != kind) return@any false
+        val acknowledgedAt = runCatching { Instant.parse(acknowledged.substringAfter(':')) }.getOrNull()
+        acknowledgedAt != null && acknowledgedAt >= at
+    }
+}
