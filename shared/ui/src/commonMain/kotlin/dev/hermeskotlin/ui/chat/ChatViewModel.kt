@@ -757,7 +757,9 @@ class ChatViewModel(
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()
-        val sameChat = draftOf?.let(::draftChat)?.takeIf { it == target.storedSessionId } != null
+        val sameChat = target.storedSessionId != null && draftOf?.let {
+            it.gateway.gatewayUrl == target.gateway.gatewayUrl && it.profile == target.profile && draftChat(it) == target.storedSessionId
+        } == true
         val typed = composer.text.toString().takeIf { sameChat }
         stashDraft()
         this.target = target

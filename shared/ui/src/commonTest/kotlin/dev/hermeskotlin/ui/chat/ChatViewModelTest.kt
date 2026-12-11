@@ -1117,6 +1117,28 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun matchingChatIdsKeepSeparateDraftsAcrossGatewaysAndProfiles() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        val first = ChatTarget(gateway, "same-id", "First", profile = "work")
+        val other = first.copy(gateway = SavedGateway("https://other.example"))
+        drafts.set(other.gateway.gatewayUrl, "same-id", "second draft", "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first draft")
+
+        vm.open(other)
+        runCurrent()
+        assertEquals("second draft", vm.composer.text.toString())
+        vm.open(other.copy(profile = "home"))
+        runCurrent()
+        assertEquals("", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("first draft", vm.composer.text.toString())
+    }
+
+    @Test
     fun closingAChatSavesTheLastKeystrokesBeforeDebounce() = runTest(dispatcher) {
         val drafts = DraftStore(InMemoryKeyValueStore())
         val (vm, _) = viewModel(drafts)
