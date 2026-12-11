@@ -19,6 +19,7 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.plugins.GenUiApi
 import dev.hermeskotlin.core.plugins.GenUiBoardLink
+import dev.hermeskotlin.core.plugins.GenUiPage
 import dev.hermeskotlin.core.plugins.GenUiRevision
 import dev.hermeskotlin.core.plugins.links
 import dev.hermeskotlin.core.plugins.markdown
@@ -37,17 +38,31 @@ import org.jetbrains.compose.resources.stringResource
 internal data class GenUiBoardSource(val api: GenUiApi, val gateway: GatewayUrl, val profile: String?)
 
 @Composable
-internal fun GenUiBoard(boardId: String, source: GenUiBoardSource) {
+internal fun GenUiBoard(
+    boardId: String,
+    source: GenUiBoardSource,
+    cache: WidgetDocumentCache<GenUiPreviewKey, GenUiPage.Ready>,
+    messageKey: String,
+) {
     var active by remember { mutableStateOf(boardId) }
     var details by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
+    val previewKey = GenUiPreviewKey(messageKey, active)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (active != boardId) {
             Button(stringResource(Res.string.chat_genui_original), { active = boardId }, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
         }
-        key(active) { GenUiPageCard(active, source, reload) }
+        key(active) { GenUiPageCard(previewKey, source, cache, reload) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(stringResource(Res.string.chat_genui_reload), { reload++ }, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+            Button(
+                stringResource(Res.string.chat_genui_reload),
+                {
+                    cache.remove(previewKey)
+                    reload++
+                },
+                variant = ButtonVariant.Ghost,
+                size = ButtonSize.Small,
+            )
             Button(
                 stringResource(if (details) Res.string.chat_hide_details else Res.string.chat_show_details),
                 { details = !details },

@@ -3413,7 +3413,7 @@ internal fun AssistantReply(
         if (genUi != null) {
             boards.forEach { boardId ->
                 key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
-                    GenUiBoard(boardId, genUi)
+                    GenUiBoard(boardId, genUi, widgetFiles.cache.genUi, message.key)
                 }
             }
         }
