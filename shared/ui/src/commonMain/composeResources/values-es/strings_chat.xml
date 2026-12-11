@@ -514,6 +514,7 @@
     <string name="chat_editing_queued_banner">Editando un mensaje en cola. Al enviarlo se cambia y pasa al final de la cola.</string>
 
     <string name="chat_copy">Copiar</string>
+    <string name="chat_reply">Responder</string>
     <string name="chat_edit">Editar</string>
     <string name="chat_edit_last_prompt">Editar el último prompt</string>
     <string name="chat_branch">Bifurcar</string>
