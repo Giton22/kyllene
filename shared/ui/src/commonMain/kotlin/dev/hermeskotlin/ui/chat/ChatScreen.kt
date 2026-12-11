@@ -3607,6 +3607,7 @@ internal fun AssistantReply(
             val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "reply actions")
             // Faded out, it takes no taps either: a touchscreen never hovers to show it first.
             val hidden = if (shown) Modifier else Modifier.clearAndSetSemantics {}.ignoringPresses()
+            val threadLabel = stringResource(Res.string.chat_reply_button)
             val moreLabel = stringResource(Res.string.chat_reply_more)
             val usageText = usage?.let { replyUsage(it.input, it.output) }
             val usageStyle = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily)
@@ -3616,7 +3617,7 @@ internal fun AssistantReply(
                     maxOf(size.labelledIconWidth(copyLabel), size.labelledIconWidth(LocalDesignWords.current.copied)) + 2.dp
                 } else 0.dp
                 val moreWidth = if (hasMore) ButtonSize.Small.labelledIconWidth(moreLabel) + 2.dp else 0.dp
-                val threadWidth = if (threadAction != null) iconSize + 2.dp else 0.dp
+                val threadWidth = if (threadAction != null) ButtonSize.Small.labelledIconWidth(threadLabel) + 2.dp else 0.dp
                 val usageMeasurer = rememberTextMeasurer()
                 val usageWidth = if (usageText != null) with(LocalDensity.current) {
                     usageMeasurer.measure(usageText, style = usageStyle, maxLines = 1, softWrap = false).size.width.toDp()
@@ -3661,7 +3662,17 @@ internal fun AssistantReply(
                         else CopyButton(copyText, modifier = Modifier.size(iconSize), label = copyLabel)
                     }
                     if (threadAction != null) Box(hidden.alpha(alpha)) {
-                        ReplyAction(threadAction.icon, threadAction.label, threadAction.run, Modifier.size(iconSize))
+                        if (labelled) {
+                            Button(
+                                text = threadLabel,
+                                onClick = threadAction.run,
+                                modifier = if (isDesktop) Modifier else Modifier.heightIn(min = MinTouchTarget),
+                                variant = ButtonVariant.Ghost,
+                                size = ButtonSize.Small,
+                                leadingIcon = threadAction.icon,
+                                accessibleLabel = threadAction.label,
+                            )
+                        } else ReplyAction(threadAction.icon, threadAction.label, threadAction.run, Modifier.size(iconSize))
                     }
                     if (reaction != null) ReplyReactionBadge(reaction)
                     if (hasMore) Box(hidden.alpha(alpha)) {

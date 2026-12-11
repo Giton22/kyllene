@@ -39,27 +39,44 @@ import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.LocalAppSettings
+import dev.hermeskotlin.ui.ProvideAppLanguage
+import dev.hermeskotlin.ui.applyAppLanguage
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
+import java.util.Locale
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ReplyMoreTest {
+    private val defaultLocale = Locale.getDefault()
+
+    @AfterTest
+    fun restoreLocale() {
+        applyAppLanguage(null)
+        Locale.setDefault(defaultLocale)
+    }
+
     @Test
     fun replyInThreadIsBetweenCopyAndMoreOnDesktopAndMobile() = runComposeUiTest {
         val desktop = mutableStateOf(true)
+        val compact = mutableStateOf(false)
+        val language = mutableStateOf<String?>(null)
         var opened = 0
         setContent {
-            HermesTheme(ColorScheme.Dark) {
-                CompositionLocalProvider(LocalDesktopLayout provides desktop.value) {
-                    Box(Modifier.size(if (desktop.value) 680.dp else 360.dp, 400.dp).padding(16.dp)) {
-                        AssistantReply(
-                            message = ChatMessage.Assistant("reply", text = "Ready to review."),
-                            onBranch = {}, onRegenerate = null, last = true,
-                            onOpenReplyThread = { opened++ },
-                        )
+            ProvideAppLanguage(language.value) {
+                HermesTheme(ColorScheme.Dark) {
+                    CompositionLocalProvider(LocalDesktopLayout provides desktop.value) {
+                        val width = if (desktop.value) 680.dp else if (compact.value) 200.dp else 360.dp
+                        Box(Modifier.size(width, 400.dp).padding(16.dp)) {
+                            AssistantReply(
+                                message = ChatMessage.Assistant("reply", text = "Ready to review."),
+                                onBranch = {}, onRegenerate = null, last = true,
+                                onOpenReplyThread = { opened++ },
+                            )
+                        }
                     }
                 }
             }
@@ -69,16 +86,25 @@ class ReplyMoreTest {
         val reply = onNodeWithContentDescription("Reply in thread")
         val more = onNodeWithContentDescription("More")
         repeat(2) {
+            onNodeWithText("Reply").assertIsDisplayed()
             val bounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue(copy.getUnclippedBoundsInRoot().right <= bounds.left)
             assertTrue(bounds.right <= more.getUnclippedBoundsInRoot().left)
             if (it == 0) runOnIdle { desktop.value = false }
         }
-        reply.performClick()
-        runOnIdle { assertEquals(1, opened) }
+        runOnIdle { compact.value = true }
+        onNodeWithText("Reply").assertDoesNotExist()
+        reply.assertIsDisplayed().performClick()
+        runOnIdle {
+            assertEquals(1, opened)
+            compact.value = false
+        }
         more.performClick()
         onNodeWithText("Branch from here").assertIsDisplayed()
         onNodeWithText("Reply in thread").assertDoesNotExist()
+        runOnIdle { language.value = "de" }
+        onNodeWithText("Antworten").assertIsDisplayed()
+        onNodeWithContentDescription("Im Thread antworten").assertHasClickAction()
     }
 
     @Test

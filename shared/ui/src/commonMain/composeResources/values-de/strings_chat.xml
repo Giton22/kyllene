@@ -644,6 +644,7 @@
     <string name="chat_cmd_profile_already">Schon in %1$s.</string>
     <string name="chat_cmd_help_failed">Die Befehlsliste ließ sich nicht laden. Tippe /, um es erneut zu versuchen.</string>
     <string name="chat_cmd_help_group">Befehle</string>
+    <string name="chat_reply_button">Antworten</string>
     <string name="chat_reply_in_thread">Im Thread antworten</string>
     <string name="chat_view_reply_thread">Thread öffnen (%1$d)</string>
     <string name="chat_reply_thread">Thread</string>
