@@ -156,6 +156,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Error banner and live status line (`error`, `status.update`, failed turns)
 - [x] Notices and warnings (`notice`, `MessageCompletePayload.warning`)
 - [x] A New messages line where the unread messages start; a chat with unread messages (opened from the list or from a notification) opens there instead of at the bottom. The line stays put while the chat is open, so it does not jump while you read, and is gone the next time it is opened (the gateway's shared read watermark is used when available, with a per-chat local fallback; reaching the latest messages marks them read). Other bots' messages count as new; when the first new message is more than five pages back, there is no line rather than a misplaced one
+- [x] Find in chat on the phone: in the open chat's options (and the desktop's, beside Ctrl+F), searching the whole chat (it loads the older pages first; a saved copy keeps to what it has); a chat opened from the chat list's search opens with Find on the search's words at the newest match. On a phone, Back closes the bar before the chat list takes it, only while the chat is in front (under the drawer Back stays the drawer's), and the bar closes with the chat when another is picked
 
 ### 5. Tool activity
 - [x] Tool rows in the reply: name, what it is doing, running spinner → done (`tool.start`, `tool.complete` summary)

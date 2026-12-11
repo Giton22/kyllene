@@ -62,6 +62,8 @@ import dev.hermeskotlin.designsystem.components.Button
 import dev.hermeskotlin.ui.bots.StartOverDialog
 import dev.hermeskotlin.ui.bots.BotsViewModel
 import dev.hermeskotlin.ui.bots.LocalBotFaces
+import dev.hermeskotlin.ui.chat.FindRequest
+import dev.hermeskotlin.ui.chat.searchFindRequest
 import dev.hermeskotlin.ui.chat.ChatScreen
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.ui.chat.GreetingPlaces
@@ -545,6 +547,8 @@ private fun Home(
     var pluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var pluginLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    /** Opens Find in chat over the open chat: from its options, or a chat-list search's result. */
+    var findRequest by remember { mutableStateOf<FindRequest?>(null) }
     // The chat bar's options button, which the desktop's menu hangs from when it opened the menu.
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     val chatsProfile by app.chatsProfile.collectAsStateWithLifecycle()
@@ -873,6 +877,8 @@ private fun Home(
                 // would reach past its edge.
                 undoToast = drawerOver,
                 onOpenSession = { session, readUpTo ->
+                    // A chat found by what was said in it opens with Find on those words, at the newest match.
+                    findRequest = sessions.state.value.let { searchFindRequest(it.searchedFor, it.searchResults, session.id) }
                     if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
                 },
@@ -976,8 +982,11 @@ private fun Home(
                         onOpenChat = app::openSession,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
+                        findRequest = findRequest,
+                        onFindTaken = { taken -> if (findRequest === taken) findRequest = null },
                         // Not while a page or the chat's menu covers it: typing there mustn't land in the composer.
                         keysEnabled = chatShown && !menuOpen,
+                        inFront = chatShown && !drawerOver,
                         sessionsBadge = if (alerts) sessionsBadge else SessionsBadge(),
                         otherChatBanner = banner.takeIf { alerts && settings.otherChatsBanner && !drawerOver },
                         onOpenOtherChat = { event: OtherChatEvent ->
@@ -1108,6 +1117,7 @@ private fun Home(
         onStartFresh = openBot?.let { bot -> { startOver = bot } },
         onOpenChat = app::openSession,
         shownChats = shownChats,
+        onFind = { findRequest = FindRequest(openSessionId) },
     )
     StartOverDialog(startOver, onDismiss = { startOver = null }) { bot ->
         bots.startFresh(bot) { id -> app.openBotChat(bot, id) }

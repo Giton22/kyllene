@@ -35,6 +35,8 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.UnstyledTextField
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.caption
@@ -50,6 +52,25 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * A request to open Find in chat from outside the chat: its options menu (no [query]: the bar opens as it was) or a
+ * search of the chat list (the search's words, for the chat [sessionId] once it's the one open). Each request is new:
+ * the same words asked again open the bar again.
+ */
+class FindRequest(val sessionId: String? = null, val query: String? = null)
+
+/** Whether [request] opens the bar now: one not [taken] yet, for the chat open ([openId]) or for whichever is. */
+internal fun takesFindRequest(request: FindRequest?, taken: FindRequest?, openId: String?): Boolean =
+    request != null && request !== taken && (request.sessionId == null || request.sessionId == openId)
+
+/** A chat the list's search found ([results] for [searchedFor]) opens with Find on those words; null otherwise. */
+internal fun searchFindRequest(searchedFor: String?, results: List<SessionSummary>?, sessionId: String): FindRequest? =
+    searchedFor?.trim()?.takeIf { words -> words.isNotEmpty() && results.orEmpty().any { it.id == sessionId } }
+        ?.let { FindRequest(sessionId, it) }
+
+/** Whether Find needs older pages loaded first: not on a saved copy, which can't say what came before it. */
+internal fun wantsWholeChat(state: ChatState): Boolean = state.olderMessages && state.savedCopyAt == null
+
 /** The words of [message] that Find in chat looks through; none for what isn't said (tool rows, events). */
 internal fun findableText(message: ChatMessage): String = when (message) {
     is ChatMessage.User -> message.text
@@ -59,11 +80,17 @@ internal fun findableText(message: ChatMessage): String = when (message) {
     is ChatMessage.Event -> ""
 }
 
-/** The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. */
+/**
+ * The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. When no message
+ * holds the words together, the ones that hold every word of it, as the chat list's search finds them.
+ */
 internal fun findMatches(messages: List<ChatMessage>, query: String): List<Int> {
     val needle = query.trim()
     if (needle.isEmpty()) return emptyList()
-    return messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
+    val together = messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
+    val words = needle.split(WHITESPACE).filter { it.isNotEmpty() }
+    if (together.isNotEmpty() || words.size < 2) return together
+    return messages.indices.filter { i -> findableText(messages[i]).let { text -> words.all { text.contains(it, ignoreCase = true) } } }
 }
 
 /** Keeps [currentKey] when it is still in [matches], else falls back to the newest remaining match. */
@@ -71,6 +98,8 @@ internal fun resolveFoundMatch(matches: List<String>, currentKey: String?): Pair
     val index = matches.indexOf(currentKey)
     return if (index >= 0) currentKey to index else matches.lastOrNull() to matches.lastIndex
 }
+
+private val WHITESPACE = Regex("\\s+")
 
 /**
  * Hermes Desktop's Ctrl+F: a field over the conversation, "3 of 12", and the way between matches. Enter goes to
@@ -86,9 +115,11 @@ internal fun FindBar(
     onStep: (older: Boolean) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Takes the keyboard as it opens; a search result's bar doesn't, so the match isn't hidden under it. */
+    focusOnOpen: Boolean = true,
 ) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (focusOnOpen) focus.requestFocus() }
     Row(
         modifier
             .fillMaxWidth()

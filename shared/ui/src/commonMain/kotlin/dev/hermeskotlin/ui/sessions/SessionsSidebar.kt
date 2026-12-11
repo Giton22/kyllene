@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.em
+import com.composables.icons.lucide.TextSearch
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.ChevronsUpDown
@@ -3675,6 +3676,8 @@ internal fun SessionActionsSheet(
     onSetUnread: ((SessionSummary, Boolean) -> Unit)? = null,
     /** Which of those the chat gets, by what its row shows: Mark unread (true), Mark read (false) or neither (null). */
     readMark: Boolean? = null,
+    /** Find in chat, for the open chat's options; null in the chat list's. */
+    onFind: ((SessionSummary) -> Unit)? = null,
     /** The button it opened from, on the desktop; null opens it at the pointer, as a right-click's menu. */
     anchor: Rect? = null,
 ) {
@@ -3690,6 +3693,7 @@ internal fun SessionActionsSheet(
         val age = ageOf(s.activityAt)?.let { stringResource(Res.string.sessions_active_ago, agoPhrase(it)) }
         SheetHeader(s.displayTitle, age)
         fun act(block: (SessionSummary) -> Unit) = { onDismiss(); block(s) }
+        onFind?.let { SheetAction(stringResource(Res.string.app_find_in_chat), Lucide.TextSearch, act(it)) }
         onSelect?.let { SheetAction(stringResource(Res.string.sessions_select), Lucide.ListChecks, act(it)) }
         onStartFresh?.let { SheetAction(stringResource(Res.string.sessions_start_fresh), Lucide.RotateCcw, act(it)) }
         onRename?.let { SheetAction(stringResource(Res.string.sessions_rename), Lucide.Pencil, act(it)) }
