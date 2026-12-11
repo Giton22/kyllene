@@ -6,6 +6,9 @@ import androidx.wear.tiles.TileService
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.Wearable
+import dev.hermeskotlin.wearlink.LaterCall
+import dev.hermeskotlin.wearlink.LaterHush
+import dev.hermeskotlin.wearlink.WatchSpeaks
 import dev.hermeskotlin.wearlink.CALL_EVENT_TYPES
 import dev.hermeskotlin.wearlink.InOrder
 import dev.hermeskotlin.wearlink.CallEnd
@@ -244,6 +247,108 @@ class WatchLink(
 
     // The call's state is the main thread's alone: the screen, the phone's messages and the call itself meet there.
     private val main = Dispatchers.Main.immediate
+
+    /** Replies that came later while the one before was still speaking; each plays once that one is done. */
+    private val laterWaiting = LaterReplies()
+
+    /** The later reply whose voice was heard out last: the next waiting no longer waits on it. */
+    @Volatile private var heardOut: String? = null
+
+    /** Later replies hushed ([LaterHush]): up to which, for each phone app start. Any thread. */
+    private val hushedLater = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
+    init {
+        // The phone voices a reply that comes later only for a watch that reads aloud: told it now and whenever it changes.
+        scope.launch(main) {
+            store.speak.collect { reportSpeaks() }
+        }
+        scope.launch(main) {
+            var speakingFor: String? = null
+            speech.speaking.collect { speaking ->
+                if (speaking) {
+                    speakingFor = _turn.value?.askId
+                } else {
+                    heardOut = speakingFor
+                    playWaitingLater()
+                }
+            }
+        }
+    }
+
+    /**
+     * The next reply waiting, now that the voice is quiet: on screen first, so a clip that comes now follows it, then its
+     * voice that came meanwhile. One with no voice to play makes way for the next at once.
+     */
+    private fun playWaitingLater() {
+        while (true) {
+            val next = laterWaiting.first() ?: return
+            onReply(next.update)
+            val askId = next.update.askId
+            val clips = laterWaiting.take(askId)
+            val plays = _turn.value?.askId == askId && askId != silenced && store.speak.value
+            if (plays) clips.forEach { speech.clip(askId, it.index, it.count, it.mimeType, it.bytes) }
+            // Its voice still coming: the next waits for it to end.
+            if (plays && (clips.isNotEmpty() || next.update.speech == ReplySpeech.Coming)) {
+                laterVoiceDue(askId)
+                return
+            }
+        }
+    }
+
+    private fun laterHushed(askId: String): Boolean = isLaterHushed(askId, hushedLater)
+
+    /**
+     * Text was sent (or the chat stopped being read): later replies waiting, and one on screen whose voice hasn't begun,
+     * don't sound, and a call asked for to tell one doesn't open. What's sounding plays on. Main thread.
+     */
+    private fun hushLater(hush: LaterHush) {
+        hushedLater.merge(hush.base, hush.upTo) { a, b -> maxOf(a, b) }
+        laterWaiting.drop(::laterHushed)
+        rings.forgetLaterCalls { laterHushed(it.removePrefix(WearPaths.LATER_CALL_ID_PREFIX)) }
+        val now = _turn.value ?: return
+        if (now.update.unasked && laterHushed(now.askId) && speech.soundingFor != now.askId) {
+            silenced = now.askId
+            speech.stop()
+        }
+    }
+
+    /** Hushed, and not the one already sounding (which plays on, its clips still coming in). */
+    private fun laterHushedQuiet(askId: String): Boolean = laterHushed(askId) && speech.soundingFor != askId
+
+    /** The voice of later reply [askId] should start soon; should none of it come, the next waiting isn't held for good. */
+    private fun laterVoiceDue(askId: String) {
+        scope.launch(main) {
+            delay(LATER_VOICE_WITHIN_MS)
+            if (!speech.speaking.value && _turn.value?.askId == askId) playWaitingLater()
+        }
+    }
+
+    /**
+     * Hangs the call just started up on its own once all is quiet for [quietMs]: nobody spoke (no new caption), the
+     * voice made no sound here and Hermes isn't at work; counted from when the call is live. One that doesn't go live
+     * within [LATER_CALL_UP_MS] hangs up too.
+     */
+    fun endWhenQuiet(quietMs: Long) {
+        val id = _call.value?.id ?: return
+        scope.launch(main) {
+            var quiet = 0L
+            var waited = 0L
+            var caption: String? = null
+            while (true) {
+                val now = _call.value ?: return@launch
+                if (now.id != id || !now.active) return@launch
+                if (now.stage != CallStage.Live) {
+                    waited += CALL_POLL_MS
+                    if (waited >= LATER_CALL_UP_MS) return@launch endCall()
+                } else {
+                    quiet = if (now.speaking || now.thinking || now.caption != caption) 0 else quiet + CALL_POLL_MS
+                    caption = now.caption
+                    if (quiet >= quietMs) return@launch endCall()
+                }
+                delay(CALL_POLL_MS)
+            }
+        }
+    }
     private var watchCall: WatchCall? = null
     private var callJob: Job? = null
     private var callUpdateSeq = 0
@@ -277,6 +382,8 @@ class WatchLink(
                 val problem = send(WearPaths.STATUS, WearJson.encode(
                     PhoneStatusRequest(chat.botProfile, id, chat.scope, store.accent.value?.revision),
                 )) { statusRequest?.first == id }
+                // Checked in: whether it reads aloud is told again if the phone hasn't heard it yet.
+                if (problem == null) scope.launch(main) { reportSpeaks() }
                 if (problem != null) {
                     if (statusRequest?.first == id) {
                         profileChecked = false
@@ -315,12 +422,14 @@ class WatchLink(
     @Volatile private var silenced: String? = null
 
     /** Sends what was said or typed; with [audio], the phone has the gateway transcribe it first. */
-    fun ask(text: String?, audio: ByteArray? = null, audioType: String? = null) {
+    fun ask(text: String?, audio: ByteArray? = null, audioType: String? = null, typed: Boolean = false) {
+        // [typed]: typed rather than said; without it, [text] is what the speech recognizer heard.
+        laterWaiting.clear()
         speech.stop()
         dismissCall()
         val id = UUID.randomUUID().toString()
         val chat = store.chat.value
-        val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope)
+        val ask = WatchAsk(id, text.orEmpty().trim(), chat.id, speak = store.speak.value && speech.canPlay(), audioType = audioType, botProfile = chat.botProfile, scope = chat.scope, typed = typed)
         _turn.value = WatchTurn(id, text?.trim(), ReplyUpdate(id, if (audio != null) ReplyPhase.Transcribing else ReplyPhase.Sending, chatId = chat.id, title = chat.title))
         if (chat.botProfile != null && !botChats) return fail(id, say(R.string.wear_update_for_bots))
         val generation = _profileReset.value
@@ -360,6 +469,7 @@ class WatchLink(
      * may still be making them, so it stops (and lets its connection go).
      */
     fun quiet() {
+        laterWaiting.clear()
         speech.stop()
         val now = _turn.value ?: return
         silenced = now.askId
@@ -642,6 +752,32 @@ class WatchLink(
         if (order.waiting && callSendGap?.isActive != true) callSendGap = scope.launch(main) { order.skipGaps() }
     }
 
+    /**
+     * A reply from the phone: one that came later waits while the one before still speaks, or while the voice of a later
+     * reply on screen is still coming (its first clip may be on its way).
+     */
+    private fun receiveReply(update: ReplyUpdate) {
+        // Hushed before it came: it doesn't show or sound. One for another gateway than the phone's now isn't for here.
+        if (update.unasked && (laterHushedQuiet(update.askId) || update.scope?.gateway?.let { it != store.phoneScope?.gateway } == true)) return
+        val now = _turn.value
+        val voiceDue = now != null && now.askId != silenced && store.speak.value && now.askId != heardOut
+        if (laterWaits(now, update, laterWaiting.holds(update.askId), speech.speaking.value, voiceDue)) {
+            laterWaiting.hold(update)
+            if (!speech.speaking.value && now != null) laterVoiceDue(now.askId)
+            return
+        }
+        onReply(update)
+        // Taken at once: clips of it that came before it play now.
+        if (update.unasked) playEarly(update.askId)
+    }
+
+    /** The clips of later reply [askId] that came before it, once it's the one on screen. Main thread. */
+    private fun playEarly(askId: String) {
+        if (_turn.value?.askId != askId) return
+        val clips = laterWaiting.takeEarly(askId)
+        if (askId != silenced && store.speak.value) clips.forEach { speech.clip(askId, it.index, it.count, it.mimeType, it.bytes) }
+    }
+
     fun newChat() {
         clearHistory()
         cancelDefault()
@@ -707,6 +843,8 @@ class WatchLink(
                 if (phoneNode != sourceNode) {
                     phoneNode = sourceNode
                     profileChecked = false
+                    // Later replies, and their clips, came from the phone before.
+                    laterWaiting.clear()
                     clearHistory()
                     HeraldWatch.of(context).callDisplay.bindPhone(sourceNode)
                 }
@@ -723,7 +861,12 @@ class WatchLink(
                     defaultRequest?.takeIf { it.first == target.requestId }?.second?.complete(target)
                 }
                 WearPaths.HISTORY -> WearJson.decode<HistoryPage>(data)?.let(::receiveHistory)
-                WearPaths.REPLY -> WearJson.decode<ReplyUpdate>(data)?.let(::onReply)
+                WearPaths.REPLY -> WearJson.decode<ReplyUpdate>(data)?.let(::receiveReply)
+                // Live voice and no call up: one is opened in that chat to tell a reply that came there later.
+                WearPaths.LATER_CALL -> WearJson.decode<LaterCall>(data)?.let {
+                    if (_call.value?.active != true && !laterHushed(it.id.removePrefix(WearPaths.LATER_CALL_ID_PREFIX))) rings.openLaterCall(it)
+                }
+                WearPaths.LATER_HUSH -> WearJson.decode<LaterHush>(data)?.let(::hushLater)
                 WearPaths.CHATS -> WearJson.decode<ChatList>(data)?.let {
                     if (!profileChecked) return@let
                     if (profileSync) {
@@ -790,6 +933,16 @@ class WatchLink(
     fun onSpeech(path: String, bytes: ByteArray, sourceNode: String? = null) {
         if (sourceNode != null && sourceNode != phoneNode) return
         val clip = WearPaths.parseSpeech(path) ?: return
+        if (laterHushedQuiet(clip.askId)) return
+        // A reply waiting its turn keeps its voice for then; so does one that hasn't come yet.
+        val held = LaterReplies.Clip(clip.index, clip.count, clip.mimeType, bytes)
+        if (laterWaiting.clip(clip.askId, held)) return
+        if (clipComesEarly(clip.askId, _turn.value?.askId)) {
+            laterWaiting.early(clip.askId, held)
+            // The reply may have gone on screen meanwhile, on the main thread: it takes what came early then.
+            scope.launch(main) { playEarly(clip.askId) }
+            return
+        }
         val now = _turn.value ?: return
         if (clip.askId != now.askId || clip.askId == silenced || !store.speak.value) return
         scope.launch(main) {
@@ -800,18 +953,18 @@ class WatchLink(
     private fun onReply(update: ReplyUpdate) {
         var taken = false
         _turn.update { now ->
-            taken = false
-            // Only the ask on screen, and never an older update over a newer one.
-            if (now == null || update.askId != now.askId || update.seq <= now.update.seq) return@update now
-            if (!now.running && update.phase != ReplyPhase.Done) return@update now
-            taken = true
-            now.copy(update = update)
+            val next = nextTurn(now, update)
+            taken = next != null
+            next ?: now
         }
         if (!taken) return
         _phone.value = PhoneState.Ready
-        update.chatId?.let { store.adoptChat(it, update.title ?: store.chat.value.title, update.scope) }
-        matchHistorySelection()
-        store.setStats(update.model, update.contextPercent)
+        // One that came unasked leaves the watch on the chat it's on.
+        if (!update.unasked) {
+            update.chatId?.let { store.adoptChat(it, update.title ?: store.chat.value.title, update.scope) }
+            matchHistorySelection()
+            store.setStats(update.model, update.contextPercent)
+        }
         if (update.phase == ReplyPhase.Done) {
             if (update.text.isNotBlank()) {
                 store.lastReply = update.text
@@ -881,6 +1034,29 @@ class WatchLink(
         return phone.firstOrNull { it.isNearby } ?: phone.firstOrNull() ?: connected.firstOrNull { it.isNearby } ?: connected.firstOrNull()
     }
 
+    /** What the phone was last told of reading aloud, and which phone. Main thread. */
+    private var speaksTold: Pair<String, Boolean>? = null
+
+    /**
+     * Tells the phone whether the watch reads replies aloud now ([WatchSpeaks]), unless it was told that already: when it
+     * changes, and again each time the watch checks in with it, so one missed while out of reach isn't missed for good.
+     * Nothing shows on the watch either way. Main thread.
+     */
+    private suspend fun reportSpeaks() {
+        val node = phoneNow() ?: return
+        val speaks = store.speak.value && speech.canPlay()
+        if (speaksTold == node to speaks) return
+        try {
+            // Stamped, so one overtaken on the way by a newer one doesn't undo it on the phone.
+            messages.sendMessage(node, WearPaths.SPEAKS, WearJson.encode(WatchSpeaks(speaks, System.currentTimeMillis()))).await()
+            speaksTold = node to speaks
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Not now: told when it next checks in.
+        }
+    }
+
     private suspend fun phoneNow(): String? = try {
         reachablePhone()?.id
     } catch (e: CancellationException) {
@@ -908,6 +1084,34 @@ class WatchLink(
 internal fun eventType(raw: String): String? = runCatching {
     (WearJson.json.parseToJsonElement(raw) as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
 }.getOrNull()
+
+/** The turn on screen once [update] comes, or null when it isn't taken and [now] stays. */
+internal fun nextTurn(now: WatchTurn?, update: ReplyUpdate): WatchTurn? = when {
+    // A reply that came later in the chat, unasked, once the watch's own ask is over: it's the one on screen now.
+    update.unasked && update.askId != now?.askId && now?.running != true -> WatchTurn(update.askId, null, update)
+    // Only the ask on screen, and never an older update over a newer one.
+    now == null || update.askId != now.askId || update.seq <= now.update.seq -> null
+    !now.running && update.phase != ReplyPhase.Done -> null
+    else -> now.copy(update = update)
+}
+
+/**
+ * Whether [update] from the phone waits its turn ([LaterReplies]) rather than going on screen now: a reply that came
+ * later, unasked, while one of it already waits ([waiting]), or while the reply on screen [now], asked or not, still
+ * speaks ([speaking]) or has its voice on the way ([voiceDue]: read aloud, not heard out yet; its first clip may not have
+ * come yet).
+ */
+internal fun laterWaits(now: WatchTurn?, update: ReplyUpdate, waiting: Boolean, speaking: Boolean, voiceDue: Boolean): Boolean =
+    update.unasked && (waiting || update.askId != now?.askId && (speaking || voiceDue && now?.update?.speech == ReplySpeech.Coming))
+
+/** Whether [askId] is a reply that came later which [hushed] (phone app start → up to which) says not to sound. */
+internal fun isLaterHushed(askId: String, hushed: Map<Long, Long>): Boolean {
+    val (base, n) = WearPaths.parseLaterId(askId) ?: return false
+    return n <= (hushed[base] ?: return false)
+}
+
+/** Whether a clip for [askId] is of a reply that came later and isn't on screen ([onScreen]) yet: kept until it comes. */
+internal fun clipComesEarly(askId: String, onScreen: String?): Boolean = askId.startsWith(WearPaths.LATER_ID_PREFIX) && askId != onScreen
 
 /** Tells the voice model the microphone is off or on again (its `session.input_audio.mute`). */
 internal fun muteEvent(id: String, muted: Boolean): String = buildJsonObject {

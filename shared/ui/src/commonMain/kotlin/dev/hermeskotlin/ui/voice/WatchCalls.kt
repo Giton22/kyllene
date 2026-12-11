@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.phone.AgentCall
 import dev.hermeskotlin.core.phone.CallOpeners
 import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.liveOpener
+import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.wear.CallChat
@@ -65,6 +66,11 @@ class WatchCalls(
     appScope: CoroutineScope,
     private val openers: CallOpeners = CallOpeners(),
     private val thumbnail: (ByteArray) -> ByteArray? = { null },
+    /**
+     * Told of each request said in a call as it goes: the replies of the latest one's chat are read on the watch. Not
+     * given, the app's own ([LatestInput.app]).
+     */
+    private val latestInput: LatestInput? = null,
 ) {
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]) + serial)
@@ -161,6 +167,7 @@ class WatchCalls(
         // A call the agent placed, picked up on the watch: the voice opens with why.
         val reason = agent?.reason ?: openers.take(start.chatId)
         val conversation = LiveConversation(held, chat.session, voice, opener = reason?.liveOpener())
+        conversation.follow((latestInput ?: LatestInput.app)?.let { SpokenInputs(it, chat.gateway, chat.profile, watch = node) })
         var answer: String? = null
         held.onAnswer = { sdp ->
             if (agent != null && (held.over || !agent.end(CallOutcome.Answered))) error(getString(Res.string.watch_call_lost))
@@ -214,6 +221,8 @@ class WatchCalls(
             if (held.over) return@launch
             outbox.sendSafely(node, WearPaths.CALL_PICTURE, WearJson.encode(picture))
         }
+        // Replies that come in the chat meanwhile are told in the call.
+        VoicedChats.on(held, chat.session, conversation, watch = node)
         val error = try {
             conversation.run {
                 held.connect { offer ->
@@ -229,6 +238,7 @@ class WatchCalls(
                 }
             }
         } finally {
+            VoicedChats.off(held)
             withContext(NonCancellable) {
                 artwork.cancel()
                 watching.cancel()

@@ -4,6 +4,9 @@
     errors it shows), call_ for a call that rings this phone.
 -->
 <resources>
+    <!-- Background results read aloud -->
+    <string name="settings_read_background_results">Read background results aloud</string>
+    <string name="settings_read_background_results_detail">When your latest request, on this phone or your watch, was spoken, each new reply in that chat is read aloud once on the device you spoke to, also with the app out of view while it stays connected. With GPT-Live, a live call tells it: if none is on, the device starts one (the watch shows its call screen; out of view, Android may not allow the phone’s), which hangs up once quiet. Text you send anywhere keeps them quiet until you speak again.</string>
     <string name="voice_chat">Voice chat</string>
     <string name="voice_connecting">Connecting…</string>
     <string name="voice_muted">Muted</string>

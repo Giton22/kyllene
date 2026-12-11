@@ -20,6 +20,7 @@ import dev.hermeskotlin.wearlink.PhoneStatusRequest
 import dev.hermeskotlin.wearlink.RingEnd
 import dev.hermeskotlin.wearlink.RingOn
 import dev.hermeskotlin.wearlink.WatchAsk
+import dev.hermeskotlin.wearlink.WatchSpeaks
 import dev.hermeskotlin.wearlink.WatchStop
 import dev.hermeskotlin.wearlink.WearJson
 import dev.hermeskotlin.wearlink.WearPaths
@@ -75,6 +76,7 @@ class WearBridgeService : WearableListenerService() {
                 runBlocking(Dispatchers.Main.immediate) { ringer.endedOnWatch(node, end) }
             }
             WearPaths.RING_ON -> WearJson.decode<RingOn>(event.data)?.let(ringer::ringsOn)
+            WearPaths.SPEAKS -> WearJson.decode<WatchSpeaks>(event.data)?.let { relay.speaks(node, it.speaks, it.at) }
             WearPaths.HISTORY -> WearJson.decode<HistoryRequest>(event.data)?.let { relay.history(node, it); keepUp() }
             WearPaths.CHATS -> { relay.chats(node, WearJson.decode<ChatListRequest>(event.data)?.requestId); keepUp() }
             WearPaths.STATUS -> {

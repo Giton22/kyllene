@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
@@ -59,10 +60,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -149,6 +152,11 @@ class VoiceController(
     private val speechStreams: SpeechStreams? = null,
     /** An approval is only taken by voice while the phone is unlocked. */
     private val deviceLock: DeviceLock = DeviceLock.None,
+    /**
+     * Told of the requests spoken here, in a voice chat or a call: the replies of the latest one's chat are read. Not
+     * given, the app's own ([LatestInput.app]) is told, so every voice on the phone counts.
+     */
+    private val latestInput: LatestInput? = null,
     /** Holds Read aloud up while Herald is out of sight; without it, leaving the app stops the reading. */
     private val readAloudKeepAlive: ReadAloudKeepAlive? = null,
     private val liveCalls: LiveCalls? = null,
@@ -168,6 +176,13 @@ class VoiceController(
     private var endedElsewhere = false
 
     init {
+        // Whether this controller has the microphone or the speaker, for what reads later results aloud ([VoiceUse]).
+        scope.launch {
+            combine(_chat, _reading, _dictation) { chat, reading, dictation ->
+                chat.phase != VoicePhase.Off || reading.key != null || dictation.active
+            }.collect { VoiceUse.report(this@VoiceController, it) }
+        }
+        scope.coroutineContext[Job]?.invokeOnCompletion { VoiceUse.report(this@VoiceController, false) }
         // A voice chat started on another screen takes the microphone and the speaker from this one's dictation and
         // Read aloud too. Told for as long as this controller's scope lives.
         val quiet = VoiceChats.quietWith(this) {
@@ -230,7 +245,11 @@ class VoiceController(
 
     /**
      * [pauseMs] is how long a quiet spell after speech has to last before it's sent. [opener]: a call the agent placed,
-     * which the voice opens by saying why.
+     * which the voice opens by saying why. [report]: a live call opened to tell a reply that came in the chat, which
+     * hangs up once all is quiet for [endWhenQuietMs]; where a live call can't be made, nothing starts. [reportTold] is
+     * completed true once the call's voice has the report (or it's no longer [reportWanted]), false when no call could
+     * be made or it ended before its voice had it all ([reportUntold] is given what it didn't have, when it had the
+     * start). With a chat already going here, nothing starts and it's left as it is.
      */
     fun startChat(
         session: ChatSession,
@@ -238,6 +257,11 @@ class VoiceController(
         profile: String?,
         pauseMs: Long = VoiceActivity().silenceMs,
         opener: CallReason? = null,
+        report: String? = null,
+        endWhenQuietMs: Long? = null,
+        reportWanted: () -> Boolean = { true },
+        reportTold: CompletableDeferred<Boolean>? = null,
+        reportUntold: (String) -> Unit = {},
         ringback: Boolean = false,
     ) {
         if (chatJob?.isActive == true) return
@@ -254,6 +278,7 @@ class VoiceController(
         echoHolds = 0
         away = false
         var windingDown = emptyList<Job>()
+        val liveReport = report?.let { LiveReport(it, reportWanted, reportTold ?: CompletableDeferred(), reportUntold) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var ringing: Job? = null
             try {
@@ -274,10 +299,12 @@ class VoiceController(
                 } else null
                 // Asked while the live check goes on: a chained chat needs it before its first listen.
                 val talkOver = async { audio.bargeIn(gateway, profile) }
-                if (startLive(session, gateway, profile, opener) { ringing?.cancelAndJoin() }) {
+                if (startLive(session, gateway, profile, opener, liveReport, endWhenQuietMs) { ringing?.cancelAndJoin() }) {
                     talkOver.cancel()
                     return@launch
                 }
+                // Opened to tell a reply by a live voice: there isn't one.
+                if (report != null) return@launch
                 ringing?.cancelAndJoin()
                 converseChained(session, gateway, profile, pauseMs, opener, talkOver)
             } finally {
@@ -295,6 +322,11 @@ class VoiceController(
             }
         }
         chatJob = job
+        // However it ends, even before it started: a report its voice didn't get is given back.
+        liveReport?.let { told -> job.invokeOnCompletion { told.result.complete(false) } }
+        // A voice goes on in this chat: keep its session while it needs it.
+        VoicedChats.on(job, session)
+        job.invokeOnCompletion { VoicedChats.off(job) }
         // One chat at a time, app-wide. This one counts as on first, so another screen's, ending at once inside
         // endOthers on the main thread, leaves the call service up for it. It routes only once every earlier one (this
         // screen's last, still winding down, too) has let its route and microphone go.
@@ -398,7 +430,15 @@ class VoiceController(
      * Runs a GPT-Live call when the profile picked it and it can start; false to fall back to the chained chat
      * (another mode, no OpenAI key on the gateway, an older gateway, or no WebRTC on this device).
      */
-    private suspend fun startLive(session: ChatSession, gateway: GatewayUrl, profile: String?, opener: CallReason?, onConnectionResult: suspend () -> Unit): Boolean {
+    private suspend fun startLive(
+        session: ChatSession,
+        gateway: GatewayUrl,
+        profile: String?,
+        opener: CallReason?,
+        report: LiveReport?,
+        endWhenQuietMs: Long?,
+        onConnectionResult: suspend () -> Unit,
+    ): Boolean {
         val calls = liveCalls ?: return false
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
@@ -406,6 +446,10 @@ class VoiceController(
         _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, audioOutput = call.audioOutput)
         val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
         live = conversation
+        conversation.follow(spokenTo()?.let { SpokenInputs(it, gateway, profile) }, endWhenQuietMs)
+        report?.let { conversation.report(it) }
+        // Replies that come in the chat meanwhile are told in the call.
+        currentCoroutineContext().job.let { VoicedChats.on(it, session, conversation) }
         var error: String? = null
         try {
             error = conversation.run {
@@ -498,6 +542,9 @@ class VoiceController(
         val cut = coroutineScope {
             // The speech socket opens while the prompt goes out, so the first words don't wait for it.
             val opening = async { openSpeech(gateway, profile) }
+            // A request spoken here: the latest input as it goes, whose chat has its later results read once it has gone.
+            val inputs = spokenTo()
+            val spoken = inputs?.voiceInput()
             val sent = try {
                 // What was said over a reply replaces it: a turn still running stops first.
                 if (cutIn != null) session.stopAndSubmit(transcript).outcome == SendOutcome.Sent else session.send(transcript)
@@ -505,6 +552,8 @@ class VoiceController(
                 closeUnused(opening)
                 throw e
             }
+            // Gone is gone: it's the latest input whatever this voice does with the turn next.
+            if (sent && spoken != null) inputs?.voiceSent(spoken, session, gateway, profile)
             if (!sent) {
                 _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send)) }
                 closeUnused(opening)
@@ -712,6 +761,10 @@ class VoiceController(
         streamed: Boolean,
     ): Turn {
         val pointedAt = mutableSetOf<String>()
+        val opening = session.state.value
+        val voiceTurn = opening.inputRequests.firstOrNull(VoiceAnswers::canAsk)?.let {
+            session.turnVoices.forAnswer(session, opening, it)
+        }
         var stopped = false
         while (true) {
             // The microphone listens over the agent at work, but not while it asks: that takes the microphone itself. Nor
@@ -758,7 +811,7 @@ class VoiceController(
             streamed -> speakableText(unsentSpeech(voicedSoFar, speakableSoFar(replyText(messages, from), complete = true)))
             else -> (messages.drop(from).lastOrNull { it is ChatMessage.Assistant } as? ChatMessage.Assistant)?.text?.let(::speakableText).orEmpty()
         }.trim()
-        if (text.isEmpty()) return Turn.Done
+        if (text.isEmpty() || session.turnVoices.claimed(voiceTurn)) return Turn.Done
 
         // An error left from asking (an unclear last try, answered elsewhere after) isn't this reading's.
         _chat.update { it.copy(phase = VoicePhase.Speaking, caption = text, captionIsVoice = true, error = null) }
@@ -885,10 +938,14 @@ class VoiceController(
         if (answeredElsewhere(session, request)) return true
         // The phone locked while it was asked: whoever is near it doesn't get to approve. It's asked again unlocked.
         if (request is InputRequest.Approval && deviceLock.locked()) return true
-        if (!session.answer(request, answer)) {
+        // A spoken answer is a request spoken here too.
+        val inputs = spokenTo()
+        val spoken = inputs?.voiceInput()
+        if (!session.answer(request, answer, spoken = true)) {
             _chat.update { it.copy(error = session.state.value.error ?: getString(Res.string.voice_error_send_answer)) }
             return false
         }
+        if (spoken != null) inputs?.voiceSent(spoken, session, gateway, profile)
         return true
     }
 
@@ -1167,6 +1224,15 @@ class VoiceController(
         job.start()
     }
 
+    /** Where what's spoken here is told: the one given, else the app's own. */
+    private fun spokenTo(): LatestInput? = latestInput ?: LatestInput.app
+
+    /** A clip of the voice is sounding now (a reading's or the chat's). */
+    internal val sounding: StateFlow<Boolean> get() = playing
+
+    /** Another screen's or window's reading has the player now (told at once, unlike [VoiceUse]). */
+    internal val anotherReading: Boolean get() = Readings.current.let { it != null && it !== this }
+
     /** Stops the reply being read aloud, and clears why the last one couldn't be. */
     fun stopReading() {
         readingJob?.cancel()
@@ -1342,6 +1408,58 @@ class VoiceController(
  */
 private object Readings {
     var current: VoiceController? = null
+}
+
+/**
+ * Which controllers have the microphone or the speaker now (a chat, dictation or Read aloud), on every screen. For
+ * [LatestVoiceReplies], which reads only while no other voice does and stops when one takes it. Told, never asked:
+ * each [VoiceController] reports its own.
+ */
+internal object VoiceUse {
+    private val users = MutableStateFlow<Set<Any>>(emptySet())
+
+    fun report(owner: Any, inUse: Boolean) = users.update { if (inUse) it + owner else it - owner }
+
+    /** Whether a voice other than [owner]'s has them, as it changes. */
+    fun byOthers(owner: Any): Flow<Boolean> = users.map { all -> all.any { it !== owner } }.distinctUntilChanged()
+
+    /** Whether a voice other than [owner]'s has them now, as last told. */
+    fun byOthersNow(owner: Any): Boolean = users.value.any { it !== owner }
+}
+
+/**
+ * The chats a voice chat or a live call goes on in, on the phone or the watch. [LatestVoiceReplies] uses this to leave
+ * own replies to the device's voice, tell later results in its call, and see when a session of its own can close.
+ */
+internal object VoicedChats {
+    private class Voiced(val owner: Any, val chat: ChatSession, val call: LiveConversation?, val watch: String?)
+
+    private val all = MutableStateFlow<List<Voiced>>(emptyList())
+
+    /** Each time a voice starts or ends anywhere. */
+    val changes: StateFlow<List<Any>> = all
+
+    /** [owner]'s voice goes on in [chat], as [call] when it's a live call; [watch]: held by that watch, null for the phone. */
+    fun on(owner: Any, chat: ChatSession, call: LiveConversation? = null, watch: String? = null) =
+        all.update { list -> list.filterNot { it.owner === owner } + Voiced(owner, chat, call, watch) }
+
+    fun off(owner: Any) = all.update { list -> list.filterNot { it.owner === owner } }
+
+    /** Whether a voice chat or a call goes on in [chat], or in another session of the same chat. */
+    fun voices(chat: ChatSession): Boolean = all.value.any { same(it.chat, chat) }
+
+    /** Whether a voice in the chat goes on on [watch], or on the phone when [watch] is null. */
+    fun voices(chat: ChatSession, watch: String?): Boolean = all.value.any { it.watch == watch && same(it.chat, chat) }
+
+    /** The live call going on in [chat]'s conversation on the [watch] (null: the phone), if one does. */
+    fun call(chat: ChatSession, watch: String?): LiveConversation? =
+        all.value.lastOrNull { it.call != null && it.watch == watch && same(it.chat, chat) }?.call
+
+    private fun same(a: ChatSession, b: ChatSession): Boolean {
+        if (a === b) return true
+        val id = a.state.value.storedSessionId ?: return false
+        return a.gateway == b.gateway && a.profile == b.profile && id == b.state.value.storedSessionId
+    }
 }
 
 /**

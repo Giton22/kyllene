@@ -1,5 +1,8 @@
 package dev.hermeskotlin.ui.rooms
 
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.LatestInput
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.ui.inbox.mentions
@@ -109,7 +112,7 @@ class RoomsViewModelTest {
     /** What the user has seen in each room; shared by a test's view models, as the app's single store is. */
     private val seenStore = RoomSeenStore(InMemoryKeyValueStore())
 
-    private suspend fun viewModel(socket: RoomsGateway): RoomsViewModel {
+    private suspend fun viewModel(socket: RoomsGateway, latestInput: LatestInput? = null): RoomsViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json) }
@@ -118,7 +121,7 @@ class RoomsViewModelTest {
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, CoroutineScope(dispatcher))
         connection.start(gateway.gatewayUrl)
         connection.state.first { it is ConnectionState.Connected }
-        return RoomsViewModel(RoomsApi(connection), connection, seenStore)
+        return RoomsViewModel(RoomsApi(connection), connection, seenStore, latestInput)
     }
 
     /** The answers of a quiet room: empty state and log, whatever [roomId] is asked about. */
@@ -144,7 +147,7 @@ class RoomsViewModelTest {
         else -> quietRoom(method, params)
     }
 
-    private suspend fun attachmentRoom(socket: RoomsGateway): RoomsViewModel = viewModel(socket).apply {
+    private suspend fun attachmentRoom(socket: RoomsGateway, latestInput: LatestInput? = null): RoomsViewModel = viewModel(socket, latestInput).apply {
         bind(gateway.gatewayUrl); setVisible(true)
         state.first { !it.loading }; open(roomA)
         opened.first { it?.loading == false }
@@ -186,6 +189,30 @@ class RoomsViewModelTest {
             vm.addAttachments(listOf(picked("next")), vm.opened.value!!.draftKey)
             assertEquals("next", vm.opened.value!!.attachments.single().id)
         } finally { vm.close(); vm.setVisible(false); held.complete(Unit) }
+    }
+
+    /** A message sent in a room is text sent ([LatestInput]): no spoken request's chat is read aloud after it. A draft isn't. */
+    @Test
+    fun aMessageSentInARoomIsTextSent() = runTest(dispatcher) {
+        var texts = 0
+        val latest = object : LatestInput {
+            override fun voiceInput() = 0L
+            override fun voiceSent(order: Long, chat: ChatSession, gateway: GatewayUrl, profile: String?, watch: String?) = Unit
+            override fun textInput(): Long {
+                texts++
+                return texts.toLong()
+            }
+            override fun textRefused(order: Long) = Unit
+        }
+        val vm = attachmentRoom(RoomsGateway(CoroutineScope(dispatcher)) { m, p -> attachmentReply(m, p) ?: "{}" }, latest)
+        try {
+            vm.composer.setTextAndPlaceCursorAtEnd("hello room")
+            runCurrent()
+            assertEquals(0, texts, "a draft counted as input")
+            vm.send()
+            runCurrent()
+            assertEquals(1, texts)
+        } finally { vm.close(); vm.setVisible(false) }
     }
 
     @Test

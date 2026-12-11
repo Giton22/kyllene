@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.assistant
 
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -8,6 +9,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.showsPicture
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -119,6 +121,8 @@ class AssistantPanelModel(
     /** The gateway's bots, to name the one answering above its replies; without them the panel says "Hermes". */
     private val bots: BotsApi? = null,
     private val profileRoster: ProfilesApi? = null,
+    /** What's typed here and sent is the latest input ([LatestVoiceReplies]); the panel's own voice is dictation only. */
+    private val latestVoiceReplies: LatestVoiceReplies? = null,
     private val cropper: ScreenCropper = ScreenCropper { null },
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
@@ -333,8 +337,12 @@ class AssistantPanelModel(
             }
             // What was shown alone still asks something.
             val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
-            val sent = session.send(prompt, attachments)
-            // Not sent: the words go back where they were typed, and what was shown stays for the retry.
+            val order = latestVoiceReplies?.textInput()
+            val outcome = session.submit(prompt, attachments)
+            val sent = outcome == SendOutcome.Sent
+            // Not sent: the words go back where they were typed, and what was shown stays for the retry. Turned down,
+            // it isn't the latest input either.
+            if (outcome == SendOutcome.NotSent) order?.let { latestVoiceReplies?.textRefused(it) }
             if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
             if (sent) {
                 _includeScreen.value = false
@@ -424,7 +432,9 @@ class AssistantPanelModel(
 
     fun answer(request: InputRequest, result: JsonObject) {
         val session = _session.value ?: return
-        scope.launch { session.answer(request, result) }
+        // A typed answer is text sent; an approval tap isn't a message.
+        val order = if (request !is InputRequest.Approval) latestVoiceReplies?.textInput() else null
+        scope.launch { if (!session.answer(request, result)) order?.let { latestVoiceReplies?.textRefused(it) } }
     }
 
     /** The chat's id once it exists on the gateway, for opening it in Kyllene. */

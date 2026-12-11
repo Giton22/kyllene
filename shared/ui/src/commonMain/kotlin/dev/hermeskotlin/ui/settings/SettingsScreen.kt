@@ -893,6 +893,15 @@ internal fun SettingsView(
                             optionLabel = { pauseLabels.getValue(it) },
                         )
                     }
+                    if (!isDesktop) {
+                        Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_read_background_results),
+                            detail = stringResource(Res.string.settings_read_background_results_detail),
+                            checked = settings.readBackgroundCompletions,
+                            onCheckedChange = { on -> onUpdate { it.copy(readBackgroundCompletions = on) } },
+                        )
+                    }
                 }
 
                 if (isDesktop) Section(stringResource(Res.string.settings_section_desktop)) {

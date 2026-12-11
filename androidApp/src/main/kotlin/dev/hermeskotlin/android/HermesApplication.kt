@@ -25,9 +25,11 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.phone.PhoneToolsBridge
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.settings.AppLockTimer
+import dev.hermeskotlin.core.chat.LatestInput
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.wear.WatchRelay
 import dev.hermeskotlin.ui.applyAppLanguage
+import dev.hermeskotlin.ui.voice.LatestVoiceReplies
 import dev.hermeskotlin.ui.di.sharedModules
 import dev.hermeskotlin.ui.handOverStoredLanguage
 import kotlinx.coroutines.flow.first
@@ -66,6 +68,9 @@ class HermesApplication : Application() {
         // Before anything the Pebble app hands over is read: only the picked Pebble app is heard.
         PebbleApps.choose(this, koin.get())
         slowHeartbeatWhenUnused(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        // Before the watch's first ask: every spoken request sent here or from the watch, by any voice, is the latest
+        // input whose chat's later replies are read ([LatestVoiceReplies]).
+        LatestInput.app = koin.get<LatestVoiceReplies>()
         koin.get<WearRequests>().start()
         koin.get<PebbleRequests>().start()
         val wear = koin.get<WearCompanion>()
