@@ -644,4 +644,9 @@
     <string name="chat_cmd_profile_already">Schon in %1$s.</string>
     <string name="chat_cmd_help_failed">Die Befehlsliste ließ sich nicht laden. Tippe /, um es erneut zu versuchen.</string>
     <string name="chat_cmd_help_group">Befehle</string>
+    <string name="chat_usage_subscription_unavailable">Nicht verfügbar</string>
+    <string name="chat_usage_subscription_limited">Konto eingeschränkt</string>
+    <string name="chat_usage_subscription_percent">%1$s% verbleibend · %2$s% verbraucht</string>
+    <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
+    <string name="chat_usage_subscription_account">Konto %1$s</string>
 </resources>
