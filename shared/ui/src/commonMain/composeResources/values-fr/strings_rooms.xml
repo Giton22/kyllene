@@ -168,4 +168,6 @@
     <string name="bots_deleted">%1$s supprimé.</string>
     <string name="bots_delete_failed">Impossible de supprimer %1$s.</string>
     <string name="bots_change_failed">Impossible de modifier %1$s.</string>
+    <string name="bots_dismiss_routine_failure">Ignorer l’échec de la routine</string>
+    <string name="bots_routine_dismiss_failed">Impossible d’ignorer l’échec de la routine.</string>
 </resources>

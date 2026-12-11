@@ -106,6 +106,8 @@ interface ChatActions {
     /** Sends an unsettled prompt again (the screen warns first when it may already have arrived). */
     fun resend(key: String)
 
+    fun dismissReactionFollowUp(key: String) {}
+
     /** Takes an unsettled prompt back into the composer to change it. */
     fun editMessage(key: String)
 
