@@ -748,7 +748,7 @@ fun SessionsSidebar(
             RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) }.takeIf { !s.archived },
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
-                .takeIf { !s.archived },
+                .takeIf { canTogglePinned(s) },
             readMarkOf(s)?.let { unread ->
                 RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
                     viewModel.setUnread(s, unread)
