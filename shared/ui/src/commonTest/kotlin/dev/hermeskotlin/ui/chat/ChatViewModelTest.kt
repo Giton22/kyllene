@@ -66,6 +66,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
@@ -1118,11 +1119,29 @@ class ChatViewModelTest {
 
     @Test
     fun lateLegacyStopReturnsQueuedTextOnlyToItsOwnChat() = runTest(dispatcher) {
+        checkLateReturn("session.interrupt", "queued", """{"result":{"status":"interrupted"}}""") { vm ->
+            vm.send(RunningSend.Queue)
+            vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
+            vm.interrupt()
+        }
+    }
+
+    @Test
+    fun rejectedSteerCommandReturnsToItsOwnChat() = runTest(dispatcher) {
+        checkLateReturn("session.steer", "/steer shorter", """{"error":{"code":4001,"message":"refused"}}""") { it.send(null) }
+    }
+
+    private suspend fun TestScope.checkLateReturn(
+        held: String,
+        text: String,
+        reply: String,
+        send: suspend (ChatViewModel) -> Unit,
+    ) {
         val (vm, _) = viewModel(answer = { method ->
             when (method) {
                 "session.resume" -> """{"session_id":"rt","running":true}"""
                 "prompt.submit" -> """{"status":"queued"}"""
-                "session.interrupt" -> ReadyGateway.HOLD
+                held -> ReadyGateway.HOLD
                 else -> null
             }
         })
@@ -1131,21 +1150,19 @@ class ChatViewModelTest {
         val first = ChatTarget(gateway, "s1", "First")
         vm.open(first)
         vm.state.first { it.runtimeSessionId == "rt" && it.running }
-        vm.composer.setTextAndPlaceCursorAtEnd("queued")
-        vm.send(RunningSend.Queue)
-        vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
-        vm.interrupt()
+        vm.composer.setTextAndPlaceCursorAtEnd(text)
+        send(vm)
         runCurrent()
-        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "session.interrupt" }
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == held }
         vm.open(first.copy(storedSessionId = "s2"))
         runCurrent()
         vm.composer.setTextAndPlaceCursorAtEnd("unrelated")
-        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"interrupted"}}""")
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},${reply.removeSurrounding("{", "}")}}""")
         runCurrent()
         assertEquals("unrelated", vm.composer.text.toString())
         vm.open(first)
         runCurrent()
-        assertEquals("queued", vm.composer.text.toString())
+        assertEquals(text, vm.composer.text.toString())
     }
 
     @Test

@@ -1238,7 +1238,7 @@ class ChatViewModel(
                 SlashRoute.Steer -> if (arg.isEmpty()) {
                     chat.showCommandOutput("/steer", getString(Res.string.chat_cmd_steer_usage))
                 } else if (chat.steer(arg) == SendOutcome.NotSent) {
-                    giveBack("/steer $arg")
+                    returnDraft(chat, "/steer $arg")
                 }
                 SlashRoute.Reasoning -> when (chat.reasoning(arg)) {
                     // The gateway's display words drive this app's own Thinking toggle too.
