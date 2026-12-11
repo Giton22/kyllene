@@ -134,6 +134,7 @@ import com.composables.icons.lucide.Lightbulb
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.LogOut
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.BatteryMedium
 import com.composables.icons.lucide.MessageCircle
 import com.composables.icons.lucide.MessageSquarePlus
 import com.composables.icons.lucide.Folder
@@ -1025,6 +1026,17 @@ internal fun SettingsView(
                         onCheckedChange = { on -> if (on) installAsked = true else onPushAnywhere(false) },
                         icon = Lucide.Globe,
                     )
+                    // Android's Battery Saver is the phone's own.
+                    if (pushAvailable && !isDesktop && settings.pushAnywhere) {
+                        Divider()
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_push_battery_saver),
+                            detail = stringResource(Res.string.settings_push_battery_saver_detail),
+                            checked = settings.pushInBatterySaver,
+                            onCheckedChange = { on -> onUpdate { it.copy(pushInBatterySaver = on) } },
+                            icon = Lucide.BatteryMedium,
+                        )
+                    }
                     val pushUpdate = push.update
                     if (pushAvailable && settings.pushAnywhere && pushUpdate != null) {
                         Divider()

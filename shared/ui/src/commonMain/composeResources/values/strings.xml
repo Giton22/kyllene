@@ -138,6 +138,8 @@
     <string name="voice_pause_long">Long</string>
     <string name="settings_notifications_anywhere">Notifications anywhere</string>
     <string name="settings_notifications_anywhere_detail">Hear from your bots even off your gateway’s network, end-to-end encrypted through ntfy.sh. Installs the herald-push plugin on the gateway. Keeps a quiet notification.</string>
+    <string name="settings_push_battery_saver">Run in Battery Saver</string>
+    <string name="settings_push_battery_saver_detail">Keep Notifications anywhere running while Battery Saver is on. Off, it pauses while Kyllene is out of sight, keeps your registration, and picks up again when Battery Saver ends or you open Kyllene.</string>
     <string name="settings_notify_requests">Approvals and questions</string>
     <string name="settings_notify_requests_detail">When the agent waits on you. Answer right from the notification.</string>
     <string name="settings_notify_replies">Finished replies</string>
