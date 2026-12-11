@@ -20,6 +20,8 @@ import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.shortlist
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.math.ceil
@@ -35,18 +37,18 @@ class HomeWidget : AppWidgetProvider(), KoinComponent {
     private val gateways: GatewayRepository by inject()
     private val scope: CoroutineScope by inject()
 
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context, manager, ids)
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context, ids)
 
     /** Resized: what fits has changed. */
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle) =
-        draw(context, manager, intArrayOf(id))
+        draw(context, intArrayOf(id))
 
-    private fun draw(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    private fun draw(context: Context, ids: IntArray) {
         // The saved gateways are read from storage once per process; a widget placed first thing waits for them.
         val pending = goAsync()
         scope.launch {
             try {
-                update(context, manager, ids, gateways.all())
+                redraw(context, gateways, ids)
             } finally {
                 pending.finish()
             }
@@ -54,10 +56,20 @@ class HomeWidget : AppWidgetProvider(), KoinComponent {
     }
 
     companion object {
-        /** Draws every placed widget for [list]. */
-        fun refresh(context: Context, list: GatewayList) {
-            val manager = AppWidgetManager.getInstance(context)
-            update(context, manager, manager.getAppWidgetIds(ComponentName(context, HomeWidget::class.java)), list)
+        private val drawing = Mutex()
+
+        /**
+         * Draws the placed widgets, [ids] or all of them, for the saved gateways as they are now. One redraw at a
+         * time, each reading the gateways as it draws, so one started earlier can't finish later with an older list.
+         */
+        suspend fun redraw(context: Context, gateways: GatewayRepository, ids: IntArray? = null) {
+            // A device without home-screen widgets (some TVs and cars) has no manager.
+            val manager = context.getSystemService(AppWidgetManager::class.java) ?: return
+            drawing.withLock {
+                val list = gateways.all()
+                (ids ?: manager.getAppWidgetIds(ComponentName(context, HomeWidget::class.java)))
+                    .forEach { manager.updateAppWidget(it, views(context, list, manager.getAppWidgetOptions(it))) }
+            }
         }
 
         /**
@@ -68,9 +80,6 @@ class HomeWidget : AppWidgetProvider(), KoinComponent {
         fun gatewayAsked(intent: Intent): String? = intent.data
             ?.takeIf { intent.component?.className == SWITCH_ALIAS && it.scheme == GATEWAY_SCHEME }
             ?.getQueryParameter(GATEWAY_URL)
-
-        private fun update(context: Context, manager: AppWidgetManager, ids: IntArray, list: GatewayList) =
-            ids.forEach { manager.updateAppWidget(it, views(context, list, manager.getAppWidgetOptions(it))) }
 
         /** One widget's views: from Android 12 one per size the launcher may give it, which then picks. */
         private fun views(context: Context, list: GatewayList, options: Bundle): RemoteViews {
@@ -182,7 +191,7 @@ class HomeWidgets(private val context: Context, private val gateways: GatewayRep
         scope.launch {
             // Read first: the list is empty until then, which would take the gateways off a widget showing them.
             gateways.all()
-            gateways.list.collect { HomeWidget.refresh(context, it) }
+            gateways.list.collect { HomeWidget.redraw(context, gateways) }
         }
     }
 }

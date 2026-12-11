@@ -2,6 +2,7 @@ package dev.hermeskotlin.android.widget
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.FrameLayout
@@ -10,7 +11,10 @@ import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.gateway.GatewayList
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -91,6 +95,13 @@ class HomeWidgetTest {
 
         val started = shadowOf(context).nextStartedActivity
         assertEquals(one.url, HomeWidget.gatewayAsked(started))
+    }
+
+    @Test
+    fun aDeviceWithoutWidgetsDrawsNone() = runBlocking {
+        shadowOf(context).removeSystemService(Context.APPWIDGET_SERVICE)
+
+        HomeWidget.redraw(context, GatewayRepository(InMemoryKeyValueStore()))
     }
 
     @Test
