@@ -45,6 +45,9 @@ class JsonRpcClientTest {
 
         val caps = transport.awaitSent { it["method"]?.jsonPrimitive?.str() == "client.capabilities" }
         assertEquals("true", caps["params"]!!.jsonObject["server_requests"]!!.jsonPrimitive.str())
+        val label = caps["params"]!!.jsonObject["client"]!!.jsonObject
+        assertEquals(ClientLabel.CLIENT_NAME, label["name"]!!.jsonPrimitive.str())
+        assertEquals(platformClientKind, label["kind"]!!.jsonPrimitive.str())
         pump.cancel()
     }
 

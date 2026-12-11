@@ -4177,6 +4177,7 @@ class ChatSession(
             buildJsonObject {
                 profile?.let { put("profile", it) }
                 put("source", CLIENT_SOURCE)
+                put("client", client.clientLabel.toJson())
                 put("cols", TERMINAL_COLUMNS)
                 cwd?.let {
                     put("cwd", it)
