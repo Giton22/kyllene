@@ -1116,6 +1116,33 @@ class ChatViewModelTest {
         assertEquals(again, vm.readPosition.value?.target)
     }
 
+    @Test
+    fun closingAChatSavesTheLastKeystrokesBeforeDebounce() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        vm.open(ChatTarget(gateway, "s1", "Chat", profile = "work"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("one last thought")
+        viewModels.clear()
+        runCurrent()
+
+        assertEquals("one last thought", drafts.get(gateway.gatewayUrl, "s1", "work"))
+        assertNull(drafts.get(gateway.gatewayUrl, "s1"))
+    }
+
+    @Test
+    fun closingDuringAQueuedEditSavesTheOriginalDraft() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val vm = queuedChat(drafts = drafts)
+        vm.composer.setTextAndPlaceCursorAtEnd("draft")
+        vm.startQueuedEdit(vm.queuedKey())
+        vm.composer.setTextAndPlaceCursorAtEnd("edited prompt")
+        viewModels.clear()
+        runCurrent()
+
+        assertEquals("draft", drafts.get(gateway.gatewayUrl, "s1"))
+    }
+
     // --- Editing a prompt queued behind the running turn ---
 
     /**
@@ -1124,8 +1151,9 @@ class ChatViewModelTest {
      */
     private suspend fun queuedChat(
         replace: String = """{"admission_id":"adm-3","status":"queued","sequence":3,"outcome":null,"authority_epoch":1}""",
+        drafts: DraftStore = DraftStore(InMemoryKeyValueStore()),
     ): ChatViewModel {
-        val (vm, _) = viewModel(authority = true, answer = { method ->
+        val (vm, _) = viewModel(drafts, authority = true, answer = { method ->
             when (method) {
                 "session.resume" -> """{"session_id":"s1","running":true,"revision":1,"execution_generation":2}"""
                 "prompt.submit" -> """{"status":"queued","admission_id":"adm-2","execution_generation":2}"""

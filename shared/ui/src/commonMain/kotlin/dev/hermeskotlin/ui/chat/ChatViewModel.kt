@@ -239,7 +239,7 @@ class ChatViewModel(
     audioApi: AudioApi,
     recorder: VoiceRecorder,
     player: SpeechPlayer,
-    appScope: CoroutineScope,
+    private val appScope: CoroutineScope,
     private val bots: BotsApi,
     liveCalls: LiveCalls,
     voiceKeepAlive: VoiceKeepAlive,
@@ -401,6 +401,12 @@ class ChatViewModel(
     /** A chat window closed is no longer being read. */
     override fun onCleared() {
         releaseCaughtUp()
+        // Closing a chat window cancels the debounced save along with the view model.
+        draftOf?.let { open ->
+            val chat = draftChat(open)
+            val text = if (_editing.value != null) typedBeforeEdit else composer.text.toString()
+            appScope.launch { saveDraft(open, chat, text) }
+        }
         super.onCleared()
     }
 
