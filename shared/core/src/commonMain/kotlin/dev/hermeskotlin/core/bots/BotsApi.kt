@@ -20,6 +20,8 @@ import kotlinx.serialization.json.put
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** The gateway calls behind Bot Mode, over the dashboard socket like Desktop's plugin makes them. */
 class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
@@ -83,12 +85,34 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
      * revision so a concurrent edit from Desktop isn't overwritten; a lost race reads again and retries.
      */
     suspend fun updateMeta(name: String, changes: Map<String, JsonElement?>) {
+        val gateway = (connection.state.value as? ConnectionState.Connected)?.gateway
+            ?: throw RpcException(0, "The gateway is disconnected.")
+        updateMeta(gateway, name, BotMeta.KEY) { block ->
+            JsonObject((block + changes.mapValues { it.value ?: JsonNull }).filterValues { it !is JsonNull })
+        }
+    }
+
+    suspend fun dismissRoutineFailure(gateway: GatewayUrl, name: String, jobKey: String, occurrence: String) {
+        updateMeta(gateway, name, ROUTINE_DISMISSALS_META_KEY) { block ->
+            if (block.coversRoutineFailure(jobKey, occurrence)) block
+            else JsonObject(block + (routineFailureSlot(jobKey, occurrence) to JsonPrimitive(occurrence)))
+        }
+    }
+
+    private suspend fun updateMeta(
+        gateway: GatewayUrl,
+        name: String,
+        key: String,
+        update: (JsonObject) -> JsonObject,
+    ) {
         repeat(UI_META_ATTEMPTS) {
-            val bot = roster().bots.firstOrNull { it.name == name } ?: throw RpcException(4064, "No bot named $name.")
-            val merged = JsonObject(
-                (bot.metaBlock + changes.mapValues { it.value ?: JsonNull }).filterValues { it !is JsonNull },
-            )
-            if (client().writeUiMeta(name, BotMeta.KEY, merged, bot.metaRevision, refused = "The gateway didn't save it.")) return
+            val connected = connection.state.value as? ConnectionState.Connected
+            if (connected?.gateway != gateway) throw RpcException(0, "The gateway is disconnected.")
+            val client = connected.client
+            val bot = roster(client).bots.firstOrNull { it.name == name } ?: throw RpcException(4064, "No bot named $name.")
+            val block = bot.uiMeta?.get(key) as? JsonObject ?: JsonObject(emptyMap())
+            val updated = update(block)
+            if (updated == block || client.writeUiMeta(name, key, updated, bot.metaRevision(key), refused = "The gateway didn't save it.")) return
         }
         throw RpcException(0, "Changed elsewhere at the same time. Try again.")
     }
@@ -326,5 +350,24 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
         const val KICKOFF = "Hey, tell me about yourself!"
 
         private fun currentTimeMillis(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
+    }
+}
+
+const val ROUTINE_DISMISSALS_META_KEY = "kyllene-routine-dismissals"
+
+private fun routineFailureSlot(jobKey: String, occurrence: String): String =
+    "$jobKey:${occurrence.substringBefore(':')}"
+
+/** Newer dismissals cover stale copies of a problem, only within the same kind for this job. */
+@OptIn(ExperimentalTime::class)
+fun JsonObject.coversRoutineFailure(jobKey: String, occurrence: String): Boolean {
+    val kind = occurrence.substringBefore(':')
+    val at = runCatching { Instant.parse(occurrence.substringAfter(':')) }.getOrNull() ?: return false
+    // Older clients can still record an acknowledgment in the original job slot.
+    return sequenceOf(get(routineFailureSlot(jobKey, occurrence)), get(jobKey)).any { stored ->
+        val acknowledged = (stored as? JsonPrimitive)?.contentOrNull ?: return@any false
+        if (acknowledged.substringBefore(':') != kind) return@any false
+        val acknowledgedAt = runCatching { Instant.parse(acknowledged.substringAfter(':')) }.getOrNull()
+        acknowledgedAt != null && acknowledgedAt >= at
     }
 }
