@@ -261,6 +261,9 @@ data class AppSettings(
     val sidebarWidth: Int = 304,
     @DeviceLocal
     val detailRailWidth: Int? = null,
+    /** Whether the docked sidebar was last left open on this device. */
+    @DeviceLocal
+    val dockedSidebarOpen: Boolean = true,
 )
 
 /** The Pebble's prompts until they're edited. */

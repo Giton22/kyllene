@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -188,6 +189,48 @@ class SidebarKeepsContentTest {
 
         composeRule.runOnIdle { scope.launch { state.open() } }
         composeRule.waitForIdle()
+        assertContentBetween(DOCKED_WIDTH + HAIRLINE, WIDE)
+    }
+
+    @Test
+    fun theDockedSidebarComesBackWithItsLastChosenState() {
+        var home by mutableIntStateOf(0)
+        var savedOpen = true
+        lateinit var reveal: () -> Unit
+        width = WIDE
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                key(home) {
+                    val sidebar = rememberSidebarState(savedOpen) { savedOpen = it }
+                    val actions = rememberCoroutineScope()
+                    reveal = { actions.launch { sidebar.open() } }
+                    Box(Modifier.width(width)) {
+                        SidebarLayout(sidebar, sidebar = {}, dockedBreakpoint = BREAKPOINT) {
+                            Box(Modifier.fillMaxSize().testTag(CONTENT).clickable {
+                                actions.launch { sidebar.toggle() }
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        assertContentBetween(DOCKED_WIDTH + HAIRLINE, WIDE)
+        composeRule.onNodeWithTag(CONTENT).performClick()
+        assertContentBetween(0.dp, WIDE)
+
+        // A narrow drawer toggle and a temporary docked reveal leave the last docked choice alone.
+        resize(NARROW)
+        composeRule.onNodeWithTag(CONTENT).performClick()
+        resize(WIDE)
+        assertContentBetween(0.dp, WIDE)
+        composeRule.runOnIdle { reveal() }
+        assertContentBetween(DOCKED_WIDTH + HAIRLINE, WIDE)
+
+        composeRule.runOnIdle { home++ }
+        assertContentBetween(0.dp, WIDE)
+
+        composeRule.onNodeWithTag(CONTENT).performClick()
+        composeRule.runOnIdle { home++ }
         assertContentBetween(DOCKED_WIDTH + HAIRLINE, WIDE)
     }
 
