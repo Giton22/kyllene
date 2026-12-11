@@ -4,14 +4,23 @@ import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -49,7 +58,12 @@ import kotlin.test.assertTrue
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ChatScrollRestorationTest {
 
-    private val composeRule = createAndroidComposeRule<ComponentActivity>()
+    private val motionScale = object : MotionDurationScale {
+        override var scaleFactor by mutableFloatStateOf(1f)
+    }
+    private val composeRule = createAndroidComposeRule<ComponentActivity>(
+        config = ComposeUiTestConfig(effectContext = motionScale),
+    )
 
     @get:Rule
     val rules: TestRule = RuleChain.outerRule(RegisterHostActivity()).around(composeRule)
@@ -68,14 +82,17 @@ class ChatScrollRestorationTest {
 
     private var saved: TranscriptViewport? = null
 
-    private fun showRestorableChat(restoration: StateRestorationTester, readUpTo: Double?) {
-        val state = ChatState(messages = longMessages(), historyLoaded = true)
+    private fun showRestorableChat(
+        restoration: StateRestorationTester,
+        readUpTo: Double?,
+        state: State<ChatState> = mutableStateOf(ChatState(messages = longMessages(), historyLoaded = true)),
+    ) {
         restoration.setContent {
             HermesTheme(ColorScheme.Light) {
                 Box(Modifier.fillMaxSize()) {
                     ChatView(
                         title = "Chat",
-                        state = state,
+                        state = state.value,
                         conversationKey = "test-chat",
                         savedViewport = { saved },
                         onSaveViewport = { saved = it },
@@ -171,6 +188,31 @@ class ChatScrollRestorationTest {
         composeRule.onNode(hasText("Message $anchor:", substring = true)).assertIsDisplayed()
         composeRule.onNode(hasText("Message 2:", substring = true)).assertIsNotDisplayed()
         composeRule.onNode(hasText("Message 60:", substring = true)).assertIsNotDisplayed()
+    }
+
+    @Test
+    fun bothJumpControlsReachTheEndWithAnimationsOff() {
+        motionScale.scaleFactor = 0f
+        val state = mutableStateOf(ChatState(messages = longMessages(), historyLoaded = true))
+        showRestorableChat(StateRestorationTester(composeRule), readUpTo = null, state = state)
+        val transcript = composeRule.onNode(hasScrollToIndexAction())
+        val lastSavedReply = composeRule.onNode(hasText("Message 60:", substring = true))
+
+        transcript.performTouchInput { repeat(2) { swipeDown() } }
+        lastSavedReply.assertIsNotDisplayed()
+        composeRule.onNodeWithContentDescription("Jump to latest").performTouchInput { click() }
+        lastSavedReply.assertIsDisplayed()
+
+        transcript.performTouchInput { repeat(2) { swipeDown() } }
+        val reply = (1..30).joinToString("\n\n") { "Paragraph $it of the live reply." }
+        composeRule.runOnIdle {
+            state.value = state.value.copy(
+                messages = state.value.messages + ChatMessage.Assistant("live", text = reply, streaming = true),
+            )
+        }
+        composeRule.onNodeWithText("New reply").performTouchInput { click() }
+        composeRule.onNodeWithText("Paragraph 30 of the live reply.").assertIsDisplayed()
+        composeRule.onNodeWithText("New reply").assertDoesNotExist()
     }
 
     private class RegisterHostActivity : TestRule {
