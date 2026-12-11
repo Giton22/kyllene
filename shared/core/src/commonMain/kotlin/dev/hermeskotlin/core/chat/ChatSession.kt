@@ -2536,7 +2536,7 @@ class ChatSession(
 
     /**
      * Stops the running reply (`session.interrupt`), waits for the turn to settle, then sends [text] as a
-     * fresh turn. The gateway drops the prompts queued behind the stopped turn; their text comes back in
+     * fresh turn. The legacy gateway drops the prompts queued behind the stopped turn; their text comes back in
      * [StopAndSend.dropped]. A turn that won't settle in time gets the prompt queued behind it, so it still
      * runs after it rather than folding into the turn it was meant to replace.
      */
@@ -2557,7 +2557,7 @@ class ChatSession(
 
     /**
      * Asks the gateway to stop the running turn; `message.complete {status: interrupted}` follows. The
-     * gateway drops the prompts queued behind the turn too, so their bubbles go and their text comes back,
+     * legacy gateway drops the prompts queued behind the turn too, so their bubbles go and their text comes back,
      * in order, for the composer.
      */
     suspend fun interrupt(): List<String> = interruptTurn().orEmpty()
@@ -2580,6 +2580,8 @@ class ChatSession(
             if (e is RpcException) runCatchingAttach(client, reconnected = true)
             return null
         }
+        // Session authority stops only the active turn. Its durable queue continues.
+        if (client.sessionAuthority) return emptyList()
         var dropped = emptyList<String>()
         _state.update { state ->
             val queued = state.messages.filterIsInstance<ChatMessage.User>().filter { it.queued }
@@ -2588,7 +2590,7 @@ class ChatSession(
                 if (message !is ChatMessage.User || !message.queued) message
                 else if (!message.hidden) null
                 // The owner's durable queue survives the current turn's interrupt.
-                else if (client.sessionAuthority || message.admissionId != null) message
+                else if (message.admissionId != null) message
                 else message.copy(queued = false, check = SendCheck.NotReceived)
             }
             state.copy(messages = kept.coalescingLiveNotices())

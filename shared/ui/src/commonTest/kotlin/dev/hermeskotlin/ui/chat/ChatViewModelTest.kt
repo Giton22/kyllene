@@ -1356,6 +1356,24 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun stoppingTheActiveTurnDoesNotReturnADurablePromptForResending() = runTest(dispatcher) {
+        val vm = queuedChat()
+        val key = vm.queuedKey()
+        vm.composer.setTextAndPlaceCursorAtEnd("later")
+        vm.interrupt()
+        runCurrent()
+        assertTrue("session.interrupt" in sentMethods())
+        assertEquals("later", vm.composer.text.toString())
+        assertTrue(vm.state.value.messages.any { it.key == key && it is ChatMessage.User && it.queued })
+
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s1","admission_id":"adm-1","payload":{"status":"interrupted"}}}""")
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","admission_id":"adm-2","payload":{}}}""")
+        runCurrent()
+        assertTrue(vm.state.value.messages.single { it.key == key }.let { it is ChatMessage.User && !it.queued })
+        assertEquals(1, sentMethods().count { it == "prompt.submit" })
+    }
+
+    @Test
     fun aStopWhileEditingAQueuedPromptDoesNotSayItsTurnStarted() = runTest(dispatcher) {
         val vm = queuedChat()
         val key = vm.queuedKey()
@@ -1363,12 +1381,10 @@ class ChatViewModelTest {
         vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
 
         vm.interrupt()
-        vm.state.first { s -> s.messages.none { it.key == key } }
         runCurrent()
 
-        assertNull(vm.editing.value)
+        assertEquals(key, vm.editing.value)
         assertTrue(vm.attachmentError.value != ComposerNotice.QueuedEditOvertaken)
-        // Nothing typed is lost: the edit stays, and the stop gives back the prompt it dropped.
-        assertTrue("second, edited" in vm.composer.text.toString())
+        assertEquals("second, edited", vm.composer.text.toString())
     }
 }
