@@ -52,42 +52,47 @@ internal data class WidgetFiles(
     val load: suspend (GatewayFile) -> FileLoad,
     val download: suspend (GatewayFile) -> FileDownload,
     val cache: WidgetPreviewCache = WidgetPreviewCache(),
-    val loadGenUi: (suspend (String) -> GenUiPage)? = null,
+    val genUi: GenUiBoardSource? = null,
 )
 
 internal data class WidgetPreviewKey(val messageKey: String, val file: GatewayFile)
 
-internal class WidgetPreviewCache(private val capacity: Int = 12) {
+internal class WidgetPreviewCache(capacity: Int = 12) : WidgetDocumentCache<WidgetPreviewKey, FileText>(capacity) {
+    // Standalone boards can include a much larger renderer. Keep their budget separate from file previews.
+    val genUi = WidgetDocumentCache<GenUiPreviewKey, GenUiPage.Ready>(capacity = 4)
+}
+
+internal open class WidgetDocumentCache<Key, Document : Any>(private val capacity: Int) {
     private data class Measurement(val width: Dp, val theme: WidgetTheme, val height: Dp)
 
-    private val recent = LinkedHashMap<WidgetPreviewKey, FileText>()
+    private val recent = LinkedHashMap<Key, Document>()
     // Heights are small. Keep them after the corresponding HTML is evicted.
-    private val measurements = LinkedHashMap<WidgetPreviewKey, Measurement>()
+    private val measurements = LinkedHashMap<Key, Measurement>()
 
-    operator fun get(key: WidgetPreviewKey): FileText? =
+    operator fun get(key: Key): Document? =
         recent.remove(key)?.also { recent[key] = it }
 
-    fun store(key: WidgetPreviewKey, document: FileText): FileText {
+    fun store(key: Key, document: Document): Document {
         recent.remove(key)
         recent[key] = document
         if (recent.size > capacity) recent.remove(recent.keys.first())
         return document
     }
 
-    fun height(key: WidgetPreviewKey, width: Dp, theme: WidgetTheme): Dp? {
+    fun height(key: Key, width: Dp, theme: WidgetTheme): Dp? {
         val measurement = measurements[key]?.takeIf { it.width == width && it.theme == theme } ?: return null
         measurements.remove(key)
         measurements[key] = measurement
         return measurement.height
     }
 
-    fun rememberHeight(key: WidgetPreviewKey, width: Dp, theme: WidgetTheme, height: Dp) {
+    fun rememberHeight(key: Key, width: Dp, theme: WidgetTheme, height: Dp) {
         measurements.remove(key)
         measurements[key] = Measurement(width, theme, height)
         if (measurements.size > 256) measurements.remove(measurements.keys.first())
     }
 
-    fun remove(key: WidgetPreviewKey) {
+    fun remove(key: Key) {
         recent.remove(key)
         measurements.remove(key)
     }

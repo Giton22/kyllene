@@ -3328,8 +3328,8 @@ internal fun AssistantReply(
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
     val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
     val widgetFiles = LocalWidgetFiles.current
-    val loadGenUi = widgetFiles?.loadGenUi
-    val showGenUi = loadGenUi != null && !message.streaming
+    val genUi = widgetFiles?.genUi
+    val showGenUi = genUi != null && !message.streaming
     val (withoutBoards, boards) = remember(message.text, showGenUi) {
         if (showGenUi) extractGenUiBoards(message.text) else message.text to emptyList()
     }
@@ -3420,10 +3420,10 @@ internal fun AssistantReply(
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
         if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key)
-        if (loadGenUi != null) {
+        if (genUi != null) {
             boards.forEach { boardId ->
                 key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
-                    GenUiBoard(boardId, loadGenUi)
+                    GenUiBoard(boardId, genUi, widgetFiles.cache.genUi, message.key)
                 }
             }
         }

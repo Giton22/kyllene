@@ -37,12 +37,20 @@ import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
+internal data class GenUiPreviewKey(val messageKey: String, val boardId: String)
+
 @Composable
-internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
-    var attempt by remember { mutableIntStateOf(0) }
+internal fun GenUiPageCard(
+    previewKey: GenUiPreviewKey,
+    source: GenUiBoardSource,
+    cache: WidgetDocumentCache<GenUiPreviewKey, GenUiPage.Ready>,
+    reload: Int,
+) {
+    var attempt by remember(reload) { mutableIntStateOf(0) }
     val theme = currentWidgetTheme()
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     BoxWithConstraints(
@@ -50,9 +58,21 @@ internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
             .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface]),
     ) {
         val width = maxWidth
-        key(attempt) {
-            val page by produceState<GenUiPage?>(null) {
-                value = withTimeoutOrNull(20_000) { load(boardId) } ?: GenUiPage.TimedOut
+        key(reload, attempt) {
+            val cached = remember { cache[previewKey] }
+            val page by produceState<GenUiPage?>(cached) {
+                if (cached == null) {
+                    val loaded = withTimeoutOrNull(20_000) {
+                        source.api.page(source.gateway, source.profile, previewKey.boardId)
+                    } ?: GenUiPage.TimedOut
+                    ensureActive()
+                    if (loaded is GenUiPage.Ready) cache.store(previewKey, loaded)
+                    value = loaded
+                }
+            }
+            val restored = remember(width, theme) { cache.height(previewKey, width, theme) }
+            var height by remember(width, theme) {
+                mutableStateOf(restored ?: (width * 0.625f).coerceIn(280.dp, 640.dp))
             }
             var browserFailure by remember(theme) { mutableStateOf<String?>(null) }
             val document = page
@@ -68,19 +88,26 @@ internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
                     stringResource(if (isDesktop) Res.string.chat_widget_retry_click else Res.string.chat_widget_retry_tap, problem),
                     style = Theme[typography][bodySmall],
                     color = Theme[colors][textTertiary],
-                    modifier = Modifier.fillMaxWidth().handCursor().clickable { attempt++ }.padding(12.dp),
+                    modifier = Modifier.fillMaxWidth().handCursor().clickable {
+                        cache.remove(previewKey)
+                        attempt++
+                    }.padding(12.dp),
                 )
                 document is GenUiPage.Ready -> {
                     val sizing = remember(document, theme, width) { WidgetHeightTracker() }
-                    var height by remember(sizing) { mutableStateOf((width * 0.625f).coerceIn(280.dp, 640.dp)) }
                     WidgetWebView(
                         document.html, theme, "Hermes GenUI",
                         Modifier.fillMaxWidth().height(height),
-                        onReport = { sizing.measuredHeight(it)?.let { measured -> height = measured.dp.coerceIn(160.dp, 640.dp) } },
+                        onReport = { report ->
+                            if (restored == null && report.contentHeight != null && report.viewportHeight != null) {
+                                sizing.measuredHeight(report)?.let { height = it.dp.coerceIn(160.dp, 640.dp) }
+                                cache.rememberHeight(previewKey, width, theme, height)
+                            }
+                        },
                         onFailure = { browserFailure = it },
                     )
                 }
-                else -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { Spinner() }
+                else -> Box(Modifier.fillMaxWidth().height(restored ?: 160.dp), contentAlignment = Alignment.Center) { Spinner() }
             }
         }
     }

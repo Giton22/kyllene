@@ -451,9 +451,7 @@ class ChatViewModel(
                     { previewFile(it, owner) },
                     { downloadFile(it, owner) },
                     cache,
-                    loadGenUi = genUiApi?.let { api ->
-                        { boardId -> api.page(owner.gateway.gatewayUrl, owner.profile, boardId) }
-                    },
+                    genUi = genUiApi?.let { GenUiBoardSource(it, owner.gateway.gatewayUrl, owner.profile) },
                 )
                 chat.state.map { ChatTranscript(it, files, owner, chat) }
             }
