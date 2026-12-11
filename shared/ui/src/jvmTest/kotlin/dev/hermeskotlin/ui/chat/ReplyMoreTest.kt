@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -46,6 +47,40 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ReplyMoreTest {
+    @Test
+    fun replyInThreadIsBetweenCopyAndMoreOnDesktopAndMobile() = runComposeUiTest {
+        val desktop = mutableStateOf(true)
+        var opened = 0
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalDesktopLayout provides desktop.value) {
+                    Box(Modifier.size(if (desktop.value) 680.dp else 360.dp, 400.dp).padding(16.dp)) {
+                        AssistantReply(
+                            message = ChatMessage.Assistant("reply", text = "Ready to review."),
+                            onBranch = {}, onRegenerate = null, last = true,
+                            onOpenReplyThread = { opened++ },
+                        )
+                    }
+                }
+            }
+        }
+
+        val copy = onNodeWithContentDescription("Copy")
+        val reply = onNodeWithContentDescription("Reply in thread")
+        val more = onNodeWithContentDescription("More")
+        repeat(2) {
+            val bounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(copy.getUnclippedBoundsInRoot().right <= bounds.left)
+            assertTrue(bounds.right <= more.getUnclippedBoundsInRoot().left)
+            if (it == 0) runOnIdle { desktop.value = false }
+        }
+        reply.performClick()
+        runOnIdle { assertEquals(1, opened) }
+        more.performClick()
+        onNodeWithText("Branch from here").assertIsDisplayed()
+        onNodeWithText("Reply in thread").assertDoesNotExist()
+    }
+
     @Test
     fun desktopReplyKeepsCopyMoreAndUsageOnOneRowAndRoutesTheMenuActions() = runComposeUiTest {
         val reading = mutableStateOf(false)

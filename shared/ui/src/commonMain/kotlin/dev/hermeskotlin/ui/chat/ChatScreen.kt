@@ -3587,7 +3587,7 @@ internal fun AssistantReply(
             }
         }
         val usage = message.usage?.takeIf { settings.showUsage && !message.streaming }
-        val actions = listOfNotNull(threadAction) + if (actionable) listOfNotNull(
+        val actions = if (actionable) listOfNotNull(
             onBranch?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
             onRegenerate?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
             onReadAloud?.takeIf { !reading && speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(text) } },
@@ -3595,7 +3595,7 @@ internal fun AssistantReply(
         val react = onReact.takeIf { !message.streaming && message.reactionRowId != null }
         val reaction = message.userReaction.takeUnless { message.streaming }
         val hasMore = actions.isNotEmpty() || react != null
-        if (copyable || usage != null || react != null || reaction != null || hasMore) {
+        if (copyable || threadAction != null || usage != null || reaction != null || hasMore) {
             var keysInside by remember { mutableStateOf(false) }
             var moreOpen by remember { mutableStateOf(false) }
             LaunchedEffect(hasMore) { if (!hasMore) moreOpen = false }
@@ -3616,6 +3616,7 @@ internal fun AssistantReply(
                     maxOf(size.labelledIconWidth(copyLabel), size.labelledIconWidth(LocalDesignWords.current.copied)) + 2.dp
                 } else 0.dp
                 val moreWidth = if (hasMore) ButtonSize.Small.labelledIconWidth(moreLabel) + 2.dp else 0.dp
+                val threadWidth = if (threadAction != null) iconSize + 2.dp else 0.dp
                 val usageMeasurer = rememberTextMeasurer()
                 val usageWidth = if (usageText != null) with(LocalDensity.current) {
                     usageMeasurer.measure(usageText, style = usageStyle, maxLines = 1, softWrap = false).size.width.toDp()
@@ -3630,7 +3631,7 @@ internal fun AssistantReply(
                     }
                 }
                 val playbackWidth = if (reading) (iconSize + 2.dp) * 2 else 0.dp
-                val labelled = copyWidth + moreWidth + usageWidth + badgeWidth + playbackWidth <= maxWidth
+                val labelled = copyWidth + threadWidth + moreWidth + usageWidth + badgeWidth + playbackWidth <= maxWidth
                 Row(
                     Modifier.fillMaxWidth().onFocusChanged { keysInside = it.hasFocus }.focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -3658,6 +3659,9 @@ internal fun AssistantReply(
                     if (copyable) Box(hidden.alpha(alpha)) {
                         if (labelled) CopyButton(copyText, visibleLabel = copyLabel)
                         else CopyButton(copyText, modifier = Modifier.size(iconSize), label = copyLabel)
+                    }
+                    if (threadAction != null) Box(hidden.alpha(alpha)) {
+                        ReplyAction(threadAction.icon, threadAction.label, threadAction.run, Modifier.size(iconSize))
                     }
                     if (reaction != null) ReplyReactionBadge(reaction)
                     if (hasMore) Box(hidden.alpha(alpha)) {
