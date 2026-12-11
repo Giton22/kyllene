@@ -1408,8 +1408,7 @@ class ChatViewModel(
                 RunningSend.Queue -> chat.submit(outgoing, attachments, queue = true)
                 RunningSend.StopAndSend -> {
                     val result = chat.stopAndSubmit(outgoing, attachments)
-                    // The stop drops what was queued behind the task; hand it back rather than lose it.
-                    result.dropped.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { giveBack(it.joinToString("\n\n")) }
+                    returnDropped(chat, result.dropped)
                     result.outcome
                 }
             }
@@ -1474,13 +1473,13 @@ class ChatViewModel(
 
     override fun interrupt() {
         val chat = session.value ?: return
-        viewModelScope.launch {
-            // Stop drops what was queued behind the task; hand it back rather than lose it.
-            val dropped = chat.interrupt().filter { it.isNotBlank() }
-            if (dropped.isEmpty()) return@launch
-            val typed = composer.text.toString()
-            composer.setTextAndPlaceCursorAtEnd(listOf(takeComments(dropped), typed).filter { it.isNotBlank() }.joinToString("\n\n"))
-        }
+        viewModelScope.launch { returnDropped(chat, chat.interrupt()) }
+    }
+
+    private suspend fun returnDropped(chat: ChatSession, dropped: List<String>) {
+        if (dropped.isEmpty()) return
+        val (comments, text) = unsend(dropped.filter { it.isNotBlank() }) { ++lastCommentId }
+        returnDraft(chat, text, comments = comments)
     }
 
     override fun editLastPrompt(key: String) {

@@ -1117,6 +1117,38 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun lateLegacyStopReturnsQueuedTextOnlyToItsOwnChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":true}"""
+                "prompt.submit" -> """{"status":"queued"}"""
+                "session.interrupt" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First")
+        vm.open(first)
+        vm.state.first { it.runtimeSessionId == "rt" && it.running }
+        vm.composer.setTextAndPlaceCursorAtEnd("queued")
+        vm.send(RunningSend.Queue)
+        vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
+        vm.interrupt()
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "session.interrupt" }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("unrelated")
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"interrupted"}}""")
+        runCurrent()
+        assertEquals("unrelated", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("queued", vm.composer.text.toString())
+    }
+
+    @Test
     fun rejectedSendRestoresTextAndFilesOnlyToTheOriginatingChat() = runTest(dispatcher) {
         val (vm, _) = viewModel(answer = { method ->
             when (method) {
