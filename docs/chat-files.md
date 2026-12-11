@@ -9,3 +9,5 @@ Open the top-right chat options in a regular chat or Bot Chat, then choose **Fil
 The screen uses the transcript's media parser. It keeps the latest occurrence of each source and avoids listing a generated image again when the reply echoes its path. Images open in the existing viewer. The file rows use the usual preview, save and share actions. External images wait for consent.
 
 The chat section reads the files from their original sources. A removed or expired source can leave an unavailable item in the browser.
+
+While Files is open, the grid keeps the 64 most recently used thumbnails in memory so scrolling back can reuse them. The full-size viewer loads the original separately.

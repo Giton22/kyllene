@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +49,6 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.components.fullMessageTime
 import dev.hermeskotlin.ui.components.uses24HourClock
 import dev.hermeskotlin.ui.resources.*
-import kotlinx.coroutines.sync.Semaphore
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -64,7 +62,7 @@ internal fun ChatFilesGrid(
     earlierFailed: Boolean,
     retryOnly: Boolean,
     loadThumbnail: suspend (String) -> ByteArray?,
-    thumbnailSlots: Semaphore,
+    thumbnails: ChatThumbnailCache,
     imageState: ReplyImageGalleryState,
     widgetFiles: WidgetFiles?,
     onOpenImage: (ViewerImage) -> Unit,
@@ -96,10 +94,11 @@ internal fun ChatFilesGrid(
         } else if (imagesTab) {
             items(saved, key = { "saved:${it.id}" }) { file ->
                 val image = remember(file) { ReplyMedia("device:${file.id}", file.name, isImage = true) }
-                key(file.modifiedAt) {
-                    ChatImageThumbnail(image, allowed = true, load = { file.readImage() }, slots = thumbnailSlots) {
-                        onOpenDeviceFile(file)
-                    }
+                ChatImageThumbnail(
+                    image, allowed = true, load = { file.readImage() },
+                    cache = thumbnails, thumbnailKey = ChatThumbnailKey("saved:${file.id}", file.modifiedAt),
+                ) {
+                    onOpenDeviceFile(file)
                 }
             }
         } else {
@@ -112,7 +111,10 @@ internal fun ChatFilesGrid(
         }
         if (imagesTab) {
             items(images, key = { "reply:${it.source}" }) { image ->
-                ChatImageThumbnail(image, imageState.isAllowed(image.source), loadThumbnail, thumbnailSlots) {
+                ChatImageThumbnail(
+                    image, imageState.isAllowed(image.source), loadThumbnail,
+                    thumbnails, ChatThumbnailKey("reply:${image.source}"),
+                ) {
                     imageState.chosenSource = image.source
                     onOpenImage(ViewerImage(image.name, source = image.source, gallery = ViewerGallery(images, imageState)))
                 }

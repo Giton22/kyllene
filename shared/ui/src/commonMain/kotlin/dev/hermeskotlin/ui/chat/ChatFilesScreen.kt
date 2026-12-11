@@ -62,7 +62,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
@@ -133,7 +132,7 @@ internal fun ChatFilesScreen(
     }
     val saved = local?.files?.filter { it.isImage == (tab == FilesTab.Images) }
     val imageState = remember(history) { ReplyImageGalleryState() }
-    val thumbnailSlots = remember { Semaphore(2) }
+    val thumbnails = remember(history) { ChatThumbnailCache() }
     val scope = rememberCoroutineScope()
     var viewing by remember(history) { mutableStateOf<ViewerImage?>(null) }
     var previewing by remember(history) { mutableStateOf<GatewayFile?>(null) }
@@ -202,7 +201,7 @@ internal fun ChatFilesScreen(
                             earlierFailed = snapshot?.failed == true,
                             retryOnly = retryOnly,
                             loadThumbnail = loadThumbnail,
-                            thumbnailSlots = thumbnailSlots,
+                            thumbnails = thumbnails,
                             imageState = imageState,
                             widgetFiles = widgetFiles,
                             onOpenImage = { viewing = it },

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,22 +57,26 @@ internal fun ChatImageThumbnail(
     image: ReplyMedia,
     allowed: Boolean,
     load: suspend (String) -> ByteArray?,
-    slots: Semaphore,
+    cache: ChatThumbnailCache,
+    thumbnailKey: ChatThumbnailKey,
     onOpen: () -> Unit,
 ) {
     val blocked = replyImageWebHost(image) != null && !allowed
-    val result by produceState<Thumbnail?>(null, image.source, blocked) {
-        // Only the scaled bitmap stays with the grid cell. A fast scroll must not load a row of originals at once.
-        value = if (blocked) null else slots.withPermit {
-            val bitmap = try {
-                val bytes = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(image.source) }
-                bytes?.let { withContext(Dispatchers.Default) { decodeImageBitmap(it, maxEdge = 360) } }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
+    val result by key(cache, thumbnailKey, blocked) {
+        val cached = if (blocked) null else cache.peek(thumbnailKey)?.let(::Thumbnail)
+        produceState(cached) {
+            if (!blocked) {
+                value = Thumbnail(cache.load(thumbnailKey) {
+                    try {
+                        val bytes = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(image.source) }
+                        bytes?.let { withContext(Dispatchers.Default) { decodeImageBitmap(it, maxEdge = 360) } }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                })
             }
-            Thumbnail(bitmap)
         }
     }
     val bitmap = result?.bitmap
@@ -102,3 +107,25 @@ internal fun ChatImageThumbnail(
 }
 
 private class Thumbnail(val bitmap: ImageBitmap?)
+
+internal data class ChatThumbnailKey(val source: String, val modifiedAt: Double? = null)
+
+/** Keeps scaled bitmaps across grid cells for one Files dialog. Originals stay outside the cache. */
+internal class ChatThumbnailCache(private val capacity: Int = 64) {
+    private val recent = LinkedHashMap<ChatThumbnailKey, ImageBitmap>()
+    private val slots = Semaphore(2)
+
+    fun peek(key: ChatThumbnailKey): ImageBitmap? = recent[key]
+
+    suspend fun load(key: ChatThumbnailKey, read: suspend () -> ImageBitmap?): ImageBitmap? =
+        reuse(key) ?: slots.withPermit {
+            reuse(key) ?: read()?.also { bitmap ->
+                recent.remove(key)
+                recent[key] = bitmap
+                if (recent.size > capacity) recent.remove(recent.keys.first())
+            }
+        }
+
+    private fun reuse(key: ChatThumbnailKey): ImageBitmap? =
+        recent.remove(key)?.also { recent[key] = it }
+}
