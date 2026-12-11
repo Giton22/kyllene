@@ -924,6 +924,10 @@ private fun Home(
                         pluginLabel = plugin.label
                     }
                 },
+                onOpenGenUiDashboard = { url, title ->
+                    pluginUrl = url
+                    pluginLabel = title
+                },
                 selectedRunning = chatState.running,
                 inboxLink = shownInboxLink,
                 onInboxLinkTaken = { link ->
