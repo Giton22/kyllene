@@ -1117,6 +1117,41 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun rejectedSendRestoresTextAndFilesOnlyToTheOriginatingChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "file.attach" -> """{"attached":true,"ref_text":"@file:/tmp/one.txt"}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.addAttachments(listOf(attachment("one")))
+        vm.send(null)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.composer.setTextAndPlaceCursorAtEnd("later")
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        vm.addAttachments(listOf(attachment("two")))
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertEquals("second", vm.composer.text.toString())
+        assertEquals(listOf("two"), vm.attachments.value.map { it.id })
+        vm.open(first)
+        runCurrent()
+        assertEquals("first\n\nlater", vm.composer.text.toString())
+        assertEquals(listOf("one"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
     fun matchingChatIdsKeepSeparateDraftsAcrossGatewaysAndProfiles() = runTest(dispatcher) {
         val drafts = DraftStore(InMemoryKeyValueStore())
         val (vm, _) = viewModel(drafts)

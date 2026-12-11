@@ -603,8 +603,10 @@ class ChatViewModel(
     /** The chat a draft belongs to: its stored session, which a new chat gets with its first reply. */
     private fun draftChat(target: ChatTarget): String? = state.value.storedSessionId ?: target.storedSessionId
 
-    private fun trayKey(target: ChatTarget, chat: String?) =
-        "${target.gateway.gatewayUrl}#${target.profile.orEmpty()}#${chat ?: DraftStore.NEW_CHAT}"
+    private fun trayKey(target: ChatTarget, chat: String?) = trayKey(target.gateway.gatewayUrl, target.profile, chat)
+
+    private fun trayKey(gateway: GatewayUrl, profile: String?, chat: String?) =
+        "$gateway#${profile.orEmpty()}#${chat ?: DraftStore.NEW_CHAT}"
 
     /**
      * Saves [text] as the draft of [target]'s chat. Once a new chat has its stored session, the draft
@@ -1413,11 +1415,32 @@ class ChatViewModel(
             }
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
-            if (outcome == SendOutcome.NotSent) {
-                giveBack(text)
-                _attachments.update { attachments + it }
-                _comments.update { comments + it }
-            }
+            if (outcome == SendOutcome.NotSent) returnDraft(chat, text, attachments, comments)
+        }
+    }
+
+    /** A refusal can arrive after another chat has taken the composer. */
+    private suspend fun returnDraft(
+        chat: ChatSession,
+        text: String,
+        files: List<OutgoingAttachment> = emptyList(),
+        comments: List<PendingComment> = emptyList(),
+    ) {
+        val id = chat.state.value.storedSessionId
+        val current = session.value
+        if (chat === current || (id != null && current?.gateway == chat.gateway &&
+                current.profile == chat.profile && current.state.value.storedSessionId == id)) {
+            giveBack(text)
+            _attachments.update { files + it }
+            _comments.update { comments + it }
+            return
+        }
+        val key = trayKey(chat.gateway, chat.profile, id)
+        if (files.isNotEmpty()) trays[key] = files + trays[key].orEmpty()
+        if (comments.isNotEmpty()) commentTrays[key] = comments + commentTrays[key].orEmpty()
+        if (text.isNotBlank()) {
+            val later = drafts.get(chat.gateway, id, chat.profile)
+            drafts.set(chat.gateway, id, listOfNotNull(text, later).joinToString("\n\n"), chat.profile)
         }
     }
 
@@ -1432,7 +1455,7 @@ class ChatViewModel(
                 // Stopping someone's run from a box in another app is too much; it waits its turn instead.
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
-            if (outcome == SendOutcome.NotSent) giveBack(text)
+            if (outcome == SendOutcome.NotSent) returnDraft(chat, text)
         }
     }
 
