@@ -57,6 +57,8 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeIn
@@ -202,6 +204,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -2536,10 +2539,11 @@ private fun Messages(
                     }
                 },
         )
+        val reduceMotion = !isDesktop && scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
         AnimatedVisibility(
             visible = awayFromBottom,
-            enter = fadeIn() + scaleIn(),
-            exit = fadeOut() + scaleOut(),
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + scaleIn(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
                 .padding(bottom = 12.dp + controlsInset - if (controlHaze != null) TranscriptControlRim else 0.dp),
         ) {
@@ -2552,7 +2556,13 @@ private fun Messages(
                     onClick = {
                         readerNavigated = true
                         scope.launch {
-                            listState.animateToEnd()
+                            if (reduceMotion) {
+                                val last = listState.layoutInfo.totalItemsCount - 1
+                                if (last < 0) return@launch
+                                listState.scrollToItem(last, LIST_END)
+                            } else {
+                                listState.animateToEnd()
+                            }
                             pinned = true
                         }
                     },
@@ -2563,7 +2573,7 @@ private fun Messages(
                         .clip(shape)
                         .background(if (newBelow) Theme[colors][accent] else Theme[colors][surfaceElevated])
                         .border(1.dp, if (newBelow) Theme[colors][accent] else Theme[colors][strokeStrong], shape)
-                        .animateContentSize(),
+                        .then(if (reduceMotion) Modifier else Modifier.animateContentSize()),
                     indication = rememberHoverIndication(Theme[colors][textColor]),
                 ) {
                     // Says "New reply" when something arrived below, not only by the arrow.
