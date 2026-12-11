@@ -78,6 +78,24 @@ class GatewayRepositoryTest {
     }
 
     @Test
+    fun theAddressForItsOwnNetworkIsKeptThroughASignInAndClearedByBlank() = runTest {
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(home)
+        repo.setLocalUrl(home.url, "http://hermes.lan")
+
+        assertEquals("http://hermes.lan", repo.all().find(home.url)?.localUrl)
+        assertEquals(GatewayUrl.parse("http://hermes.lan"), repo.all().find(home.url)?.localGatewayUrl)
+        // A sign-in hands over a copy taken before the setting existed; it must not undo it.
+        repo.save(home)
+        assertEquals("http://hermes.lan", repo.all().find(home.url)?.localUrl)
+        // Blank, or the public address itself, goes back to none.
+        repo.setLocalUrl(home.url, "  ")
+        assertNull(repo.all().find(home.url)?.localUrl)
+        repo.setLocalUrl(home.url, home.url)
+        assertNull(repo.all().find(home.url)?.localUrl)
+    }
+
+    @Test
     fun aBlankNameShowsTheAddress() = runTest {
         val repo = GatewayRepository(InMemoryKeyValueStore())
         repo.save(work.copy(name = "Work"))

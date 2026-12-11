@@ -329,6 +329,7 @@ private fun Routes() {
     val openingCall by app.openingCall.collectAsStateWithLifecycle()
 
     val choices by app.gatewayChoices.collectAsStateWithLifecycle()
+    val connectedAt by app.connectedAt.collectAsStateWithLifecycle()
     var gatewaysOpen by remember { mutableStateOf(false) }
     val shortcuts = LocalShortcuts.current
     val boundChat = remember { mutableStateOf<ChatViewModel?>(null) }
@@ -463,6 +464,7 @@ private fun Routes() {
         visible = gatewaysOpen,
         choices = choices,
         activeUrl = (route as? Route.Chat)?.gateway?.url ?: (route as? Route.SignIn)?.gateway?.url,
+        connectedAt = connectedAt,
         onDismiss = { gatewaysOpen = false },
         onSwitch = app::switchGateway,
         onAdd = app::addGateway,
@@ -471,6 +473,7 @@ private fun Routes() {
         onRemove = app::removeGateway,
         onSetClientCert = app::setClientCert,
         onSetSameMachine = app::setSameMachine,
+        onSetLocalUrl = app::setLocalUrl,
     )
 }
 

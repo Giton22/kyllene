@@ -165,6 +165,14 @@ class AppViewModel(
 
     private var newChatCount = 0L
 
+    private val _connectedAt = MutableStateFlow<String?>(null)
+
+    /**
+     * The address the live socket is on, while one is connected: a gateway's own-network address while the device is
+     * on that network, else its public one. Null when nothing is connected.
+     */
+    val connectedAt: StateFlow<String?> = _connectedAt.asStateFlow()
+
     private val _failedOver = MutableStateFlow<FailoverNotice?>(null)
 
     /** The last move to another address for the same machine, until it's been shown. */
@@ -249,12 +257,13 @@ class AppViewModel(
             val saved = list.current ?: list.primary?.also { gateways.select(it.url) }
             _route.value = when {
                 saved == null -> Route.Connect()
-                auth.hasStoredSession(saved.gatewayUrl) -> home(saved).also { connection.start(saved.gatewayUrl) }
+                auth.hasStoredSession(saved.gatewayUrl) -> home(saved).also { connection.start(saved) }
                 else -> Route.SignIn(saved)
             }
         }
         viewModelScope.launch {
             connection.state.collect { state ->
+                _connectedAt.value = (state as? ConnectionState.Connected)?.reachedAt?.value
                 if (state is ConnectionState.SessionExpired) onSessionExpired()
                 // One move at a time; the next waits for the new address's own misses, and none starts while
                 // another gateway transition is in progress.
@@ -374,7 +383,7 @@ class AppViewModel(
             certs.clear()
             if (saved.clientCertAlias != null) certs.changed(saved.gatewayUrl.host)
             sessionsChanged.update { it + 1 }
-            connection.start(saved.gatewayUrl)
+            connection.start(saved)
             _route.value = home(saved)
             // Only here, after a sign-in: a reconnect or a switch to a gateway still signed in to never asks.
             backupOffers.signedIn(saved.gatewayUrl)
@@ -409,7 +418,7 @@ class AppViewModel(
             // A pick for the address abandoned would otherwise shadow saved gateways on its host until restart.
             certs.clear()
             val current = gateways.current() ?: return@launchTransition
-            _route.value = if (auth.hasStoredSession(current.gatewayUrl)) home(current).also { connection.start(current.gatewayUrl) }
+            _route.value = if (auth.hasStoredSession(current.gatewayUrl)) home(current).also { connection.start(current) }
             else Route.SignIn(current)
         }
     }
@@ -450,6 +459,17 @@ class AppViewModel(
     /** Saves [gateway] as the same machine as [other], which the app moves to when it stops answering; null for none. */
     fun setSameMachine(gateway: SavedGateway, other: SavedGateway?) {
         viewModelScope.launch { gateways.setGroup(gateway.url, other?.url) }
+    }
+
+    /**
+     * Picks the address [gateway] is reached at on its own network; blank goes back to the public one everywhere.
+     * Where the app connects just changed, so the socket moves with it when this is the gateway in use.
+     */
+    fun setLocalUrl(gateway: SavedGateway, localUrl: String?) {
+        viewModelScope.launch {
+            gateways.setLocalUrl(gateway.url, localUrl)
+            gateways.current()?.takeIf { it.url == gateway.url }?.let { connection.start(it) }
+        }
     }
 
     /** Picks the client certificate to present to [gateway]; a null [alias] goes back to presenting none. */
@@ -807,7 +827,7 @@ class AppViewModel(
             target != null -> Route.Chat(target.also(::followBotChat))
             else -> buildHome(gateway, loaded!!)
         }
-        if (signedIn) connection.start(gateway.gatewayUrl)
+        if (signedIn) connection.start(gateway)
         return true
     }
 
