@@ -133,7 +133,7 @@ class ScheduledViewModel(
         val owner = owner
         viewModelScope.launch {
             val result = api.jobs(url)
-            if (this@ScheduledViewModel.owner != owner) return@launch
+            if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(

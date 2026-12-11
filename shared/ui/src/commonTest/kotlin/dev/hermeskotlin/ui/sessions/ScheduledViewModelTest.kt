@@ -62,7 +62,7 @@ class ScheduledViewModelTest {
     private var createdBody: String? = null
     private var updatedBody: String? = null
 
-    private fun viewModel(): ScheduledViewModel {
+    private fun viewModel(jobs: suspend (String) -> String = { jobsBody }): ScheduledViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
@@ -83,7 +83,7 @@ class ScheduledViewModelTest {
                     updatedBody = request.body.toByteArray().decodeToString()
                     respond("""{"id":"a1","name":"Briefing","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}""", HttpStatusCode.OK, json)
                 }
-                request.url.encodedPath == "/api/cron/jobs" -> respond(jobsBody, HttpStatusCode.OK, json)
+                request.url.encodedPath == "/api/cron/jobs" -> respond(jobs(request.url.host), HttpStatusCode.OK, json)
                 request.url.encodedPath.endsWith("/runs") -> respond("""{"runs":[]}""", HttpStatusCode.OK, json)
                 else -> respond("""{"targets":[]}""", HttpStatusCode.OK, json)
             }
@@ -108,6 +108,21 @@ class ScheduledViewModelTest {
         {"id":"r3","name":"Somebody else's","prompt":"y","profile":"researcher","schedule":{"kind":"cron","expr":"0 9 * * *"}},
         {"id":"a1","name":"Briefing","prompt":"Brief me","profile":"default","schedule":{"kind":"cron","expr":"0 9 * * *"}}
     ]"""
+
+    @Test
+    fun previousGatewayCannotReplaceCurrentJobs() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel { host ->
+            if (host == "hermes.example.ts.net") gate.await()
+            jobsBody.replace("Briefing", host)
+        }
+        vm.bind(gateway)
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        assertEquals("other.example.ts.net", vm.awaitLoaded().jobs.single().name)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("other.example.ts.net", vm.state.value.jobs.single().name)
+    }
 
     @Test
     fun aBotsPageListsOnlyItsRoutines() = runTest(dispatcher) {
