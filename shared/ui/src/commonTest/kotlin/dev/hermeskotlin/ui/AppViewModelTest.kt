@@ -631,6 +631,29 @@ class AppViewModelTest {
     }
 
     @Test
+    fun theGatewayInUseAskedForLeavesACallThatIsOpening() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        runCurrent()
+        sessionGate = CompletableDeferred()
+        callSettings.update { it.copy(callTargets = mapOf(home.url to CallTarget(sessionId = "s1"))) }
+        links.follow(AppLink.VoiceChat)
+        runCurrent()
+        assertTrue(vm.openingCall.value)
+
+        links.openGateway(home.url)
+        runCurrent()
+
+        assertNull(links.pendingGateway.value)
+        assertTrue(vm.openingCall.value)
+        sessionGate!!.complete(Unit)
+        runCurrent()
+        assertFalse(vm.openingCall.value)
+    }
+
+    @Test
     fun aGatewayRemovedSinceIsLetGo() = runTest {
         gateways.save(home)
         signedIn(home)

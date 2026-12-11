@@ -273,12 +273,13 @@ class AppViewModel(
             _route.collect { cancelPendingCall() }
         }
         // A gateway asked for from outside (the home-screen widget): switched to once the app knows where it is. One
-        // since removed is let go.
+        // since removed is let go, and the one already open stays as it is, with a call that is opening.
         viewModelScope.launch {
             combine(links.pendingGateway, _route) { url, route -> url?.takeIf { route !is Route.Loading } }
                 .filterNotNull()
                 .collect { url ->
                     links.consumeGateway(url)
+                    if (url == signedInGateway()?.url) return@collect
                     gateways.all().find(url)?.let(::switchGateway)
                 }
         }
