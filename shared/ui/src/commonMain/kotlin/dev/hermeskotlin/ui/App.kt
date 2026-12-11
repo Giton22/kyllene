@@ -1201,12 +1201,18 @@ private fun Home(
 
     if (settingsOpen) {
         TimeOpening("settings")
+        val choices by app.gatewayChoices.collectAsStateWithLifecycle()
         SettingsScreen(
             gateway = route.gateway,
             botFaces = faces,
             onBack = { settingsOpen = false },
             onSignOut = app::signOut,
             onOpenGateways = onOpenGateways,
+            primary = route.gateway.url == choices.list.primary?.url,
+            onSetPrimary = app::setPrimaryGateway,
+            onRenameGateway = app::renameGateway,
+            onSetClientCert = app::setClientCert,
+            onRemoveGateway = app::removeGateway,
             profile = chatsProfile,
             onRegisterVaultClose = { closeVaultForm = it },
         )
