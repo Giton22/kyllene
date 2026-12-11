@@ -55,6 +55,12 @@ enum class VoicePause(val millis: Long) {
 enum class DictationEngine { Device, Gateway }
 
 /**
+ * What the Android digital assistant gesture opens: the floating [Panel] over the current app, or a
+ * fresh full-duplex [VoiceChat] in the active gateway and profile.
+ */
+enum class AssistantLaunch { Panel, VoiceChat }
+
+/**
  * What a message sent while a reply is running does: [Steer] slips it into the running turn (the model
  * reads it after its current tool call), [Queue] holds it for the next turn, [StopAndSend] stops the
  * reply and sends it as a fresh turn.
@@ -135,6 +141,9 @@ data class AppSettings(
     val dictation: Boolean = true,
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
+    /** Android: what invoking the digital assistant opens; defaults to the overlay panel. */
+    @PhoneOnly
+    val assistantLaunch: AssistantLaunch = AssistantLaunch.Panel,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     /**

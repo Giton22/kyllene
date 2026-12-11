@@ -362,7 +362,8 @@ private fun Routes() {
         } else false
     }
     LaunchedEffect((route as? Route.Chat)?.target) {
-        if ((route as? Route.Chat)?.target?.draft?.start == DraftStart.VoiceChat) gatewaysOpen = false
+        val draftStart = (route as? Route.Chat)?.target?.draft?.start
+        if (draftStart == DraftStart.VoiceChat || draftStart == DraftStart.FreshVoiceChat) gatewaysOpen = false
     }
 
     PlatformBackHandler(enabled = (route as? Route.SignIn)?.adding == true || (route as? Route.Connect)?.canCancel == true) { app.back() }

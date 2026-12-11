@@ -126,6 +126,11 @@
     <string name="settings_suggestions_install_row">Install Next Prompt on the gateway</string>
     <string name="settings_dictation">Dictation</string>
     <string name="settings_dictation_detail">A mic in the composer to talk instead of type. Off, the model name gets its room.</string>
+    <string name="settings_assistant_launch">Digital assistant</string>
+    <string name="settings_assistant_launch_panel">Opens the assistant panel over the current app, with optional screen context.</string>
+    <string name="settings_assistant_launch_voice">Starts a fresh voice conversation right away, or returns to one already on.</string>
+    <string name="settings_assistant_mode_panel">Panel</string>
+    <string name="settings_assistant_mode_voice">Voice chat</string>
     <string name="settings_dictate_with">Dictate with</string>
     <string name="settings_dictate_device">The phone’s speech recognizer writes as you talk. Falls back to the gateway on a phone without one.</string>
     <string name="settings_dictate_gateway">The profile’s speech-to-text on the gateway, once you stop talking.</string>
