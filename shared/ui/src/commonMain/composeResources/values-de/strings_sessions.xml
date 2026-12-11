@@ -183,6 +183,11 @@
     <string name="sessions_not_connected">Nicht verbunden.</string>
     <string name="sessions_cant_make_folders">Dieser Build kann keine Ordner anlegen.</string>
     <string name="sessions_project_change_failed">Das Projekt konnte nicht geändert werden.</string>
+    <string name="sessions_files">Dateien</string>
+    <string name="sessions_files_failed">Dieser Ordner konnte nicht gelesen werden</string>
+    <string name="sessions_files_empty">Dieser Ordner ist leer</string>
+    <string name="sessions_files_empty_detail">Dateien, die der Agent hier schreibt, erscheinen in dieser Liste.</string>
+    <string name="sessions_files_more">Einige Einträge fehlen: Der Ordner ist zu groß für die Dateiliste des Gateways.</string>
 
     <!-- Account and profiles -->
     <string name="sessions_signed_in">Angemeldet</string>

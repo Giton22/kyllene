@@ -183,6 +183,11 @@
     <string name="sessions_not_connected">Non connecté.</string>
     <string name="sessions_cant_make_folders">Cette version ne peut pas créer de dossiers.</string>
     <string name="sessions_project_change_failed">Impossible de modifier le projet.</string>
+    <string name="sessions_files">Fichiers</string>
+    <string name="sessions_files_failed">Impossible de lire ce dossier</string>
+    <string name="sessions_files_empty">Ce dossier est vide</string>
+    <string name="sessions_files_empty_detail">Les fichiers que l’agent écrit ici apparaissent dans cette liste.</string>
+    <string name="sessions_files_more">Certaines entrées manquent : ce dossier est trop volumineux pour la liste de fichiers de la gateway.</string>
 
     <!-- Account and profiles -->
     <string name="sessions_signed_in">Connecté</string>

@@ -331,5 +331,54 @@ class ProjectsApiTest {
         assertEquals(FolderListing(emptyList()), ProjectsApi.parseFolders(null))
     }
 
+    @Test
+    fun browseListsFilesAndFoldersWithTheFoldersFirst() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.answer = {
+            """{"items":[
+              {"display":"README.md","meta":""},
+              {"display":"sources/","meta":"dir"},
+              {"display":"index.json","meta":""},
+              {"display":"notes/","meta":"dir"}
+            ]}""".replace("\n", "")
+        }
+        val api = ProjectsApi(fake.start())
+
+        val contents = api.browse("work", "/srv/herald")
+        assertEquals(
+            listOf(PathEntry("notes", true), PathEntry("sources", true), PathEntry("index.json", false), PathEntry("README.md", false)),
+            contents.entries,
+        )
+        assertFalse(contents.more)
+        // The folder itself is asked for, so every entry in it comes back, not only those matching a typed word.
+        val sent = fake.sent("complete.path").single().params
+        assertEquals("/srv/herald/", sent["word"]?.jsonPrimitive?.content)
+        assertEquals("work", sent["profile"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun aFullBrowsePageIsAskedAgainByFirstLetterDotFilesIncluded() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        val dotFiles = (1..ProjectsApi.FOLDER_PAGE).joinToString(",") { """{"display":".f$it","meta":""}""" }
+        fake.answer = { call ->
+            when (call.params["word"]?.jsonPrimitive?.content) {
+                "/srv/" -> """{"items":[$dotFiles]}"""
+                "/srv/s" -> """{"items":[{"display":"src/","meta":"dir"},{"display":"setup.sh","meta":""}]}"""
+                "/srv/b" -> call.error(5021, "listing failed")
+                else -> """{"items":[]}"""
+            }
+        }
+        val api = ProjectsApi(fake.start())
+
+        // A letter whose page fails ("b") leaves the others to show; the dot-files came with the first page.
+        val contents = api.browse(null, "/srv/")
+        assertTrue(contents.more)
+        assertEquals("src", contents.entries.first().name)
+        assertTrue(contents.entries.first().dir)
+        assertTrue(contents.entries.any { it.name == ".f1" })
+        assertTrue(contents.entries.any { it.name == "setup.sh" })
+        assertEquals(contents.entries.size, contents.entries.distinctBy { it.name }.size)
+    }
+
     private val JsonObject.params get() = getValue("params").jsonObject
 }

@@ -183,6 +183,11 @@
     <string name="sessions_not_connected">Nincs kapcsolat.</string>
     <string name="sessions_cant_make_folders">Ez a változat nem tud mappát létrehozni.</string>
     <string name="sessions_project_change_failed">Nem sikerült módosítani a projektet.</string>
+    <string name="sessions_files">Fájlok</string>
+    <string name="sessions_files_failed">Nem sikerült beolvasni ezt a mappát</string>
+    <string name="sessions_files_empty">Ez a mappa üres</string>
+    <string name="sessions_files_empty_detail">Az itt írt fájlok ebben a listában jelennek meg.</string>
+    <string name="sessions_files_more">Néhány bejegyzés hiányzik: a mappa túl nagy a gateway fájllistájához.</string>
 
     <!-- Account and profiles -->
     <string name="sessions_signed_in">Bejelentkezve</string>
