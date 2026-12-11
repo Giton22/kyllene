@@ -39,6 +39,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -125,6 +126,7 @@ import dev.hermeskotlin.designsystem.components.commitComposingOnEnter
 import dev.hermeskotlin.ui.chat.DictationButton
 import dev.hermeskotlin.ui.chat.DockShadow
 import dev.hermeskotlin.ui.chat.InputRequestPanel
+import dev.hermeskotlin.ui.KeepScreenOn
 import dev.hermeskotlin.ui.chat.ProvideReplySpeaker
 import dev.hermeskotlin.ui.chat.ReplyHeader
 import dev.hermeskotlin.ui.chat.SendButton
@@ -141,6 +143,7 @@ import dev.hermeskotlin.ui.chat.userBubbleShape
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.briefError
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonObject
 import org.koin.compose.koinInject
@@ -236,6 +239,15 @@ internal data class AssistantCardState(
 )
 
 /** What the card does: [AssistantPanelModel]'s calls, or nothing in a preview. */
+/**
+ * Over the lock screen, Android puts the screen out five seconds after the key press, and the panel with it: what was
+ * being said is lost. The screen stays on while the panel listens and while the answer is being written. It goes back
+ * to the normal timeout while the turn waits on the person (an approval or a question), and when the connection is
+ * gone, which can leave a turn marked running.
+ */
+internal fun holdsScreen(listening: Boolean, chat: ChatState, connection: ConnectionState): Boolean =
+    listening || chat.running && chat.inputRequests.isEmpty() && connection is ConnectionState.Connected
+
 internal interface AssistantActions {
     val composer: TextFieldState
     fun send()
@@ -266,6 +278,19 @@ private fun Card(
     val dictation by model.voice.dictation.collectAsState()
     val shows by model.shows.collectAsState()
     val speaker by model.speaker.collectAsState()
+    val reading by model.voice.reading.collectAsState()
+    val answerPending by model.answerPending.collectAsState()
+    // Also while a spoken question's answer is on its way or read aloud. An approval or a question asked on the way
+    // ends the wait for the answer, so it lets the screen time out here too. Paused for a minute, the reading may wait
+    // for good, so the screen goes dark as usual, as in the chat; a moment of other audio pausing it doesn't.
+    val pausedForGood by produceState(false, reading.paused) {
+        value = false
+        if (reading.paused) {
+            delay(60_000)
+            value = true
+        }
+    }
+    KeepScreenOn(holdsScreen(dictation.active, chat, connection) || answerPending || reading.key != null && !pausedForGood)
 
     // Calling the assistant up is asking to talk: listen straight away, on every call-up, when the app may.
     if (phase == AssistantPhase.Ready) {

@@ -36,6 +36,7 @@ import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.voice.DeviceDictation
+import dev.hermeskotlin.core.voice.ReadAloudKeepAlive
 import dev.hermeskotlin.ui.assistant.AssistantPanel
 import dev.hermeskotlin.ui.assistant.AssistantPanelModel
 import kotlinx.coroutines.CoroutineScope
@@ -87,6 +88,8 @@ class HeraldAssistSession(context: Context) :
             deviceDictation = get<DeviceDictation>(),
             bots = get<BotsApi>(),
             profileRoster = get<ProfilesApi>(),
+            readAloudKeepAlive = get<ReadAloudKeepAlive>(),
+            ui = Dispatchers.Main.immediate,
         ) { region ->
             screenshot?.let { shot -> withContext(Dispatchers.Default) { runCatching { ScreenReader.crop(shot, region) }.getOrNull() } }
         }
@@ -136,6 +139,8 @@ class HeraldAssistSession(context: Context) :
         super.onHide()
         get<AppVisibility>().assistantShown(false)
         model.voice.cancelDictation()
+        // Closing the assistant stops its voice too.
+        model.stopSpeaking()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
     }
 
