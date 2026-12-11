@@ -39,8 +39,11 @@ data class Bot(
     val metaBlock: JsonObject get() = uiMeta?.get(BotMeta.KEY) as? JsonObject ?: JsonObject(emptyMap())
 
     /** The `hermes-bots` revision a write must name, or null on a gateway without compare-and-swap. */
-    val metaRevision: Int?
-        get() = uiMetaRevisions?.let { (it[BotMeta.KEY] as? JsonPrimitive)?.takeUnless { p -> p.isString }?.content?.toIntOrNull() ?: 0 }
+    val metaRevision: Int? get() = metaRevision(BotMeta.KEY)
+
+    internal fun metaRevision(key: String): Int? = uiMetaRevisions?.let {
+        (it[key] as? JsonPrimitive)?.takeUnless { value -> value.isString }?.content?.toIntOrNull() ?: 0
+    }
 
     /** Desktop's look and title for this bot (`ui_meta["hermes-bots"]`); every field may be missing. */
     val meta: BotMeta get() = BotMeta.of(uiMeta?.get(BotMeta.KEY))

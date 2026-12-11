@@ -20,6 +20,8 @@ import kotlinx.serialization.json.put
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 /** The gateway calls behind Bot Mode, over the dashboard socket like Desktop's plugin makes them. */
 class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
@@ -83,12 +85,36 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
      * revision so a concurrent edit from Desktop isn't overwritten; a lost race reads again and retries.
      */
     suspend fun updateMeta(name: String, changes: Map<String, JsonElement?>) {
+        updateMeta(client(), name, BotMeta.KEY) { block ->
+            JsonObject((block + changes.mapValues { it.value ?: JsonNull }).filterValues { it !is JsonNull })
+        }
+    }
+
+    @OptIn(ExperimentalTime::class)
+    suspend fun dismissRoutineFailure(gateway: GatewayUrl, name: String, jobKey: String, occurrence: String) {
+        val connected = connection.state.value as? ConnectionState.Connected
+        if (connected?.gateway != gateway) throw RpcException(0, "The gateway is disconnected.")
+        updateMeta(connected.client, name, ROUTINE_DISMISSALS_META_KEY) { block ->
+            val previous = (block[jobKey] as? JsonPrimitive)?.contentOrNull
+            // Another device may already have dismissed a newer run of this same job.
+            val previousAt = previous?.let { runCatching { Instant.parse(it.substringAfter(':')) }.getOrNull() }
+            val occurrenceAt = Instant.parse(occurrence.substringAfter(':'))
+            if (previousAt != null && previousAt > occurrenceAt) block
+            else JsonObject(block + (jobKey to JsonPrimitive(occurrence)))
+        }
+    }
+
+    private suspend fun updateMeta(
+        client: JsonRpcClient,
+        name: String,
+        key: String,
+        update: (JsonObject) -> JsonObject,
+    ) {
         repeat(UI_META_ATTEMPTS) {
-            val bot = roster().bots.firstOrNull { it.name == name } ?: throw RpcException(4064, "No bot named $name.")
-            val merged = JsonObject(
-                (bot.metaBlock + changes.mapValues { it.value ?: JsonNull }).filterValues { it !is JsonNull },
-            )
-            if (client().writeUiMeta(name, BotMeta.KEY, merged, bot.metaRevision, refused = "The gateway didn't save it.")) return
+            val bot = roster(client).bots.firstOrNull { it.name == name } ?: throw RpcException(4064, "No bot named $name.")
+            val block = bot.uiMeta?.get(key) as? JsonObject ?: JsonObject(emptyMap())
+            val updated = update(block)
+            if (updated == block || client.writeUiMeta(name, key, updated, bot.metaRevision(key), refused = "The gateway didn't save it.")) return
         }
         throw RpcException(0, "Changed elsewhere at the same time. Try again.")
     }
@@ -328,3 +354,5 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
         private fun currentTimeMillis(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
     }
 }
+
+const val ROUTINE_DISMISSALS_META_KEY = "kyllene-routine-dismissals"
