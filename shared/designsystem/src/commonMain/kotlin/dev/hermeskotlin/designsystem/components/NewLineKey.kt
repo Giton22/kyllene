@@ -11,5 +11,9 @@ import androidx.compose.ui.Modifier
  * with [TextFieldState.edit], which does restart it. Otherwise, and on the desktop, Enter goes on as before.
  * Goes on a multi-line field's own modifier; [TextField] has it already. Give it the field's [inputTransformation]
  * too, since an edit made this way skips it.
+ *
+ * Consumed only while a word is actually being typed: when the composing text is blank — the auto-space a
+ * keyboard keeps after finishing a word, or an empty region — Enter is left to the keyboard, which types the
+ * line break itself (#692).
  */
 expect fun Modifier.commitComposingOnEnter(state: TextFieldState, inputTransformation: InputTransformation? = null): Modifier
