@@ -10,6 +10,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
@@ -661,7 +663,10 @@ private fun ChoiceRow(choice: String, question: ClarifyQuestion, selected: Boole
             .clip(shape)
             .background(if (selected) Theme[colors][accentSoft] else Theme[colors][input], shape)
             .handCursor()
-            .clickable(role = if (question.multiSelect) Role.Checkbox else Role.RadioButton, onClick = onClick)
+            .then(
+                if (question.multiSelect) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() }
+                else Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
