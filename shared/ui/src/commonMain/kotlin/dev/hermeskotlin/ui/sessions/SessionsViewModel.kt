@@ -1203,8 +1203,8 @@ class SessionsViewModel(
         applyProject: (List<SessionSummary>) -> List<SessionSummary> = apply,
         onSuccess: () -> Unit = {},
     ) {
-        val url = gateway?.gatewayUrl ?: return
-        val profile = profile
+        val scope = bound.value ?: return
+        val (url, profile) = scope
         val before = _state.value
         _state.update {
             it.withSessions(apply(it.sessions)).copy(
@@ -1214,6 +1214,7 @@ class SessionsViewModel(
         }
         viewModelScope.launch {
             val result = call(url, profile)
+            if (bound.value != scope) return@launch
             if (result is ApiResult.Success) {
                 onSuccess()
             } else {

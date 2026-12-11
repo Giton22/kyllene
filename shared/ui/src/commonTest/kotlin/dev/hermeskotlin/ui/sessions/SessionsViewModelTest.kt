@@ -1329,6 +1329,26 @@ class SessionsViewModelTest {
     }
 
     @Test
+    fun failedPinDoesNotRestoreAnotherGatewaysChats() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var rows = """{"id":"a","title":"Alpha"}"""
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.ServiceUnavailable,
+            rowsNow = { rows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        vm.togglePinned(vm.awaitLoaded().sessions.single())
+        rows = """{"id":"b","title":"Beta"}"""
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        assertEquals("b", vm.awaitLoaded().sessions.single().id)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("b", vm.state.value.sessions.single().id)
+        assertNull(vm.state.value.message)
+    }
+
+    @Test
     fun lateAccountNameDoesNotReplaceCurrentGatewayUser() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val vm = viewModel(accountName = { host ->
