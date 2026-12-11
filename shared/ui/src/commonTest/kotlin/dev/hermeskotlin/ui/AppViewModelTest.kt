@@ -65,10 +65,12 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -621,11 +623,31 @@ class AppViewModelTest {
         signedIn(home)
         signedIn(work)
         lastChats.set(home.gatewayUrl, LastChat("h1"))
-        // Asked for before the app knows where it is: it waits through Loading.
-        links.openGateway(home.url)
         val vm = viewModel()
+        vm.awaitChat(work)
+
+        links.openGateway(home.url)
 
         assertEquals("h1", vm.awaitChat(home).target.storedSessionId)
+        assertEquals(home, gateways.current())
+        assertNull(links.pendingGateway.value)
+    }
+
+    @Test
+    fun aGatewayAskedForBeforeTheAppIsUpIsWhereItStarts() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        gateways.save(work)
+        signedIn(home)
+        signedIn(work)
+        links.openGateway(home.url)
+        val vm = viewModel()
+        val seen = mutableListOf<Route>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.route.toList(seen) }
+        advanceUntilIdle()
+
+        // Never the gateway it was left on, on the way.
+        assertEquals(listOf(home.url), seen.filterIsInstance<Route.Chat>().map { it.gateway.url }.distinct())
         assertEquals(home, gateways.current())
         assertNull(links.pendingGateway.value)
     }

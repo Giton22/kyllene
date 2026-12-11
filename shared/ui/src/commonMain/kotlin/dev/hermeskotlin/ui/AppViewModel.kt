@@ -246,7 +246,12 @@ class AppViewModel(
             // Before anything connects: drops tokens entered for an address that was tested but never signed in to.
             forgetUnusedAccessTokens()
             val list = gateways.all()
-            val saved = list.current ?: list.primary?.also { gateways.select(it.url) }
+            // A gateway asked for from outside before the app was up (the home-screen widget) is where it starts.
+            val asked = links.pendingGateway.value?.let { url ->
+                links.consumeGateway(url)
+                list.find(url)?.also { gateways.select(it.url) }
+            }
+            val saved = asked ?: list.current ?: list.primary?.also { gateways.select(it.url) }
             _route.value = when {
                 saved == null -> Route.Connect()
                 auth.hasStoredSession(saved.gatewayUrl) -> home(saved).also { connection.start(saved.gatewayUrl) }
