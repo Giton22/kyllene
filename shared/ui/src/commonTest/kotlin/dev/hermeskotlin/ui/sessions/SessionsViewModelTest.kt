@@ -110,6 +110,7 @@ class SessionsViewModelTest {
         beforeMutate: suspend () -> Unit = {},
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
         beforeList: suspend () -> Unit = {},
+        accountName: suspend (String) -> String = { "Me" },
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -117,6 +118,8 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
+                request.url.encodedPath == "/api/auth/me" ->
+                    respond("""{"display_name":"${accountName(request.url.host)}"}""", HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/sessions" -> {
                     beforeList()
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
@@ -1323,6 +1326,22 @@ class SessionsViewModelTest {
         serverRows = """{"id":"b","title":"Beta"}"""
         gate.complete(Unit)
         assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun lateAccountNameDoesNotReplaceCurrentGatewayUser() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(accountName = { host ->
+            if (host == "hermes.example.ts.net") gate.await()
+            host
+        })
+        vm.bind(gateway)
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        testScheduler.runCurrent()
+        assertEquals("other.example.ts.net", vm.user.value?.label)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("other.example.ts.net", vm.user.value?.label)
     }
 
     @Test

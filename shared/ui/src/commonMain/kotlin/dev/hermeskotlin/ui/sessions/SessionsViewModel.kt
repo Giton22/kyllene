@@ -363,7 +363,8 @@ class SessionsViewModel(
             _user.value = null
             _roster.value = null
             viewModelScope.launch {
-                (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.let { _user.value = it.value }
+                val user = (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.value ?: return@launch
+                if (this@SessionsViewModel.gateway == gateway) _user.value = user
             }
             refreshProfiles()
         }
