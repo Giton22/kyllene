@@ -45,6 +45,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.ui.chat.ChatTarget
+import dev.hermeskotlin.ui.voice.VoiceChats
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -138,6 +139,9 @@ class AppViewModel(
     private val certs: ClientCertAliases,
 ) : ViewModel() {
 
+    /** Whether a voice chat or call is already running or connecting; overridable in tests. */
+    internal var voiceCallActive: () -> Boolean = { VoiceChats.activeOrStarting }
+
     /** The offer to restore a backup found on the gateway just signed in to. */
     val backupOffers = BackupOffers(
         viewModelScope,
@@ -182,7 +186,9 @@ class AppViewModel(
 
     /** Present each call once; rotation and unread-position updates keep later UI state. */
     internal fun consumeCallNavigation(target: ChatTarget): Boolean {
-        if (target.draft?.start != DraftStart.VoiceChat || shownCallTarget?.copy(readUpTo = null) == target.copy(readUpTo = null)) return false
+        val start = target.draft?.start
+        val isCall = start == DraftStart.VoiceChat || start == DraftStart.FreshVoiceChat
+        if (!isCall || shownCallTarget?.copy(readUpTo = null) == target.copy(readUpTo = null)) return false
         shownCallTarget = target
         return true
     }
@@ -284,6 +290,10 @@ class AppViewModel(
                         openDefaultCall()
                         return@collect
                     }
+                    if (link.draft?.start == DraftStart.FreshVoiceChat) {
+                        openFreshVoiceChat()
+                        return@collect
+                    }
                     val open = (_route.value as? Route.Chat)?.target?.storedSessionId
                     val bot = link.bot
                     val stored = link.storedSessionId
@@ -303,6 +313,21 @@ class AppViewModel(
                     }
                 }
         }
+    }
+
+    /**
+     * Opens a new chat in the active gateway and profile for direct assistant voice entry.
+     * Ignores `callTargets` so an old session or bot chat is never reused, and returns early
+     * if a voice call is already running or starting.
+     */
+    private fun openFreshVoiceChat() {
+        val route = _route.value as? Route.Chat ?: return
+        if (voiceCallActive()) return
+        dismissCallError()
+        val chat = newChatTarget(route.gateway, currentProfile()).copy(
+            draft = ComposeDraft(start = DraftStart.FreshVoiceChat),
+        )
+        _route.value = Route.Chat(chat)
     }
 
     /** Resolve before handing voice to the existing chat-opening flow; never call a fallback destination. */

@@ -3,6 +3,9 @@ package dev.hermeskotlin.android
 import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
+import androidx.core.content.edit
+import dev.hermeskotlin.android.assist.KEY_ASSISTANT_LAUNCH
+import dev.hermeskotlin.android.assist.PREF_WINDOW_NAME
 import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.ChatNotifications
@@ -57,6 +60,14 @@ class HermesApplication : Application() {
      */
     var heldIntent: Intent? = null
 
+    /**
+     * In-process handoff flag for direct assistant voice launches: ensures [HeraldActivity] still starts
+     * a fresh voice conversation if Android brings the existing `singleTask` activity forward without
+     * delivering `onNewIntent` extras (e.g. via `startAssistantActivity` on an alias-launched task).
+     */
+    @Volatile
+    var pendingAssistantFreshVoice: Boolean = false
+
     override fun onCreate() {
         super.onCreate()
         val koin = startKoin {
@@ -82,6 +93,16 @@ class HermesApplication : Application() {
         // Android forgets proximity alerts on a restart; a restart or an update wakes Herald to arm them again.
         koin.get<Geofences>().start()
         followLanguageSetting(koin.get(), koin.get())
+        followAssistantLaunchSetting(koin.get(), koin.get())
+    }
+
+    /** Mirrors the assistant launch preference for synchronous cold-start reads in HeraldAssistSession. */
+    private fun followAssistantLaunchSetting(settings: SettingsStore, scope: CoroutineScope) {
+        scope.launch {
+            settings.settings.filterNotNull().map { it.assistantLaunch }.distinctUntilChanged().collect { mode ->
+                getSharedPreferences(PREF_WINDOW_NAME, MODE_PRIVATE).edit { putString(KEY_ASSISTANT_LAUNCH, mode.name) }
+            }
+        }
     }
 
     /**

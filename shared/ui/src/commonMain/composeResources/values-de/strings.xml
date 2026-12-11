@@ -126,6 +126,11 @@
     <string name="settings_suggestions_install_row">Next Prompt auf dem Gateway installieren</string>
     <string name="settings_dictation">Diktat</string>
     <string name="settings_dictation_detail">Ein Mikro im Eingabefeld, um zu sprechen statt zu tippen. Aus bekommt der Modellname seinen Platz.</string>
+    <string name="settings_assistant_launch">Digitaler Assistent</string>
+    <string name="settings_assistant_launch_panel">Öffnet das Assistenten-Panel über der aktuellen App, optional mit Bildschirminhalt.</string>
+    <string name="settings_assistant_launch_voice">Startet sofort ein neues Sprachgespräch oder kehrt zu einem laufenden zurück.</string>
+    <string name="settings_assistant_mode_panel">Panel</string>
+    <string name="settings_assistant_mode_voice">Sprachchat</string>
     <string name="settings_dictate_with">Diktieren mit</string>
     <string name="settings_dictate_device">Die Spracherkennung des Telefons schreibt mit, während du sprichst. Ohne eine fällt es auf das Gateway zurück.</string>
     <string name="settings_dictate_gateway">Die Spracherkennung des Profils auf dem Gateway, sobald du aufhörst zu sprechen.</string>

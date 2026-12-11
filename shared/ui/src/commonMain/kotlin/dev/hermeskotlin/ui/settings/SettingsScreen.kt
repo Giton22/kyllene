@@ -161,6 +161,7 @@ import dev.hermeskotlin.core.phone.enabledPhoneTools
 import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.push.PushStatus
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.core.settings.AssistantLaunch
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.TextSize
@@ -857,6 +858,25 @@ internal fun SettingsView(
                 if (hasVoice) Section(stringResource(Res.string.settings_section_voice)) {
                     CallTargetRow(settings.callTargets[gatewayUrl] ?: CallTarget(), botFaces, onChooseCallTarget)
                     Divider()
+                    if (!isDesktop) {
+                        Field(
+                            stringResource(Res.string.settings_assistant_launch),
+                            detail = when (settings.assistantLaunch) {
+                                AssistantLaunch.Panel -> stringResource(Res.string.settings_assistant_launch_panel)
+                                AssistantLaunch.VoiceChat -> stringResource(Res.string.settings_assistant_launch_voice)
+                            },
+                        ) {
+                            // The control takes its labels as a plain lambda, so the words are resolved first.
+                            val assistantLabels = AssistantLaunch.entries.associateWith { assistantLaunchLabel(it) }
+                            SegmentedControl(
+                                options = AssistantLaunch.entries,
+                                selected = settings.assistantLaunch,
+                                onSelect = { mode -> onUpdate { it.copy(assistantLaunch = mode) } },
+                                optionLabel = { assistantLabels.getValue(it) },
+                            )
+                        }
+                        Divider()
+                    }
                     SwitchRow(
                         title = stringResource(Res.string.settings_dictation),
                         detail = stringResource(Res.string.settings_dictation_detail),
@@ -1780,6 +1800,14 @@ private fun textSizeLabel(size: TextSize): String = stringResource(
 )
 
 /** Who writes down dictation, as the Dictate with control names it. */
+@Composable
+private fun assistantLaunchLabel(mode: AssistantLaunch): String = stringResource(
+    when (mode) {
+        AssistantLaunch.Panel -> Res.string.settings_assistant_mode_panel
+        AssistantLaunch.VoiceChat -> Res.string.settings_assistant_mode_voice
+    },
+)
+
 @Composable
 private fun dictationEngineLabel(engine: DictationEngine): String = stringResource(
     when (engine) {

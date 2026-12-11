@@ -184,7 +184,11 @@ class AppViewModelTest {
     @AfterTest fun tearDown() = Dispatchers.resetMain()
 
     // The connection's retry loop runs in the test's background scope, so it stops with the test.
-    private fun TestScope.viewModel(callStore: SettingsStore? = null, certs: ClientCertAliases = ClientCertAliases()): AppViewModel {
+    private fun TestScope.viewModel(
+        callStore: SettingsStore? = null,
+        certs: ClientCertAliases = ClientCertAliases(),
+        voiceCallActive: () -> Boolean = { false },
+    ): AppViewModel {
         // On the test's clock, as the connection's backoff is.
         val failover = GatewayFailover { testScheduler.currentTime }
         val connection = GatewayConnection(auth, openSocket = { _, _ -> botTransport ?: error("no socket in tests") }, scope = backgroundScope)
@@ -193,7 +197,9 @@ class AppViewModelTest {
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs).apply {
+            this.voiceCallActive = voiceCallActive
+        }
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
@@ -567,6 +573,63 @@ class AppViewModelTest {
         assertFalse(vm.consumeCallNavigation(target.copy(readUpTo = 1_000.0)))
         assertTrue(vm.consumeCallNavigation(target.copy(nonce = target.nonce + 1)))
         assertTrue(viewModel().consumeCallNavigation(target))
+
+        val fresh = ChatTarget(home, null, null, draft = ComposeDraft(start = DraftStart.FreshVoiceChat))
+        assertTrue(vm.consumeCallNavigation(fresh))
+        assertFalse(vm.consumeCallNavigation(fresh))
+        assertTrue(vm.consumeCallNavigation(fresh.copy(nonce = fresh.nonce + 1)))
+    }
+
+    @Test
+    fun freshVoiceChatIgnoresSavedCallTargetsAndPreservesActiveGatewayAndProfile() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        ProfileStore(store).set(home.gatewayUrl, "work")
+        val vm = viewModel()
+        runCurrent()
+        callSettings.update {
+            it.copy(callTargets = mapOf(home.url to CallTarget(profile = "sample_bot", sessionId = "old_s1", label = "Old")))
+        }
+        vm.openSession("unrelated_s1", "Unrelated")
+        runCurrent()
+
+        links.startFreshVoiceChat()
+        runCurrent()
+
+        val target = assertIs<Route.Chat>(vm.route.value).target
+        assertEquals(home, target.gateway)
+        assertEquals("work", target.profile)
+        assertNull(target.storedSessionId)
+        assertNull(target.bot)
+        assertEquals(DraftStart.FreshVoiceChat, assertNotNull(target.draft).start)
+    }
+
+    @Test
+    fun freshVoiceChatDoesNotReplaceCurrentChatWhileAVoiceCallIsActive() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        var active = true
+        val vm = viewModel(voiceCallActive = { active })
+        runCurrent()
+        vm.openSession("ongoing_call_chat", "Ongoing")
+        runCurrent()
+
+        links.startFreshVoiceChat()
+        runCurrent()
+
+        val stillOpen = assertIs<Route.Chat>(vm.route.value).target
+        assertEquals("ongoing_call_chat", stillOpen.storedSessionId)
+        assertNull(stillOpen.draft)
+
+        // Once the call ends, a new assistant invocation starts a fresh voice chat.
+        active = false
+        links.startFreshVoiceChat()
+        runCurrent()
+        val fresh = assertIs<Route.Chat>(vm.route.value).target
+        assertNull(fresh.storedSessionId)
+        assertEquals(DraftStart.FreshVoiceChat, assertNotNull(fresh.draft).start)
     }
 
     @Test

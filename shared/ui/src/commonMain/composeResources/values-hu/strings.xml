@@ -126,6 +126,11 @@
     <string name="settings_suggestions_install_row">Next Prompt telepítése a Gateway-re</string>
     <string name="settings_dictation">Diktálás</string>
     <string name="settings_dictation_detail">Mikrofon a beviteli mezőben, hogy gépelés helyett beszélhess. Kikapcsolva a modell neve több helyet kap.</string>
+    <string name="settings_assistant_launch">Digitális asszisztens</string>
+    <string name="settings_assistant_launch_panel">Megnyitja az asszisztens panelt az aktuális alkalmazás felett, opcionális képernyő-kontextussal.</string>
+    <string name="settings_assistant_launch_voice">Azonnal új hangos beszélgetést indít, vagy visszatér a már futóhoz.</string>
+    <string name="settings_assistant_mode_panel">Panel</string>
+    <string name="settings_assistant_mode_voice">Hangos chat</string>
     <string name="settings_dictate_with">Diktálás ezzel</string>
     <string name="settings_dictate_device">A telefon beszédfelismerője beszéd közben ír. Ha a telefonon nincs ilyen, a Gateway-t használja.</string>
     <string name="settings_dictate_gateway">A profil beszédfelismerése a Gateway-en, amikor abbahagyod a beszédet.</string>

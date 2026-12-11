@@ -52,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import dev.hermeskotlin.ui.voice.isVoiceChatActiveOrStarting
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -73,6 +74,7 @@ import kotlin.test.BeforeTest
 import kotlinx.coroutines.flow.first
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -618,6 +620,31 @@ class ChatViewModelTest {
         vm.open(call)
         vm.open(ChatTarget(gateway, null, null, nonce = 2))
         assertEquals(listOf<ChatRequest>(ChatRequest.StartCall), requests)
+    }
+
+    @Test
+    fun freshVoiceChatStartsVoiceWithoutRingbackAndTracksPendingStartup() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val requests = mutableListOf<ChatRequest>()
+        backgroundScope.launch(dispatcher) { vm.requests.collect { requests += it } }
+
+        val fresh = ChatTarget(gateway, null, null, nonce = 1, draft = ComposeDraft(start = DraftStart.FreshVoiceChat))
+        vm.open(fresh)
+        assertEquals(emptyList(), requests)
+        assertTrue(isVoiceChatActiveOrStarting())
+
+        // Switching to another chat before connection drops the stale startup and clears the pending flag.
+        vm.open(ChatTarget(gateway, "s1", "Other chat"))
+        assertFalse(isVoiceChatActiveOrStarting())
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        assertEquals(emptyList(), requests)
+
+        // Opening a fresh voice chat while connected emits StartVoice once and clears pending startup.
+        val second = ChatTarget(gateway, null, null, nonce = 2, draft = ComposeDraft(start = DraftStart.FreshVoiceChat))
+        vm.open(second)
+        assertEquals(listOf<ChatRequest>(ChatRequest.StartVoice), requests)
+        assertFalse(isVoiceChatActiveOrStarting())
     }
 
     @Test

@@ -69,6 +69,7 @@ import dev.hermeskotlin.core.voice.SpeechStreams
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceLock
+import dev.hermeskotlin.ui.voice.VoiceChats
 import dev.hermeskotlin.ui.voice.VoiceController
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -758,6 +759,8 @@ class ChatViewModel(
         viewport = null
         resolveReadPosition(target)
         // A voice chat belongs to the chat it started in.
+        pendingVoiceJob?.cancel()
+        pendingVoiceJob = null
         voice.stopAll()
         composer.clearText()
         _attachmentError.value = null
@@ -772,9 +775,12 @@ class ChatViewModel(
             pets.bind(target.profile)
         }
         // After the new chat's session is bound: the call belongs to it.
-        if (target.draft?.start == DraftStart.VoiceChat) startVoiceWhenConnected(target)
+        if (target.draft?.start == DraftStart.VoiceChat) startVoiceWhenConnected(target, ChatRequest.StartCall)
+        if (target.draft?.start == DraftStart.FreshVoiceChat) startVoiceWhenConnected(target, ChatRequest.StartVoice)
         if (target.draft?.start == DraftStart.Send) sendWhenConnected(target)
     }
+
+    private var pendingVoiceJob: Job? = null
 
     /** Sends the quick entry's prompt, already in the composer, once [target] can take it; a chat moved on from keeps it unsent. */
     private fun sendWhenConnected(target: ChatTarget) {
@@ -793,23 +799,30 @@ class ChatViewModel(
     }
 
     /**
-     * Starts the Call Hermes shortcut's voice chat in [target] once the gateway is connected, as the Voice chat
-     * button can't be pressed before then either, and while the app is on screen. A call that can't start in time
-     * isn't started late, when the person may have moved on. A gateway that can't be reached gets a notice;
-     * an expired sign-in shows its own screen, and someone who left the app knows why nothing rang.
+     * Starts a voice chat in [target] once the gateway is connected, as the Voice chat button can't be
+     * pressed before then either, and while the app is on screen. A call that can't start in time isn't
+     * started late, when the person may have moved on. Registers the waiting job with [VoiceChats] so
+     * repeated assistant invocations during startup do not create duplicate chats.
      */
-    private fun startVoiceWhenConnected(target: ChatTarget) {
-        viewModelScope.launch {
+    private fun startVoiceWhenConnected(target: ChatTarget, request: ChatRequest) {
+        pendingVoiceJob?.cancel()
+        val job = viewModelScope.launch {
             val ready = withTimeoutOrNull(VOICE_CONNECT_WAIT_MS) {
                 combine(connectionState, shown) { state, shown -> state.takeIf { it !is ConnectionState.Connected || shown } }
                     .first { it is ConnectionState.Connected || it is ConnectionState.Failed || it is ConnectionState.SessionExpired }
             }
             if (this@ChatViewModel.target?.sameChatAs(target) != true) return@launch
             when {
-                ready is ConnectionState.Connected -> _requests.send(ChatRequest.StartCall)
+                ready is ConnectionState.Connected -> _requests.send(request)
                 ready is ConnectionState.Failed || (ready == null && connectionState.value !is ConnectionState.Connected) ->
                     showNotice(ComposerNotice.CallNotStarted)
             }
+        }
+        pendingVoiceJob = job
+        VoiceChats.starting(job)
+        job.invokeOnCompletion {
+            VoiceChats.endedStarting(job)
+            if (pendingVoiceJob === job) pendingVoiceJob = null
         }
     }
 

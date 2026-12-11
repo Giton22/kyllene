@@ -42,6 +42,18 @@ class ChatLinksTest {
     }
 
     @Test
+    fun startFreshVoiceChatCreatesAFreshVoiceDraftDistinctFromDefaultCallTarget() {
+        val links = ChatLinks()
+        links.startFreshVoiceChat()
+        val chat = assertNotNull(links.pending.value)
+        assertNull(chat.storedSessionId)
+        assertNull(chat.bot)
+        val draft = assertNotNull(chat.draft)
+        assertEquals(DraftStart.FreshVoiceChat, draft.start)
+        assertEquals(DraftStart.FreshVoiceChat, draft.withNotice("A notice.").start)
+    }
+
+    @Test
     fun aShareToABotOpensItsChatWithTheDraft() {
         val links = ChatLinks()
         val draft = ComposeDraft(text = "look at this")
