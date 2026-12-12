@@ -32,6 +32,7 @@ import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.NoDeviceDictation
 import dev.hermeskotlin.core.voice.Recording
@@ -1387,7 +1388,19 @@ class ChatViewModelTest {
 
     @Test
     fun rejectedSendRestoresTextAndFilesOnlyToTheOriginatingChat() = runTest(dispatcher) {
-        val (vm, _) = viewModel(answer = { method ->
+        val saving = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val memory = InMemoryKeyValueStore()
+        val delayed = object : KeyValueStore by memory {
+            override suspend fun put(key: String, value: String) {
+                if ("later" in value) {
+                    saving.complete(Unit)
+                    release.await()
+                }
+                memory.put(key, value)
+            }
+        }
+        val (vm, _) = viewModel(DraftStore(delayed), answer = { method ->
             when (method) {
                 "session.resume" -> """{"session_id":"rt","running":false}"""
                 "file.attach" -> """{"attached":true,"ref_text":"@file:/tmp/one.txt"}"""
@@ -1410,10 +1423,13 @@ class ChatViewModelTest {
         runCurrent()
         vm.composer.setTextAndPlaceCursorAtEnd("second")
         vm.addAttachments(listOf(attachment("two")))
+        assertTrue(saving.isCompleted)
         socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
         runCurrent()
         assertEquals("second", vm.composer.text.toString())
         assertEquals(listOf("two"), vm.attachments.value.map { it.id })
+        release.complete(Unit)
+        runCurrent()
         vm.open(first)
         runCurrent()
         assertEquals("first\n\nlater", vm.composer.text.toString())

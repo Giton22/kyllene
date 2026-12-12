@@ -29,11 +29,19 @@ class DraftStore(private val store: KeyValueStore) {
         scope(key(gateway, profile))[chat ?: NEW_CHAT]
 
     /** Saves [text] as the draft of [chat] (null: a new chat); blank text removes it. */
-    suspend fun set(gateway: GatewayUrl, chat: String?, text: String, profile: String? = null) {
+    suspend fun set(gateway: GatewayUrl, chat: String?, text: String, profile: String? = null) =
+        update(gateway, chat, profile) { text }
+
+    /** Recover a refused send ahead of any draft still being saved as the user switched chats. */
+    suspend fun prepend(gateway: GatewayUrl, chat: String?, text: String, profile: String?) =
+        update(gateway, chat, profile) { later -> listOfNotNull(text, later).joinToString("\n\n") }
+
+    private suspend fun update(gateway: GatewayUrl, chat: String?, profile: String?, change: (String?) -> String) {
         val key = key(gateway, profile)
         mutex.withLock {
             val current = scopeLocked(key)
             val id = chat ?: NEW_CHAT
+            val text = change(current[id])
             val next = if (text.isBlank()) current - id else current + (id to text)
             if (next == current) return
             if (next.isEmpty()) store.remove(key) else store.put(key, HermesJson.encodeToString(SERIALIZER, next))

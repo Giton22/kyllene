@@ -1442,10 +1442,7 @@ class ChatViewModel(
         val key = trayKey(chat.gateway, chat.profile, id)
         if (files.isNotEmpty()) trays[key] = files + trays[key].orEmpty()
         if (comments.isNotEmpty()) commentTrays[key] = comments + commentTrays[key].orEmpty()
-        if (text.isNotBlank()) {
-            val later = drafts.get(chat.gateway, id, chat.profile)
-            drafts.set(chat.gateway, id, listOfNotNull(text, later).joinToString("\n\n"), chat.profile)
-        }
+        if (text.isNotBlank()) drafts.prepend(chat.gateway, id, text, chat.profile)
     }
 
     override fun sendPrompt(text: String) {
