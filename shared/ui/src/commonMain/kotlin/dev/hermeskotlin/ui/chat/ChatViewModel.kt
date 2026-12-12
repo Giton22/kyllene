@@ -1121,7 +1121,10 @@ class ChatViewModel(
         }
     }
 
+    override fun canAskAside() = composer.text.isEmpty() && _editing.value == null && _attachments.value.isEmpty()
+
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) {
+        if (!canAskAside()) return
         // The selection comes off the rendered text, so it carries the bidi isolates; the composer must not.
         val quote = stripBidiIsolates(anchor.text).replace(Regex("""\s+"""), " ").trim().let { if (it.length > ASIDE_QUOTE_MAX) it.take(ASIDE_QUOTE_MAX).trimEnd() + "…" else it }
         composer.setTextAndPlaceCursorAtEnd("/btw About “$quote” in ${source.label}: ")

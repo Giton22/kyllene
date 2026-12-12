@@ -932,6 +932,8 @@ internal fun ChatView(
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
+            override fun canAskAside() = actions.canAskAside()
+
             override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
                 when (action) {
                     SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)

@@ -1236,6 +1236,23 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun askAsideLeavesAnUnsentDraftAlone() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val source = CommentSource("reply", LAST_REPLY)
+        val selection = SelectionAnchor(listOf("Approved"), 0, 0, 0, 8)
+        vm.composer.setTextAndPlaceCursorAtEnd("Keep this")
+        vm.askAside(source, selection)
+        assertEquals("Keep this", vm.composer.text.toString())
+        vm.composer.setTextAndPlaceCursorAtEnd("")
+        vm.addAttachments(listOf(attachment("one")))
+        vm.askAside(source, selection)
+        assertTrue(vm.composer.text.isEmpty())
+        vm.removeAttachment("one")
+        vm.askAside(source, selection)
+        assertTrue(vm.composer.text.startsWith("/btw About “Approved”"))
+    }
+
+    @Test
     fun refusedExplanationReturnsOnlyToTheOriginalChat() = runTest(dispatcher) {
         val (vm, _) = viewModel(answer = { method ->
             when (method) {

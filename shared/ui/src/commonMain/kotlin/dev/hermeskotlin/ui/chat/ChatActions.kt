@@ -53,6 +53,8 @@ interface ChatActions {
     /** Asks the agent to explain the selection: at once when nothing else waits to go out, else as a comment. */
     fun explain(source: CommentSource, anchor: SelectionAnchor)
 
+    fun canAskAside(): Boolean = composer.text.isEmpty()
+
     /** Starts a `/btw` side question about the selection in the composer. */
     fun askAside(source: CommentSource, anchor: SelectionAnchor)
 
