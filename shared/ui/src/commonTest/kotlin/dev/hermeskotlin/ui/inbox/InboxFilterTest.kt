@@ -27,6 +27,14 @@ class InboxFilterTest {
     )
 
     @Test
+    fun jobFoldersOpenUntilAGroupHasReports() {
+        val state = InboxUiState(runs = runs, groups = InboxGroups(mode = ChipMode.Groups))
+        val opened = state.copy(filter = state.folders.first().filter)
+        assertFalse(opened.atFolders)
+        assertEquals(listOf(runs[0], runs[2]), opened.shown)
+    }
+
+    @Test
     fun aChipPerJobTheOneThatReportedLastFirstNamedAsItIsNow() {
         val chips = jobChips(runs) { it.at > 250 }
         assertEquals(listOf("rubix-ticket-pulse", "morning-briefing", "morning-briefing"), chips.map { it.label })
