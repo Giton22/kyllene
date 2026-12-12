@@ -75,6 +75,7 @@ import com.composables.icons.lucide.Braces
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.FileCode
 import com.composables.icons.lucide.FileImage
@@ -335,6 +336,10 @@ internal fun FileViewerPage(
     onOpenPicture: (ViewerImage) -> Unit = {},
     pictures: LinkedPictures? = null,
     openPdf: suspend (ByteArray) -> PdfOpen = rememberPdfOpener(),
+    /** Words for the line under the name, where a gateway path would be wrong: a copy on this phone. */
+    subtitle: String? = null,
+    /** Given, the page hands the file to another app instead of offering Save again: it is saved already. */
+    onOpenExternal: (() -> Unit)? = null,
 ) {
     val kind = file.kind
     // A PDF's whole bytes once fetched for its pages, so Save and Share don't fetch them again.
@@ -418,7 +423,7 @@ internal fun FileViewerPage(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    listOfNotNull(
+                    subtitle ?: listOfNotNull(
                         file.folder.ifEmpty { "/" },
                         (ready?.byteSize ?: fetched?.size?.toLong())?.let(::formatBytes),
                         pdf?.pages?.aspects?.size?.let { pluralStringResource(Res.plurals.chat_pdf_pages, it, it) },
@@ -433,9 +438,13 @@ internal fun FileViewerPage(
             if (busy || fetching) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
             } else {
-                IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
-                    withBytes { notice = Notice(actions.save(it, file.name)) }
-                })
+                if (onOpenExternal != null) {
+                    IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app), onClick = onOpenExternal)
+                } else {
+                    IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
+                        withBytes { notice = Notice(actions.save(it, file.name)) }
+                    })
+                }
                 IconButton(shareIcon, contentDescription = shareNamed(file.name), onClick = ::share)
             }
         }

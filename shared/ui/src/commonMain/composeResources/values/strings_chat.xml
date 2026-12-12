@@ -12,6 +12,13 @@
     <string name="chat_dismiss">Dismiss</string>
     <string name="chat_save">Save</string>
     <string name="chat_save_named">Save %1$s</string>
+    <string name="chat_saved_channel">Saved files</string>
+    <string name="chat_saved_channel_description">Alerts for files and pictures saved to this phone</string>
+    <string name="chat_saved_complete">Saved · Tap to open</string>
+    <string name="chat_saved_open">Open</string>
+    <string name="chat_saved_on_this_phone">On this phone</string>
+    <string name="chat_saved_unreadable">Couldn't read this saved file. It may have been moved or deleted.</string>
+    <string name="chat_saved_too_large">This saved file is too large to open here. Try another app.</string>
     <string name="chat_share">Share</string>
     <string name="chat_share_named">Share: %1$s</string>
     <string name="chat_open_in_app">Open in app</string>

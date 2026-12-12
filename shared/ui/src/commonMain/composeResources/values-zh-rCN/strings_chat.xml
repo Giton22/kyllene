@@ -7,6 +7,13 @@
     <string name="chat_dismiss">关闭</string>
     <string name="chat_save">保存</string>
     <string name="chat_save_named">保存 %1$s</string>
+    <string name="chat_saved_channel">已保存的文件</string>
+    <string name="chat_saved_channel_description">保存到此手机的文件和图片的通知</string>
+    <string name="chat_saved_complete">已保存 · 轻触打开</string>
+    <string name="chat_saved_open">打开</string>
+    <string name="chat_saved_on_this_phone">此手机上</string>
+    <string name="chat_saved_unreadable">无法读取这个已保存的文件，它可能已被移动或删除。</string>
+    <string name="chat_saved_too_large">这个已保存的文件太大，无法在此打开。请用其他应用试试。</string>
     <string name="chat_share">分享</string>
     <string name="chat_share_named">分享：%1$s</string>
     <string name="chat_open_in_app">用应用打开</string>
