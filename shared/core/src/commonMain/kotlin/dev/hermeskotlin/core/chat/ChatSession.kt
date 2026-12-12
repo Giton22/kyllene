@@ -4744,22 +4744,20 @@ private fun List<ChatMessage>.withoutStoredSteers(rows: List<SessionMessage>): L
         val id = row.id ?: continue
         if (row.role != "user" || (!row.displayKind.isNullOrEmpty() && row.displayKind != "steer")) continue
         val text = unwrapCorrection(TranscriptRows.promptText(row).trim())
-        var offset = 0
-        val group = mutableListOf<String>()
-        for (message in waiting) {
-            val after = message.steerAfter ?: continue
-            if (message.key in matched || id <= after) continue
-            if (!text.startsWith(message.text, offset)) {
-                if (offset == 0) continue
-                break
+        // A shorter steer can be a prefix of a later one. Only consume a complete match.
+        candidates@ for (start in waiting.indices) {
+            var offset = 0
+            for (index in start..waiting.lastIndex) {
+                val message = waiting[index]
+                val after = message.steerAfter ?: break
+                if (message.key in matched || id <= after || !text.startsWith(message.text, offset)) break
+                offset += message.text.length
+                if (offset == text.length) {
+                    for (part in start..index) matched[waiting[part].key] = id
+                    break@candidates
+                }
+                if (text[offset++] != '\n') break
             }
-            group += message.key
-            offset += message.text.length
-            if (offset == text.length) {
-                group.forEach { matched[it] = id }
-                break
-            }
-            if (text[offset++] != '\n') break
         }
     }
     if (matched.isEmpty()) return this

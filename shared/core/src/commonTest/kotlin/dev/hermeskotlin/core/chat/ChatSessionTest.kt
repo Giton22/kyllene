@@ -2124,6 +2124,19 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aShorterSteerDoesNotHideALaterMatchOnTheNewestPage() = runTest {
+        val (chat, transport) = runningChat(backgroundScope, mapOf("session.steer" to """{"status":"queued"}"""))
+        assertEquals(SendOutcome.Sent, chat.steer("go"))
+        assertEquals(SendOutcome.Sent, chat.steer("go now"))
+        history = """{"session_id":"stored-1","messages":[{"id":70,"role":"user","display_kind":"steer","content":"go now"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(70L, users.single { it.text == "go now" }.rowId)
+        assertEquals(1, users.count { it.text == "go" })
+    }
+
+    @Test
     fun aPartialHistoryReadDoesNotConsumeTheSameSteerTwice() = runTest {
         val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
         history = """{"session_id":"stored-1","messages":[]}"""
