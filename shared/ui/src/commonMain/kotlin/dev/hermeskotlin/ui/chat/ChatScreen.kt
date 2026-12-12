@@ -527,7 +527,10 @@ fun ChatScreen(
             notice = null
         }
     }
-    val attachmentPicker = rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    // Cancel unfinished file reads before their results can land in another chat's composer.
+    val attachmentPicker = key(conversationKey, target.nonce) {
+        rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    }
     val microphone = rememberMicrophonePermission()
     val startVoiceChat = { ringback: Boolean ->
         microphone.withMicrophone(onDenied = { notice = voiceNeedsMic }) {
