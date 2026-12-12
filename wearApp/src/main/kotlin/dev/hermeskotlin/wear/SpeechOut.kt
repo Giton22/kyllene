@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Plays a reply aloud on the watch: the gateway's voice in clips as the phone sends them, in order, or the watch's
@@ -146,25 +147,30 @@ class SpeechOut(private val context: Context) {
     }
 
     private fun speakNow(engine: TextToSpeech, text: String) {
+        if (text.isEmpty()) return
+        val last = UUID.randomUUID().toString()
         _speaking.value = true
         engine.language = Locale.getDefault()
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) = Unit
                 override fun onDone(utteranceId: String?) {
-                    _speaking.value = false
+                    if (utteranceId == last) _speaking.value = false
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    _speaking.value = false
+                    if (utteranceId == last) _speaking.value = false
                 }
             },
         )
         // The engine takes at most getMaxSpeechInputLength() at a time; the rest of a long reply waits in its queue.
         val most = TextToSpeech.getMaxSpeechInputLength().coerceAtMost(MAX_TTS_PIECE)
-        text.chunked(most).forEachIndexed { i, piece ->
-            engine.speak(piece, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "reply-$i")
+        val pieces = text.chunked(most)
+        pieces.forEachIndexed { i, piece ->
+            val id = if (i == pieces.lastIndex) last else "reply-$i"
+            val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            if (engine.speak(piece, mode, null, id) == TextToSpeech.ERROR && id == last) _speaking.value = false
         }
     }
 

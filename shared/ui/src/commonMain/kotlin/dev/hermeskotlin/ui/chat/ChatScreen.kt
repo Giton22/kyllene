@@ -527,7 +527,10 @@ fun ChatScreen(
             notice = null
         }
     }
-    val attachmentPicker = rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    // Cancel unfinished file reads before their results can land in another chat's composer.
+    val attachmentPicker = key(conversationKey, target.nonce) {
+        rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    }
     val microphone = rememberMicrophonePermission()
     val startVoiceChat = { ringback: Boolean ->
         microphone.withMicrophone(onDenied = { notice = voiceNeedsMic }) {
@@ -929,6 +932,8 @@ internal fun ChatView(
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
+            override fun canAskAside() = actions.canAskAside()
+
             override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
                 when (action) {
                     SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
@@ -1147,7 +1152,8 @@ internal fun ChatView(
             val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
-            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
+            val settled = listed.takeIf { findOpen && !state.running }
+            val matches = remember(listed.size, listed.lastOrNull()?.key, settled, findText, findOpen) {
                 if (findOpen) findMatches(listed, findText).map { listed[it].key } else emptyList()
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
@@ -1339,6 +1345,7 @@ internal fun ChatView(
                                     actions = actions,
                                     connected = connected,
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
+                                    canReact = connected && state.replyReactionsSupported,
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
@@ -2181,6 +2188,7 @@ private fun Messages(
     actions: ChatActions,
     connected: Boolean,
     canChange: Boolean,
+    canReact: Boolean,
     editing: String?,
     /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
     replaceable: Set<String> = emptySet(),
@@ -2503,7 +2511,7 @@ private fun Messages(
                                     readingPaused = readingPaused,
                                     onReadAloud = if (canReadAloud) ({ text -> actions.readAloud(message.key, text) }) else null,
                                     onStopReading = actions::stopReading,
-                                    onReact = if (connected && chat.replyReactionsSupported) {
+                                    onReact = if (canReact) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
                                     onPauseReading = actions::pauseReading,

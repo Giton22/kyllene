@@ -1236,12 +1236,12 @@ private fun FollowRow(job: CronJob, follow: Follow, enabled: Boolean, onChange: 
 }
 
 /** A run's start for a card: Markdown markup dropped, lines joined. */
-private fun String.toPreview(): String = this
+internal fun String.toPreview(): String = this
     .replace(Regex("```[^\\n]*\\n?"), "")
     .replace(Regex("(?m)^#{1,6}\\s+"), "")
     .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
     .replace(Regex("`([^`]+)`"), "$1")
-    .replace(Regex("(?m)^\\s*([-*]|━+|-{3,})\\s*"), "")
+    .replace(Regex("(?m)^\\s*([-*]\\s+|━+|-{3,})\\s*"), "")
     .replace(Regex("\\s+"), " ")
     .trim()
 

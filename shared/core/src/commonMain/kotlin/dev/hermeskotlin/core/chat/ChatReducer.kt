@@ -276,6 +276,7 @@ internal fun ChatState.withInfo(info: JsonObject?): ChatState {
         reasoningEffort = info.string("reasoning_effort")?.let { it.ifBlank { null } } ?: reasoningEffort.takeIf { "reasoning_effort" !in info },
         reasoningRevision = if ("reasoning_effort" in info) reasoningRevision + 1 else reasoningRevision,
         fast = info.boolean("fast") ?: fast,
+        fastRevision = if (info.boolean("fast") != null) fastRevision + 1 else fastRevision,
         yolo = info.boolean("yolo") ?: yolo,
         usage = SessionUsage.parse(info["usage"] as? JsonObject) ?: usage,
     )
@@ -469,6 +470,7 @@ internal fun withFinalResponse(
         if (earlier.isEmpty()) whole else whole.afterPrefixIgnoringSpaces(earlier)?.trim() ?: whole
     }
     if (response.isEmpty()) return text
+    if (transformed && at != null && current.isNotBlank()) return afterSegments(head, current.takeWhile { it.isWhitespace() }, response)
     val wanted = response.collapsedSpaces()
     val streamed = current.collapsedSpaces()
     // It streamed (spacing aside), or came whole as text beside the calls (a paragraph of its own), or was sent twice.
@@ -483,7 +485,6 @@ internal fun withFinalResponse(
     if (at != null) {
         // What follows the last tool is this response, give or take text beside the calls before it: from where what
         // streamed of it begins (some deltas may be missing in between), the final takes its place.
-        if (transformed) return afterSegments(head, current.takeWhile { it.isWhitespace() }, response)
         val from = current.paragraphStarts().firstOrNull { current.substring(it).isStreamedPartOf(response) }
         if (from != null) return afterSegments(text.substring(0, at + from), "", response)
         // Shown already, which this can't place.

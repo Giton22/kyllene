@@ -351,7 +351,8 @@ data class InboxUiState(
             InboxFilter.All -> true
             // Once the failed runs are gone (read, or dropped), the filter would show nothing to leave from.
             InboxFilter.Failed -> runs.any { it.failed }
-            is InboxFilter.Job -> groups.mode == ChipMode.Jobs && runs.any { it.bot == f.bot && it.job == f.job }
+            is InboxFilter.Job -> (groups.mode == ChipMode.Jobs || groupChips.isEmpty()) &&
+                runs.any { it.bot == f.bot && it.job == f.job }
             is InboxFilter.Group -> groups.mode == ChipMode.Groups && groupChips.any { it.filter == f }
         }
     } ?: InboxFilter.All

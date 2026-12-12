@@ -691,7 +691,7 @@ private fun Subgoals(goal: GoalControl, busy: ControlAction?, onAction: (Control
     LaunchedEffect(goal.subgoals) {
         submitted?.takeIf { it in goal.subgoals }?.let {
             submitted = null
-            newSubgoal.clearText()
+            if (newSubgoal.text.toString().trim() == it) newSubgoal.clearText()
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

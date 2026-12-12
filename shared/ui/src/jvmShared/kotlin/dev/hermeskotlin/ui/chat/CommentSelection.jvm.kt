@@ -31,6 +31,7 @@ internal actual fun PlatformCommentableSelection(
         SelectionContainer(state = state, content = content)
         return
     }
+    val host = LocalCommentHost.current
     val latestOnAction by rememberUpdatedState(onAction)
     val labels = SelectionAction.entries.associateWith { stringResource(it.label) }
     SelectionContainer(
@@ -40,6 +41,7 @@ internal actual fun PlatformCommentableSelection(
             // all. A phone's toolbar shows only for a selection, as it always has.
             if (isDesktop && state.selectedTexts.none { it.text.isNotEmpty() }) return@appendTextContextMenuComponents
             SelectionAction.entries.forEach { action ->
+                if (action == SelectionAction.AskAside && host?.canAskAside() != true) return@forEach
                 item(key = action, label = labels.getValue(action)) {
                     anchorOf(state)?.let { latestOnAction(action, it) }
                     state.clear()
