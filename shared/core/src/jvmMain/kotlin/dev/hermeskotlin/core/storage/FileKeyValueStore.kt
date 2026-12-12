@@ -20,7 +20,7 @@ import java.util.Base64
  */
 class FileKeyValueStore(private val file: File) : KeyValueStore {
     private val mutex = Mutex()
-    private var values: MutableMap<String, String>? = null
+    private var values: Map<String, String>? = null
     private val sealed = System.getProperty("os.name").orEmpty().lowercase().startsWith("windows")
 
     override suspend fun get(key: String): String? = mutex.withLock { load()[key] }?.let { stored ->
@@ -28,21 +28,21 @@ class FileKeyValueStore(private val file: File) : KeyValueStore {
     }
 
     override suspend fun put(key: String, value: String) = mutex.withLock {
-        load()[key] = seal(value)
-        save()
+        save(load() + (key to seal(value)))
     }
 
     override suspend fun remove(key: String) = mutex.withLock {
-        if (load().remove(key) != null) save()
+        val current = load()
+        if (key in current) save(current - key)
     }
 
-    private suspend fun load(): MutableMap<String, String> = values ?: withContext(Dispatchers.IO) {
+    private suspend fun load(): Map<String, String> = values ?: withContext(Dispatchers.IO) {
         val read = runCatching { Json.parseToJsonElement(file.readText()) as JsonObject }.getOrNull()
-        read.orEmpty().mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }.toMap(mutableMapOf())
+        read.orEmpty().mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }.toMap()
     }.also { values = it }
 
-    private suspend fun save() = withContext(Dispatchers.IO) {
-        val text = JsonObject(load().mapValues { JsonPrimitive(it.value) }).toString()
+    private suspend fun save(next: Map<String, String>) = withContext(Dispatchers.IO) {
+        val text = JsonObject(next.mapValues { JsonPrimitive(it.value) }).toString()
         val partial = File(file.parentFile, "${file.name}.part")
         partial.writeText(text)
         if (!sealed) {
@@ -53,6 +53,7 @@ class FileKeyValueStore(private val file: File) : KeyValueStore {
             file.delete()
             if (!partial.renameTo(file)) error("Couldn't save ${file.name}.")
         }
+        values = next
     }
 
     private fun seal(value: String): String =

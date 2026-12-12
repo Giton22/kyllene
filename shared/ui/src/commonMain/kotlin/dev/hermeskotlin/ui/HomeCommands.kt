@@ -161,9 +161,17 @@ private val PAGE_ICONS = listOf(
     SidebarPage.SubscriptionUsage to Lucide.ChartPie,
 )
 
+internal fun quickEntryKeys(keys: String, enabled: Boolean, mac: Boolean, taken: Boolean, status: QuickEntryHotkey.Status?): String? =
+    when {
+        !enabled || mac || taken -> null
+        status == null -> keys
+        status.state == QuickEntryHotkey.State.Bound -> status.trigger
+        else -> null
+    }
+
 /** Ctrl+/: every shortcut, by what it's for. */
 @Composable
-internal fun ShortcutsDialog(visible: Boolean, onDismiss: () -> Unit) {
+internal fun ShortcutsDialog(visible: Boolean, quickEntry: Boolean, onDismiss: () -> Unit) {
     Dialog(
         visible = visible,
         onDismissRequest = onDismiss,
@@ -180,9 +188,12 @@ internal fun ShortcutsDialog(visible: Boolean, onDismiss: () -> Unit) {
                     for ((what, combo) in keys) {
                         // A Mac keeps ⌥↑ / ⌥↓ for the caret, so the chats don't take them there.
                         if (macKeys && combo.startsWith("Alt+Up")) continue
+                        val label = if (what == Res.string.app_keys_quick_entry) {
+                            quickEntryKeys(combo, quickEntry, macKeys, QuickEntryHotkey.taken, QuickEntryHotkey.status) ?: continue
+                        } else keysLabel(combo)
                         Row(Modifier.fillMaxWidth()) {
                             Text(stringResource(what), style = Theme[typography][body], color = Theme[colors][textColor], modifier = Modifier.weight(1f))
-                            Text(keysLabel(combo), style = Theme[typography][body], color = Theme[colors][textTertiary])
+                            Text(label, style = Theme[typography][body], color = Theme[colors][textTertiary])
                         }
                     }
                 }

@@ -148,3 +148,4 @@ internal expect fun PlatformTextContextMenu(content: @Composable () -> Unit)
 
 /** Whether shortcuts are written the Mac's way, ⌘ for Ctrl. */
 internal expect val macKeys: Boolean
+internal expect val systemTraySupported: Boolean

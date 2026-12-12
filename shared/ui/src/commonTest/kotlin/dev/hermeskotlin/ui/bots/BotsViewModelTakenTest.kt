@@ -3,9 +3,12 @@ package dev.hermeskotlin.ui.bots
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.bots.BotChatBackend
+import dev.hermeskotlin.core.bots.BotChatUnavailableException
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotDraft
 import dev.hermeskotlin.core.bots.BotHealth
+import dev.hermeskotlin.core.bots.BotSession
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.RuntimeCheck
 import dev.hermeskotlin.core.bots.SidebarModeStore
@@ -55,6 +58,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -96,6 +100,7 @@ class BotsViewModelTakenTest {
 
         /** While set, a roster read fails. */
         var rosterFails = false
+        var editFails = false
 
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
             val payload = if (authority) """{"session_authority":true}""" else "{}"
@@ -130,7 +135,7 @@ class BotsViewModelTakenTest {
         private fun answer(method: String, params: JsonObject): Any = when (method) {
             "profiles.create" -> { made = true; "{}" }
             "profiles.list" -> if (rosterFails) Refused(5000, "Session store is busy") else fixedRoster ?: roster()
-            "profiles.configure" -> """{"applied":{"ui_meta":true}}"""
+            "profiles.configure" -> if (editFails) Refused(5000, "Profile busy") else """{"applied":{"ui_meta":true}}"""
             "setup.runtime_check" -> """{"ok":true}"""
             "session.create" -> if (createFails) Refused(5000, "Session store is busy") else {
                 // The other client's titled create lands first.
@@ -162,12 +167,15 @@ class BotsViewModelTakenTest {
 
     private suspend fun viewModel(
         socket: RaceGateway,
+        chats: BotChats? = null,
         history: suspend (String?, Int) -> Pair<HttpStatusCode, String> = { _, _ -> error("Unexpected history request") },
     ): BotsViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
             val (status, body) = when {
+                request.url.encodedPath.endsWith("/mutation-snapshot") ->
+                    HttpStatusCode.OK to """{"exists":true,"runtime_generation":1}"""
                 request.url.encodedPath.endsWith("/messages") -> history(
                     request.url.parameters["profile"], request.url.parameters["offset"]?.toInt() ?: 0,
                 )
@@ -186,7 +194,7 @@ class BotsViewModelTakenTest {
         val host = ChatHost(connection, SessionsApi(client), scope)
         return BotsViewModel(
             api = api,
-            chats = BotChats(api),
+            chats = chats ?: BotChats(api),
             connection = connection,
             seenStore = SeenStore(InMemoryKeyValueStore()) { 1000.0 },
             modes = SidebarModeStore(InMemoryKeyValueStore()),
@@ -198,6 +206,34 @@ class BotsViewModelTakenTest {
             host = host,
             attention = AttentionTracker(connection, host, ActiveSessions(connection, scope), scope),
         )
+    }
+
+    @Test
+    fun startingFreshRetiresOnlyTheOriginalGatewaysChat() = runTest(dispatcher) {
+        val first = gateway.gatewayUrl
+        val second = SavedGateway("https://second.example").gatewayUrl
+        val backend = object : BotChatBackend {
+            override var gateway = first
+            override suspend fun botChat(profile: String): BotSession? = null
+            override suspend fun startBotChat(profile: String) = "fresh"
+        }
+        val chats = BotChats(backend)
+        val bot = Bot("work", canonicalSession = BotSession(id = "old"))
+        val vm = viewModel(RaceGateway(CoroutineScope(dispatcher), authority = false), chats)
+        vm.bind(first)
+        runCurrent()
+        chats.note(listOf(bot))
+        var opened: String? = null
+        vm.startFresh(bot) { opened = it }
+        backend.gateway = second
+        vm.bind(second)
+        chats.note(listOf(bot))
+        runCurrent()
+
+        assertNull(opened)
+        assertFailsWith<BotChatUnavailableException> { chats.open(Bot("work")) }
+        backend.gateway = first
+        assertEquals("fresh", chats.open(Bot("work")))
     }
 
     private fun aNewBotsChatTakenElsewhereOpensIt(authority: Boolean) = runTest(dispatcher) {
@@ -270,6 +306,31 @@ class BotsViewModelTakenTest {
         assertNull(opened)
         assertTrue(vm.state.value.notice != null, "no notice")
         assertEquals(1, done)
+    }
+
+    @Test
+    fun rejectedEditKeepsTheEditorOpenUntilRetrySucceeds() = runTest(dispatcher) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = true)
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        runCurrent()
+        var closed = 0
+        val errors = mutableListOf<Words>()
+        fun save() = vm.save(Bot(name = "work"), "Updated", null, emptyMap(), onError = { errors.add(it) }) { closed++ }
+
+        socket.editFails = true
+        save()
+        runCurrent()
+        assertEquals(0, closed)
+        assertEquals(1, errors.size)
+        assertNull(vm.busy.value)
+
+        socket.editFails = false
+        save()
+        runCurrent()
+        assertEquals(1, closed)
+        assertEquals(1, errors.size)
+        assertEquals(2, socket.sent("profiles.configure").size)
     }
 
     @Test

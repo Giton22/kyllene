@@ -157,6 +157,32 @@ class ThreadsRepositoryTest {
     }
 
     @Test
+    fun aRenameFinishesInTheProfileItStartedIn() = runTest {
+        lateinit var repo: ThreadsRepository
+        repo = repository(backgroundScope, patch = { repo.bind(URL, "default"); null })
+        repo.bind(URL, null)
+        repo.refresh(force = true)
+        repo.rename(repo.threads.value.first(), "Errands")
+        assertEquals("work", configured.single()["name"]?.jsonPrimitive?.content)
+        assertEquals("Errands", savedThreads().first().name)
+        assertTrue(repo.threads.value.isEmpty())
+    }
+
+    @Test
+    fun startingFreshKeepsTheOriginalProfileAfterAPin() = runTest {
+        lateinit var repo: ThreadsRepository
+        repo = repository(backgroundScope, patch = { body ->
+            if ("archived" !in body) repo.bind(URL, "default")
+            null
+        })
+        repo.refresh(force = true)
+        repo.startFresh(repo.threads.value.first())
+        assertEquals("work", configured.single()["name"]?.jsonPrimitive?.content)
+        assertEquals("fresh", savedThreads().first().sessionId)
+        assertTrue(repo.threads.value.isEmpty())
+    }
+
+    @Test
     fun aTakenNameLeavesTheThreadAsItWas() = runTest {
         val repo = repository(backgroundScope, patch = {
             HttpStatusCode.BadRequest to """{"detail":"Title 'Errands' is already in use"}"""

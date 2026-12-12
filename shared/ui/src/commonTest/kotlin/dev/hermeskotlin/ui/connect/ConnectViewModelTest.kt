@@ -20,6 +20,7 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -51,12 +52,14 @@ class ConnectViewModelTest {
     private fun viewModel(
         certs: ClientCertAliases = ClientCertAliases(),
         gateways: GatewayRepository = GatewayRepository(InMemoryKeyValueStore()),
+        reply: CompletableDeferred<Unit>? = null,
     ): ConnectViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
             seen += request
+            reply?.await()
             respond(
                 """{"version":"0.42.0","auth_required":true,"auth_providers":["basic"]}""",
                 HttpStatusCode.OK,
@@ -68,6 +71,20 @@ class ConnectViewModelTest {
 
     /** The mock engine completes on Ktor's own dispatcher, so wait for the state instead of the test scheduler. */
     private suspend fun awaitResult(vm: ConnectViewModel) = vm.state.first { it.result != null }
+
+    @Test
+    fun editingAddressCancelsThePendingCheck() = runTest(dispatcher) {
+        val reply = CompletableDeferred<Unit>()
+        val vm = viewModel(reply = reply)
+        vm.url.setTextAndPlaceCursorAtEnd("100.64.0.1:9119")
+        vm.testConnection()
+        assertTrue(vm.state.value.testing)
+        vm.url.setTextAndPlaceCursorAtEnd("100.64.0.1:911")
+        vm.onUrlEdited()
+        reply.complete(Unit)
+        assertFalse(vm.state.value.testing)
+        assertNull(vm.state.value.result)
+    }
 
     @Test
     fun invalidUrlShowsErrorWithoutProbing() = runTest(dispatcher) {

@@ -363,7 +363,8 @@ class SessionsViewModel(
             _user.value = null
             _roster.value = null
             viewModelScope.launch {
-                (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.let { _user.value = it.value }
+                val user = (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.value ?: return@launch
+                if (this@SessionsViewModel.gateway == gateway) _user.value = user
             }
             refreshProfiles()
         }
@@ -619,6 +620,7 @@ class SessionsViewModel(
                 loadProjectSessions()
             }
             if (projectsAgain) {
+                projectsJob = null
                 projectsAgain = false
                 loadProjects(force = true)
             }
@@ -839,7 +841,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -891,7 +893,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -947,7 +949,7 @@ class SessionsViewModel(
                     }
                 }
                 if (bound.value != scope) {
-                    if (expired) _state.update { it.copy(sessionExpired = true) }
+                    if (expired && gateway?.gatewayUrl == url) _state.update { it.copy(sessionExpired = true) }
                     return@launch
                 }
                 val sameFilter = _state.value.filter == before.filter
@@ -1073,7 +1075,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -1202,8 +1204,8 @@ class SessionsViewModel(
         applyProject: (List<SessionSummary>) -> List<SessionSummary> = apply,
         onSuccess: () -> Unit = {},
     ) {
-        val url = gateway?.gatewayUrl ?: return
-        val profile = profile
+        val scope = bound.value ?: return
+        val (url, profile) = scope
         val before = _state.value
         _state.update {
             it.withSessions(apply(it.sessions)).copy(
@@ -1213,14 +1215,16 @@ class SessionsViewModel(
         }
         viewModelScope.launch {
             val result = call(url, profile)
+            if (bound.value != scope) return@launch
             if (result is ApiResult.Success) {
                 onSuccess()
             } else {
                 _state.update {
+                    val sameFilter = it.filter == before.filter
                     it.copy(
-                        sessions = before.sessions,
-                        nextOffset = before.nextOffset,
-                        searchResults = before.searchResults,
+                        sessions = if (sameFilter) before.sessions else it.sessions,
+                        nextOffset = if (sameFilter) before.nextOffset else it.nextOffset,
+                        searchResults = if (sameFilter && it.searchedFor == before.searchedFor) before.searchResults else it.searchResults,
                         projectSessions = before.projectSessions.takeIf { _ -> it.project?.id == before.project?.id } ?: it.projectSessions,
                         message = result.errorMessage.verbatim(),
                         sessionExpired = result.isExpired,

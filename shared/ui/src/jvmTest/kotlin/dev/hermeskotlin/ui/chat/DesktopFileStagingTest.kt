@@ -34,6 +34,9 @@ class DesktopFileStagingTest {
         assertEquals("report 10_30.txt", stagedFileName("report 10:30.txt", windows = true))
         assertEquals("a_b_c_.zip", stagedFileName("a<b>c?.zip", windows = true))
         assertEquals("notes", stagedFileName("notes. ", windows = true))
+        assertEquals("_com¹.txt", stagedFileName("com¹.txt", windows = true))
+        assertEquals("_LPT³.tar.gz", stagedFileName("LPT³.tar.gz", windows = true))
+        assertEquals("com¹.txt", stagedFileName("com¹.txt", windows = false))
         assertEquals("_CON.txt", stagedFileName("CON.txt", windows = true))
         assertEquals("report 10:30.txt", stagedFileName("report 10:30.txt", windows = false))
     }

@@ -391,19 +391,22 @@ class BotsViewModel(
      */
     fun startFresh(bot: Bot, onOpened: (storedSessionId: String) -> Unit) {
         val url = gateway.value ?: return
+        val binding = gatewayBinding
         val chat = bot.canonicalSession ?: return open(bot) { id, _ -> onOpened(id) }
         _state.update { it.copy(opening = bot.name, notice = null) }
         viewModelScope.launch {
             // The row holding the title, and the live end of its lineage when compression moved it on.
             val ids = listOfNotNull(chat.id, chat.resolvedId).distinct()
             val failed = ids.map { sessions.setArchived(url, it, archived = true, profile = bot.name) }.firstOrNull { it !is ApiResult.Success }
+            if (failed == null) chats.forget(bot.name, url)
+            if (gatewayBinding != binding) return@launch
             if (failed != null) {
                 _state.update { it.copy(opening = null, notice = wordsThen(Res.string.bots_start_over_failed, failed.errorMessage, bot.label)) }
                 return@launch
             }
-            chats.forget(bot.name)
+            dropRosterReadsInFlight()
             _state.update { it.copy(opening = null) }
-            open(bot.copy(canonicalSession = null)) { id, _ -> onOpened(id) }
+            if (api.gateway == url) open(bot.copy(canonicalSession = null)) { id, _ -> onOpened(id) }
         }
     }
 
@@ -538,7 +541,7 @@ class BotsViewModel(
      * [photo] and the look go in the order [BotsApi.editBotWithAvatar] keeps, so no client draws a picture that
      * isn't there; one the gateway doesn't keep is said, with why, and the rest is saved all the same.
      */
-    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onDone: () -> Unit) {
+    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onError: (Words) -> Unit, onDone: () -> Unit) {
         if (_busy.value != null) return
         _busy.value = words(Res.string.bots_saving)
         viewModelScope.launch {
@@ -559,8 +562,7 @@ class BotsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(notice = wordsThen(Res.string.bots_save_failed, e.message, bot.label)) }
-                onDone()
+                onError(wordsThen(Res.string.bots_save_failed, e.message, bot.label))
             } finally {
                 _busy.value = null
                 // Whatever part of a picture change went through, the next roster read shows what the gateway kept.
@@ -594,20 +596,25 @@ class BotsViewModel(
     fun delete(bot: Bot, onDeleted: () -> Unit) {
         val url = gateway.value ?: return
         if (_busy.value != null) return
+        val binding = gatewayBinding
         _busy.value = words(Res.string.bots_deleting, bot.label)
         _state.update { it.copy(notice = _busy.value) }
         viewModelScope.launch {
-            when (val result = profiles.delete(url, bot.name)) {
+            val result = profiles.delete(url, bot.name)
+            if (result is ApiResult.Success) {
+                chats.forget(bot.name, url)
+                cache?.forgetProfile(url, bot.name)
+            }
+            _busy.value = null
+            if (gatewayBinding != binding) return@launch
+            when (result) {
                 is ApiResult.Success -> {
-                    chats.forget(bot.name)
-                    cache?.forgetProfile(url, bot.name)
                     dropRosterReadsInFlight()
                     _state.update { it.regroup(it.all.filterNot { b -> b.name == bot.name }).copy(notice = words(Res.string.bots_deleted, bot.label)) }
                     onDeleted()
                 }
                 else -> _state.update { it.copy(notice = wordsThen(Res.string.bots_delete_failed, result.errorMessage, bot.label)) }
             }
-            _busy.value = null
             refreshNow()
         }
     }

@@ -412,16 +412,68 @@ class AppViewModelTest {
         assertEquals(DraftStart.Dictation, dictation.start)
     }
 
-    private class BotTransport : dev.hermeskotlin.core.rpc.RpcTransport {
+    private class BotTransport(val gate: CompletableDeferred<Unit>? = null) : dev.hermeskotlin.core.rpc.RpcTransport {
         private val frames = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         override val incoming = kotlinx.coroutines.flow.flow { for (frame in frames) emit(frame) }
+        var lookups = 0
         suspend fun ready() = frames.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":true}}}""")
         override suspend fun send(text: String) {
             val request = dev.hermeskotlin.core.network.HermesJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
             check(request["method"].toString() == "\"profiles.list\"")
+            lookups++
+            gate?.await()
             frames.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":{"profiles":[{"name":"sample_bot","display_name":"Sample bot","ui_meta":{"hermes-bots":{"title":"Personal assistant"}},"canonical_session":{"id":"old","resolved_id":"s1"}}]}}""")
         }
         override suspend fun close(code: Short, reason: String) = Unit
+    }
+
+    @Test
+    fun restoringTheLastProjectDoesNotCancelABotShortcut() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        store.put("settings.v1", """{"lastProjects":{"${home.gatewayUrl.value}":"/srv/site"}}""")
+        val loaded = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel(slowSettings(loaded))
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals(1, transport.lookups)
+        loaded.complete(Unit)
+        runCurrent()
+        assertEquals("/srv/site", vm.target().cwd)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s1", vm.target().storedSessionId)
+    }
+
+    @Test
+    fun aSlowBotShortcutCannotReplaceANewerChat() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel()
+        runCurrent()
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals(1, transport.lookups)
+        vm.newChat()
+        runCurrent()
+        val chosen = vm.route.value
+        gate.complete(Unit)
+        runCurrent()
+        assertSame(chosen, vm.route.value)
+
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals("s1", assertIs<Route.Chat>(vm.route.value).target.storedSessionId)
     }
 
     @Test

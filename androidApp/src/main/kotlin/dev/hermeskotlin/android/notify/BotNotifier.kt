@@ -224,7 +224,7 @@ class BotNotifier(
         val look = shown.map { Bot(name = it.name, isDefault = it.isDefault, displayName = it.displayName, uiMeta = it.uiMeta, hasAvatar = it.hasAvatar) }
         val launcher = launcherEntry()
         if (watch || look != published || launcher != publishedUnder) {
-            loadPictures(shown)
+            if (pictures.loadPictures(shown, reconnect = watch, api::avatar)) _liveUpdateAppearanceRevision.value++
             withContext(Dispatchers.IO) { BotShortcuts.publish(context, shown, pictures) }
             published = look
             publishedUnder = launcher
@@ -255,15 +255,6 @@ class BotNotifier(
         return last.readableReplyText()
     }
 
-    private suspend fun loadPictures(bots: List<Bot>) {
-        bots.filter { it.hasAvatar && it.name !in pictures }.forEach { bot ->
-            runCatching { api.avatar(bot.name) }.getOrNull()?.let {
-                pictures[bot.name] = it
-                _liveUpdateAppearanceRevision.value++
-            }
-        }
-    }
-
     private data class LiveUpdateAppearance(val botName: String, val label: String, val look: BotLook, val ignoresFaceCopy: Boolean)
 
     private companion object {
@@ -271,4 +262,29 @@ class BotNotifier(
         const val LAST_ROWS = 4
         const val KEY_ROSTER = "roster"
     }
+}
+
+internal suspend fun MutableMap<String, ByteArray>.loadPictures(
+    bots: List<Bot>,
+    reconnect: Boolean,
+    avatar: suspend (String) -> ByteArray?,
+): Boolean {
+    // A reconnected roster can use the same names for different pictures.
+    val names = bots.filter { it.hasAvatar }.map { it.name }
+    var changed = keys.retainAll(if (reconnect) emptySet() else names.toSet())
+    for (name in names) {
+        if (name in this) continue
+        val picture = try {
+            avatar(name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        picture?.let {
+            this[name] = it
+            changed = true
+        }
+    }
+    return changed
 }

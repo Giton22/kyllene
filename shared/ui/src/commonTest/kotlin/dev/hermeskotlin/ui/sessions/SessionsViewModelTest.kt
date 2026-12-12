@@ -110,6 +110,7 @@ class SessionsViewModelTest {
         beforeMutate: suspend () -> Unit = {},
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
         beforeList: suspend () -> Unit = {},
+        accountName: suspend (String) -> String = { "Me" },
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -117,6 +118,8 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
+                request.url.encodedPath == "/api/auth/me" ->
+                    respond("""{"display_name":"${accountName(request.url.host)}"}""", HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/sessions" -> {
                     beforeList()
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
@@ -537,6 +540,27 @@ class SessionsViewModelTest {
         vm.setVisible(true)
         advanceTimeBy(1_000)
         assertEquals(2, vm.state.value.projects.first().sessionCount)
+    }
+
+    @Test
+    fun aProjectRefreshWhileAnotherIsLoadingReadsAgain() = runTest(dispatcher) {
+        val held = CompletableDeferred<Unit>()
+        var reads = 0
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf("projects.tree" to tree(chats = 1)),
+            gate = { method -> if (method == "projects.tree" && ++reads == 2) held.await() },
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.state.first { it.projects.isNotEmpty() }
+        vm.refresh()
+        testScheduler.runCurrent()
+        vm.refresh()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, reads)
     }
 
     @Test
@@ -1323,6 +1347,84 @@ class SessionsViewModelTest {
         serverRows = """{"id":"b","title":"Beta"}"""
         gate.complete(Unit)
         assertEquals(listOf("b"), vm.state.value.sessions.map { it.id })
+    }
+
+    @Test
+    fun failedPinDoesNotReplaceTheArchiveWithRecentChats() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var rows = """{"id":"a","title":"Alpha"}"""
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.ServiceUnavailable,
+            rowsNow = { rows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        vm.togglePinned(vm.awaitLoaded().sessions.single())
+        rows = """{"id":"b","title":"Beta","archived":true}"""
+        vm.setFilter(SessionListFilter.Archived)
+        assertEquals("b", vm.awaitLoaded().sessions.single().id)
+        gate.complete(Unit)
+        assertEquals("b", vm.state.first { it.message != null }.sessions.single().id)
+    }
+
+    @Test
+    fun failedPinDoesNotRestoreAnotherGatewaysChats() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var rows = """{"id":"a","title":"Alpha"}"""
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.ServiceUnavailable,
+            rowsNow = { rows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        vm.togglePinned(vm.awaitLoaded().sessions.single())
+        rows = """{"id":"b","title":"Beta"}"""
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        assertEquals("b", vm.awaitLoaded().sessions.single().id)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("b", vm.state.value.sessions.single().id)
+        assertNull(vm.state.value.message)
+    }
+
+    @Test
+    fun lateAccountNameDoesNotReplaceCurrentGatewayUser() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(accountName = { host ->
+            if (host == "hermes.example.ts.net") gate.await()
+            host
+        })
+        vm.bind(gateway)
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        testScheduler.runCurrent()
+        assertEquals("other.example.ts.net", vm.user.value?.label)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("other.example.ts.net", vm.user.value?.label)
+    }
+
+    @Test
+    fun bulkExpiryDoesNotSignOutAnotherGateway() = runTest(dispatcher) {
+        for (action in listOf("archive", "delete", "pin")) {
+            val gate = CompletableDeferred<Unit>()
+            val vm = viewModel(
+                patchStatus = HttpStatusCode.Unauthorized,
+                deleteStatus = HttpStatusCode.Unauthorized,
+                beforeMutate = { gate.await() },
+            )
+            vm.bind(gateway)
+            val rows = vm.awaitLoaded().sessions
+            when (action) {
+                "archive" -> vm.setArchivedMany(rows, archived = true)
+                "delete" -> vm.deleteMany(rows)
+                "pin" -> vm.setPinnedMany(rows, pinned = true)
+            }
+            vm.bind(SavedGateway("https://other.example.ts.net"))
+            vm.awaitLoaded()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertFalse(vm.state.value.sessionExpired, action)
+        }
     }
 
     @Test

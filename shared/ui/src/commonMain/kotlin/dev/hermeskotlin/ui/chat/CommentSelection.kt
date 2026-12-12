@@ -8,6 +8,7 @@ import dev.hermeskotlin.designsystem.components.TextHighlight
 
 /** Takes what the chat's selection menus ask for, and knows what the waiting comments mark. */
 interface CommentHost {
+    fun canAskAside(): Boolean
     fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor)
 
     /** What the comments waiting in the composer mark in message [messageKey]. */

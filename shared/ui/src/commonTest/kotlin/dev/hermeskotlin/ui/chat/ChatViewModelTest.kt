@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
@@ -19,6 +20,7 @@ import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.journey.JourneyApi
 import dev.hermeskotlin.core.media.MediaApi
+import dev.hermeskotlin.core.models.ModelOption
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.pet.PetApi
@@ -30,6 +32,7 @@ import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.NoDeviceDictation
 import dev.hermeskotlin.core.voice.Recording
@@ -66,6 +69,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
@@ -173,6 +177,94 @@ class ChatViewModelTest {
         // The card that sent it is told, so it doesn't stay "sending" on a send that settled.
         assertTrue(result.isCompleted)
         assertEquals(SendOutcome.Sent, result.await())
+    }
+
+    @Test
+    fun reopeningPetsKeepsTheLatestGallery() = runTest(dispatcher) {
+        var calls = 0
+        val (vm, _) = viewModel { method ->
+            if (method != "pet.gallery") null
+            else if (++calls == 1) ReadyGateway.HOLD
+            else """{"pets":[{"slug":"current"}]}"""
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.pets.loadGallery()
+        runCurrent()
+        val first = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "pet.gallery" }
+        vm.pets.loadGallery()
+        runCurrent()
+        socket!!.push("""{"jsonrpc":"2.0","id":${first["id"]},"result":{"pets":[{"slug":"old"}]}}""")
+        runCurrent()
+        assertEquals("current", vm.pets.gallery.value.gallery?.pets?.single()?.slug)
+    }
+
+    @Test
+    fun reopeningJourneyKeepsTheLatestGraph() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/learning/graph") {
+                val label = if (++calls == 1) {
+                    first.await()
+                    "old"
+                } else "current"
+                respond("""{"nodes":[{"id":"a","label":"$label"}]}""", HttpStatusCode.OK, json)
+            } else null
+        })
+        vm.journey.load(gateway.gatewayUrl, null)
+        runCurrent()
+        vm.journey.load(gateway.gatewayUrl, null)
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("current", vm.journey.state.value.graph?.nodes?.single()?.label)
+    }
+
+    @Test
+    fun reopeningUsageKeepsTheLatestTotals() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/sessions/s1") {
+                val count = ++calls
+                if (count == 1) first.await()
+                respond("""{"input_tokens":$count}""", HttpStatusCode.OK, json)
+            } else null
+        })
+        vm.usage.load(gateway.gatewayUrl, "s1", null, null)
+        runCurrent()
+        assertEquals(1, calls)
+        vm.usage.load(gateway.gatewayUrl, "s1", null, null)
+        runCurrent()
+        assertEquals(2L, vm.usage.state.value.totals?.inputTokens)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(2L, vm.usage.state.value.totals?.inputTokens)
+    }
+
+    @Test
+    fun aLateModelWarningCannotSwitchAnotherChat() = runTest(dispatcher) {
+        for (bot in listOf(null, scribe)) {
+            val method = if (bot == null) "config.set" else "profiles.configure"
+            val (vm, _) = viewModel {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1"}"""
+                    method -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat", profile = bot?.name, bot = bot))
+            vm.state.first { it.runtimeSessionId == "rt1" }
+            vm.selectModel(ModelOption("costly", "openai"))
+            val pick = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == method }
+            vm.open(ChatTarget(gateway, "s2", "Other"))
+            socket!!.push("""{"jsonrpc":"2.0","id":${pick["id"]},"result":{"confirm_required":true,"confirm_message":"Switch?"}}""")
+            runCurrent()
+            assertNull(vm.picker.value.confirm, method)
+        }
     }
 
     private val dispatcher = UnconfinedTestDispatcher()
@@ -1116,6 +1208,283 @@ class ChatViewModelTest {
         assertEquals(again, vm.readPosition.value?.target)
     }
 
+    @Test
+    fun lateLegacyStopReturnsQueuedTextOnlyToItsOwnChat() = runTest(dispatcher) {
+        checkLateReturn("session.interrupt", "queued", """{"result":{"status":"interrupted"}}""") { vm ->
+            vm.send(RunningSend.Queue)
+            vm.state.first { s -> s.messages.any { it is ChatMessage.User && it.queued } }
+            vm.interrupt()
+        }
+    }
+
+    @Test
+    fun rejectedSteerCommandReturnsToItsOwnChat() = runTest(dispatcher) {
+        checkLateReturn("session.steer", "/steer shorter", """{"error":{"code":4001,"message":"refused"}}""") { it.send(null) }
+    }
+
+    @Test
+    fun aRefusedRewindAfterSwitchingChatsKeepsTheEditInTheOriginalDraft() = runTest(dispatcher) {
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/sessions/s1/messages") {
+                respond("""{"session_id":"s1","messages":[{"id":1,"role":"user","content":"original","timestamp":1000}]}""", HttpStatusCode.OK, json)
+            } else null
+        }, answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First")
+        vm.open(first)
+        runCurrent()
+        val key = vm.state.value.messages.filterIsInstance<ChatMessage.User>().single().key
+        vm.startEdit(key)
+        assertEquals(key, vm.editing.value)
+        vm.composer.setTextAndPlaceCursorAtEnd("correction")
+        vm.send(null)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("unrelated")
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertNull(vm.editing.value)
+        assertEquals("unrelated", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("correction", vm.composer.text.toString())
+    }
+
+    @Test
+    fun undoReturnsTheRemovedPromptToItsOriginalChat() = runTest(dispatcher) {
+        checkLateReturn("slash.exec", "/undo", """{"result":{"type":"prefill","message":"removed"}}""", restored = "removed") {
+            it.send(null)
+        }
+    }
+
+    private suspend fun TestScope.checkLateReturn(
+        held: String,
+        text: String,
+        reply: String,
+        restored: String = text,
+        send: suspend (ChatViewModel) -> Unit,
+    ) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":true}"""
+                "prompt.submit" -> """{"status":"queued"}"""
+                held -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First")
+        vm.open(first)
+        vm.state.first { it.runtimeSessionId == "rt" && it.running }
+        vm.composer.setTextAndPlaceCursorAtEnd(text)
+        send(vm)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == held }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("unrelated")
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},${reply.removeSurrounding("{", "}")}}""")
+        runCurrent()
+        assertEquals("unrelated", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals(restored, vm.composer.text.toString())
+    }
+
+    @Test
+    fun askAsideLeavesAnUnsentDraftAlone() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val source = CommentSource("reply", LAST_REPLY)
+        val selection = SelectionAnchor(listOf("Approved"), 0, 0, 0, 8)
+        vm.composer.setTextAndPlaceCursorAtEnd("Keep this")
+        vm.askAside(source, selection)
+        assertEquals("Keep this", vm.composer.text.toString())
+        vm.composer.setTextAndPlaceCursorAtEnd("")
+        vm.addAttachments(listOf(attachment("one")))
+        vm.askAside(source, selection)
+        assertTrue(vm.composer.text.isEmpty())
+        vm.removeAttachment("one")
+        vm.askAside(source, selection)
+        assertTrue(vm.composer.text.startsWith("/btw About “Approved”"))
+    }
+
+    @Test
+    fun refusedExplanationReturnsOnlyToTheOriginalChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.explain(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Approved"), 0, 0, 0, 8))
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertTrue(vm.comments.value.isEmpty())
+        vm.open(first)
+        runCurrent()
+        assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
+    fun aRefusedResendReturnsOnlyToTheOriginalChat() = runTest(dispatcher) {
+        var firstSend = true
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath.endsWith("/messages")) respond("{}", HttpStatusCode.ServiceUnavailable, json)
+            else null
+        }, answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> if (firstSend) {
+                    firstSend = false
+                    error("Connection lost")
+                } else ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.send(null)
+        val key = vm.state.first { state ->
+            state.messages.any { it is ChatMessage.User && it.check == SendCheck.Unknown }
+        }.messages.filterIsInstance<ChatMessage.User>().single().key
+        vm.resend(key)
+        runCurrent()
+        val calls = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        assertEquals(2, calls.size)
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        socket!!.push("""{"jsonrpc":"2.0","id":${calls.last()["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertEquals("second", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("first", vm.composer.text.toString())
+    }
+
+    @Test
+    fun rejectedSendRestoresTextAndFilesOnlyToTheOriginatingChat() = runTest(dispatcher) {
+        val saving = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val memory = InMemoryKeyValueStore()
+        val delayed = object : KeyValueStore by memory {
+            override suspend fun put(key: String, value: String) {
+                if ("later" in value) {
+                    saving.complete(Unit)
+                    release.await()
+                }
+                memory.put(key, value)
+            }
+        }
+        val (vm, _) = viewModel(DraftStore(delayed), answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "file.attach" -> """{"attached":true,"ref_text":"@file:/tmp/one.txt"}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.addAttachments(listOf(attachment("one")))
+        vm.send(null)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.composer.setTextAndPlaceCursorAtEnd("later")
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        vm.addAttachments(listOf(attachment("two")))
+        assertTrue(saving.isCompleted)
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertEquals("second", vm.composer.text.toString())
+        assertEquals(listOf("two"), vm.attachments.value.map { it.id })
+        release.complete(Unit)
+        runCurrent()
+        vm.open(first)
+        runCurrent()
+        assertEquals("first\n\nlater", vm.composer.text.toString())
+        assertEquals(listOf("one"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
+    fun matchingChatIdsKeepSeparateDraftsAcrossGatewaysAndProfiles() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        val first = ChatTarget(gateway, "same-id", "First", profile = "work")
+        val other = first.copy(gateway = SavedGateway("https://other.example"))
+        drafts.set(other.gateway.gatewayUrl, "same-id", "second draft", "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first draft")
+
+        vm.open(other)
+        runCurrent()
+        assertEquals("second draft", vm.composer.text.toString())
+        vm.open(other.copy(profile = "home"))
+        runCurrent()
+        assertEquals("", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("first draft", vm.composer.text.toString())
+    }
+
+    @Test
+    fun closingAChatSavesTheLastKeystrokesBeforeDebounce() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, _) = viewModel(drafts)
+        vm.open(ChatTarget(gateway, "s1", "Chat", profile = "work"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("one last thought")
+        viewModels.clear()
+        runCurrent()
+
+        assertEquals("one last thought", drafts.get(gateway.gatewayUrl, "s1", "work"))
+        assertNull(drafts.get(gateway.gatewayUrl, "s1"))
+    }
+
+    @Test
+    fun closingDuringAQueuedEditSavesTheOriginalDraft() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val vm = queuedChat(drafts = drafts)
+        vm.composer.setTextAndPlaceCursorAtEnd("draft")
+        vm.startQueuedEdit(vm.queuedKey())
+        vm.composer.setTextAndPlaceCursorAtEnd("edited prompt")
+        viewModels.clear()
+        runCurrent()
+
+        assertEquals("draft", drafts.get(gateway.gatewayUrl, "s1"))
+    }
+
     // --- Editing a prompt queued behind the running turn ---
 
     /**
@@ -1124,8 +1493,9 @@ class ChatViewModelTest {
      */
     private suspend fun queuedChat(
         replace: String = """{"admission_id":"adm-3","status":"queued","sequence":3,"outcome":null,"authority_epoch":1}""",
+        drafts: DraftStore = DraftStore(InMemoryKeyValueStore()),
     ): ChatViewModel {
-        val (vm, _) = viewModel(authority = true, answer = { method ->
+        val (vm, _) = viewModel(drafts, authority = true, answer = { method ->
             when (method) {
                 "session.resume" -> """{"session_id":"s1","running":true,"revision":1,"execution_generation":2}"""
                 "prompt.submit" -> """{"status":"queued","admission_id":"adm-2","execution_generation":2}"""
@@ -1268,6 +1638,27 @@ class ChatViewModelTest {
 
         assertNull(vm.editing.value)
         assertTrue("second, edited" !in vm.composer.text.toString())
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+        assertEquals("second, edited", vm.composer.text.toString())
+    }
+
+    @Test
+    fun stoppingTheActiveTurnDoesNotReturnADurablePromptForResending() = runTest(dispatcher) {
+        val vm = queuedChat()
+        val key = vm.queuedKey()
+        vm.composer.setTextAndPlaceCursorAtEnd("later")
+        vm.interrupt()
+        runCurrent()
+        assertTrue("session.interrupt" in sentMethods())
+        assertEquals("later", vm.composer.text.toString())
+        assertTrue(vm.state.value.messages.any { it.key == key && it is ChatMessage.User && it.queued })
+
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"s1","admission_id":"adm-1","payload":{"status":"interrupted"}}}""")
+        socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","admission_id":"adm-2","payload":{}}}""")
+        runCurrent()
+        assertTrue(vm.state.value.messages.single { it.key == key }.let { it is ChatMessage.User && !it.queued })
+        assertEquals(1, sentMethods().count { it == "prompt.submit" })
     }
 
     @Test
@@ -1278,12 +1669,10 @@ class ChatViewModelTest {
         vm.composer.setTextAndPlaceCursorAtEnd("second, edited")
 
         vm.interrupt()
-        vm.state.first { s -> s.messages.none { it.key == key } }
         runCurrent()
 
-        assertNull(vm.editing.value)
+        assertEquals(key, vm.editing.value)
         assertTrue(vm.attachmentError.value != ComposerNotice.QueuedEditOvertaken)
-        // Nothing typed is lost: the edit stays, and the stop gives back the prompt it dropped.
-        assertTrue("second, edited" in vm.composer.text.toString())
+        assertEquals("second, edited", vm.composer.text.toString())
     }
 }

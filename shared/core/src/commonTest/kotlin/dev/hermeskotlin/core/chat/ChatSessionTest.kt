@@ -2797,6 +2797,22 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aLateReasoningFailureKeepsTheAcceptedFastSetting() = runTest {
+        val results = mapOf(
+            "session.resume" to """{"session_id":"rt1","info":{"reasoning_effort":"low","fast":false}}""",
+        )
+        val (chat, transport) = resumedChat(backgroundScope, results)
+        gateway.answer = { call -> if (call.method == "config.set" && call.param("key") == "reasoning") null else "{}" }
+        val change = async { chat.setReasoningEffort("high") }
+        val request = transport.awaitSent { it.isCall("config.set") }
+        chat.setFast(true)
+        transport.push("""{"jsonrpc":"2.0","id":${request["id"]},"error":{"code":4001,"message":"Unavailable"}}""")
+        change.await()
+        assertEquals("low", chat.state.value.reasoningEffort)
+        assertEquals(true, chat.state.value.fast)
+    }
+
+    @Test
     fun aReasoningReadYieldsToAPickThatLandedWhileItWasOut() = runTest {
         val (connection, transport) = setup(
             backgroundScope,
@@ -4057,6 +4073,23 @@ class ChatSessionTest {
         failing.runCommand(SlashCommand("usage", ""))
         val shown = assertIs<ChatMessage.Command>(failing.state.value.messages.single())
         assertTrue(shown.failed)
+    }
+
+    @Test
+    fun aSideAnswerBeforeTheReceiptSettlesTheOriginalCard() = runTest {
+        val (chat, transport) = newChat(backgroundScope, mapOf("prompt.btw" to SILENT))
+        val start = async { chat.askAside("status") }
+        val request = transport.awaitSent { it.isCall("prompt.btw") }
+        val original = chat.state.value.messages.single().key
+        transport.push(event("btw.complete", "rt9", """{"task_id":"t1","question":"status","text":"Ready"}"""))
+        chat.state.first { state -> state.messages.any { it is ChatMessage.Command && it.output == "Ready" } }
+        transport.push("""{"jsonrpc":"2.0","id":${request["id"]},"result":{"task_id":"t1"}}""")
+        start.await()
+
+        val card = assertIs<ChatMessage.Command>(chat.state.value.messages.single())
+        assertEquals(original, card.key)
+        assertEquals("Ready", card.output)
+        assertFalse(card.running)
     }
 
     @Test

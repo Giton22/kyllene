@@ -133,7 +133,7 @@ class ScheduledViewModel(
         val owner = owner
         viewModelScope.launch {
             val result = api.jobs(url)
-            if (this@ScheduledViewModel.owner != owner) return@launch
+            if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(
@@ -382,17 +382,18 @@ class ScheduledViewModel(
 
     override fun deleteJob() {
         val url = gateway?.gatewayUrl ?: return
+        val owner = owner
         val job = _state.value.openJob ?: return
         _state.update { it.copy(confirmingDelete = false, busy = true) }
         viewModelScope.launch {
             val result = api.delete(url, job.id, job.profile)
+            if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
+            if (result is ApiResult.Success && _state.value.openJobId == job.id) closeJob()
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(
                         busy = false,
                         jobs = state.jobs.filterNot { it.id == job.id },
-                        openJobId = null,
-                        runs = emptyList(),
                         message = said(if (owner != null) Res.string.sessions_routine_deleted else Res.string.sessions_job_deleted),
                     )
                     else -> state.copy(

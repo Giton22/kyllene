@@ -648,11 +648,20 @@ private fun Modifier.halo(mood: OrbMood, accent: Color): Modifier = drawBehind {
     drawRect(Brush.radialGradient(listOf(orbTint(mood, accent).copy(alpha = strength), Color.Transparent), center = center, radius = size.width * 0.8f))
 }
 
+private const val TabHeight = 56f
+private const val CrownRatio = 72.2f / 112f
+
+private fun tabHalfWidth(width: Float, height: Float) =
+    sqrt(height * CrownRatio * (width / 2 - height * (3f / 56f)))
+
+// Keep text inside the rounded shoulder at the label baseline.
+internal fun chatTabInset(width: Float) = width / 2 - tabHalfWidth(width, TabHeight) + 7f
+
 // The small hang-up EdgeButton's ellipse and round shoulders, mirrored for the top edge.
 private val CallTabsShape = GenericShape { size, _ ->
-    val crown = size.height * (72.2f / 112f)
+    val crown = size.height * CrownRatio
     val shoulder = size.height - crown
-    val halfWidth = sqrt(crown * (size.width / 2 - size.height * (3f / 56f)))
+    val halfWidth = tabHalfWidth(size.width, size.height)
     val center = size.width / 2
     moveTo(center + halfWidth - shoulder, size.height)
     arcTo(Rect(center + halfWidth - 2 * shoulder, crown - shoulder, center + halfWidth, size.height), 90f, -90f, false)
@@ -674,7 +683,8 @@ private fun ChatsScreen(link: WatchLink, store: WatchStore, onPicked: () -> Unit
     ScreenScaffold(scrollState = listState, modifier = Modifier.halo(OrbMood.Idle, MaterialTheme.colorScheme.primaryContainer)) { contentPadding ->
         TransformingLazyColumn(state = listState, contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()), modifier = Modifier.fillMaxSize()) {
             item(key = "picker") {
-                BoxWithConstraints(Modifier.fillMaxWidth().height(56.dp).clip(CallTabsShape)) {
+                BoxWithConstraints(Modifier.fillMaxWidth().height(TabHeight.dp).clip(CallTabsShape)) {
+                    val inset = chatTabInset(maxWidth.value).dp
                     val tabSize = if (maxWidth < 210.dp) 12 else 14
                     Row(Modifier.fillMaxSize()) {
                         listOf(stringResource(R.string.wear_chats), stringResource(R.string.wear_bots)).forEachIndexed { index, title ->
@@ -682,7 +692,7 @@ private fun ChatsScreen(link: WatchLink, store: WatchStore, onPicked: () -> Unit
                             if (index != 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Color.Black))
                             Box(Modifier.weight(1f).fillMaxHeight().background(if (picked) MaterialTheme.colorScheme.primaryContainer else Surface2)
                                 .clickable(role = Role.Tab) { showBots = index == 1 }.semantics { selected = picked }
-                                .padding(start = if (index == 0) 42.dp else 0.dp, end = if (index == 1) 42.dp else 0.dp, bottom = 8.dp),
+                                .padding(start = if (index == 0) inset else 0.dp, end = if (index == 1) inset else 0.dp, bottom = 8.dp),
                                 contentAlignment = Alignment.BottomCenter) {
                                 Text(title, color = if (picked) MaterialTheme.colorScheme.onPrimaryContainer else Text1, style = geist(tabSize, FontWeight.Medium), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
