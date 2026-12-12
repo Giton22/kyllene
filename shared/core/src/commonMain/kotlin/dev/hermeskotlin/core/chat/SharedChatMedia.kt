@@ -13,11 +13,11 @@ fun ChatMessage.Assistant.replyMedia(unservable: List<GeneratedImage>): Extracte
     return ExtractedReplyMedia(cleaned, delivered, images.map { it.asMedia() })
 }
 
+@kotlinx.serialization.Serializable
 data class SharedChatMedia(val media: ReplyMedia, val timestamp: Double?)
 
 /** The latest delivery of each source, in transcript order from newest reply to oldest. */
-fun sharedChatMedia(messages: List<ChatMessage>): List<SharedChatMedia> {
-    val echoes = unservableEchoes(messages)
+fun sharedChatMedia(messages: List<ChatMessage>, echoes: List<GeneratedImage> = unservableEchoes(messages)): List<SharedChatMedia> {
     return messages.asReversed().asSequence()
         .filterIsInstance<ChatMessage.Assistant>()
         .filterNot { it.streaming }

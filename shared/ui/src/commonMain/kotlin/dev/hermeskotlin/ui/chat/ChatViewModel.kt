@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
@@ -49,7 +50,6 @@ import dev.hermeskotlin.core.chat.regenerateTarget
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
-import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.CaughtUp
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionsApi
@@ -985,11 +985,14 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    /** Files reads the gateway directly. It has no reason to page the open transcript. */
-    internal suspend fun readChatFiles(owner: ChatTarget, storedId: String, offset: Int, limit: Int): List<SessionMessage>? =
-        (sessions.messages(
-            owner.gateway.gatewayUrl, storedId, limit, owner.profile, offset, inlineImages = false,
-        ) as? ApiResult.Success)?.value?.messages
+    /** Files has its own history cursor so it never pages the open transcript. */
+    internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
+        val gateway = owner.gateway.gatewayUrl
+        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+            (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
+                as? ApiResult.Success)?.value?.messages
+        }
+    }
 
     private val mediaCache = mutableMapOf<Triple<GatewayUrl, String?, String>, ByteArray>()
 

@@ -308,7 +308,6 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
-import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
@@ -794,7 +793,7 @@ fun ChatScreen(
     filesSessionId?.let { id ->
         key(conversationKey, id, target.nonce) {
             val history = remember(viewModel) {
-                ChatFilesHistory { offset, limit -> viewModel.readChatFiles(target, id, offset, limit) }
+                viewModel.chatFilesHistory(target, id)
             }
             CompositionLocalProvider(LocalMediaLoader provides { source -> viewModel.loadMedia(source, target) }) {
                 ChatFilesScreen(

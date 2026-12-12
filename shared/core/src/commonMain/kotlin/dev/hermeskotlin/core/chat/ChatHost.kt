@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -111,9 +112,14 @@ class ChatHost(
             dismissedSideTaskIds = key?.let(dismissedSideTasks::remove).orEmpty(), active = active,
             initialTurnStartedAtMillis = key?.let(runningTurnStarts::get),
         )
-            .also { it.start() }
+            .also { chat ->
+                if (cache != null) childScope.launch { cache.indexChatFiles(gateway, profile, chat.state) }
+                chat.start()
+            }
             .also { _session.value = it }
     }
+
+    fun chatFiles(gateway: GatewayUrl, profile: String?, id: String) = cache?.chatFiles(gateway, profile, id)
 
     /** Drops the open chat, e.g. on sign-out, and the side-task cards kept for others: they belonged to that account. */
     fun close() {

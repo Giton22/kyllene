@@ -98,7 +98,11 @@ internal fun ChatFilesScreen(
     LaunchedEffect(history, tab, requested, retry) {
         loading = true
         snapshot = withContext(Dispatchers.Default) {
-            historyLock.withLock { history.loadThrough(requested, tab::includes) }
+            historyLock.withLock {
+                history.loadThrough(requested, onIndexed = { local ->
+                    withContext(Dispatchers.Main) { snapshot = local }
+                }, matches = tab::includes)
+            }
         }
         loading = false
     }

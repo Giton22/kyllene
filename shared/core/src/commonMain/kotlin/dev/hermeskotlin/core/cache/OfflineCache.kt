@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.cache
 
+import dev.hermeskotlin.core.auth.sha256
+import dev.hermeskotlin.core.chat.SharedChatMedia
 import dev.hermeskotlin.core.chat.ToolTiming
 import dev.hermeskotlin.core.chat.fromFirstTurn
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -8,6 +10,8 @@ import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.KSerializer
@@ -29,7 +33,7 @@ data class SavedTranscript(
 
 /**
  * The device's copy of the chat list and of the newest rows of recently read chats, so they still show while the
- * gateway can't be reached. The gateway's answer always replaces what's saved; nothing here is ever sent back.
+ * gateway can't be reached. Refreshes replace those copies but retain file references across transcript resets.
  * Rows are sealed with a device key before they're written. A failure to read or write only means no saved copy:
  * the cache never stands in the way of the gateway.
  */
@@ -40,6 +44,41 @@ class OfflineCache(
     private val work: CoroutineContext = Dispatchers.Default,
     private val now: () -> Long,
 ) {
+    // Deletion must run after pending encryption, or a late write can restore a forgotten file.
+    private val attachmentWrites = Mutex()
+    private suspend fun updateFiles(block: suspend () -> Unit) = attachmentWrites.withLock { quietly(block) }
+
+    fun chatFiles(gateway: GatewayUrl, profile: String?, sessionId: String) = ChatFiles(gateway.value, profile.key, sessionId)
+
+    /** This index outlives replacement of the offline transcript, including a Bot Chat reset. */
+    inner class ChatFiles internal constructor(
+        private val gateway: String,
+        private val profile: String,
+        private val sessionId: String,
+    ) {
+        suspend fun read(count: Int = 24): List<SharedChatMedia> = quietly {
+            val images = dao.attachments(gateway, profile, sessionId, true, count)
+            val files = dao.attachments(gateway, profile, sessionId, false, count)
+            (images + files).mapNotNull { open(it.row, SharedChatMedia.serializer()) }.sortedByDescending { it.timestamp }
+        }.orEmpty()
+
+        suspend fun record(entries: List<SharedChatMedia>) {
+            if (entries.isEmpty()) return
+            updateFiles {
+                val rows = entries.asReversed().mapNotNull { entry ->
+                    val source = entry.media.source
+                    // A data URI is the original file itself.
+                    if (source.startsWith("data:", ignoreCase = true)) return@mapNotNull null
+                    val sealed = seal(entry, SharedChatMedia.serializer())
+                    if (sealed.size > MAX_ROW_BYTES) return@mapNotNull null
+                    val hash = sha256(source.encodeToByteArray()).toHexString()
+                    SavedAttachmentRow(gateway, profile, sessionId, hash, entry.timestamp ?: 0.0, entry.media.isImage, sealed)
+                }
+                dao.rememberAttachments(rows)
+            }
+        }
+    }
+
     suspend fun savedList(gateway: GatewayUrl, profile: String?, filter: SessionListFilter): SavedList? = quietly {
         val rows = dao.list(gateway.value, profile.key, filter.name)
         if (rows.isEmpty()) return@quietly null
@@ -119,16 +158,17 @@ class OfflineCache(
     }
 
     /** Drops [sessionId] from the device: it was deleted, or the gateway no longer has it. */
-    suspend fun forgetChat(gateway: GatewayUrl, profile: String?, sessionId: String) = quietly {
+    suspend fun forgetChat(gateway: GatewayUrl, profile: String?, sessionId: String) = updateFiles {
         dao.forgetTranscript(gateway.value, profile.key, sessionId)
+        dao.clearChatAttachments(gateway.value, profile.key, sessionId)
         dao.removeListRow(gateway.value, profile.key, sessionId)
     }
 
     /** Drops everything saved from [gateway], e.g. on signing out of it. */
-    suspend fun forgetGateway(gateway: GatewayUrl) = quietly { dao.forgetGateway(gateway.value) }
+    suspend fun forgetGateway(gateway: GatewayUrl) = updateFiles { dao.forgetGateway(gateway.value) }
 
     /** Drops everything saved from [profile] on [gateway]: it was deleted (a bot, with its chats). */
-    suspend fun forgetProfile(gateway: GatewayUrl, profile: String) = quietly { dao.forgetProfile(gateway.value, profile) }
+    suspend fun forgetProfile(gateway: GatewayUrl, profile: String) = updateFiles { dao.forgetProfile(gateway.value, profile) }
 
     private suspend fun <T> seal(value: T, serializer: KSerializer<T>): ByteArray = sealer.seal(json.encodeToString(serializer, value))
 

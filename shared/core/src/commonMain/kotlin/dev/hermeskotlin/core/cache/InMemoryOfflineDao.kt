@@ -10,6 +10,39 @@ class InMemoryOfflineDao : OfflineDao {
     private val messages = mutableListOf<SavedMessageRow>()
     private val mutex = Mutex()
 
+    private val files = mutableListOf<SavedAttachmentRow>()
+
+    override suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean, count: Int) = mutex.withLock {
+        files.asReversed().filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.image == image }
+            .sortedByDescending { it.timestamp }.take(count)
+    }
+
+    override suspend fun attachmentTime(gateway: String, profile: String, sessionId: String, hash: String) = mutex.withLock {
+        files.firstOrNull { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.sourceHash == hash }?.timestamp
+    }
+
+    override suspend fun insertAttachments(rows: List<SavedAttachmentRow>) = mutex.withLock {
+        for (row in rows) {
+            files.removeAll { it.gateway == row.gateway && it.profile == row.profile && it.sessionId == row.sessionId && it.sourceHash == row.sourceHash }
+            files += row
+        }
+    }
+
+    override suspend fun clearChatAttachments(gateway: String, profile: String, sessionId: String) = mutex.withLock {
+        files.removeAll { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId }
+        Unit
+    }
+
+    override suspend fun clearProfileAttachments(gateway: String, profile: String) = mutex.withLock {
+        files.removeAll { it.gateway == gateway && it.profile == profile }
+        Unit
+    }
+
+    override suspend fun clearGatewayAttachments(gateway: String) = mutex.withLock {
+        files.removeAll { it.gateway == gateway }
+        Unit
+    }
+
     override suspend fun list(gateway: String, profile: String, filter: String) = mutex.withLock {
         lists.filter { it.gateway == gateway && it.profile == profile && it.filter == filter }.sortedBy { it.position }
     }

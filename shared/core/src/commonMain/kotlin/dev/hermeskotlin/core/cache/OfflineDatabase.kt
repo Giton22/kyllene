@@ -1,10 +1,12 @@
 package dev.hermeskotlin.core.cache
 
+import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
@@ -45,9 +47,51 @@ class SavedMessageRow(
     val row: ByteArray,
 )
 
+/** Only the lookup key and ordering fields sit outside the sealed attachment metadata. */
+@Entity(tableName = "saved_attachment", primaryKeys = ["gateway", "profile", "sessionId", "sourceHash"])
+class SavedAttachmentRow(
+    val gateway: String,
+    val profile: String,
+    val sessionId: String,
+    val sourceHash: String,
+    val timestamp: Double,
+    val image: Boolean,
+    val row: ByteArray,
+)
+
 /** What [OfflineCache] reads and writes; whole lists and transcripts are replaced at once. */
 @Dao
 interface OfflineDao {
+    @Query("""SELECT * FROM saved_attachment WHERE gateway = :gateway AND profile = :profile
+        AND sessionId = :sessionId AND image = :image ORDER BY timestamp DESC, rowid DESC LIMIT :count""")
+    suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean, count: Int): List<SavedAttachmentRow>
+
+    @Query("""SELECT timestamp FROM saved_attachment WHERE gateway = :gateway AND profile = :profile
+        AND sessionId = :sessionId AND sourceHash = :hash""")
+    suspend fun attachmentTime(gateway: String, profile: String, sessionId: String, hash: String): Double?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttachments(rows: List<SavedAttachmentRow>)
+
+    // Older pages and other desktop windows may see the same file out of order.
+    @Transaction
+    suspend fun rememberAttachments(rows: List<SavedAttachmentRow>) {
+        val newer = rows.filter { item ->
+            val previous = attachmentTime(item.gateway, item.profile, item.sessionId, item.sourceHash)
+            previous == null || previous < item.timestamp
+        }
+        if (newer.isNotEmpty()) insertAttachments(newer)
+    }
+
+    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway AND profile = :profile AND sessionId = :sessionId")
+    suspend fun clearChatAttachments(gateway: String, profile: String, sessionId: String)
+
+    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway AND profile = :profile")
+    suspend fun clearProfileAttachments(gateway: String, profile: String)
+
+    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway")
+    suspend fun clearGatewayAttachments(gateway: String)
+
     @Query("SELECT * FROM saved_list_row WHERE gateway = :gateway AND profile = :profile AND filter = :filter ORDER BY position")
     suspend fun list(gateway: String, profile: String, filter: String): List<SavedListRow>
 
@@ -121,6 +165,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetProfile(gateway: String, profile: String) {
+        clearProfileAttachments(gateway, profile)
         clearProfileLists(gateway, profile)
         clearProfileTranscripts(gateway, profile)
         clearProfileMessages(gateway, profile)
@@ -128,6 +173,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetGateway(gateway: String) {
+        clearGatewayAttachments(gateway)
         clearGatewayLists(gateway)
         clearGatewayTranscripts(gateway)
         clearGatewayMessages(gateway)
@@ -135,7 +181,11 @@ interface OfflineDao {
 }
 
 /** The copy of chats kept on the device, so they open without the gateway. */
-@Database(entities = [SavedListRow::class, SavedTranscriptRow::class, SavedMessageRow::class], version = 1)
+@Database(
+    entities = [SavedListRow::class, SavedTranscriptRow::class, SavedMessageRow::class, SavedAttachmentRow::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 @ConstructedBy(OfflineDatabaseConstructor::class)
 abstract class OfflineDatabase : RoomDatabase() {
     abstract fun dao(): OfflineDao
