@@ -141,7 +141,7 @@ class ConnectViewModel(
 
     /** Typing invalidates the previous result, and looks up what the new address already has picked or saved. */
     fun onUrlEdited() {
-        if (_state.value.result != null || _state.value.urlError != null || _state.value.accessError != null) {
+        if (_state.value.testing || _state.value.result != null || _state.value.urlError != null || _state.value.accessError != null) {
             probeJob?.cancel()
             _state.value = ConnectUiState()
         }
