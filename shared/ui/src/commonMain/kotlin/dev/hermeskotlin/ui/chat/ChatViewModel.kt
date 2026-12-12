@@ -47,6 +47,7 @@ import dev.hermeskotlin.core.chat.canEditQueued
 import dev.hermeskotlin.core.chat.promptNow
 import dev.hermeskotlin.core.chat.regenerateTarget
 import dev.hermeskotlin.core.network.errorMessage
+import dev.hermeskotlin.core.plugins.GenUiApi
 import dev.hermeskotlin.core.plugins.NextPromptApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.sessions.CaughtUp
@@ -258,6 +259,7 @@ class ChatViewModel(
     nextPromptApi: NextPromptApi? = null,
     /** Keeps Read aloud going with the screen off; without it, leaving the app stops the reading. */
     readAloudKeepAlive: ReadAloudKeepAlive? = null,
+    genUiApi: GenUiApi? = null,
 ) : ViewModel(), ChatActions {
 
     /** Dictation, voice chat and Read aloud for the open chat. */
@@ -444,7 +446,15 @@ class ChatViewModel(
                 // The same open session can be rebound under a new title. A different session starts an empty cache.
                 val cache = widgetCache?.takeIf { it.first === chat }?.second
                     ?: WidgetPreviewCache().also { widgetCache = chat to it }
-                val files = WidgetFiles(owner.gateway.gatewayUrl to owner.profile, { previewFile(it, owner) }, { downloadFile(it, owner) }, cache)
+                val files = WidgetFiles(
+                    owner.gateway.gatewayUrl to owner.profile,
+                    { previewFile(it, owner) },
+                    { downloadFile(it, owner) },
+                    cache,
+                    loadGenUi = genUiApi?.let { api ->
+                        { boardId -> api.page(owner.gateway.gatewayUrl, owner.profile, boardId) }
+                    },
+                )
                 chat.state.map { ChatTranscript(it, files, owner, chat) }
             }
         }
