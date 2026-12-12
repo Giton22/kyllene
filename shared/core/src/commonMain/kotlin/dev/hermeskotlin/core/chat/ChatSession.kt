@@ -2830,6 +2830,7 @@ class ChatSession(
         if (it.control === control) it.copy(controlDismissed = true) else it
     }
 
+    /** Hides only the settled plan the user tapped. */
     fun dismissPlan(plan: TodoList) = _state.update {
         if (!it.running && !it.todosLive && it.todos === plan) it.copy(planDismissed = true) else it
     }

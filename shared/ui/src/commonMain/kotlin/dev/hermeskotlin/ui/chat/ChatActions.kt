@@ -129,8 +129,10 @@ interface ChatActions {
     /** Hides the gateway notice with [key] (its ×). */
     fun dismissNotice(key: String) {}
 
+    /** Hides the automation strip without stopping the automation. */
     fun dismissControl(control: SessionControl) {}
 
+    /** Hides the last plan without affecting live progress. */
     fun dismissPlan(plan: TodoList) {}
 
     /** Hides the finished command card the user tapped. */

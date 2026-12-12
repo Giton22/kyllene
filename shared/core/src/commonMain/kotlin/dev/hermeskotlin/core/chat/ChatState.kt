@@ -306,6 +306,7 @@ data class ChatState(
     val todos: TodoList? = null,
     /** [todos] was written by the turn running now, rather than kept from an earlier one. */
     val todosLive: Boolean = false,
+    /** Hides Last plan until a different snapshot arrives. Live progress stays visible. */
     val planDismissed: Boolean = false,
     /** Subagents seen on this device, nested ones included; see [subagentRows]. */
     val subagents: List<Subagent> = emptyList(),
@@ -330,6 +331,7 @@ data class ChatState(
     val unansweredQueuedEdits: Map<String, UnansweredQueuedEdit> = emptyMap(),
     /** The session's goal, loop and heartbeat, null when it has none (`session.control.update`). */
     val control: SessionControl? = null,
+    /** Hides the strip until an automation or its state changes. Routine ticks leave it hidden. */
     val controlDismissed: Boolean = false,
     /** Where the running reply's current response (the text after its last tool) begins; null when unknown. */
     val responseStart: ResponseStart? = null,
