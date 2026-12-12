@@ -3861,6 +3861,23 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aSideAnswerBeforeTheReceiptSettlesTheOriginalCard() = runTest {
+        val (chat, transport) = newChat(backgroundScope, mapOf("prompt.btw" to SILENT))
+        val start = async { chat.askAside("status") }
+        val request = transport.awaitSent { it.isCall("prompt.btw") }
+        val original = chat.state.value.messages.single().key
+        transport.push(event("btw.complete", "rt9", """{"task_id":"t1","question":"status","text":"Ready"}"""))
+        chat.state.first { state -> state.messages.any { it is ChatMessage.Command && it.output == "Ready" } }
+        transport.push("""{"jsonrpc":"2.0","id":${request["id"]},"result":{"task_id":"t1"}}""")
+        start.await()
+
+        val card = assertIs<ChatMessage.Command>(chat.state.value.messages.single())
+        assertEquals(original, card.key)
+        assertEquals("Ready", card.output)
+        assertFalse(card.running)
+    }
+
+    @Test
     fun aSideQuestionIsAnsweredIntoItsOwnCard() = runTest {
         val (chat, transport) = newChat(backgroundScope, mapOf("prompt.btw" to """{"task_id":"t1"}"""))
 

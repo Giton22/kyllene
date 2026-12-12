@@ -1866,10 +1866,17 @@ class ChatSession(
             var dismissed = false
             _state.update { state ->
                 dismissed = taskId in state.dismissedSideTaskIds
+                // A fast answer can arrive before the gateway returns its task id.
+                val answer = state.messages.firstOrNull {
+                    taskId != null && it is ChatMessage.Command && it.taskId == taskId && !it.running
+                } as? ChatMessage.Command
+                if (answer != null && state.messages.none { it.key == key }) return@update state
                 state.copy(messages = state.messages.mapNotNull {
                     when {
+                        it === answer -> null
                         it !is ChatMessage.Command || it.key != key -> it
                         dismissed -> null
+                        answer != null -> answer.copy(key = key, command = it.command)
                         else -> it.copy(taskId = taskId)
                     }
                 }.coalescingLiveNotices())
