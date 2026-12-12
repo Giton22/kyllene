@@ -21,27 +21,29 @@ data class PathRefQuery(val start: Int, val end: Int, val kind: PathRefKind, val
  */
 fun pathRefQuery(text: String, cursor: Int): PathRefQuery? {
     if (cursor !in 0..text.length) return null
-    // A picked folder can contain spaces. Keep the closing quote in the replacement range.
-    val quote = text.getOrNull(cursor - 1)
-    if (quote != null && quote in "\"'`" && text.getOrNull(cursor - 2) == '/') {
-        val open = text.lastIndexOf(quote, cursor - 2)
+    var start = cursor
+    while (start > 0 && !text[start - 1].isWhitespace()) start--
+    var end = cursor
+    while (end < text.length && !text[end].isWhitespace()) end++
+    // A picked folder can contain spaces. Keep its closing quote and any typed filter in the replacement.
+    var close = cursor - 1
+    while (close >= start && text[close] !in "\"'`") close--
+    if (close > 0 && text[close - 1] == '/') {
+        val open = text.lastIndexOf(text[close], close - 1)
         if (open >= 0) {
             for (kind in PathRefKind.entries) {
-                val start = open - kind.prefix.length
-                if (text.startsWith(kind.prefix, start) && (start == 0 || text[start - 1].isWhitespace())) {
-                    return PathRefQuery(start, cursor, kind, text.substring(open + 1, cursor - 1))
+                val prefix = open - kind.prefix.length
+                if (text.startsWith(kind.prefix, prefix) && (prefix == 0 || text[prefix - 1].isWhitespace())) {
+                    val path = text.substring(open + 1, close) + text.substring(close + 1, cursor)
+                    return PathRefQuery(prefix, end, kind, path)
                 }
             }
         }
     }
-    var start = cursor
-    while (start > 0 && !text[start - 1].isWhitespace()) start--
     val word = text.substring(start, cursor)
     val kind = PathRefKind.entries.firstOrNull { word.startsWith(it.prefix) } ?: return null
     val path = word.removePrefix(kind.prefix)
     if (path.startsWith('"')) return null
-    var end = cursor
-    while (end < text.length && !text[end].isWhitespace()) end++
     return PathRefQuery(start, end, kind, path)
 }
 

@@ -4,6 +4,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Search
 import dev.hermeskotlin.core.bots.MentionQuery
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.completion
 import dev.hermeskotlin.core.chat.pathRefQuery
 import dev.hermeskotlin.core.projects.PathEntry
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -225,6 +226,10 @@ class DesktopUxTest {
         assertEquals("My docs/", nested.folder)
         assertEquals(5, nested.start)
         assertEquals("@file:\"My docs/a.txt\" ", refChoices(null, nested, listOf(PathEntry("a.txt", false))).single().insert)
+        val filtered = pathRefQuery("${text}ab", text.length + 2)!!
+        assertEquals("My docs/ab", filtered.path)
+        assertEquals(text.length + 2, filtered.end)
+        assertEquals("@file:\"My docs/abc.txt\" ", filtered.completion("abc.txt", false))
         assertNull(pathRefQuery("$text ", text.length + 1))
     }
 
