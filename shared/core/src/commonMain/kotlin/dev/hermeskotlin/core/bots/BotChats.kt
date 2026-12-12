@@ -38,8 +38,7 @@ class BotChats(private val backend: BotChatBackend) {
     private val locksLock = Mutex()
 
     /** Remembers which bots have a Bot Chat, from a roster just read. */
-    suspend fun note(roster: List<Bot>) = knownLock.withLock {
-        val gateway = backend.gateway
+    suspend fun note(roster: List<Bot>, gateway: GatewayUrl? = backend.gateway) = knownLock.withLock {
         roster.filter { it.canonicalSession?.openId != null }.forEach { known += gateway to it.name }
     }
 

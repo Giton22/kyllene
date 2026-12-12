@@ -435,12 +435,13 @@ class BotsViewModel(
                     _state.update { it.copy(notice = wordsThen(Res.string.bots_made_without_model, made.problem, bot.label)) }
                     return@launch
                 }
+                val url = api.gateway
                 val stored = try {
                     api.startWithIntro(made.profile)
                 } catch (_: BotChatTakenException) {
                     chats.open(bot)
                 }
-                chats.note(listOf(bot.copy(canonicalSession = dev.hermeskotlin.core.bots.BotSession(id = stored))))
+                chats.note(listOf(bot.copy(canonicalSession = dev.hermeskotlin.core.bots.BotSession(id = stored))), url)
                 onOpened(bot, stored)
                 refreshNow()
             } catch (e: CancellationException) {
@@ -641,14 +642,15 @@ class BotsViewModel(
         val url = gateway.value ?: return
         val read = ++rosterReads
         try {
+            if (api.gateway != url) return
             val roster = api.roster()
-            if (gateway.value != url) return
+            if (gateway.value != url || api.gateway != url) return
             // Reads overlap (the poll, an event, an action's own read) and can finish out of order: one asked
             // before the roster now shown is older than it, e.g. from before a bot was removed. It's dropped
             // whole, so it can't mark a forgotten chat as known again either.
             if (read < rosterShown) return
             rosterShown = read
-            chats.note(roster.bots)
+            chats.note(roster.bots, url)
             if (gateway.value != url) return
             if (read < rosterShown) return
             val ordered = roster.bots.forRoster()

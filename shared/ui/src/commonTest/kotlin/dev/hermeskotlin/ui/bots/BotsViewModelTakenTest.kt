@@ -209,6 +209,27 @@ class BotsViewModelTakenTest {
     }
 
     @Test
+    fun aLateRosterCannotMarkBotsOnAnotherGateway() = runTest(dispatcher) {
+        val first = gateway.gatewayUrl
+        val backend = object : BotChatBackend {
+            override var gateway = first
+            override suspend fun botChat(profile: String): BotSession? = null
+            override suspend fun startBotChat(profile: String) = "fresh"
+        }
+        val chats = BotChats(backend)
+        val roster = """{"profiles":[{"name":"work","canonical_session":{"id":"old"}}],"bot_mode_protocol":true}"""
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = roster)
+        socket.holdRosterMs = 1000
+        val vm = viewModel(socket, chats)
+        vm.bind(first)
+        runCurrent()
+        assertEquals(1, socket.sent("profiles.list").size)
+        backend.gateway = SavedGateway("https://second.example").gatewayUrl
+        delay(1500)
+        assertEquals("fresh", chats.open(Bot("work")))
+    }
+
+    @Test
     fun startingFreshRetiresOnlyTheOriginalGatewaysChat() = runTest(dispatcher) {
         val first = gateway.gatewayUrl
         val second = SavedGateway("https://second.example").gatewayUrl
