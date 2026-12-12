@@ -1219,10 +1219,11 @@ class SessionsViewModel(
                 onSuccess()
             } else {
                 _state.update {
+                    val sameFilter = it.filter == before.filter
                     it.copy(
-                        sessions = before.sessions,
-                        nextOffset = before.nextOffset,
-                        searchResults = before.searchResults,
+                        sessions = if (sameFilter) before.sessions else it.sessions,
+                        nextOffset = if (sameFilter) before.nextOffset else it.nextOffset,
+                        searchResults = if (sameFilter && it.searchedFor == before.searchedFor) before.searchResults else it.searchResults,
                         projectSessions = before.projectSessions.takeIf { _ -> it.project?.id == before.project?.id } ?: it.projectSessions,
                         message = result.errorMessage.verbatim(),
                         sessionExpired = result.isExpired,

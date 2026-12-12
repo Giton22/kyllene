@@ -1329,6 +1329,24 @@ class SessionsViewModelTest {
     }
 
     @Test
+    fun failedPinDoesNotReplaceTheArchiveWithRecentChats() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var rows = """{"id":"a","title":"Alpha"}"""
+        val vm = viewModel(
+            patchStatus = HttpStatusCode.ServiceUnavailable,
+            rowsNow = { rows },
+            beforeMutate = { gate.await() },
+        )
+        vm.bind(gateway)
+        vm.togglePinned(vm.awaitLoaded().sessions.single())
+        rows = """{"id":"b","title":"Beta","archived":true}"""
+        vm.setFilter(SessionListFilter.Archived)
+        assertEquals("b", vm.awaitLoaded().sessions.single().id)
+        gate.complete(Unit)
+        assertEquals("b", vm.state.first { it.message != null }.sessions.single().id)
+    }
+
+    @Test
     fun failedPinDoesNotRestoreAnotherGatewaysChats() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         var rows = """{"id":"a","title":"Alpha"}"""
