@@ -87,6 +87,35 @@ class AssistantPanelModelTest {
         override suspend fun remove(key: String) = store.remove(key)
     }
 
+    /**
+     * [store], whose picked profiles can't be read while [failing] (on any gateway, or only the one [failingOn] names);
+     * a read held by [hold] fails once let go if [failAfterHold].
+     */
+    private class FailingStore(private val store: KeyValueStore) : KeyValueStore {
+        var failing = false
+        var failingOn: String? = null
+        var failAfterHold = false
+        private var held: CompletableDeferred<Unit>? = null
+
+        fun hold(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { held = it }
+
+        override suspend fun get(key: String): String? {
+            if (!key.startsWith("profile.")) return store.get(key)
+            val value = store.get(key)
+            held?.let { wait ->
+                held = null
+                wait.await()
+                if (failAfterHold) throw IllegalStateException("store unreadable")
+            }
+            if (failing && failingOn.let { it == null || key.contains(it) }) throw IllegalStateException("store unreadable")
+            return value
+        }
+
+        override suspend fun put(key: String, value: String) = store.put(key, value)
+
+        override suspend fun remove(key: String) = store.remove(key)
+    }
+
     private suspend fun signedIn(gateway: SavedGateway) =
         cookies.addCookie(Url(gateway.url + "/"), Cookie("hermes_session_at", "token", path = "/"))
 
@@ -262,6 +291,103 @@ class AssistantPanelModelTest {
         model.phase.first { it == AssistantPhase.Ready }
 
         assertEquals(first, model.session.value)
+        model.close()
+    }
+
+    /** The store throws on a call-up's read of the pick: the chat goes on as the profile it holds, not a spinner for good. */
+    @Test
+    fun aPickThatCantBeReadOnACallUpKeepsTheChat() = runTest {
+        val failing = FailingStore(store)
+        gateways.save(home)
+        signedIn(home)
+        ProfileStore(failing).set(home.gatewayUrl, "coder")
+        val model = model(ProfileStore(failing))
+        val first = model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        failing.failing = true
+        model.begin(expectText = false, expectScreenshot = false)
+        model.phase.first { it == AssistantPhase.Ready }
+        assertEquals(first, model.session.value)
+        assertEquals("coder", model.session.value?.profile)
+        model.close()
+    }
+
+    /** The store throws while the panel takes a gateway up: it still comes up, as the gateway's launch profile. */
+    @Test
+    fun aPickThatCantBeReadOnABindStillTakesTheGatewayUp() = runTest {
+        val failing = FailingStore(store)
+        failing.failing = true
+        gateways.save(home)
+        signedIn(home)
+        val model = model(ProfileStore(failing))
+
+        model.phase.first { it == AssistantPhase.Ready }
+        assertEquals(home.gatewayUrl, model.session.value?.gateway)
+        assertEquals(null, model.session.value?.profile)
+        model.close()
+    }
+
+    /** A read of the pick that fails after a call-up overtook it (with a new pick saved) is read again, not given up on. */
+    @Test
+    fun aFailedReadThatACallUpOvertookIsReadAgain() = runTest {
+        val failing = FailingStore(store)
+        gateways.save(home)
+        signedIn(home)
+        ProfileStore(failing).set(home.gatewayUrl, "coder")
+        val model = model(ProfileStore(failing))
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+
+        val read = failing.hold()
+        failing.failAfterHold = true
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        ProfileStore(store).set(home.gatewayUrl, "writer")
+        model.begin(expectText = false, expectScreenshot = false)
+        read.complete(Unit)
+
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals("writer", model.session.value?.profile)
+        model.close()
+    }
+
+    /**
+     * A bind to another gateway reads its pick, Kyllene goes back to the first one meanwhile, and the first one's pick
+     * can't be read: the fallback is the profile of the chat held there, not the other gateway's pick.
+     */
+    @Test
+    fun aFailedReadAfterGoingBackToTheFirstGatewayKeepsItsOwnProfile() = runTest {
+        val failing = FailingStore(store)
+        gateways.save(work)
+        gateways.save(home)
+        signedIn(home)
+        signedIn(work)
+        ProfileStore(failing).set(home.gatewayUrl, "coder")
+        ProfileStore(failing).set(work.gatewayUrl, "writer")
+        gateways.select(home.url)
+        val model = model(ProfileStore(failing))
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals("coder", model.session.value?.profile)
+
+        // Kyllene moves to work; the call-up's bind reads work's pick ("writer"), held.
+        gateways.select(work.url)
+        val read = failing.hold()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        // Back to home before that read returns, where the pick can't be read now.
+        gateways.select(home.url)
+        failing.failing = true
+        failing.failingOn = home.gatewayUrl.toString()
+        read.complete(Unit)
+
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals(home.gatewayUrl, model.session.value?.gateway)
+        assertEquals("coder", model.session.value?.profile)
         model.close()
     }
 

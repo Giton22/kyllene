@@ -168,8 +168,14 @@ class AssistantPanelModel(
     /** Kyllene picked another profile on the panel's gateway since [bind] read it: the next call-up takes it up. */
     private val profileMoved = MutableStateFlow(false)
 
-    /** Counts call-ups, so a read of the pick that one overtook is read again ([readPick]). */
-    private var callUps = 0
+    /** The bind, or the read of the pick on a call-up, while the panel is Loading for it. */
+    private var taking: Job? = null
+
+    /**
+     * Counts call-ups, so a read of the pick that one overtook is read again ([readPick]). A state flow: call-ups come
+     * on the main thread and the reads run on the panel's scope.
+     */
+    private val callUps = MutableStateFlow(0)
 
     // Above init: bind() may run before the constructor gets past it, and a later initializer would undo it.
     private var speakerJob: Job? = null
@@ -182,8 +188,11 @@ class AssistantPanelModel(
     private val speakerLock = Mutex()
 
     init {
-        scope.launch { bind() }
-        scope.launch { profiles.changes.collect { if (it == gateway?.gatewayUrl) profileMoved.value = true } }
+        taking = scope.launch { bind() }
+        // The gateway taken up now, or the one Kyllene is on, which a bind under way may be about to take up.
+        scope.launch {
+            profiles.changes.collect { if (it == gateway?.gatewayUrl || it == gateways.list.value.current?.gatewayUrl) profileMoved.value = true }
+        }
     }
 
     /** Takes up the gateway Kyllene is on, its picked profile and a new chat there. */
@@ -205,11 +214,15 @@ class AssistantPanelModel(
         gateway = saved
         // Cleared before the read, so a pick that lands while it's read still moves the next call-up.
         profileMoved.value = false
-        val seen = callUps
-        profile = profiles.get(saved.gatewayUrl)
+        val seen = callUps.value
+        // A store that can't be read keeps the profile of the chat held on this gateway, or its launch profile: never
+        // Loading for good. Kept here until the checks below pass: a bind that starts over reads again.
+        val held = _session.value?.takeIf { it.gateway == saved.gatewayUrl }?.profile
+        val picked = readOr(held) { profiles.get(saved.gatewayUrl) }
         // Kyllene moved to another gateway while this one was read, or a call-up came that may follow a pick saved
         // meanwhile: start again from what's current now.
-        if (gateways.current()?.url != saved.url || seen != callUps) return bind()
+        if (gateways.current()?.url != saved.url || seen != callUps.value) return bind()
+        profile = picked
         // Already running when Kyllene is open; otherwise the panel brings the socket up while the user speaks.
         connection.start(saved.gatewayUrl)
         newChat()
@@ -217,15 +230,25 @@ class AssistantPanelModel(
         readSpeaker(saved, profile)
     }
 
+    /** What [read] gives, or [fallback] when the store can't be read. */
+    private suspend fun readOr(fallback: String?, read: suspend () -> String?): String? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback
+    }
+
     /**
      * The profile picked on [saved], read again when a call-up came while it was read: that call-up may follow a pick
      * saved meanwhile, before the store's change reaches the panel.
      */
-    private suspend fun readPick(saved: SavedGateway): String? {
+    private suspend fun readPick(saved: SavedGateway, fallback: String?): String? {
         while (true) {
-            val seen = callUps
-            val picked = profiles.get(saved.gatewayUrl)
-            if (seen == callUps) return picked
+            val seen = callUps.value
+            // A read that fails gives [fallback], and is still read again if a call-up overtook it.
+            val picked = readOr(fallback) { profiles.get(saved.gatewayUrl) }
+            if (seen == callUps.value) return picked
         }
     }
 
@@ -274,7 +297,7 @@ class AssistantPanelModel(
      * [expectScreenshot] say which parts the platform will send, so a quick question waits for them.
      */
     fun begin(expectText: Boolean, expectScreenshot: Boolean) {
-        callUps++
+        callUps.update { it + 1 }
         voice.cancelDictation()
         composer.clearText()
         _includeScreen.value = false
@@ -295,12 +318,15 @@ class AssistantPanelModel(
         val current = gateways.list.value.current
         val moved = current?.url != gateway?.url || profileMoved.value
         when {
-            _phase.value == AssistantPhase.Loading -> keepChat()
-            moved -> {
+            // A bind or a read of the pick under way: counted, it takes this call-up up when it's done (either starts over
+            // if this call-up came during its read), with no chat made in between.
+            _phase.value == AssistantPhase.Loading && taking?.isActive == true -> Unit
+            // Loading with nothing under way: the last bind failed, so this call-up starts one again.
+            moved || _phase.value == AssistantPhase.Loading -> {
                 // Loading until the new chat is up, so nothing on this call-up (its listening, a send) goes to the old
                 // one, and what waits on Ready runs again once it is.
                 _phase.value = AssistantPhase.Loading
-                scope.launch { bind() }
+                taking = scope.launch { bind() }
             }
             gateway == null -> keepChat()
             else -> {
@@ -308,9 +334,9 @@ class AssistantPanelModel(
                 // store itself says which profile is picked now. Loading while it's read, as for a switch: nothing on
                 // this call-up goes to the chat until it's settled, and another call-up meanwhile starts no second read.
                 _phase.value = AssistantPhase.Loading
-                scope.launch {
+                taking = scope.launch {
                     val bound = gateway
-                    val picked = bound?.let { readPick(it) }
+                    val picked = bound?.let { readPick(it, profile) }
                     // Still the gateway and profile picked now, read after the wait: anything else takes the new ones up.
                     val same = bound != null && bound.url == gateways.list.value.current?.url && !profileMoved.value && picked == profile
                     if (same) {
