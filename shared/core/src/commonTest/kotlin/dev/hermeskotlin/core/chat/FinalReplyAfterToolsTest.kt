@@ -121,6 +121,15 @@ class FinalReplyAfterToolsTest {
     }
 
     @Test
+    fun aTransformedFinalCanRemoveAPrefixFromTheStream() {
+        val state = twoSegments(
+            event("message.delta", """{"text":"\n\nDraft: Approved"}"""),
+            event("message.complete", """{"text":"Approved","status":"complete","response_transformed":true}"""),
+        )
+        assertEquals("$before\n\n$middle\n\nApproved", state.replyText())
+    }
+
+    @Test
     fun aTransformedFinalReplacesWhatStreamedOfIt() {
         val state = twoSegments(
             event("message.delta", """{"text":"\n\nA draft answer.","segment":2,"offset":0}"""),
