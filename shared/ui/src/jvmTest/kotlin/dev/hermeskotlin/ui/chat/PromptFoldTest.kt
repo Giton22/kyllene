@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
@@ -31,7 +32,7 @@ import dev.hermeskotlin.ui.voice.VoiceChatState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** A long prompt folds at [PROMPT_FOLD_LINES]; Find on words below the fold opens it, and Show less folds it again. */
+/** A long prompt folds at [PROMPT_FOLD_LINES]; Show all or Find on words below the fold opens it, and Show less folds it again. */
 @OptIn(ExperimentalTestApi::class)
 class PromptFoldTest {
 
@@ -40,31 +41,7 @@ class PromptFoldTest {
     @Test
     fun findOnWordsBelowTheFoldOpensThePromptAndShowLessFoldsIt() = runComposeUiTest {
         val shortcuts = ShortcutBus()
-        setContent {
-            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
-                CompositionLocalProvider(LocalDesktopLayout provides true, LocalShortcuts provides shortcuts) {
-                    Box(Modifier.size(480.dp, 760.dp)) {
-                        ChatView(
-                            title = "Conversation",
-                            state = ChatState(
-                                storedSessionId = "chat",
-                                historyLoaded = true,
-                                messages = listOf(
-                                    ChatMessage.User("prompt", prompt),
-                                    ChatMessage.Assistant("reply", text = "Read it", timestamp = 10.0),
-                                ),
-                            ),
-                            picker = ModelPickerState(), connected = true,
-                            attachments = emptyList(), attachmentError = null, voiceChat = VoiceChatState(),
-                            dictation = DictationState(), suggestions = emptyList(), sprite = null,
-                            placeholder = "Message", notice = null, actions = PreviewChatActions(),
-                            onOpenSidebar = {}, onNewChat = null, onOpenMenu = null, onOpenModels = {},
-                            onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {},
-                        )
-                    }
-                }
-            }
-        }
+        setContent { Chat(desktop = true, shortcuts, listOf(ChatMessage.User("prompt", prompt), reply)) }
         waitForIdle()
         val promptText = onNode(hasText("Line 18 needle", substring = true))
         assertEquals(PROMPT_FOLD_LINES, promptText.lineCount())
@@ -82,6 +59,36 @@ class PromptFoldTest {
         waitForIdle()
         assertEquals(PROMPT_FOLD_LINES, promptText.lineCount())
         onNodeWithText("Show all").assertExists()
+    }
+
+    /** More hard lines than the fold: Show all is there in the first frame, so the row doesn't grow a frame later. */
+    @Test
+    fun aPromptWithManyLinesHasShowAllInItsFirstFrame() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        setContent { Chat(desktop = false, ShortcutBus(), listOf(ChatMessage.User("prompt", prompt), reply)) }
+        onNodeWithText("Show all").assertExists()
+    }
+
+    private val reply = ChatMessage.Assistant("reply", text = "Read it", timestamp = 10.0)
+
+    @Composable
+    private fun Chat(desktop: Boolean, shortcuts: ShortcutBus, messages: List<ChatMessage>) {
+        hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+            CompositionLocalProvider(LocalDesktopLayout provides desktop, LocalShortcuts provides shortcuts) {
+                Box(Modifier.size(480.dp, 760.dp)) {
+                    ChatView(
+                        title = "Conversation",
+                        state = ChatState(storedSessionId = "chat", historyLoaded = true, messages = messages),
+                        picker = ModelPickerState(), connected = true,
+                        attachments = emptyList(), attachmentError = null, voiceChat = VoiceChatState(),
+                        dictation = DictationState(), suggestions = emptyList(), sprite = null,
+                        placeholder = "Message", notice = null, actions = PreviewChatActions(),
+                        onOpenSidebar = {}, onNewChat = null, onOpenMenu = null, onOpenModels = {},
+                        onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {},
+                    )
+                }
+            }
+        }
     }
 
     private fun SemanticsNodeInteraction.lineCount(): Int {
