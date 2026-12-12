@@ -58,19 +58,20 @@ internal object Bidi {
             val end = markdown.indexOf('\n', start).let { if (it < 0) markdown.length else it }
             val line = markdown.substring(start, end)
             val trimmed = line.trimStart()
-            val opener = when {
-                trimmed.startsWith("```") -> "```"
-                trimmed.startsWith("~~~") -> "~~~"
-                else -> null
-            }
+            val marker = if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                trimmed.takeWhile { it == trimmed.first() }
+            } else null
             val blank = trimmed.isEmpty()
             val indented = line.startsWith("    ") || line.startsWith("\t")
-            val inFence = fence != null || opener != null
+            val inFence = fence != null || marker != null
             val listItem = !inFence && !blank && (!indented || inList) && listMarkerEnd(trimmed, 0) > 0
             if (listItem) inList = true else if (!inFence && !blank && !indented && previousBlank) inList = false
             val indentedCode = !inFence && indented && !inList && !previousParagraph
             val isCode = inFence || indentedCode || (!indented && LINK_DEFINITION.matches(line))
-            if (opener != null) fence = if (fence == opener) null else opener
+            if (marker != null) {
+                if (fence == null) fence = marker
+                else if (marker.startsWith(fence) && trimmed.drop(marker.length).isBlank()) fence = null
+            }
             out.append(if (isCode) code(line) else transform(line))
             if (end < markdown.length) out.append('\n')
             // Only paragraph text can be continued by an indented line; a heading, a rule or a table can't.
