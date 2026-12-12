@@ -14,6 +14,7 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.rooms.Room
 import dev.hermeskotlin.core.rooms.RoomLine
+import dev.hermeskotlin.core.rooms.RoomPendingAction
 import dev.hermeskotlin.core.rooms.RoomSeenStore
 import dev.hermeskotlin.core.rooms.RoomsApi
 import dev.hermeskotlin.core.rpc.RpcTransport
@@ -148,6 +149,37 @@ class RoomsViewModelTest {
         bind(gateway.gatewayUrl); setVisible(true)
         state.first { !it.loading }; open(roomA)
         opened.first { it?.loading == false }
+    }
+
+    @Test
+    fun aLateRoomActionErrorStaysOutOfAnotherRoom() = runTest(dispatcher) {
+        for (method in listOf("groups.stop", "groups.retry", "groups.approve")) {
+            val held = CompletableDeferred<Unit>()
+            val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p ->
+                if (m == method) {
+                    held.await()
+                    "!Room A is busy"
+                } else attachmentReply(m, p) ?: "{}"
+            }
+            val vm = attachmentRoom(socket)
+            try {
+                when (method) {
+                    "groups.stop" -> vm.stop()
+                    "groups.retry" -> vm.retry(RoomPendingAction("retry", taskId = "t"))
+                    else -> vm.approve(RoomPendingAction("approval", "ops", "t", 1, "r"), "once")
+                }
+                assertEquals(1, socket.sent(method).size)
+                vm.open(roomB)
+                held.complete(Unit)
+                runCurrent()
+                assertEquals("b", vm.opened.value?.room?.roomId)
+                assertEquals(null, vm.opened.value?.notice, method)
+            } finally {
+                held.complete(Unit)
+                vm.close()
+                vm.setVisible(false)
+            }
+        }
     }
 
     @Test
