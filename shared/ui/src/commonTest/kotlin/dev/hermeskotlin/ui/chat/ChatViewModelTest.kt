@@ -1410,6 +1410,9 @@ class ChatViewModelTest {
 
         assertNull(vm.editing.value)
         assertTrue("second, edited" !in vm.composer.text.toString())
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+        assertEquals("second, edited", vm.composer.text.toString())
     }
 
     @Test

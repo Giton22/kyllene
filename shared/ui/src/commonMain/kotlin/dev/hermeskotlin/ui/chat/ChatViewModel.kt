@@ -1575,8 +1575,8 @@ class ChatViewModel(
         cancelEdit()
         viewModelScope.launch {
             val outcome = chat.replaceQueued(key, outgoing)
-            // Answered once another chat is open: its composer, comments and edit aren't this one's to change.
-            if (outcome == QueuedEditOutcome.Replaced || session.value !== chat) return@launch
+            if (outcome == QueuedEditOutcome.Replaced) return@launch
+            if (session.value !== chat) return@launch returnDraft(chat, text, comments = comments)
             _comments.update { comments + it }
             if (outcome == QueuedEditOutcome.Failed && state.value.canEditQueued(key)) {
                 typedBeforeEdit = composer.text.toString()
