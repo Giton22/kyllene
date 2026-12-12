@@ -13,6 +13,35 @@ import kotlin.test.assertTrue
 class ChatReducerTest {
 
     @Test
+    fun dismissedAutomationStaysHiddenThroughRoutineProgress() {
+        val control = ControlFixtures.parse(ControlFixtures.GOAL_LOOP_HEARTBEAT)!!
+        val hidden = ChatState(control = control, controlDismissed = true)
+        val goal = control.goal!!
+        val progress = control.copy(
+            revision = "new",
+            goal = goal.copy(turnsUsed = goal.turnsUsed + 1, updatedAt = 123.0),
+            loop = control.loop!!.copy(ticksFired = 7, nextDueAt = 456.0),
+            heartbeat = control.heartbeat!!.copy(fireCount = 8, lastFiredAt = 123.0),
+        )
+        val updated = hidden.withControl(progress)
+        assertEquals(progress, updated.control)
+        assertTrue(updated.controlDismissed)
+        assertFalse(updated.withControl(control.copy(goal = goal.copy(title = "New goal"))).controlDismissed)
+        assertFalse(updated.withControl(control.copy(loop = null)).controlDismissed)
+        assertFalse(updated.withControl(null).controlDismissed)
+    }
+
+    @Test
+    fun dismissedPlanStaysHiddenOnReplayButReturnsOnNewRevision() {
+        val plan = TodoList(listOf(TodoItem("a", "Check", TodoStatus.Completed)), revision = 1)
+        val hidden = ChatState(todos = plan, planDismissed = true)
+        val replay = hidden.copy(running = true).withTodos(plan.copy())
+        assertTrue(replay.todosLive)
+        assertTrue(replay.planDismissed)
+        assertFalse(replay.withTodos(plan.copy(revision = 2)).planDismissed)
+    }
+
+    @Test
     fun reopenedPdfReferenceRemainsOnePdfAttachment() {
         for ((reference, name) in mapOf(
             "`attachments/annual report.pdf`" to "annual report.pdf",

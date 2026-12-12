@@ -4094,7 +4094,7 @@ class ChatSessionTest {
     }
 
     @Test
-    fun sideTaskCompletionWithoutTaskIdCanBeDismissedWhileUsageCardsCannot() = runTest {
+    fun finishedCommandsAndSideTasksWithoutIdsDismissIndependently() = runTest {
         val (connection, transport) = setup(backgroundScope, mapOf(
             "session.resume" to """{"session_id":"rt1","running":false,"info":{}}""",
         ))
@@ -4105,9 +4105,14 @@ class ChatSessionTest {
 
         chat.askAside("")
         val usage = chat.state.value.messages.filterIsInstance<ChatMessage.Command>().single()
-        assertFalse(usage.canDismiss)
-        chat.dismissSideCard(usage)
-        assertEquals(listOf(usage), chat.state.value.messages.filterIsInstance<ChatMessage.Command>())
+        chat.showCommandOutput("/goal", "Goal set")
+        chat.showCommandOutput("/goal", "Goal set")
+        val goals = chat.state.value.messages.filterIsInstance<ChatMessage.Command>().drop(1)
+        assertTrue(goals.first().canDismiss)
+        chat.dismissSideCard(goals.first())
+        chat.dismissSideCard(goals.first())
+        assertEquals(listOf(usage, goals.last()), chat.state.value.messages.filterIsInstance<ChatMessage.Command>())
+        chat.dismissSideCard(goals.last())
 
         transport.push(event("background.complete", "rt1", """{"text":"Finished without an id."}"""))
         val card = chat.state.first { state ->
@@ -4116,6 +4121,8 @@ class ChatSessionTest {
         assertTrue(card.canDismiss)
         chat.dismissSideCard(card)
         assertEquals(listOf(usage), chat.state.value.messages.filterIsInstance<ChatMessage.Command>())
+        chat.dismissSideCard(usage)
+        assertTrue(chat.state.value.messages.none { it is ChatMessage.Command })
     }
 
     @Test
