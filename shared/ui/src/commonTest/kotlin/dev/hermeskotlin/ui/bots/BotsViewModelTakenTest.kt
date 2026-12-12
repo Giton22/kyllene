@@ -96,6 +96,7 @@ class BotsViewModelTakenTest {
 
         /** While set, a roster read fails. */
         var rosterFails = false
+        var editFails = false
 
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
             val payload = if (authority) """{"session_authority":true}""" else "{}"
@@ -130,7 +131,7 @@ class BotsViewModelTakenTest {
         private fun answer(method: String, params: JsonObject): Any = when (method) {
             "profiles.create" -> { made = true; "{}" }
             "profiles.list" -> if (rosterFails) Refused(5000, "Session store is busy") else fixedRoster ?: roster()
-            "profiles.configure" -> """{"applied":{"ui_meta":true}}"""
+            "profiles.configure" -> if (editFails) Refused(5000, "Profile busy") else """{"applied":{"ui_meta":true}}"""
             "setup.runtime_check" -> """{"ok":true}"""
             "session.create" -> if (createFails) Refused(5000, "Session store is busy") else {
                 // The other client's titled create lands first.
@@ -270,6 +271,31 @@ class BotsViewModelTakenTest {
         assertNull(opened)
         assertTrue(vm.state.value.notice != null, "no notice")
         assertEquals(1, done)
+    }
+
+    @Test
+    fun rejectedEditKeepsTheEditorOpenUntilRetrySucceeds() = runTest(dispatcher) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = true)
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        runCurrent()
+        var closed = 0
+        val errors = mutableListOf<Words>()
+        fun save() = vm.save(Bot(name = "work"), "Updated", null, emptyMap(), onError = { errors.add(it) }) { closed++ }
+
+        socket.editFails = true
+        save()
+        runCurrent()
+        assertEquals(0, closed)
+        assertEquals(1, errors.size)
+        assertNull(vm.busy.value)
+
+        socket.editFails = false
+        save()
+        runCurrent()
+        assertEquals(1, closed)
+        assertEquals(1, errors.size)
+        assertEquals(2, socket.sent("profiles.configure").size)
     }
 
     @Test

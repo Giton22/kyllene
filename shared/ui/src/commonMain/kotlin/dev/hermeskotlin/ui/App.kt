@@ -136,6 +136,7 @@ import dev.hermeskotlin.ui.components.CommandPalette
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import dev.hermeskotlin.ui.components.TimeWords
 import dev.hermeskotlin.ui.components.rememberTimeWords
+import dev.hermeskotlin.ui.inbox.Words
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -1115,6 +1116,7 @@ private fun Home(
     }
 
     editing?.let { target ->
+        var saveError by remember(target) { mutableStateOf<Words?>(null) }
         val busy by bots.busy.collectAsStateWithLifecycle()
         val modelPicker by bots.modelPicker.collectAsStateWithLifecycle()
         var pickingModel by remember { mutableStateOf(false) }
@@ -1125,6 +1127,7 @@ private fun Home(
             bot = target.bot,
             taken = roster.all.map { it.name }.toSet(),
             busy = busy,
+            saveError = saveError,
             loadDetails = { target.bot?.let { bots.details(it) } },
             onBack = { editing = null },
             onCreate = { draft ->
@@ -1134,7 +1137,10 @@ private fun Home(
                 }
             },
             onSave = { description, soul, look, photo ->
-                target.bot?.let { bot -> bots.save(bot, description, soul, look, photo) { editing = null } }
+                target.bot?.let { bot ->
+                    saveError = null
+                    bots.save(bot, description, soul, look, photo, onError = { saveError = it }) { editing = null }
+                }
             },
             live = live,
             onPickModel = { pickingModel = true },

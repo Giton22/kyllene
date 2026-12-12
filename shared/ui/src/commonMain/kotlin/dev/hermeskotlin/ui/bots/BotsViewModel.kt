@@ -538,7 +538,7 @@ class BotsViewModel(
      * [photo] and the look go in the order [BotsApi.editBotWithAvatar] keeps, so no client draws a picture that
      * isn't there; one the gateway doesn't keep is said, with why, and the rest is saved all the same.
      */
-    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onDone: () -> Unit) {
+    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onError: (Words) -> Unit, onDone: () -> Unit) {
         if (_busy.value != null) return
         _busy.value = words(Res.string.bots_saving)
         viewModelScope.launch {
@@ -559,8 +559,7 @@ class BotsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(notice = wordsThen(Res.string.bots_save_failed, e.message, bot.label)) }
-                onDone()
+                onError(wordsThen(Res.string.bots_save_failed, e.message, bot.label))
             } finally {
                 _busy.value = null
                 // Whatever part of a picture change went through, the next roster read shows what the gateway kept.

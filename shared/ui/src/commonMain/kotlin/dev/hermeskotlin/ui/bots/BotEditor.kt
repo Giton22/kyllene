@@ -136,6 +136,7 @@ fun BotEditor(
     onSave: (description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit) -> Unit,
     /** The bot as the roster has it now, for what's saved apart from the form (its model). */
     live: Bot? = bot,
+    saveError: Words? = null,
     /** Picks the model the bot runs; saved on its own, at once. */
     onPickModel: () -> Unit = {},
     /** Opens the bot's skills, tools and connectors. */
@@ -253,7 +254,7 @@ fun BotEditor(
         emptyFallback = stringResource(Res.string.bots_new_bot),
     )
     val actionLabel = stringResource(if (bot == null) Res.string.bots_make else Res.string.bots_save)
-    val statusNote = busy?.text() ?: if (bot != null && details == null) {
+    val statusNote = busy?.text() ?: saveError?.text() ?: if (bot != null && details == null) {
         stringResource(Res.string.bots_reading_details, bot.label)
     } else {
         null
