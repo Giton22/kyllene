@@ -292,6 +292,18 @@ class PebbleWatchTest {
     }
 
     @Test
+    fun closingPartwayThroughAFinalReplyTellsThePhoneOnce() = pebbleTest { fake, watch ->
+        val reply = update(1, "x".repeat(PebbleLink.CHUNK_BYTES + 1), ReplyPhase.Done)
+        fake.answers.addLast(PebbleSent.Sent)
+        fake.answers.addLast(PebbleSent.NotOpen)
+        watch.reply(reply)
+        advanceUntilIdle()
+        watch.closed()
+        advanceUntilIdle()
+        assertEquals(listOf(reply), fake.toldElsewhere)
+    }
+
+    @Test
     fun aTurnThatEndsJustAsTheAppClosesIsToldElsewhere() = pebbleTest { fake, watch ->
         watch.reply(update(1, "Working on it"))
         advanceUntilIdle()

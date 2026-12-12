@@ -188,7 +188,7 @@ class PebbleWatch(
             finalRounds = 0
             shownAsk = next.update.askId
             shownText = next.shownText
-            shownState = next.update.withoutText()
+            shownState = if (next.more) null else next.update.withoutText()
             if (!next.more && !next.terminal) delay(gapMs)
         }
     }
