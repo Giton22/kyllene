@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -12,12 +13,15 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runSkikoComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -77,6 +81,29 @@ class SessionControlPanelTest {
         waitBarrier = null,
         updatedAt = null,
     )
+
+    @Test
+    fun addingASubgoalKeepsTextTypedWhileWaiting() = runSkikoComposeUiTest(size = Size(360f, 800f), density = Density(1f)) {
+        val control = mutableStateOf(SessionControl(goal(), null, null, "r1"))
+        var sent: String? = null
+        setContent {
+            ProvideAppLanguage("en") {
+                HermesTheme(ColorScheme.Dark) {
+                    SessionControlSheetView(
+                        visible = true, control = control.value, busy = null, error = null,
+                        onAction = { _, text, _ -> sent = text }, onDismiss = {},
+                    )
+                }
+            }
+        }
+        val field = onNode(hasSetTextAction())
+        field.performTextReplacement("First")
+        onNodeWithText("Add").performClick()
+        field.performTextReplacement("Second")
+        runOnIdle { control.value = SessionControl(goal(subgoals = listOf(checkNotNull(sent))), null, null, "r2") }
+        onNodeWithText("First").assertIsDisplayed()
+        onNodeWithText("Second").assertIsDisplayed()
+    }
 
     @Test
     fun sectionHeaderKeepsEyebrowSingleLineWhenStatusPillIsLongAt360dp() {

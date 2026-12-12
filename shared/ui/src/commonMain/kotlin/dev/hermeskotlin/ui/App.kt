@@ -136,6 +136,7 @@ import dev.hermeskotlin.ui.components.CommandPalette
 import dev.hermeskotlin.ui.components.ProvideAppWords
 import dev.hermeskotlin.ui.components.TimeWords
 import dev.hermeskotlin.ui.components.rememberTimeWords
+import dev.hermeskotlin.ui.inbox.Words
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -939,6 +940,7 @@ private fun Home(
                     if (app.openReportChat(chat, launch = profileRoster?.takeIf { it.launchKnown }?.launch)) closeDrawerToChat()
                 },
                 mainPage = mainPage,
+                onRestoreSubscriptionUsage = { if (!sidebar.isOpen) sidebar.open() },
                 shownChats = shownChats,
             )
         },
@@ -1066,7 +1068,7 @@ private fun Home(
             sessions.query.setTextAndPlaceCursorAtEnd(text)
         },
     )
-    ShortcutsDialog(visible = shortcutsOpen, onDismiss = { shortcutsOpen = false })
+    ShortcutsDialog(visible = shortcutsOpen, quickEntry = settings.quickEntry, onDismiss = { shortcutsOpen = false })
 
     // Something shared from another app waits here for its chat: one already open, or a new one. The list is read
     // only while the sheet is up, as the palette's is: it changes on every status poll.
@@ -1118,6 +1120,7 @@ private fun Home(
     }
 
     editing?.let { target ->
+        var saveError by remember(target) { mutableStateOf<Words?>(null) }
         val busy by bots.busy.collectAsStateWithLifecycle()
         val modelPicker by bots.modelPicker.collectAsStateWithLifecycle()
         var pickingModel by remember { mutableStateOf(false) }
@@ -1128,6 +1131,7 @@ private fun Home(
             bot = target.bot,
             taken = roster.all.map { it.name }.toSet(),
             busy = busy,
+            saveError = saveError,
             loadDetails = { target.bot?.let { bots.details(it) } },
             onBack = { editing = null },
             onCreate = { draft ->
@@ -1137,7 +1141,10 @@ private fun Home(
                 }
             },
             onSave = { description, soul, look, photo ->
-                target.bot?.let { bot -> bots.save(bot, description, soul, look, photo) { editing = null } }
+                target.bot?.let { bot ->
+                    saveError = null
+                    bots.save(bot, description, soul, look, photo, onError = { saveError = it }) { editing = null }
+                }
             },
             live = live,
             onPickModel = { pickingModel = true },

@@ -106,6 +106,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -169,6 +171,7 @@ import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.CircleUser
 import com.composables.icons.lucide.CloudOff
@@ -373,6 +376,7 @@ fun SessionsSidebar(
     onOpenReportChat: (ReportChat) -> Unit = {},
     /** Where the pages show beside the docked sidebar on a desktop; null keeps them in the sidebar. */
     mainPage: MainPageSlot? = null,
+    onRestoreSubscriptionUsage: suspend () -> Unit = {},
     /** Kept up to date with the chats this list shows, for the chat options menu's Delete. */
     shownChats: ShownChats = remember { ShownChats() },
     /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
@@ -459,8 +463,15 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
+    val pageInMain = mainPage?.enabled == true
+    // Restore only quota when it was on screen; leave the drawer and other Hub pages at their usual defaults.
+    var subscriptionUsageOpen by rememberSaveable(stateSaver = Saver(
+        save = { it && if (pageInMain) mainPage?.key == "subscription-usage" else visible && !searchOpen },
+        restore = { it },
+    )) { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (subscriptionUsageOpen && !pageInMain) onRestoreSubscriptionUsage() }
     /** The Hub tab in the bottom dock is showing instead of Chats or Bots. */
-    var hubOpen by remember { mutableStateOf(false) }
+    var hubOpen by remember { mutableStateOf(subscriptionUsageOpen) }
     /** The bot whose routines are showing. */
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }
@@ -517,7 +528,6 @@ fun SessionsSidebar(
     }
 
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
-    val pageInMain = mainPage?.enabled == true
     fun closePages() {
         // Both scheduled views can change a bot's routines.
         if (scheduledOpen || routinesOf != null) bots.refreshRoutines()
@@ -528,6 +538,7 @@ fun SessionsSidebar(
         configOpen = false
         pluginsOpen = false
         insightsOpen = false
+        subscriptionUsageOpen = false
     }
     LaunchedEffect(inboxLink) {
         val link = inboxLink ?: return@LaunchedEffect
@@ -537,7 +548,7 @@ fun SessionsSidebar(
         inboxOpenKey = link.key
         onInboxLinkTaken(link)
     }
-    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen
+    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen || subscriptionUsageOpen
 
     val showHubTab = navPages.isNotEmpty()
     LaunchedEffect(showHubTab) { if (!showHubTab) hubOpen = false }
@@ -734,6 +745,7 @@ fun SessionsSidebar(
                     SidebarPage.Config -> configOpen = true
                     SidebarPage.Plugins -> pluginsOpen = true
                     SidebarPage.Insights -> insightsOpen = true
+                    SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 }
             }
             else -> false
@@ -776,6 +788,7 @@ fun SessionsSidebar(
         configOpen -> "config"
         pluginsOpen -> "plugins"
         insightsOpen -> "insights"
+        subscriptionUsageOpen -> "subscription-usage"
         else -> null
     }
     // Switching gateway, profile, filter, side, Hub or opening a subpage ends selection so ids from one view never act on another.
@@ -857,6 +870,7 @@ fun SessionsSidebar(
                 onOpenGenUiDashboard = onOpenGenUiDashboard,
                 webappProfile = profile ?: roster?.takeIf { it.launchKnown }?.launch,
             )
+            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = ::backFromPage)
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,
@@ -882,7 +896,7 @@ fun SessionsSidebar(
             stringResource(navLabel(page)),
             stringResource(hubSubtitle(page)),
             badge = inboxUnread.takeIf { page == SidebarPage.Inbox } ?: 0,
-            selected = pageInMain && page.name.lowercase() == pageKey,
+            selected = pageInMain && (if (page == SidebarPage.SubscriptionUsage) subscriptionUsageOpen else page.name.lowercase() == pageKey),
         ) {
             closePages()
             when (page) {
@@ -892,6 +906,7 @@ fun SessionsSidebar(
                 SidebarPage.Capabilities -> capabilitiesOpen = true
                 SidebarPage.Plugins -> pluginsOpen = true
                 SidebarPage.Insights -> insightsOpen = true
+                SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 SidebarPage.Config -> configOpen = true
                 SidebarPage.Chats, SidebarPage.Bots -> Unit
             }
@@ -2077,6 +2092,7 @@ internal val NAV_PAGES = listOf(
     SidebarPage.Inbox,
     SidebarPage.Scheduled,
     SidebarPage.Insights,
+    SidebarPage.SubscriptionUsage,
     SidebarPage.Capabilities,
     SidebarPage.Plugins,
     SidebarPage.Config,
@@ -2098,6 +2114,7 @@ internal fun navIcon(page: SidebarPage): ImageVector = when (page) {
     SidebarPage.Inbox -> Lucide.Inbox
     SidebarPage.Scheduled -> Lucide.CalendarClock
     SidebarPage.Insights -> Lucide.ChartColumn
+    SidebarPage.SubscriptionUsage -> Lucide.ChartPie
     SidebarPage.Capabilities -> Lucide.Blocks
     SidebarPage.Plugins -> Lucide.Puzzle
     SidebarPage.Config -> Lucide.SlidersHorizontal
@@ -2111,6 +2128,7 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
     SidebarPage.Inbox -> Res.string.sessions_nav_inbox
     SidebarPage.Scheduled -> Res.string.sessions_nav_scheduled
     SidebarPage.Insights -> Res.string.sessions_nav_insights
+    SidebarPage.SubscriptionUsage -> Res.string.chat_usage_subscription_cached
     SidebarPage.Capabilities -> Res.string.sessions_nav_capabilities
     SidebarPage.Plugins -> Res.string.sessions_nav_plugins
     SidebarPage.Config -> Res.string.sessions_nav_config
