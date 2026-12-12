@@ -178,6 +178,28 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun reopeningJourneyKeepsTheLatestGraph() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/learning/graph") {
+                val label = if (++calls == 1) {
+                    first.await()
+                    "old"
+                } else "current"
+                respond("""{"nodes":[{"id":"a","label":"$label"}]}""", HttpStatusCode.OK, json)
+            } else null
+        })
+        vm.journey.load(gateway.gatewayUrl, null)
+        runCurrent()
+        vm.journey.load(gateway.gatewayUrl, null)
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("current", vm.journey.state.value.graph?.nodes?.single()?.label)
+    }
+
+    @Test
     fun reopeningUsageKeepsTheLatestTotals() = runTest(dispatcher) {
         val first = CompletableDeferred<Unit>()
         var calls = 0
