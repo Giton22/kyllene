@@ -620,6 +620,7 @@ class SessionsViewModel(
                 loadProjectSessions()
             }
             if (projectsAgain) {
+                projectsJob = null
                 projectsAgain = false
                 loadProjects(force = true)
             }

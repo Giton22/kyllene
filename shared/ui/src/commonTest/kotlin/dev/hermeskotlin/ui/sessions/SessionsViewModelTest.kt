@@ -543,6 +543,27 @@ class SessionsViewModelTest {
     }
 
     @Test
+    fun aProjectRefreshWhileAnotherIsLoadingReadsAgain() = runTest(dispatcher) {
+        val held = CompletableDeferred<Unit>()
+        var reads = 0
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf("projects.tree" to tree(chats = 1)),
+            gate = { method -> if (method == "projects.tree" && ++reads == 2) held.await() },
+        )
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.state.first { it.projects.isNotEmpty() }
+        vm.refresh()
+        testScheduler.runCurrent()
+        vm.refresh()
+        held.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(3, reads)
+    }
+
+    @Test
     fun aChangeInsideTheWaitIsAskedForOnceItEnds() = runTest(dispatcher) {
         val socket = LiveGateway(live = emptyMap(), projects = mapOf("projects.tree" to tree(chats = 1)))
         val vm = viewModel(socket = socket)
