@@ -110,6 +110,8 @@ import dev.hermeskotlin.ui.rooms.CreateRoomDialog
 import dev.hermeskotlin.ui.bots.BotEditor
 import dev.hermeskotlin.core.bots.BotDetails
 import dev.hermeskotlin.ui.plugins.PluginsView
+import dev.hermeskotlin.ui.plugins.GenUiDashboardIndex
+import dev.hermeskotlin.core.plugins.GenUiDashboard
 import dev.hermeskotlin.ui.assistant.AssistantBackdrop
 import dev.hermeskotlin.ui.assistant.AssistantCard
 import dev.hermeskotlin.ui.sessions.ProjectDraft
@@ -232,6 +234,7 @@ enum class PreviewScene(val label: String) {
     ConfigSearch("A search across Hermes's settings"),
     ConfigPicker("Picking a voice, with Other… for one off the list"),
     Plugins("Plugins with a page"),
+    GenUiDashboards("GenUI dashboards"),
     Assistant("The assistant, called up over another app"),
     AssistantAnswer("The assistant, after a question about the screen"),
     Scheduled("Scheduled jobs"),
@@ -634,6 +637,14 @@ fun HeraldPreview(
                         onOpenScreenSettings = {},
                         onClose = {},
                     )
+                }
+                PreviewScene.GenUiDashboards -> OpenSidebar {
+                    SidebarPage {
+                        GenUiDashboardIndex(
+                            listOf(GenUiDashboard("today", "Today", "today"), GenUiDashboard("sample", "Sample dashboard", "dashboard")),
+                            loading = false, failed = false, onBack = {}, onRetry = {}, open = {},
+                        )
+                    }
                 }
                 PreviewScene.Plugins -> OpenSidebar {
                     SidebarPage { PluginsView(PluginsUiState(plugins = PageSamples.plugins), onBack = {}, onOpenPlugin = {}, onRetry = {}) }
