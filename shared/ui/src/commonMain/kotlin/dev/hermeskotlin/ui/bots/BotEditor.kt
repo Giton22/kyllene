@@ -444,6 +444,7 @@ fun BotEditor(
                     TextField(
                         description,
                         label = stringResource(Res.string.bots_description),
+                        enabled = bot == null || details != null,
                         placeholder = stringResource(Res.string.bots_description_placeholder),
                         singleLine = false,
                         maxLines = 5,
@@ -451,6 +452,7 @@ fun BotEditor(
                     TextField(
                         soul,
                         label = stringResource(Res.string.bots_persona),
+                        enabled = bot == null || details != null,
                         placeholder = if (bot == null) stringResource(Res.string.bots_persona_placeholder) else null,
                         supportingText = stringResource(Res.string.bots_persona_detail),
                         singleLine = false,
