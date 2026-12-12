@@ -20,6 +20,21 @@ class DesktopStorageSelectionTest {
         assertFalse(File(file.parentFile, "settings.secure").exists())
     }
 
+    @Test fun failedEditsDoNotRideAlongWithTheNextSave() = fixture { file, _ ->
+        val store = FileKeyValueStore(file)
+        store.put("existing", "original")
+        val partial = File(file.parentFile, "${file.name}.part")
+        check(partial.mkdir())
+        assertFailsWith<IOException> { store.put("new", "failed") }
+        assertFailsWith<IOException> { store.remove("existing") }
+        check(partial.delete())
+        store.put("other", "saved")
+        val reopened = FileKeyValueStore(file)
+        assertEquals("original", reopened.get("existing"))
+        assertEquals(null, reopened.get("new"))
+        assertEquals("saved", reopened.get("other"))
+    }
+
     @Test fun validMetadataSelectsSecureStorageWithoutUsingTheEnvironmentAsIdentity() = fixture { file, info ->
         info.writeText("[Application]\nname=io.example.StorageFixture\n[Instance]\ninstance-id=fixture\n")
         assertIs<LinuxKeyValueStore>(desktopKeyValueStore(file, "Linux", info))

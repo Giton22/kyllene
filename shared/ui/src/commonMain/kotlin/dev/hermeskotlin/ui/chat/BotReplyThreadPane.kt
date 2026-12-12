@@ -176,7 +176,7 @@ internal fun BotReplyThreadPane(
                             canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
                             replaceable = state.replaceableAdmissions - state.replacingAdmissions, onReadLatest = onReadLatest,
                             reading = readAloud.key, readingPaused = readAloud.paused, canReadAloud = canReadAloud,
-                            showLiveTools = !docked, replyReactionsSupported = state.replyReactionsSupported,
+                            showLiveTools = !docked, canReact = connected && state.replyReactionsSupported,
                         )
                     }
                 }

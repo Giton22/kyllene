@@ -163,6 +163,9 @@ sealed interface ChatMessage {
         val hidden: Boolean = false,
         /** The assistant row that prompted a locally generated reaction follow-up. */
         val replyReactionRowId: Long? = null,
+        /** An accepted steer can only be replaced by a later stored row. */
+        val steerAfter: Long? = null,
+        val steerInTurn: Boolean = false,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
@@ -224,10 +227,7 @@ sealed interface ChatMessage {
         /** Identifies the same row across updates to its answer, within its current chat session. */
         internal val rowIdentity: Any = Any(),
     ) : ChatMessage {
-        val isSideTask: Boolean
-            get() = taskId != null || key.startsWith("side-") || command.startsWith("/btw ") || command.startsWith("/bg ")
-
-        val canDismiss: Boolean get() = !running && isSideTask
+        val canDismiss: Boolean get() = !running
     }
 }
 
@@ -273,6 +273,7 @@ data class ChatState(
     val reasoningRevision: Long = 0,
     /** Priority tier on; null until the gateway reports it. */
     val fast: Boolean? = null,
+    val fastRevision: Long = 0,
     /**
      * The profile's tier (`config.get fast` without a session): priority on or off, shown until the chat has its own
      * [fast]. Never sent: a new session that isn't told a tier inherits the profile's.
@@ -322,6 +323,8 @@ data class ChatState(
     val todos: TodoList? = null,
     /** [todos] was written by the turn running now, rather than kept from an earlier one. */
     val todosLive: Boolean = false,
+    /** Hides Last plan until a different snapshot arrives. Live progress stays visible. */
+    val planDismissed: Boolean = false,
     /** Subagents seen on this device, nested ones included; see [subagentRows]. */
     val subagents: List<Subagent> = emptyList(),
     /** The part of the running turn's reply shown before a mid-turn correction; the turn continues below it. */
@@ -345,6 +348,8 @@ data class ChatState(
     val unansweredQueuedEdits: Map<String, UnansweredQueuedEdit> = emptyMap(),
     /** The session's goal, loop and heartbeat, null when it has none (`session.control.update`). */
     val control: SessionControl? = null,
+    /** Hides the strip until an automation or its state changes. Routine ticks leave it hidden. */
+    val controlDismissed: Boolean = false,
     /** Where the running reply's current response (the text after its last tool) begins; null when unknown. */
     val responseStart: ResponseStart? = null,
     /** Source of unique keys for messages created on this device. */

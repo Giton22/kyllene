@@ -601,7 +601,10 @@ fun ChatScreen(
             notice = null
         }
     }
-    val attachmentPicker = rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    // Cancel unfinished file reads before their results can land in another chat's composer.
+    val attachmentPicker = key(conversationKey, target.nonce) {
+        rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    }
     val microphone = rememberMicrophonePermission()
     val startVoiceChat = { ringback: Boolean ->
         microphone.withMicrophone(onDenied = { notice = voiceNeedsMic }) {
@@ -1022,6 +1025,8 @@ internal fun ChatView(
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
+            override fun canAskAside() = actions.canAskAside()
+
             override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
                 when (action) {
                     SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
@@ -1258,7 +1263,8 @@ internal fun ChatView(
             }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
-            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
+            val settled = listed.takeIf { findOpen && !state.running }
+            val matches = remember(listed.size, listed.lastOrNull()?.key, settled, findText, findOpen) {
                 if (findOpen) findMatches(listed, findText).map { listed[it].key } else emptyList()
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
@@ -1451,6 +1457,7 @@ internal fun ChatView(
                                     actions = actions,
                                     connected = connected,
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
+                                    canReact = connected && state.replyReactionsSupported,
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
@@ -1466,7 +1473,6 @@ internal fun ChatView(
                                     replyThreads = state.replyThreads,
                                     runningThreadReplyKey = runningThreadReplyKey,
                                     replyThreadCount = state::replyThreadCount,
-                                    replyReactionsSupported = state.replyReactionsSupported,
                                 )
                             }
                         }
@@ -1800,9 +1806,9 @@ private fun ColumnScope.Dock(
                 canStop = connected && state.running,
             )
         }
-        if (!state.running) TodoPanel(state.todos, live = state.todosLive, hazeState = panelHaze)
+        if (!state.running) TodoPanel(state.todos.takeUnless { state.planDismissed }, state.todosLive, panelHaze, actions::dismissPlan)
         // The chat's automation sits here whether or not a turn runs: the goal works on its own between turns.
-        SessionControlStrip(state.control, panelHaze, onOpen = onOpenControl)
+        SessionControlStrip(state.control.takeUnless { state.controlDismissed }, panelHaze, onOpenControl, actions::dismissControl)
 
         if (state.inputRequests.isNotEmpty()) {
             // The task's Stop is on the live task card above.
@@ -2302,6 +2308,7 @@ internal fun Messages(
     actions: ChatActions,
     connected: Boolean,
     canChange: Boolean,
+    canReact: Boolean,
     editing: String?,
     /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
     replaceable: Set<String> = emptySet(),
@@ -2322,7 +2329,6 @@ internal fun Messages(
     runningThreadReplyKey: String? = null,
     replyThreadCount: (Long) -> Int = { 0 },
     showLiveTools: Boolean = true,
-    replyReactionsSupported: Boolean = true,
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
     val lastPrompt = (transcript.lastOrNull { it is ChatMessage.User } as? ChatMessage.User)?.takeUnless { it.hidden }?.key
@@ -2636,7 +2642,7 @@ internal fun Messages(
                                     readingPaused = readingPaused,
                                     onReadAloud = if (canReadAloud) ({ text -> actions.readAloud(message.key, text) }) else null,
                                     onStopReading = actions::stopReading,
-                                    onReact = if (connected && replyReactionsSupported) {
+                                    onReact = if (canReact) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
                                     onPauseReading = actions::pauseReading,
@@ -2880,7 +2886,7 @@ internal fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>,
 }
 
 /**
- * True when this list differs from [previous] only because one or more finished side-task cards were dismissed,
+ * True when this list differs from [previous] only because one or more finished command cards were dismissed,
  * with no new prompt, reply or command text arriving in the same update.
  */
 internal fun List<ChatMessage>.onlyDismissedSideCardsFrom(previous: List<ChatMessage>): Boolean {
@@ -3860,10 +3866,9 @@ private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             when {
-                message.running && message.isSideTask -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
+                message.running -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
                     Spinner(Modifier.size(12.dp))
                 }
-                message.running -> Spinner(Modifier.size(12.dp))
                 message.canDismiss -> IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = onDismiss)
             }
         }

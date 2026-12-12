@@ -89,6 +89,7 @@ import dev.hermeskotlin.ui.inbox.RunView
 import dev.hermeskotlin.ui.sessions.ScheduledView
 import dev.hermeskotlin.ui.sessions.CapabilityTab
 import dev.hermeskotlin.ui.sessions.InsightsView
+import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
 import dev.hermeskotlin.ui.sessions.JobEditorPage
 import dev.hermeskotlin.designsystem.components.SidebarLayout
 import dev.hermeskotlin.designsystem.components.rememberSidebarState
@@ -156,6 +157,8 @@ import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.models.PickerScope
+import dev.hermeskotlin.core.models.SubscriptionUsage
+import dev.hermeskotlin.core.models.SubscriptionWindow
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.DEFAULT_ACCENT
 import dev.hermeskotlin.designsystem.AccentPalette
@@ -222,6 +225,7 @@ enum class PreviewScene(val label: String) {
     Gateways("Saved gateways"),
     Journey("What the agent has learned"),
     Insights("Insights"),
+    SubscriptionUsage("Subscription usage"),
     Capabilities("Capabilities"),
     SkillsHub("The skills hub"),
     SkillsHubDetail("A hub skill opened, scan clean"),
@@ -565,6 +569,10 @@ fun HeraldPreview(
                 }
                 PreviewScene.Insights -> OpenSidebar {
                     SidebarPage { InsightsView(PageSamples.insights(), onBack = {}, onSelectPeriod = {}, onRetry = {}, place = "homelab") }
+                }
+                PreviewScene.SubscriptionUsage -> OpenSidebar {
+                    val usage = SubscriptionUsage("sample", listOf(SubscriptionWindow("Weekly", 25.0)), name = "Sample provider")
+                    SidebarPage { SubscriptionUsageView(listOf(usage), "Demo data", onBack = {}, onRetry = {}) }
                 }
                 PreviewScene.Capabilities -> OpenSidebar {
                     SidebarPage { CapabilitiesView(PageSamples.capabilities, remember { TextFieldState() }, PreviewCapabilitiesActions, onBack = {}) }
