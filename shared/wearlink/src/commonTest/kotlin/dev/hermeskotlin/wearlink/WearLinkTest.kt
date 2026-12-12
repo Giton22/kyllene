@@ -348,6 +348,13 @@ class WearLinkTest {
     }
 
     @Test
+    fun clippingKeepsWholeEmojiAtTheBoundary() {
+        val prefix = "x".repeat(MAX_WATCH_TEXT - 2)
+        assertEquals(prefix + "…", clipForWatch(prefix + "🙂more"))
+        assertEquals("x🙂…", clipForWatch("x🙂more", max = 4))
+    }
+
+    @Test
     fun longRepliesAreCutAtAWordToFitAMessage() {
         assertEquals("short", clipForWatch("short"))
         val clipped = clipForWatch("word ".repeat(100), max = 40)

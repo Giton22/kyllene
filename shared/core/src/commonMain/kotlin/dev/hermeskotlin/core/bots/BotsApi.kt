@@ -25,6 +25,7 @@ import kotlin.time.Instant
 
 /** The gateway calls behind Bot Mode, over the dashboard socket like Desktop's plugin makes them. */
 class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
+    override val gateway: GatewayUrl? get() = (connection.state.value as? ConnectionState.Connected)?.gateway
 
     /** `profiles.list`: every profile as a bot, with its chat previews and look. Cheap: the gateway caches it per profile. */
     suspend fun roster(): BotRoster = roster(client())

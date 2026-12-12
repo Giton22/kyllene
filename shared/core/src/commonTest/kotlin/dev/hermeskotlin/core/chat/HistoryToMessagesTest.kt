@@ -398,6 +398,20 @@ class HistoryToMessagesTest {
     }
 
     @Test
+    fun filesWithTheSameNameInDifferentFoldersSurviveHistoryReload() {
+        val prompt = "@file:before/report.pdf\n@file:after/report.pdf\n\nCompare both reports"
+        val expanded = prompt + "\n\n--- Attached Context ---\n\n" +
+            "📄 @file:before/report.pdf (1 tokens)\n```\nold\n```\n\n" +
+            "📄 @file:after/report.pdf (1 tokens)\n```\nnew\n```"
+        for (text in listOf(prompt, expanded)) {
+            val row = SessionMessage(id = 1, role = "user", content = JsonPrimitive(text))
+            val user = historyToMessages(listOf(row)).single() as ChatMessage.User
+            assertEquals("Compare both reports", user.text)
+            assertEquals(listOf("report.pdf", "report.pdf"), user.attachments.map { it.name })
+        }
+    }
+
+    @Test
     fun storedPromptsShowTheirImagesAndFileReferencesAsAttachments() {
         val parts = Json.parseToJsonElement(
             """[{"type":"text","text":"What is this?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]""",

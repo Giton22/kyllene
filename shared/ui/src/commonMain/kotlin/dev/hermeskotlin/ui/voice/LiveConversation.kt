@@ -251,6 +251,7 @@ internal class LiveConversation(
         try {
             ended.await()
         } finally {
+            started.cancel()
             asker.cancel()
             poll.cancel()
             reader.cancel()

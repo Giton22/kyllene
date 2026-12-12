@@ -117,7 +117,7 @@ class UsageController(private val sessions: SessionsApi, private val scope: Coro
         this.chat = chat
         refresh?.cancel()
         _state.value = UsageSheetState(loading = true)
-        scope.launch {
+        refresh = scope.launch {
             val limits = async { chat?.accountLimits().orEmpty() }
             val breakdown = async { chat?.contextBreakdown()?.takeUnless { it.isEmpty } }
             // A new chat has no stored row until its first prompt.
