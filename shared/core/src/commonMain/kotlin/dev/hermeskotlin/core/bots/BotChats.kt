@@ -47,7 +47,7 @@ class BotChats(private val backend: BotChatBackend) {
      * The user retired [name]'s chat on purpose (archived it to start over): an empty lookup now means "none",
      * so the next open may start a fresh one.
      */
-    suspend fun forget(name: String) = knownLock.withLock { known -= backend.gateway to name }
+    suspend fun forget(name: String, gateway: GatewayUrl? = backend.gateway) = knownLock.withLock { known -= gateway to name }
 
     /**
      * The stored session to open for [bot]'s chat: the live end of its Bot Chat, started first when it has
