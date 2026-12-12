@@ -56,25 +56,26 @@ class OfflineCache(
         private val profile: String,
         private val sessionId: String,
     ) {
-        suspend fun read(count: Int = 24): List<SharedChatMedia> = quietly {
-            val images = dao.attachments(gateway, profile, sessionId, true, count)
-            val files = dao.attachments(gateway, profile, sessionId, false, count)
-            (images + files).mapNotNull { open(it.row, SharedChatMedia.serializer()) }.sortedByDescending { it.timestamp }
+        suspend fun read(count: Int = 24, images: Boolean? = null): List<SharedChatMedia> = quietly {
+            dao.attachments(gateway, profile, sessionId, images, count).mapNotNull { open(it.row, SharedChatMedia.serializer()) }
         }.orEmpty()
 
         suspend fun record(entries: List<SharedChatMedia>) {
             if (entries.isEmpty()) return
             updateFiles {
-                val rows = entries.asReversed().mapNotNull { entry ->
-                    val source = entry.media.source
-                    // A data URI is the original file itself.
-                    if (source.startsWith("data:", ignoreCase = true)) return@mapNotNull null
-                    val sealed = seal(entry, SharedChatMedia.serializer())
-                    if (sealed.size > MAX_ROW_BYTES) return@mapNotNull null
-                    val hash = sha256(source.encodeToByteArray()).toHexString()
-                    SavedAttachmentRow(gateway, profile, sessionId, hash, entry.timestamp ?: 0.0, entry.media.isImage, sealed)
+                // Stay below SQLite's bind limit. A data URI contains the actual file.
+                entries.asReversed().filterNot { it.media.source.startsWith("data:", ignoreCase = true) }.chunked(500).forEach { batch ->
+                    val byHash = batch.associateBy { sha256(it.media.source.encodeToByteArray()).toHexString() }
+                    val saved = dao.attachmentTimes(gateway, profile, sessionId, byHash.keys)
+                    val rows = byHash.mapNotNull { (hash, entry) ->
+                        val time = entry.timestamp ?: 0.0
+                        if ((saved[hash] ?: Double.NEGATIVE_INFINITY) >= time) return@mapNotNull null
+                        val bytes = seal(entry, SharedChatMedia.serializer())
+                        if (bytes.size > MAX_ROW_BYTES) return@mapNotNull null
+                        SavedAttachmentRow(gateway, profile, sessionId, hash, time, entry.media.isImage, bytes)
+                    }
+                    if (rows.isNotEmpty()) dao.insertAttachments(rows)
                 }
-                dao.rememberAttachments(rows)
             }
         }
     }
@@ -160,7 +161,7 @@ class OfflineCache(
     /** Drops [sessionId] from the device: it was deleted, or the gateway no longer has it. */
     suspend fun forgetChat(gateway: GatewayUrl, profile: String?, sessionId: String) = updateFiles {
         dao.forgetTranscript(gateway.value, profile.key, sessionId)
-        dao.clearChatAttachments(gateway.value, profile.key, sessionId)
+        dao.clearAttachments(gateway.value, profile.key, sessionId)
         dao.removeListRow(gateway.value, profile.key, sessionId)
     }
 

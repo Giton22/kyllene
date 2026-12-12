@@ -29,13 +29,13 @@ class ChatFilesHistoryTest {
             rows.dropLast(offset).takeLast(limit)
         }
 
-        val result = history.loadThrough(2) { !it.isImage }
+        val result = history.loadThrough(2, images = false)
         assertEquals(listOf("photo.png", "latest.pdf", "middle.pdf", "earlier.pdf"), result.names())
         assertEquals(listOf(0, 60), offsets)
         assertTrue(result.hasOlder)
         assertFalse(result.failed)
 
-        assertEquals(result, history.loadThrough(3) { !it.isImage })
+        assertEquals(result, history.loadThrough(3, images = false))
         assertEquals(listOf(0, 60), offsets)
     }
 
@@ -55,7 +55,7 @@ class ChatFilesHistoryTest {
             current.dropLast(offset).takeLast(limit)
         }
 
-        val result = history.loadThrough(3) { true }
+        val result = history.loadThrough(3)
         assertEquals(listOf("reused.pdf", "first.pdf"), result.names())
         assertEquals(115.0, result.entries.first().timestamp)
         assertEquals(listOf(0, 60, 120), offsets)
@@ -82,10 +82,15 @@ class ChatFilesHistoryTest {
         ) + (7L..62).map { row(it, role = "system") }
         val history = ChatFilesHistory { offset, limit -> rows.dropLast(offset).takeLast(limit) }
 
-        val result = history.loadThrough(2) { true }
+        val result = history.loadThrough(2)
         assertEquals(listOf("notes.pdf", "image.png"), result.names())
         assertTrue(result.entries.last().media.generated)
         assertFalse(result.hasOlder)
+
+        // No prompt on the first page. Do not expose the sandbox path as a second file.
+        val longTurn = rows.map { if (it.id == 5L) row(5, role = "system") else it }
+        val split = ChatFilesHistory { offset, limit -> longTurn.dropLast(offset).takeLast(limit) }
+        assertEquals(sharedChatMedia(historyToMessages(longTurn)), split.loadThrough(2).entries)
     }
 
     @Test
@@ -98,18 +103,18 @@ class ChatFilesHistoryTest {
             if (offset == 240 && fail) null else rows.dropLast(offset).takeLast(limit)
         }
 
-        val sparse = history.loadThrough(1) { true }
+        val sparse = history.loadThrough(1)
         assertEquals(emptyList(), sparse.entries)
         assertEquals(listOf(0, 60, 120, 180), offsets)
         assertTrue(sparse.hasOlder)
         assertFalse(sparse.failed)
 
-        val unavailable = history.loadThrough(1) { true }
+        val unavailable = history.loadThrough(1)
         assertTrue(unavailable.hasOlder)
         assertTrue(unavailable.failed)
 
         fail = false
-        val retried = history.loadThrough(1) { true }
+        val retried = history.loadThrough(1)
         assertEquals(listOf("old.pdf"), retried.names())
         assertEquals(listOf(0, 60, 120, 180, 240, 240), offsets)
         assertFalse(retried.hasOlder)

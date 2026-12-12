@@ -32,7 +32,6 @@ import com.composables.icons.lucide.Lucide
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
-import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Spinner
@@ -45,31 +44,27 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
 internal fun ChatImageThumbnail(
-    image: ReplyMedia,
-    allowed: Boolean,
-    load: suspend (String) -> ByteArray?,
+    name: String,
+    load: suspend () -> ImageBitmap?,
+    blocked: Boolean = false,
     cache: ChatThumbnailCache,
     thumbnailKey: ChatThumbnailKey,
     onOpen: () -> Unit,
 ) {
-    val blocked = replyImageWebHost(image) != null && !allowed
     val result by key(cache, thumbnailKey, blocked) {
         val cached = if (blocked) null else cache.peek(thumbnailKey)?.let(::Thumbnail)
         produceState(cached) {
             if (!blocked) {
                 value = Thumbnail(cache.load(thumbnailKey) {
                     try {
-                        val bytes = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(image.source) }
-                        bytes?.let { withContext(Dispatchers.Default) { decodeImageBitmap(it, maxEdge = 360) } }
+                        withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load() }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
@@ -85,7 +80,7 @@ internal fun ChatImageThumbnail(
         Modifier.fillMaxWidth().aspectRatio(1f).clip(shape)
             .background(Theme[colors][surface]).border(1.dp, Theme[colors][stroke], shape)
             .handCursor().clickable(role = Role.Button, onClick = onOpen)
-            .semantics { contentDescription = image.name },
+            .semantics { contentDescription = name },
         contentAlignment = Alignment.Center,
     ) {
         when {

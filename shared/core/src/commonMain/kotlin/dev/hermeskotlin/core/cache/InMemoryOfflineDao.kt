@@ -12,13 +12,14 @@ class InMemoryOfflineDao : OfflineDao {
 
     private val files = mutableListOf<SavedAttachmentRow>()
 
-    override suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean, count: Int) = mutex.withLock {
-        files.asReversed().filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.image == image }
+    override suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean?, count: Int) = mutex.withLock {
+        files.asReversed().filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && (image == null || it.image == image) }
             .sortedByDescending { it.timestamp }.take(count)
     }
 
-    override suspend fun attachmentTime(gateway: String, profile: String, sessionId: String, hash: String) = mutex.withLock {
-        files.firstOrNull { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.sourceHash == hash }?.timestamp
+    override suspend fun attachmentTimes(gateway: String, profile: String, sessionId: String, hashes: Set<String>) = mutex.withLock {
+        files.filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.sourceHash in hashes }
+            .associate { it.sourceHash to it.timestamp }
     }
 
     override suspend fun insertAttachments(rows: List<SavedAttachmentRow>) = mutex.withLock {
@@ -28,18 +29,8 @@ class InMemoryOfflineDao : OfflineDao {
         }
     }
 
-    override suspend fun clearChatAttachments(gateway: String, profile: String, sessionId: String) = mutex.withLock {
-        files.removeAll { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId }
-        Unit
-    }
-
-    override suspend fun clearProfileAttachments(gateway: String, profile: String) = mutex.withLock {
-        files.removeAll { it.gateway == gateway && it.profile == profile }
-        Unit
-    }
-
-    override suspend fun clearGatewayAttachments(gateway: String) = mutex.withLock {
-        files.removeAll { it.gateway == gateway }
+    override suspend fun clearAttachments(gateway: String, profile: String?, sessionId: String?) = mutex.withLock {
+        files.removeAll { it.gateway == gateway && (profile == null || it.profile == profile) && (sessionId == null || it.sessionId == sessionId) }
         Unit
     }
 

@@ -10,8 +10,8 @@ The screen uses the transcript's media parser. It keeps the latest occurrence of
 
 Kyllene remembers file names, sources and timestamps on this device as you open chats, receive completed replies or browse older history in Files. Recording these references uses no extra gateway requests and saves no copies of the files. Inline data is skipped. Each gateway, profile and chat has a separate index. Deleting the chat or signing out clears its entries.
 
-If a Bot Chat starts a fresh transcript under the same chat ID, **From chat** can still list files remembered on this device. It cannot recover files from an earlier transcript that the device never indexed.
+If a Bot Chat starts a fresh transcript under the same stored session ID, **From chat** can still list files remembered on this device. It cannot recover files from an earlier transcript that the device never indexed.
 
 The chat section reads the files from their original sources. A removed or expired source can leave an unavailable item in the browser.
 
-While Files is open, the grid keeps the 64 most recently used thumbnails in memory so scrolling back can reuse them. The full-size viewer loads the original separately.
+While Files is open, the grid keeps the 64 most recently used thumbnails in memory so scrolling back can reuse them. The viewer strip reuses those thumbnails after the same consent check. Opening a full-size picture still loads the original separately.

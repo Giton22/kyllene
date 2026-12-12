@@ -1,6 +1,11 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.media.MediaApi
+import dev.hermeskotlin.core.network.createHttpClient
+import io.ktor.client.engine.mock.MockEngine
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -16,6 +21,23 @@ class ChatFilesTest {
         assertNull(preview?.line)
         assertEquals("/shared/report draft.txt", deliveredFilePreview("file:///shared/report%20draft.txt")?.path)
         assertNull(deliveredFilePreview("https://example.invalid/report.txt"))
+    }
+
+    @Test
+    fun saveUsesPreviewPathAndProfileAndHandlesConnectionLoss() = runTest {
+        val file = requireNotNull(deliveredFilePreview("file:///shared/a%20b.pdf"))
+        val client = createHttpClient(MockEngine { request ->
+            assertEquals("/shared/a b.pdf", request.url.parameters["path"])
+            assertEquals("writer", request.url.parameters["profile"])
+            error("Disconnected before response")
+        })
+        try {
+            val gateway = GatewayUrl.parse("https://example.org")
+            val files = WidgetFiles(gateway, { error("No preview") }, { MediaApi(client).fileDownload(gateway, it, "writer") })
+            assertEquals(FileDownload.Failed(FileProblem.Unreachable), files.downloadSharedFile(file))
+        } finally {
+            client.close()
+        }
     }
 
     @Test

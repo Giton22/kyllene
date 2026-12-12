@@ -9,11 +9,8 @@ import org.koin.core.context.GlobalContext
 import java.awt.Desktop
 import java.io.File
 import java.io.IOException
-import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.NoSuchFileException
-import java.nio.file.NotDirectoryException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 
@@ -54,27 +51,18 @@ internal fun listDesktopChatFiles(home: Path, openFile: suspend (File) -> Boolea
 private fun Path.deviceChatFile(openFile: suspend (File) -> Boolean): DeviceChatFile? {
     val attributes = regularSavedFile() ?: return null
     val name = fileName.toString()
-    val mime = try {
-        Files.probeContentType(this)
-    } catch (_: IOException) {
-        null
-    } ?: mimeTypeOf(name)
-    val image = mime.startsWith("image/")
+    val image = (accessible { Files.probeContentType(this) } ?: mimeTypeOf(name)).startsWith("image/")
     return DeviceChatFile(
         id = toString(),
         name = name,
         isImage = image,
         modifiedAt = attributes.lastModifiedTime().toMillis() / 1000.0,
-        readImage = {
+        thumbnail = {
             withContext(Dispatchers.IO) {
-                if (!image) null else runCatching {
-                    val current = regularSavedFile()
-                    if (current == null || current.size() > DEVICE_CHAT_IMAGE_LIMIT_BYTES) null
-                    else Files.newInputStream(this@deviceChatFile, NOFOLLOW_LINKS).use {
-                        it.readNBytes(DEVICE_CHAT_IMAGE_LIMIT_BYTES + 1)
-                            .takeIf { bytes -> bytes.size <= DEVICE_CHAT_IMAGE_LIMIT_BYTES }
-                    }
-                }.getOrNull()
+                val limit = 50 * 1024 * 1024
+                if (!image || (regularSavedFile()?.size() ?: Long.MAX_VALUE) > limit) return@withContext null
+                accessible { Files.newInputStream(this@deviceChatFile, NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) } }
+                    ?.takeIf { it.size <= limit }?.let { decodeImageBitmap(it, THUMBNAIL_EDGE) }
             }
         },
         open = {
@@ -99,11 +87,7 @@ private fun Path.regularSavedFile(): BasicFileAttributes? = accessible {
 
 private inline fun <T> accessible(block: () -> T): T? = try {
     block()
-} catch (_: NoSuchFileException) {
-    null
-} catch (_: NotDirectoryException) {
-    null
-} catch (_: AccessDeniedException) {
+} catch (_: IOException) {
     null
 } catch (_: SecurityException) {
     null

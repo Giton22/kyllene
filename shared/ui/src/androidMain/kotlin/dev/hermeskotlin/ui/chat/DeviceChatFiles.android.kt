@@ -8,10 +8,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import android.util.Size
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,6 +67,7 @@ private fun Context.savedMedia(collection: Uri, directory: String): List<DeviceC
     emptyList()
 }
 
+@RequiresApi(Build.VERSION_CODES.Q)
 private fun Context.deviceChatFile(uri: Uri, name: String, mime: String, modifiedAt: Double?): DeviceChatFile {
     val image = mime.startsWith("image/")
     return DeviceChatFile(
@@ -72,11 +75,9 @@ private fun Context.deviceChatFile(uri: Uri, name: String, mime: String, modifie
         name = name,
         isImage = image,
         modifiedAt = modifiedAt,
-        readImage = {
+        thumbnail = {
             withContext(Dispatchers.IO) {
-                if (!image) null else runCatching {
-                    contentResolver.openInputStream(uri)?.use { it.readAtMost(DEVICE_CHAT_IMAGE_LIMIT_BYTES.toLong()) }
-                }.getOrNull()
+                if (image) contentResolver.loadThumbnail(uri, Size(THUMBNAIL_EDGE, THUMBNAIL_EDGE), null).asImageBitmap() else null
             }
         },
         open = {

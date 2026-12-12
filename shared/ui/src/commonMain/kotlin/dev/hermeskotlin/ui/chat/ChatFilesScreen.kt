@@ -1,7 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,14 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Lucide
-import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ChatFilesHistoryResult
@@ -44,21 +39,18 @@ import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.SharedChatMedia
 import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.background
-import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.IconButton
 import dev.hermeskotlin.designsystem.components.SegmentedControl
+import dev.hermeskotlin.designsystem.components.SheetHeader
 import dev.hermeskotlin.designsystem.components.Toast
-import dev.hermeskotlin.designsystem.text as textColor
-import dev.hermeskotlin.designsystem.textSecondary
-import dev.hermeskotlin.designsystem.title as titleStyle
-import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.DialogStatusBarAppearance
 import dev.hermeskotlin.ui.clearOfWindowControls
 import dev.hermeskotlin.ui.fullScreenDialogProperties
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,11 +59,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class FilesTab {
-    Images, OtherFiles;
-
-    fun includes(media: ReplyMedia): Boolean = (media.isImage && widgetFile(media) == null) == (this == Images)
-}
+internal enum class FilesTab { Images, OtherFiles }
 
 private const val FILES_PER_PAGE = 24
 
@@ -82,14 +70,13 @@ internal fun ChatFilesScreen(
     fallbackMessages: List<ChatMessage>,
     onDismiss: () -> Unit,
     loadThumbnail: suspend (String) -> ByteArray?,
-    widgetFiles: WidgetFiles?,
-    loadFile: suspend (GatewayFile) -> FileLoad,
-    downloadFile: suspend (GatewayFile) -> FileDownload,
+    files: WidgetFiles,
 ) {
     var tab by rememberSaveable { mutableStateOf(FilesTab.Images) }
     var shownImages by rememberSaveable { mutableIntStateOf(FILES_PER_PAGE) }
     var shownFiles by rememberSaveable { mutableIntStateOf(FILES_PER_PAGE) }
-    val requested = if (tab == FilesTab.Images) shownImages else shownFiles
+    val images = tab == FilesTab.Images
+    val requested = if (images) shownImages else shownFiles
     var snapshot by remember(history) { mutableStateOf<ChatFilesHistoryResult?>(null) }
     val historyLock = remember(history) { Mutex() }
     var loading by remember(history) { mutableStateOf(true) }
@@ -99,9 +86,9 @@ internal fun ChatFilesScreen(
         loading = true
         snapshot = withContext(Dispatchers.Default) {
             historyLock.withLock {
-                history.loadThrough(requested, onIndexed = { local ->
+                history.loadThrough(requested, images) { local ->
                     withContext(Dispatchers.Main) { snapshot = local }
-                }, matches = tab::includes)
+                }
             }
         }
         loading = false
@@ -113,17 +100,17 @@ internal fun ChatFilesScreen(
     }
     val matching = remember(snapshot, fallback, useFallback, tab) {
         val fromHistory = snapshot?.entries.orEmpty()
-        val available = if (useFallback) (fromHistory + fallback).distinctBy { it.media.source }
-            .sortedByDescending { it.timestamp } else fromHistory
-        available.filter { tab.includes(it.media) }
+        val available = if (useFallback) (fromHistory + fallback).sortedByDescending { it.timestamp }
+            .distinctBy { it.media.source } else fromHistory
+        available.filter { it.media.isImage == images }
     }
-    val streamed = matching.take(requested)
+    val streamed = remember(matching, requested) { matching.take(requested) }
     val hasBuffered = matching.size > streamed.size
     val hasMore = snapshot?.hasOlder != false || hasBuffered
     val retryOnly = snapshot?.failed == true && !hasBuffered
 
     val deviceFiles = rememberDeviceChatFiles()
-    var openingDeviceFile by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf<Job?>(null) }
     var deviceRevision by remember { mutableIntStateOf(0) }
     val local by produceState<DeviceFilesResult?>(null, deviceFiles, deviceRevision) {
         value = try {
@@ -134,7 +121,7 @@ internal fun ChatFilesScreen(
             DeviceFilesResult(null)
         }
     }
-    val saved = local?.files?.filter { it.isImage == (tab == FilesTab.Images) }
+    val saved = remember(local, tab) { local?.files?.filter { it.isImage == images } }
     val imageState = remember(history) { ReplyImageGalleryState() }
     val thumbnails = remember(history) { ChatThumbnailCache() }
     val scope = rememberCoroutineScope()
@@ -160,33 +147,16 @@ internal fun ChatFilesScreen(
         ) {
             Column(Modifier.widthIn(max = 880.dp).fillMaxSize()) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    Modifier.fillMaxWidth().padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     IconButton(Lucide.ArrowLeft, contentDescription = stringResource(Res.string.common_back), onClick = onDismiss)
-                    Column {
-                        Text(
-                            stringResource(Res.string.chat_attach_files),
-                            Modifier.semantics { heading() },
-                            style = Theme[typography][titleStyle],
-                            color = Theme[colors][textColor],
-                        )
-                        if (title.isNotBlank()) Text(
-                            title, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary],
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    SheetHeader(stringResource(Res.string.chat_attach_files), title.takeIf { it.isNotBlank() })
                 }
                 SegmentedControl(
                     options = FilesTab.entries,
                     selected = tab,
-                    onSelect = {
-                        if (tab != it) {
-                            loading = true
-                            tab = it
-                        }
-                    },
+                    onSelect = { tab = it },
                     optionLabel = { if (it == FilesTab.Images) imageLabel else filesLabel },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -207,21 +177,14 @@ internal fun ChatFilesScreen(
                             loadThumbnail = loadThumbnail,
                             thumbnails = thumbnails,
                             imageState = imageState,
-                            widgetFiles = widgetFiles,
+                            downloadFile = files::downloadSharedFile,
                             onOpenImage = { viewing = it },
                             onOpenFile = { previewing = it },
                             onOpenDeviceFile = { file ->
-                                if (!openingDeviceFile) {
-                                    openingDeviceFile = true
-                                    scope.launch {
-                                        try {
-                                            if (!file.open()) {
-                                                notice = getString(Res.string.chat_file_open_failed, file.name)
-                                                deviceRevision++
-                                            }
-                                        } finally {
-                                            openingDeviceFile = false
-                                        }
+                                if (opening?.isActive != true) opening = scope.launch {
+                                    if (!file.open()) {
+                                        notice = getString(Res.string.chat_file_open_failed, file.name)
+                                        deviceRevision++
                                     }
                                 }
                             },
@@ -242,21 +205,13 @@ internal fun ChatFilesScreen(
             }
             notice?.let { Toast(it, Modifier.align(Alignment.BottomCenter).padding(16.dp), onDismiss = { notice = null }) }
         }
-        GatewayFileViewer(
-            previewing,
-            onDismiss = {
-                previewing = null
-                deviceRevision++
-            },
-            load = loadFile,
-            download = downloadFile,
-        )
-        viewing?.let { image ->
-            ImageViewer(image, onDismiss = {
-                viewing = null
-                deviceRevision++
-            })
+        fun closeViewer() {
+            previewing = null
+            viewing = null
+            deviceRevision++
         }
+        GatewayFileViewer(previewing, ::closeViewer, files.load, files::downloadSharedFile)
+        viewing?.let { ImageViewer(it, ::closeViewer) }
     }
 }
 
@@ -272,4 +227,13 @@ internal fun chatFileImages(media: List<ReplyMedia>): List<ReplyMedia> =
 internal fun deliveredFilePreview(source: String): GatewayFile? = when {
     source.startsWith("~/") || (source.startsWith("/") && !source.startsWith("//")) -> GatewayFile(source)
     else -> GatewayFile.fromLink(source)
+}
+
+/** The connection can drop before the download receives an HTTP response. */
+internal suspend fun WidgetFiles.downloadSharedFile(file: GatewayFile): FileDownload = try {
+    download(file)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    FileDownload.Failed(FileProblem.Unreachable)
 }

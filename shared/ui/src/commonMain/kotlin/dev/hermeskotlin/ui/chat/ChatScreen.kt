@@ -503,7 +503,7 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
-    val filesSessionId = state.storedSessionId?.takeIf { filesOpen && ownsTranscript }
+    val filesSessionId = state.storedSessionId?.takeIf { filesOpen && ownsTranscript && transcript.widgetFiles != null }
     val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
@@ -802,9 +802,7 @@ fun ChatScreen(
                     fallbackMessages = state.messages,
                     onDismiss = onCloseFiles,
                     loadThumbnail = { viewModel.loadMedia(it, target, cacheResult = false) },
-                    widgetFiles = transcript.widgetFiles,
-                    loadFile = { viewModel.previewFile(it, target) },
-                    downloadFile = { viewModel.downloadFile(it, target) },
+                    files = requireNotNull(transcript.widgetFiles),
                 )
             }
         }

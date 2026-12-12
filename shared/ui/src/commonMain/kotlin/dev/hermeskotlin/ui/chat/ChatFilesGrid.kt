@@ -31,7 +31,6 @@ import com.composables.icons.lucide.Lucide
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
-import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.SharedChatMedia
 import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.bodySmall
@@ -49,6 +48,8 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.components.fullMessageTime
 import dev.hermeskotlin.ui.components.uses24HourClock
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -64,14 +65,16 @@ internal fun ChatFilesGrid(
     loadThumbnail: suspend (String) -> ByteArray?,
     thumbnails: ChatThumbnailCache,
     imageState: ReplyImageGalleryState,
-    widgetFiles: WidgetFiles?,
+    downloadFile: suspend (GatewayFile) -> FileDownload,
     onOpenImage: (ViewerImage) -> Unit,
     onOpenFile: (GatewayFile) -> Unit,
     onOpenDeviceFile: (DeviceChatFile) -> Unit,
     onShowMore: () -> Unit,
 ) {
     val imagesTab = tab == FilesTab.Images
-    val images = remember(streamed) { chatFileImages(streamed.map { it.media }) }
+    val gallery = remember(streamed, imageState, thumbnails) {
+        ViewerGallery(chatFileImages(streamed.map { it.media }), imageState, thumbnails)
+    }
     val use24Hour = uses24HourClock()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(100.dp),
@@ -93,9 +96,8 @@ internal fun ChatFilesGrid(
             }
         } else if (imagesTab) {
             items(saved, key = { "saved:${it.id}" }) { file ->
-                val image = remember(file) { ReplyMedia("device:${file.id}", file.name, isImage = true) }
                 ChatImageThumbnail(
-                    image, allowed = true, load = { file.readImage() },
+                    file.name, file.thumbnail,
                     cache = thumbnails, thumbnailKey = ChatThumbnailKey("saved:${file.id}", file.modifiedAt),
                 ) {
                     onOpenDeviceFile(file)
@@ -110,24 +112,26 @@ internal fun ChatFilesGrid(
             FilesSectionTitle(stringResource(Res.string.chat_shared_from_chat), Modifier.padding(top = 10.dp))
         }
         if (imagesTab) {
-            items(images, key = { "reply:${it.source}" }) { image ->
+            items(gallery.images, key = { "reply:${it.source}" }) { image ->
                 ChatImageThumbnail(
-                    image, imageState.isAllowed(image.source), loadThumbnail,
-                    thumbnails, ChatThumbnailKey("reply:${image.source}"),
+                    image.name,
+                    load = {
+                        val bytes = loadThumbnail(image.source)
+                        bytes?.let { withContext(Dispatchers.Default) { decodeImageBitmap(it, THUMBNAIL_EDGE) } }
+                    },
+                    blocked = !gallery.canLoad(image),
+                    cache = thumbnails, thumbnailKey = ChatThumbnailKey("reply:${image.source}"),
                 ) {
-                    imageState.chosenSource = image.source
-                    onOpenImage(ViewerImage(image.name, source = image.source, gallery = ViewerGallery(images, imageState)))
+                    gallery.select(image)
+                    onOpenImage(ViewerImage(image.name, source = image.source, gallery = gallery))
                 }
             }
         } else {
             items(streamed, key = { "reply:${it.media.source}" }, span = { GridItemSpan(maxLineSpan) }) { entry ->
-                val widget = widgetFile(entry.media)
-                val file = widget ?: deliveredFilePreview(entry.media.source)
+                val file = widgetFile(entry.media) ?: deliveredFilePreview(entry.media.source)
                 ReplyFile(
                     entry.media,
-                    download = if (widget != null && widgetFiles != null) {
-                        { downloadWidget(widgetFiles, widget) }
-                    } else null,
+                    download = file?.let { { downloadFile(it) } },
                     subtitle = entry.timestamp?.let { fullMessageTime(it, use24Hour) },
                     onOpen = file?.let { { onOpenFile(it) } },
                 )

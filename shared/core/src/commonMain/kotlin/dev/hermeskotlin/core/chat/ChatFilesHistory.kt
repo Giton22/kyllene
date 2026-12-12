@@ -16,49 +16,43 @@ class ChatFilesHistory(
     private val index: OfflineCache.ChatFiles? = null,
     private val readPage: suspend (offset: Int, limit: Int) -> List<SessionMessage>?,
 ) {
-    private var rows = emptyList<SessionMessage>()
+    private var unfinished = emptyList<SessionMessage>()
     private val seenRows = mutableSetOf<Any>()
     private var offset = 0
-    private var entries = emptyList<SharedChatMedia>()
+    private val entries = linkedMapOf<String, SharedChatMedia>()
     private var hasOlder = true
 
     /** Looks for [count] matches, keeping the other files and any overflow for later tab or page changes. */
     suspend fun loadThrough(
         count: Int,
+        images: Boolean? = null,
         onIndexed: suspend (ChatFilesHistoryResult) -> Unit = {},
-        matches: (ReplyMedia) -> Boolean,
     ): ChatFilesHistoryResult {
         // One extra local match keeps Show more available even at the end of a reset transcript.
-        val saved = index?.read(count + 1).orEmpty()
-        fun combined() = if (saved.isEmpty()) entries else
-            (entries + saved).sortedByDescending { it.timestamp }.distinctBy { it.media.source }
-        var available = combined()
-        if (saved.isNotEmpty() && hasOlder) onIndexed(ChatFilesHistoryResult(available, hasOlder, failed = false))
-        repeat(MAX_PAGES_PER_LOAD) {
-            if (!hasOlder || offset > 0 && available.count { matches(it.media) } >= count) {
-                return ChatFilesHistoryResult(available, hasOlder, failed = false)
-            }
-            val page = readPage(offset, HISTORY_PAGE) ?: return ChatFilesHistoryResult(available, hasOlder, failed = true)
-            hasOlder = page.size >= HISTORY_PAGE
-            // New rows at the gateway can shift the offsets. Count every row read, including overlaps,
-            // so walking backwards still makes progress, but only pass each stored row to the reducer once.
-            offset += page.size
-            rows = page.filter { row ->
-                val key = row.id ?: row.messageUid
-                key == null || seenRows.add(key)
-            } + rows
-            // Keep the cut turn's raw rows for the next page, which can supply its tool calls and prompt.
-            val completeRows = if (hasOlder) rows.fromFirstTurn() else rows
-            val found = sharedChatMedia(historyToMessages(completeRows))
-            val previous = entries
-            entries = found
-            available = combined()
-            if (index != null) {
-                val known = previous.toHashSet()
-                index.record(found.filterNot { it in known })
-            }
+        val saved = index?.read(count + 1, images).orEmpty()
+        fun result(failed: Boolean = false): ChatFilesHistoryResult {
+            val files = if (saved.isEmpty()) entries.values.toList() else
+                (entries.values + saved).sortedByDescending { it.timestamp }.distinctBy { it.media.source }
+            return ChatFilesHistoryResult(files, hasOlder, failed)
         }
-        return ChatFilesHistoryResult(available, hasOlder, failed = false)
+        if (saved.isNotEmpty() && hasOlder) onIndexed(result())
+        // An old local match cannot prove the intervening remote history has been checked.
+        var remaining = count - entries.values.count { images == null || it.media.isImage == images }
+        repeat(MAX_PAGES_PER_LOAD) {
+            if (!hasOlder || remaining <= 0) return result()
+            val page = readPage(offset, HISTORY_PAGE) ?: return result(failed = true)
+            offset += page.size
+            hasOlder = page.size >= HISTORY_PAGE
+            // New messages can shift the offset. Keep only the split turn until its prompt arrives.
+            val rows = page.filter { row -> (row.id ?: row.messageUid)?.let(seenRows::add) ?: true } + unfinished
+            val complete = if (hasOlder) rows.fromFirstTurn(requirePrompt = true) else rows
+            unfinished = rows.take(rows.size - complete.size)
+            val added = sharedChatMedia(historyToMessages(complete)).filter { it.media.source !in entries }
+            for (entry in added) entries[entry.media.source] = entry
+            remaining -= added.count { images == null || it.media.isImage == images }
+            index?.record(added)
+        }
+        return result()
     }
 }
 

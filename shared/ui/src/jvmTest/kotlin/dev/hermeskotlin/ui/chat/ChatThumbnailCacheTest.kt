@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
+import dev.hermeskotlin.core.chat.ReplyMedia
 import kotlinx.coroutines.test.runTest
 import org.jetbrains.skia.Bitmap
 import kotlin.test.Test
@@ -22,6 +23,18 @@ class ChatThumbnailCacheTest {
         }
 
         assertSame(first, cache.load(key) { error("Revisiting the first page read the image again") })
+    }
+
+    @Test
+    fun viewerStripReusesGridThumbnailOnlyAfterConsent() = runTest {
+        val cache = ChatThumbnailCache()
+        val item = ReplyMedia("https://example.invalid/photo.png", "photo.png", true)
+        val picture = bitmap(2)
+        cache.load(ChatThumbnailKey("reply:${item.source}")) { picture }
+        val viewer = ViewerGallery(listOf(item), ReplyImageGalleryState(), cache)
+        assertNull(viewer.thumbnail(item))
+        viewer.allow(item)
+        assertSame(picture, viewer.thumbnail(item))
     }
 
     @Test

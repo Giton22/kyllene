@@ -10,7 +10,8 @@ import kotlin.io.path.createDirectory
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
+import java.awt.image.BufferedImage
+import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -29,12 +30,12 @@ class DesktopChatFilesTest {
         val pictures = Files.createDirectories(home.resolve("Pictures/Kyllene"))
         val downloads = Files.createDirectories(home.resolve("Downloads/Kyllene"))
         val document = downloads.resolve("notes.unknown").apply { writeText("notes") }
-        val bytes = byteArrayOf(1, 2, 3)
-        val image = pictures.resolve("photo.png").apply { writeBytes(bytes) }
+        val image = pictures.resolve("photo.png")
+        ImageIO.write(BufferedImage(1200, 600, BufferedImage.TYPE_INT_RGB), "png", image.toFile())
         Files.setLastModifiedTime(image, FileTime.fromMillis(2_000))
         Files.setLastModifiedTime(document, FileTime.fromMillis(1_000))
         home.resolve("Downloads/elsewhere.pdf").writeText("outside Kyllene")
-        pictures.resolve("nested").createDirectory().resolve("another.png").writeBytes(bytes)
+        pictures.resolve("nested").createDirectory().resolve("another.png").writeBytes(byteArrayOf(1))
         val opened = mutableListOf<File>()
 
         val files = listDesktopChatFiles(home) { opened.add(it) }
@@ -43,8 +44,8 @@ class DesktopChatFilesTest {
         assertEquals(listOf(2.0, 1.0), files.map { it.modifiedAt })
         assertTrue(files[0].isImage)
         assertFalse(files[1].isImage)
-        assertContentEquals(bytes, files[0].readImage())
-        assertNull(files[1].readImage())
+        assertTrue(requireNotNull(files[0].thumbnail()).width in 1..360)
+        assertNull(files[1].thumbnail())
         assertTrue(files[1].open())
         assertEquals(listOf(document.toFile()), opened)
     }
@@ -65,13 +66,13 @@ class DesktopChatFilesTest {
         Files.delete(image)
         symlink(image, secret)
 
-        assertNull(entry.readImage())
+        assertNull(entry.thumbnail())
         assertFalse(entry.open())
 
         Files.move(pictures, pictures.resolveSibling("previous"))
         symlink(pictures, outside)
 
-        assertNull(entry.readImage())
+        assertNull(entry.thumbnail())
         assertFalse(entry.open())
     }
 

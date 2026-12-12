@@ -36,7 +36,30 @@ class ChatFileIndexTest {
         index.record(listOf(picture(2.0), SharedChatMedia(ReplyMedia("data:image/png;base64,YQ==", "x", true), 4.0)))
         val reopened = cache().chatFiles(gateway, "bot", "chat")
         val history = ChatFilesHistory(reopened) { _, _ -> emptyList() }
-        assertEquals(listOf(picture(3.0)), history.loadThrough(24) { true }.entries)
+        assertEquals(listOf(picture(3.0)), history.loadThrough(24).entries)
+    }
+
+    @Test
+    fun aFullLocalPageDoesNotHideNewerUnseenFiles() = runTest {
+        index.record(listOf(picture(1.0)))
+        val history = ChatFilesHistory(index) { offset, limit ->
+            if (offset == 0) List(limit) { SessionMessage(id = it + 10L, role = "user", timestamp = it + 10.0) }
+            else listOf(SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("MEDIA:/new.png"), timestamp = 2.0))
+        }
+        assertEquals("new.png", history.loadThrough(1, images = true).entries.first().media.name)
+    }
+
+    @Test
+    fun reopeningHistorySkipsEncryptionForUnchangedFiles() = runTest {
+        var writes = 0
+        val counting = object : Sealer by PlainSealer {
+            override suspend fun seal(plain: String) = PlainSealer.seal(plain).also { writes++ }
+        }
+        val files = OfflineCache(dao, counting, EmptyCoroutineContext) { 0L }.chatFiles(gateway, "bot", "chat")
+        files.record(listOf(picture(2.0)))
+        files.record(listOf(picture(2.0)))
+        files.record(listOf(picture(1.0)))
+        assertEquals(1, writes)
     }
 
     @Test
@@ -44,12 +67,12 @@ class ChatFileIndexTest {
         val first = ChatFilesHistory(index) { _, _ ->
             listOf(SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("MEDIA:/notes.pdf"), timestamp = 1.0))
         }
-        first.loadThrough(24) { true }
+        first.loadThrough(24)
         index.record(listOf(picture(3.0)))
         val next = ChatFilesHistory(index) { _, _ ->
             listOf(SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("MEDIA:/photo.png"), timestamp = 5.0))
         }
-        val result = next.loadThrough(24) { true }
+        val result = next.loadThrough(24)
         assertEquals(listOf("photo.png", "notes.pdf"), result.entries.map { it.media.name })
         assertEquals(5.0, result.entries.first().timestamp)
     }
@@ -59,7 +82,7 @@ class ChatFileIndexTest {
         val entries = (50 downTo 1).map { number ->
             SharedChatMedia(ReplyMedia("/$number.png", "$number.png", true), number.toDouble())
         }
-        index.record(entries)
+        index.record(entries + SharedChatMedia(ReplyMedia("/notes.pdf", "notes.pdf", false), 51.0))
         var reads = 0
         var preview = emptyList<SharedChatMedia>()
         val history = ChatFilesHistory(index) { _, _ ->
@@ -67,12 +90,12 @@ class ChatFileIndexTest {
             reads++
             emptyList()
         }
-        val first = history.loadThrough(24, onIndexed = { preview = it.entries }) { it.isImage }
+        val first = history.loadThrough(24, images = true) { preview = it.entries }
         assertEquals(entries.take(25), first.entries)
-        assertEquals(entries.take(49), history.loadThrough(48) { it.isImage }.entries)
-        assertEquals(entries, history.loadThrough(72) { it.isImage }.entries)
+        assertEquals(entries.take(49), history.loadThrough(48, images = true).entries)
+        assertEquals(entries, history.loadThrough(72, images = true).entries)
         assertEquals(1, reads)
-        val offline = ChatFilesHistory(index) { _, _ -> null }.loadThrough(24) { it.isImage }
+        val offline = ChatFilesHistory(index) { _, _ -> null }.loadThrough(24, images = true)
         assertTrue(offline.failed)
         assertEquals(first.entries, offline.entries)
     }

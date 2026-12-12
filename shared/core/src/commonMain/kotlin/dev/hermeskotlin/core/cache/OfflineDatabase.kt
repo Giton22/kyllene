@@ -6,6 +6,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.MapColumn
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RoomDatabase
@@ -63,34 +64,20 @@ class SavedAttachmentRow(
 @Dao
 interface OfflineDao {
     @Query("""SELECT * FROM saved_attachment WHERE gateway = :gateway AND profile = :profile
-        AND sessionId = :sessionId AND image = :image ORDER BY timestamp DESC, rowid DESC LIMIT :count""")
-    suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean, count: Int): List<SavedAttachmentRow>
+        AND sessionId = :sessionId AND (:image IS NULL OR image = :image) ORDER BY timestamp DESC, rowid DESC LIMIT :count""")
+    suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean?, count: Int): List<SavedAttachmentRow>
 
-    @Query("""SELECT timestamp FROM saved_attachment WHERE gateway = :gateway AND profile = :profile
-        AND sessionId = :sessionId AND sourceHash = :hash""")
-    suspend fun attachmentTime(gateway: String, profile: String, sessionId: String, hash: String): Double?
+    @Query("""SELECT sourceHash, timestamp FROM saved_attachment WHERE gateway = :gateway
+        AND profile = :profile AND sessionId = :sessionId AND sourceHash IN (:hashes)""")
+    suspend fun attachmentTimes(gateway: String, profile: String, sessionId: String, hashes: Set<String>):
+        Map<@MapColumn(columnName = "sourceHash") String, @MapColumn(columnName = "timestamp") Double>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAttachments(rows: List<SavedAttachmentRow>)
 
-    // Older pages and other desktop windows may see the same file out of order.
-    @Transaction
-    suspend fun rememberAttachments(rows: List<SavedAttachmentRow>) {
-        val newer = rows.filter { item ->
-            val previous = attachmentTime(item.gateway, item.profile, item.sessionId, item.sourceHash)
-            previous == null || previous < item.timestamp
-        }
-        if (newer.isNotEmpty()) insertAttachments(newer)
-    }
-
-    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway AND profile = :profile AND sessionId = :sessionId")
-    suspend fun clearChatAttachments(gateway: String, profile: String, sessionId: String)
-
-    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway AND profile = :profile")
-    suspend fun clearProfileAttachments(gateway: String, profile: String)
-
-    @Query("DELETE FROM saved_attachment WHERE gateway = :gateway")
-    suspend fun clearGatewayAttachments(gateway: String)
+    @Query("""DELETE FROM saved_attachment WHERE gateway = :gateway
+        AND (:profile IS NULL OR profile = :profile) AND (:sessionId IS NULL OR sessionId = :sessionId)""")
+    suspend fun clearAttachments(gateway: String, profile: String?, sessionId: String?)
 
     @Query("SELECT * FROM saved_list_row WHERE gateway = :gateway AND profile = :profile AND filter = :filter ORDER BY position")
     suspend fun list(gateway: String, profile: String, filter: String): List<SavedListRow>
@@ -165,7 +152,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetProfile(gateway: String, profile: String) {
-        clearProfileAttachments(gateway, profile)
+        clearAttachments(gateway, profile, null)
         clearProfileLists(gateway, profile)
         clearProfileTranscripts(gateway, profile)
         clearProfileMessages(gateway, profile)
@@ -173,7 +160,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetGateway(gateway: String) {
-        clearGatewayAttachments(gateway)
+        clearAttachments(gateway, null, null)
         clearGatewayLists(gateway)
         clearGatewayTranscripts(gateway)
         clearGatewayMessages(gateway)
