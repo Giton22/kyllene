@@ -135,6 +135,23 @@ class ScheduledViewModelTest {
     }
 
     @Test
+    fun deletingAJobOnThePreviousGatewayKeepsTheCurrentJobWithTheSameId() = runTest(dispatcher) {
+        jobsBody = routinesBody
+        val vm = viewModel()
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        vm.deleteJob()
+        testScheduler.runCurrent()
+        vm.bind(SavedGateway("https://other.example.ts.net"))
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        deleteGate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("a1", vm.state.value.openJob?.id)
+    }
+
+    @Test
     fun previousGatewayCannotReplaceCurrentJobs() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val vm = viewModel { host ->

@@ -382,10 +382,12 @@ class ScheduledViewModel(
 
     override fun deleteJob() {
         val url = gateway?.gatewayUrl ?: return
+        val owner = owner
         val job = _state.value.openJob ?: return
         _state.update { it.copy(confirmingDelete = false, busy = true) }
         viewModelScope.launch {
             val result = api.delete(url, job.id, job.profile)
+            if (gateway?.gatewayUrl != url || this@ScheduledViewModel.owner != owner) return@launch
             if (result is ApiResult.Success && _state.value.openJobId == job.id) closeJob()
             _state.update { state ->
                 when (result) {
