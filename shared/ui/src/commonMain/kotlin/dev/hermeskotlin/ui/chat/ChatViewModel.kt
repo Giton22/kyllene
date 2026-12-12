@@ -24,6 +24,8 @@ import dev.hermeskotlin.core.chat.ControlAction
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SessionControl
+import dev.hermeskotlin.core.chat.TodoList
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -1719,10 +1721,13 @@ class ChatViewModel(
         session.value?.dismissNotice(key)
     }
 
-    override fun dismissSideCard(card: ChatMessage.Command) {
-        val chat = session.value ?: return
-        if (chat === host.session.value && chat.ownerVersion == host.ownerVersion.value) chat.dismissSideCard(card)
-    }
+    private fun currentChat() = session.value?.takeIf { it === host.session.value && it.ownerVersion == host.ownerVersion.value }
+
+    override fun dismissControl(control: SessionControl) { currentChat()?.dismissControl(control) }
+
+    override fun dismissPlan(plan: TodoList) { currentChat()?.dismissPlan(plan) }
+
+    override fun dismissSideCard(card: ChatMessage.Command) { currentChat()?.dismissSideCard(card) }
 
     override fun skipSpeech() = voice.skipSpeech()
 

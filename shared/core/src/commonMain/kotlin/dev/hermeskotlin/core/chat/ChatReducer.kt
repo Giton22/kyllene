@@ -212,7 +212,8 @@ internal fun ChatState.withTodos(list: TodoList?): ChatState {
     if (list == null) return this
     val current = todos
     if (current != null && list.revision < current.revision) return this
-    return copy(todos = list, todosLive = running)
+    if (current == list) return copy(todosLive = running)
+    return copy(todos = list, todosLive = running, planDismissed = false)
 }
 
 /**
@@ -221,10 +222,17 @@ internal fun ChatState.withTodos(list: TodoList?): ChatState {
  */
 internal fun ChatState.withControl(next: SessionControl?): ChatState {
     val current = control
-    if (next == null) return if (current == null) this else copy(control = null)
+    if (next == null) return if (current == null) this else copy(control = null, controlDismissed = false)
     if (current != null && next.revision.isNotEmpty() && next.revision == current.revision) return this
-    return copy(control = next)
+    if (current == next) return this
+    return copy(control = next, controlDismissed = controlDismissed && current != null && current.sameAutomation(next))
 }
+
+/** Routine turns and timer ticks update the menu without reopening the strip. */
+private fun SessionControl.sameAutomation(next: SessionControl): Boolean =
+    goal?.title == next.goal?.title && goal?.status == next.goal?.status && goal?.phase == next.goal?.phase &&
+        loop?.prompt == next.loop?.prompt && loop?.status == next.loop?.status && loop?.deferredByGoal == next.loop?.deferredByGoal &&
+        heartbeat?.prompt == next.heartbeat?.prompt && heartbeat?.status == next.heartbeat?.status
 
 /**
  * A side task's answer (`btw.complete` for `/btw`, `background.complete` for `/bg`): fills the card that

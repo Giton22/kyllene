@@ -1690,9 +1690,9 @@ private fun ColumnScope.Dock(
                 canStop = connected && state.running,
             )
         }
-        if (!state.running) TodoPanel(state.todos, live = state.todosLive, hazeState = panelHaze)
+        if (!state.running) TodoPanel(state.todos.takeUnless { state.planDismissed }, state.todosLive, panelHaze, actions::dismissPlan)
         // The chat's automation sits here whether or not a turn runs: the goal works on its own between turns.
-        SessionControlStrip(state.control, panelHaze, onOpen = onOpenControl)
+        SessionControlStrip(state.control.takeUnless { state.controlDismissed }, panelHaze, onOpenControl, actions::dismissControl)
 
         if (state.inputRequests.isNotEmpty()) {
             // The task's Stop is on the live task card above.
@@ -2742,7 +2742,7 @@ internal fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>,
 }
 
 /**
- * True when this list differs from [previous] only because one or more finished side-task cards were dismissed,
+ * True when this list differs from [previous] only because one or more finished command cards were dismissed,
  * with no new prompt, reply or command text arriving in the same update.
  */
 internal fun List<ChatMessage>.onlyDismissedSideCardsFrom(previous: List<ChatMessage>): Boolean {
@@ -3707,10 +3707,9 @@ private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             when {
-                message.running && message.isSideTask -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
+                message.running -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
                     Spinner(Modifier.size(12.dp))
                 }
-                message.running -> Spinner(Modifier.size(12.dp))
                 message.canDismiss -> IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = onDismiss)
             }
         }

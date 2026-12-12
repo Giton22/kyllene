@@ -185,7 +185,7 @@ class SessionControlController(private val scope: CoroutineScope) {
  * or not a turn is running. Tapping it opens [SessionControlSheet].
  */
 @Composable
-fun SessionControlStrip(control: SessionControl?, hazeState: HazeState, onOpen: () -> Unit) {
+fun SessionControlStrip(control: SessionControl?, hazeState: HazeState, onOpen: () -> Unit, onDismiss: (SessionControl) -> Unit) {
     val visible = control != null
     // Kept through the exit animation, so the panel doesn't empty before it leaves.
     var shown by remember { mutableStateOf(control) }
@@ -195,12 +195,12 @@ fun SessionControlStrip(control: SessionControl?, hazeState: HazeState, onOpen: 
         enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
     ) {
-        shown?.let { Strip(it, hazeState, onOpen) }
+        (control ?: shown)?.let { Strip(it, hazeState, onOpen, onDismiss) }
     }
 }
 
 @Composable
-private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> Unit) {
+private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> Unit, onDismiss: (SessionControl) -> Unit) {
     val use24Hour = uses24HourClock()
     val rows = listOfNotNull(
         control.goal?.let { StripItem(Lucide.Target, phaseTint(it.phase), goalLine(it).line(), it.title) },
@@ -233,13 +233,12 @@ private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> U
             .handCursor()
             .clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen)
             .semantics { contentDescription = spoken }
-            // The whole strip is the touch target, so its rows sit close rather than 48dp apart each.
             .heightIn(min = MinTouchTarget)
-            .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+        Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.Center) {
             rows.forEach { StripRow(it) }
         }
         UnstyledIcon(
@@ -248,6 +247,7 @@ private fun Strip(control: SessionControl, hazeState: HazeState, onOpen: () -> U
             tint = Theme[colors][textMuted],
             modifier = Modifier.size(14.dp).clearAndSetSemantics {},
         )
+        IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { onDismiss(control) })
     }
 }
 
