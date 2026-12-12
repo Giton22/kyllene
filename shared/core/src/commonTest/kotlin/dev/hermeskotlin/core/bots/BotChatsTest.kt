@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.bots
 
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -12,6 +13,7 @@ import kotlin.test.assertTrue
 class BotChatsTest {
 
     private class FakeBackend : BotChatBackend {
+        override var gateway = GatewayUrl.parse("https://one.example")
         var chats = mutableMapOf<String, BotSession>()
         var lookupFails = false
         var takenBy: BotSession? = null
@@ -73,6 +75,23 @@ class BotChatsTest {
     fun aChatStartedElsewhereMeanwhileIsAdopted() = runTest {
         val backend = FakeBackend().apply { takenBy = BotSession(id = "theirs") }
         assertEquals("theirs", BotChats(backend).open(bot("scribe")))
+    }
+
+    @Test
+    fun aKnownChatOnlyBlocksCreationOnItsOwnGateway() = runTest {
+        val backend = FakeBackend()
+        val chats = BotChats(backend)
+        val first = backend.gateway
+        chats.note(listOf(bot("scribe", BotSession(id = "original"))))
+
+        backend.gateway = GatewayUrl.parse("https://two.example")
+        assertEquals("new-1", chats.open(bot("scribe")))
+        chats.forget("scribe")
+        backend.chats.clear()
+
+        backend.gateway = first
+        assertFailsWith<BotChatUnavailableException> { chats.open(bot("scribe")) }
+        assertEquals(1, backend.starts)
     }
 
     @Test
