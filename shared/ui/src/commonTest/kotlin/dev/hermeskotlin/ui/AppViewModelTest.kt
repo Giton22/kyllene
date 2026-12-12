@@ -428,6 +428,29 @@ class AppViewModelTest {
     }
 
     @Test
+    fun restoringTheLastProjectDoesNotCancelABotShortcut() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        store.put("settings.v1", """{"lastProjects":{"${home.gatewayUrl.value}":"/srv/site"}}""")
+        val loaded = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel(slowSettings(loaded))
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals(1, transport.lookups)
+        loaded.complete(Unit)
+        runCurrent()
+        assertEquals("/srv/site", vm.target().cwd)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s1", vm.target().storedSessionId)
+    }
+
+    @Test
     fun aSlowBotShortcutCannotReplaceANewerChat() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         gateways.save(home)

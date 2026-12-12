@@ -270,7 +270,9 @@ class AppViewModel(
             _route.collect { route -> backupOffers.gatewayChanged((route as? Route.Chat)?.gateway?.gatewayUrl) }
         }
         viewModelScope.launch {
-            _route.collect { cancelPendingCall() }
+            _route.collect {
+                if (_openingCall.value || _callError.value != null) cancelPendingCall()
+            }
         }
         // A tapped notification names its chat; open it once signed in (it waits through Loading).
         viewModelScope.launch {
@@ -537,6 +539,7 @@ class AppViewModel(
         if (target.storedSessionId != null || target.bot != null || !unstarted()) return
         rememberProject(target.gateway, target.profile, cwd)
         if (target.cwd == cwd) return
+        cancelPendingCall()
         // The draft it opened with is in the composer already; given again, it would be put there twice.
         _route.value = Route.Chat(target.copy(cwd = cwd, draft = null))
     }
@@ -634,9 +637,15 @@ class AppViewModel(
         }
         // A newer shortcut or chat selection supersedes this link, even while waiting to reconnect.
         val generation = callGeneration
+        fun current(): Boolean {
+            if (generation != callGeneration) return false
+            val now = _route.value as? Route.Chat ?: return false
+            // Restoring the saved project at launch keeps the same new chat.
+            return now === route || (route.target.nonce != 0L && now.target == route.target.copy(cwd = now.target.cwd))
+        }
         viewModelScope.launch {
             connection.state.first { it is ConnectionState.Connected }
-            if (_route.value !== route || generation != callGeneration) return@launch
+            if (!current()) return@launch
             val id = try {
                 botChats.open(Bot(name = bot))
             } catch (e: CancellationException) {
@@ -644,7 +653,7 @@ class AppViewModel(
             } catch (_: Exception) {
                 null
             }
-            if (_route.value !== route || generation != callGeneration) return@launch
+            if (!current()) return@launch
             when {
                 id != null -> _route.value = Route.Chat(botChatTarget(gateway, id, bot, name, draft))
                 // A share to a bot that's gone (an old shortcut) isn't lost: it waits in a new chat instead,
