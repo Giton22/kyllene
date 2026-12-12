@@ -63,6 +63,18 @@ class InAppBrowserTest {
     }
 
     @Test
+    fun aSeparateWebappOpensInTheBrowserEvenWithCustomTabsEnabled() {
+        installBrowser("test.browser")
+        val url = "https://web.example/?profile=vail#/genui-today"
+        InAppBrowser(activity, dark = { false }, openWebLinksInBrowser = { false }).openInSystemBrowser(url)
+
+        val started = shadowOf(activity).nextStartedActivity!!
+        assertFalse(started.hasExtra(CustomTabsIntent.EXTRA_SESSION))
+        assertEquals("test.browser", started.`package`)
+        assertEquals(url, started.dataString)
+    }
+
+    @Test
     fun mailAndApkLinksKeepTheirRouteWithTheSwitchOn() {
         installBrowser("test.browser")
 

@@ -9,9 +9,9 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.ui.platform.UriHandler
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import dev.hermeskotlin.ui.SystemBrowserUriHandler
 
 /**
  * Opens web pages in a Custom Tab unless the user prefers their browser app. Other links
@@ -21,12 +21,16 @@ class InAppBrowser(
     private val activity: Activity,
     private val dark: () -> Boolean,
     private val openWebLinksInBrowser: () -> Boolean,
-) : UriHandler {
+) : SystemBrowserUriHandler {
 
-    override fun openUri(uri: String) {
+    override fun openUri(uri: String) = openUri(uri, forceBrowser = false)
+
+    override fun openInSystemBrowser(uri: String) = openUri(uri, forceBrowser = true)
+
+    private fun openUri(uri: String, forceBrowser: Boolean) {
         val parsed = Uri.parse(uri)
         val webPage = opensInTab(parsed)
-        val browserOnly = webPage && openWebLinksInBrowser()
+        val browserOnly = webPage && (forceBrowser || openWebLinksInBrowser())
         if (webPage && !browserOnly) {
             try {
                 customTab().launchUrl(activity, parsed)
