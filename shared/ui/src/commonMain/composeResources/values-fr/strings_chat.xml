@@ -7,6 +7,8 @@
     <string name="chat_dismiss">Masquer</string>
     <string name="chat_save">Enregistrer</string>
     <string name="chat_save_named">Enregistrer %1$s</string>
+    <string name="chat_open_named">Ouvrir %1$s</string>
+    <string name="chat_open_failed">Aucune application de ce téléphone ne peut ouvrir %1$s</string>
     <string name="chat_share">Partager</string>
     <string name="chat_share_named">Partager : %1$s</string>
     <string name="chat_open_in_app">Ouvrir dans une app</string>

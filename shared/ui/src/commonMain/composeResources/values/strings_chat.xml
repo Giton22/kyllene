@@ -12,6 +12,8 @@
     <string name="chat_dismiss">Dismiss</string>
     <string name="chat_save">Save</string>
     <string name="chat_save_named">Save %1$s</string>
+    <string name="chat_open_named">Open %1$s</string>
+    <string name="chat_open_failed">No app on this phone can open %1$s</string>
     <string name="chat_share">Share</string>
     <string name="chat_share_named">Share: %1$s</string>
     <string name="chat_open_in_app">Open in app</string>

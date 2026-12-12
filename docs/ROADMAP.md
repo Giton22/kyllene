@@ -214,6 +214,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Full-screen image viewer with pinch-zoom, Save (Pictures / Download `Kyllene`) and Share for pictures and files. Multiple pictures in one reply share an inline preview and a thumbnail strip that also works in the full-screen viewer. On Android, swipe the large picture to switch images in chat or full screen.
 - [x] Chats open as the `desktop` surface (`source` on `session.create` / `session.resume`), so the agent knows Markdown and files render
 - [x] Run self-contained HTML `::preview` widgets inline (an isolated WebView with Desktop-compatible theme colors and the app's font; a scrollable panel, with Save and Share; requires Android System WebView 152+). External resources and widget-to-agent messages aren't supported yet
+- [x] Tap a delivered file to open it in another app on Android (#710): the phone's own chooser over `ACTION_VIEW` on a read-granted `FileProvider` copy, before anything is saved; Download and Share stay on the card, and a type no app claims says so instead of opening an empty chooser
 - [x] Share sheet: text, links, pictures and files shared from other apps ask which chat they join first, one already open or a new one, and land in its composer as its draft (up to 10 files, through the composer's size limits); nothing sends until you do, and before sign-in the draft waits
 
 ### Voice

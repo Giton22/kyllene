@@ -7,6 +7,8 @@
     <string name="chat_dismiss">关闭</string>
     <string name="chat_save">保存</string>
     <string name="chat_save_named">保存 %1$s</string>
+    <string name="chat_open_named">打开 %1$s</string>
+    <string name="chat_open_failed">此手机上没有任何应用能打开 %1$s</string>
     <string name="chat_share">分享</string>
     <string name="chat_share_named">分享：%1$s</string>
     <string name="chat_open_in_app">用应用打开</string>

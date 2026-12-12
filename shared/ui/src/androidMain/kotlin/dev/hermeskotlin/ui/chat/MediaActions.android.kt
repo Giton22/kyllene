@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -70,7 +71,37 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    override suspend fun open(bytes: ByteArray, name: String): String? = withContext(Dispatchers.IO) {
+        // The same kind of copy Share makes: a file the receiving app can read, without the app having to know
+        // where a save put it. Kept per name and size, so opening the same file twice writes it once.
+        val dir = File(context.cacheDir, "$OPEN_DIR/${bytes.size}-${name.hashCode()}").apply { mkdirs() }
+        val file = File(dir, name.replace('/', '_'))
+        if (!file.exists() || file.length() != bytes.size.toLong()) file.writeBytes(bytes)
+        openFile(context, file, name)
+    }
+
     private companion object {
         const val SHARE_DIR = "shared"
+        const val OPEN_DIR = "opened"
     }
+}
+
+/**
+ * [file] opened by another app, through a chooser over `ACTION_VIEW` with a read grant on its URI. Null when the
+ * chooser was started; the words for "nothing can open this" when the phone has no app for the type, since a
+ * chooser over nothing reads as a broken button. [uriFor] is the FileProvider hand-off, given so a host test can
+ * look at what is handed over without an app manifest.
+ */
+internal suspend fun openFile(
+    context: Context,
+    file: File,
+    name: String,
+    uriFor: (File) -> Uri = { FileProvider.getUriForFile(context, "${context.packageName}.attachments", it) },
+): String? {
+    val view = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uriFor(file), mimeTypeOf(name))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (view.resolveActivity(context.packageManager) == null) return getString(Res.string.chat_open_failed, name)
+    context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
 }

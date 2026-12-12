@@ -7,6 +7,8 @@
     <string name="chat_dismiss">Elvetés</string>
     <string name="chat_save">Mentés</string>
     <string name="chat_save_named">%1$s mentése</string>
+    <string name="chat_open_named">%1$s megnyitása</string>
+    <string name="chat_open_failed">Egyetlen alkalmazás sem tudja megnyitni ezen a telefonon: %1$s</string>
     <string name="chat_share">Megosztás</string>
     <string name="chat_share_named">Megosztás: %1$s</string>
     <string name="chat_open_in_app">Megnyitás alkalmazásban</string>

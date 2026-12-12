@@ -17,6 +17,13 @@ interface MediaActions {
     /** Opens the system share sheet for the file. */
     fun share(bytes: ByteArray, name: String)
 
+    /**
+     * Hands the file to another app to open, as tapping a delivered file does; null when it was handed over, or a
+     * sentence saying why nothing could open it. Where the platform has no viewer of its own to offer — the
+     * desktop, whose [share] already opens the file in its default app — this is [shareFailure].
+     */
+    suspend fun open(bytes: ByteArray, name: String): String? = shareFailure(bytes, name)
+
     /** Hands off a file and returns a localized failure, if the platform can report one. */
     suspend fun shareFailure(bytes: ByteArray, name: String): String? {
         share(bytes, name)
