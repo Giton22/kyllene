@@ -234,6 +234,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 
 ### Slash commands & composer
 - [x] Slash command catalog and autocomplete (`commands.catalog`, `complete.slash`, `slash.exec`, `command.dispatch`; skills, plus Desktop's own `/new`, `/model`, `/resume`, `/stop`, `/compress`, `/status`, `/btw`, `/reasoning`, `/yolo`, `/title`, `/branch`, `/profile`, `/handoff`, `/skin`). `/stop` stops only this chat's background processes: `process.stop` with its `session_id` on the session authority, `process.list` + `process.kill` on the legacy sidecar, whose `process.stop` kills every chat's
+- [x] × dismisses a finished command card, Last plan, or the goal / loop / heartbeat strip in the open chat. A changed plan, new automation or status change brings its panel back. Routine counter and timer updates keep the strip hidden. Hiding the strip leaves the automation running and available under "Goal and loops" in the chat menu.
 - [x] Pet: Petdex gallery, adopt or put away, animated on the composer by the agent's activity (`pet.gallery`, `pet.info`, `pet.select`, `pet.disable`; `/pet`)
 - [x] Journey: learned skills and memories by month, with their text (`/api/learning/graph`, `/api/learning/node`; `/journey`)
 - [x] BTW side questions (`/btw` → `prompt.btw`, answered in place by `btw.complete`; × dismisses a finished card)
@@ -255,6 +256,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] A reloaded chat hides the reminders compaction writes for the agent as user rows: the task list (standalone, or folded into the last prompt, bot message or scheduled result) and the skill reload notice; the restated unfinished request shows, without its header, only while its original isn't loaded
 - [x] `/title`, `/compress`, `/status` and account limits on session-authority gateways, which refuse `session.title`, `session.compress`, `session.status` and `session.usage`: `/title` and `/compress` are a `session.mutate` `rename` and `compress {focus}` fenced by the chat's revision and execution generation (sent once more at the fences a stale refusal gives; a rename to a taken title, which that gateway answers with a bare internal error, says the title may be taken), `/status` is `slash.exec status`, and account limits are `session.account_usage` `lines` and `nous_lines` (none before hermes-agent v0.23.2)
 - [x] Context breakdown in the usage sheet (`session.context_breakdown`): the window split by system prompt, tools, skills, memory, conversation and the rest, plus the files read in
+- [x] Hub → Subscription usage: every provider with usable quota windows from stock `model.options`, independent of any chat; remaining/used percentages, local reported resets and separate pooled accounts. Missing allowances are unavailable; cached windows also become unavailable at their reported reset even if a refresh fails (#429). Per-chat Usage and cost retains only its existing chat stats, context and legacy account/credits block.
 
 ### Agents & processes
 - [x] Subagent tree and live progress (`subagent.*`, `subagent.list`, `subagent.interrupt`; saved `spawn_tree.*` snapshots not used)

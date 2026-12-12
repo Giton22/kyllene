@@ -644,4 +644,9 @@
     <string name="chat_cmd_profile_already">Ya estás en %1$s.</string>
     <string name="chat_cmd_help_failed">No se pudo cargar la lista de comandos. Escribe / para reintentar.</string>
     <string name="chat_cmd_help_group">Comandos</string>
+    <string name="chat_usage_subscription_unavailable">No disponible</string>
+    <string name="chat_usage_subscription_limited">Cuenta limitada</string>
+    <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
+    <string name="chat_usage_subscription_cached">Uso de la suscripción</string>
+    <string name="chat_usage_subscription_account">Cuenta %1$s</string>
 </resources>

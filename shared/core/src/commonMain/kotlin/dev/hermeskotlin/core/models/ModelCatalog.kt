@@ -73,7 +73,8 @@ data class ModelCatalog(
     companion object {
         /** Lenient: providers without credentials or without models are dropped, unknown fields ignored. */
         fun parse(result: JsonObject?): ModelCatalog {
-            val providers = result?.get("providers").asObjectList().mapNotNull { row ->
+            val rows = result?.get("providers").asObjectList()
+            val providers = rows.mapNotNull { row ->
                 val slug = row.string("slug") ?: return@mapNotNull null
                 if (row.boolean("authenticated") == false) return@mapNotNull null
                 val capabilities = row["capabilities"] as? JsonObject
@@ -157,9 +158,18 @@ class ModelsApi(private val connection: GatewayConnection) {
     /** The catalog for [runtimeSessionId] (its current model marked) or, without one, the profile default. */
     suspend fun options(runtimeSessionId: String? = null, profile: String? = null): ModelCatalog {
         val client = client()
-        val catalog = request(client, runtimeSessionId, profile, refresh = false)
+        val catalog = ModelCatalog.parse(request(client, runtimeSessionId, profile, refresh = false))
         val known = lock.withLock { if (pricedOver === client) prices[profile] else null }
         return known?.let(catalog::withPrices) ?: catalog
+    }
+
+    /** Reads cached quota on the socket that triggered the page load, not a replacement gateway. */
+    suspend fun subscriptions(connected: ConnectionState.Connected?, profile: String?): List<SubscriptionUsage> {
+        if (connected == null || connection.state.value !== connected) throw RpcException(0, "Not connected to the gateway.")
+        // ponytail: share the wire request, not the model-picker parser.
+        val subscriptions = parseSubscriptions(request(connected.client, null, profile, refresh = false))
+        if (connection.state.value !== connected) throw RpcException(0, "The gateway connection changed.")
+        return subscriptions
     }
 
     /**
@@ -184,7 +194,7 @@ class ModelsApi(private val connection: GatewayConnection) {
             client
         }
         val fetched = try {
-            request(client, runtimeSessionId, profile, refresh = true).prices()
+            ModelCatalog.parse(request(client, runtimeSessionId, profile, refresh = true)).prices()
         } catch (e: CancellationException) {
             withContext(NonCancellable) { lock.withLock { if (pricedOver === client) asked.remove(profile) } }
             throw e
@@ -196,17 +206,15 @@ class ModelsApi(private val connection: GatewayConnection) {
     private fun client() = (connection.state.value as? ConnectionState.Connected)?.client
         ?: throw RpcException(0, "Not connected to the gateway.")
 
-    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean): ModelCatalog {
-        val result = client.request(
+    private suspend fun request(client: JsonRpcClient, runtimeSessionId: String?, profile: String?, refresh: Boolean): JsonObject? =
+        client.request(
             "model.options",
             buildJsonObject {
                 runtimeSessionId?.let { put("session_id", it) }
                 profile?.let { put("profile", it) }
                 if (refresh) put("refresh", true)
             },
-        )
-        return ModelCatalog.parse(result as? JsonObject)
-    }
+        ) as? JsonObject
 }
 
 /**

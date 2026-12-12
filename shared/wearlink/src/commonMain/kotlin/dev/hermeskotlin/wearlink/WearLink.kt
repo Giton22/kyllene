@@ -503,7 +503,8 @@ const val MAX_WATCH_TEXT = 24_000
 fun clipForWatch(text: String, max: Int = MAX_WATCH_TEXT): String {
     if (text.length <= max) return text
     val cut = text.lastIndexOf(' ', max - 1).takeIf { it > max * 3 / 4 } ?: (max - 1)
-    return text.substring(0, cut).trimEnd() + "…"
+    val end = if (cut > 0 && text[cut - 1].isHighSurrogate() && text[cut].isLowSurrogate()) cut - 1 else cut
+    return text.substring(0, end).trimEnd() + "…"
 }
 
 /**

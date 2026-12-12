@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ModelsApiTest {
 
@@ -21,6 +22,23 @@ class ModelsApiTest {
         "pricing":{"a/m1":{"input":"${'$'}1","output":"${'$'}2","free":false}}}]}"""
 
     private fun FakeGateway.refreshes() = sent("model.options").count { it.param("refresh") == "true" }
+
+    @Test
+    fun malformedCatalogShellFailsButValidCatalogWithoutQuotaSucceeds() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val connected = connection.state.value as ConnectionState.Connected
+        for (wire in listOf("null", "[]", "42", "{}", "{\"providers\":null}", "{\"providers\":{}}")) {
+            gateway.answer = { wire }
+            assertFailsWith<RpcException>(wire) { api.subscriptions(connected, null) }
+            assertTrue(api.options().providers.isEmpty())
+        }
+        for (wire in listOf("""{"providers":[]}""", """{"providers":[null,42,{"slug":"no-quota","models":[]}]}""")) {
+            gateway.answer = { wire }
+            assertTrue(api.subscriptions(connected, null).isEmpty())
+        }
+    }
 
     @Test
     fun aRefreshBringsThePricesOncePerConnection() = runTest {
@@ -69,6 +87,36 @@ class ModelsApiTest {
         api.missingPrices(api.options(profile = "work"), profile = "work")
         assertEquals(2, gateway.refreshes())
         assertEquals("work", gateway.sent("model.options").last().param("profile"))
+    }
+
+    @Test
+    fun cachedQuotaUsesStockOptionsAndDoesNotRetainMissingWindows() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        var wire = """{"providers":[{"slug":"openai-codex","usage":{"windows":[{"label":"Session","used_percent":25}]}}]}"""
+        gateway.answer = { call -> if (call.method == "model.options") wire else "{}" }
+        val connection = gateway.start()
+        val api = ModelsApi(connection)
+        val connected = connection.state.value as ConnectionState.Connected
+        assertEquals(25.0, api.subscriptions(connected, "work").single().windows.single().usedPercent)
+        val request = gateway.sent("model.options").single()
+        assertEquals("work", request.param("profile"))
+        assertNull(request.param("refresh"))
+        assertEquals(setOf("profile"), (request["params"] as kotlinx.serialization.json.JsonObject).keys)
+        assertEquals(0, gateway.sent("session.account_usage").size)
+        wire = """{"providers":[{"slug":"openai-codex"}]}"""
+        assertTrue(api.subscriptions(connected, "work").isEmpty())
+        assertEquals(0, gateway.refreshes())
+    }
+
+    @Test
+    fun quotaReadCannotUseAReplacementSocket() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        val connection = gateway.start()
+        val connected = connection.state.value as ConnectionState.Connected
+        gateway.socket.serverClose(1006)
+        connection.state.first { it is ConnectionState.Connected && it !== connected }
+        assertFailsWith<RpcException> { ModelsApi(connection).subscriptions(connected, "work") }
+        assertTrue(gateway.sent("model.options").isEmpty())
     }
 
     @Test
