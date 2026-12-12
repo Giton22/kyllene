@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.chat.TurnOutcome
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -61,6 +62,38 @@ class SpokenAnswerTest {
         runCurrent()
         state.value = ChatState(messages = before + asked + ChatMessage.Assistant("a1", "Still yours."))
         assertEquals(SpokenAnswer("a1", "Still yours."), answer.await())
+    }
+
+    /** A transcript read again after a typed question followed the spoken one: only the spoken question's answer is read. */
+    @Test
+    fun aLaterTypedAnswerInTheTranscriptIsntReadWithThisOne() = runTest {
+        val typed = ChatMessage.User("u2", "Typed later")
+        val state = MutableStateFlow(
+            ChatState(
+                messages = before + asked + ChatMessage.Assistant("a1", "Two meetings.") +
+                    typed + ChatMessage.Assistant("a2", "The typed answer."),
+            ),
+        )
+        assertEquals(SpokenAnswer("a1", "Two meetings."), spokenAnswer(state, usersBefore = 1))
+    }
+
+    /** A transcript where the spoken question got no reply but a later prompt did: nothing to say, and no wait for it. */
+    @Test
+    fun aQuestionLeftWithoutAReplyBeforeALaterPromptIsntWaitedOn() = runTest {
+        val typed = ChatMessage.User("u2", "Typed later")
+        val state = MutableStateFlow(ChatState(messages = before + asked + typed + ChatMessage.Assistant("a2", "The typed answer.")))
+        assertNull(spokenAnswer(state, usersBefore = 1))
+        assertEquals(0, currentTime)
+    }
+
+    /** The turn ended without closing its reply (refused, or lost on the way): a sentence cut short isn't read. */
+    @Test
+    fun aReplyLeftStreamingIsntSpoken() = runTest {
+        val state = MutableStateFlow(ChatState(running = true, messages = before + asked + ChatMessage.Assistant("a1", "Two meet", streaming = true)))
+        val answer = async { spokenAnswer(state, usersBefore = 1) }
+        runCurrent()
+        state.value = ChatState(messages = before + asked + ChatMessage.Assistant("a1", "Two meet", streaming = true))
+        assertNull(answer.await())
     }
 
     /** The question never shows and the turn never starts (it went nowhere): not waited on for good. */

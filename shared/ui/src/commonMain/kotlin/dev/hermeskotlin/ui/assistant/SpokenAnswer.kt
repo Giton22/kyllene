@@ -27,6 +27,7 @@ internal fun answerStart(messages: List<ChatMessage>, usersBefore: Int): Int? {
 private fun ChatState.settledReply(usersBefore: Int): Boolean {
     val from = answerStart(messages, usersBefore) ?: return false
     // A reply read back from the transcript has no outcome; one being written is still streaming.
+    // Any reply after it, a later prompt's too: that ends the wait, and the answer itself stops at the next prompt.
     return messages.drop(from).any { it is ChatMessage.Assistant && !it.streaming }
 }
 
@@ -44,9 +45,12 @@ internal suspend fun spokenAnswer(state: StateFlow<ChatState>, usersBefore: Int,
     val done = if (begun.running && begun.inputRequests.isEmpty()) state.first { !it.running || it.inputRequests.isNotEmpty() } else begun
     if (done.inputRequests.isNotEmpty()) return null
     val from = answerStart(done.messages, usersBefore) ?: return null
-    val last = done.messages.drop(from).lastOrNull { it is ChatMessage.Assistant } as? ChatMessage.Assistant ?: return null
-    if (last.outcome == TurnOutcome.Interrupted || last.outcome == TurnOutcome.Error) return null
-    val text = replyText(done.messages, from)
+    // The answer ends at the next prompt: a transcript read again may already hold a later question and its reply.
+    val answer = done.messages.drop(from).takeWhile { it !is ChatMessage.User }
+    val last = answer.lastOrNull { it is ChatMessage.Assistant } as? ChatMessage.Assistant ?: return null
+    // A reply left mid-sentence (the turn refused or lost on the way) isn't read as if it were whole.
+    if (last.streaming || last.outcome == TurnOutcome.Interrupted || last.outcome == TurnOutcome.Error) return null
+    val text = replyText(answer, 0)
     return if (text.isBlank()) null else SpokenAnswer(last.key, text)
 }
 

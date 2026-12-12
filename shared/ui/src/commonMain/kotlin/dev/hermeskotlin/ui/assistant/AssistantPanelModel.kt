@@ -363,6 +363,9 @@ class AssistantPanelModel(
         composer.clearText()
         // Asking moved on from whatever the microphone last missed.
         voice.dismissDictationError()
+        // A typed question asks again too: the last spoken answer stops, and one still on its way isn't read (a
+        // correction typed mid-turn makes the turn the typed one's).
+        if (!spoken) stopSpeaking()
         // Sent before its picture was cut: the question waits for the cut rather than going without it.
         val cutting = circledFull?.takeIf { it.first === circled }?.second
         _sending.update { it + 1 }
