@@ -290,6 +290,13 @@ class InboxTest {
     }
 
     @Test
+    fun aFenceExampleKeepsItsContentsAndTheLineBreaksAfterIt() {
+        for (example in listOf("````md\n```\na\nb\n````", "~~~\n~~~text\na\nb\n~~~~")) {
+            assertEquals("$example\nApples  \nOranges", keepLineBreaks("$example\nApples\nOranges"))
+        }
+    }
+
+    @Test
     fun codeTablesAndBreaksAlreadyThereAreLeftAlone() {
         val doc = "Before\n```\na\nb\n```\n| A | B |\n|---|---|\n| 1 | 2 |\nkept  \nlast"
         assertEquals("Before  \n```\na\nb\n```\n| A | B |\n|---|---|\n| 1 | 2 |\nkept  \nlast", keepLineBreaks(doc))

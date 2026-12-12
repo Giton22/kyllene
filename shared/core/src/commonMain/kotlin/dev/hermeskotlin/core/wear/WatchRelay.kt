@@ -392,7 +392,7 @@ class WatchRelay(
             if (calls.load() > 1) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
             val storedId = try {
-                if (botProfile != null) openBot(botProfile) else incomingChatId
+                if (botProfile != null) openBot(botProfile, gateway) else incomingChatId
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
@@ -587,8 +587,9 @@ class WatchRelay(
                 connection.retry()
                 error("Kyllene can't reach your gateway right now.")
             }
+            if (bots.gateway != saved.gatewayUrl) throw CallRefused(WatchCallLine.ConversationChanged)
             val roster = bots.roster().bots
-            botChats.note(roster)
+            botChats.note(roster, saved.gatewayUrl)
             roster.filter { !it.meta.hidden }.forRoster().map { WatchBot(it.name, it.label.take(MAX_TITLE), it.canonicalSession?.activityAt) }
         } catch (e: CancellationException) {
             throw e
@@ -599,9 +600,11 @@ class WatchRelay(
         return ChatList(chats, if (result is ApiResult.Success) null else result.errorMessage ?: "Couldn't read your chats.", rows, botError, scope = WatchScope(saved.gatewayUrl.value, profile))
     }
 
-    private suspend fun openBot(profile: String): String {
+    private suspend fun openBot(profile: String, gateway: GatewayUrl): String {
+        if (bots.gateway != gateway) throw CallRefused(WatchCallLine.ConversationChanged)
         val roster = bots.roster().bots
-        botChats.note(roster)
+        botChats.note(roster, gateway)
+        if (bots.gateway != gateway) throw CallRefused(WatchCallLine.ConversationChanged)
         val bot = roster.firstOrNull { it.name == profile } ?: throw CallRefused(WatchCallLine.BotUnavailable)
         return botChats.open(bot)
     }
@@ -640,7 +643,7 @@ class WatchRelay(
                 connection.retry()
                 return fail("Kyllene can't reach your gateway right now.")
             }
-            openBot(botProfile)
+            openBot(botProfile, gateway)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

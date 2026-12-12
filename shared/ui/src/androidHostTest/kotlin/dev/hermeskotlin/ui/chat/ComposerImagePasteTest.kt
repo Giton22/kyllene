@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
+import android.app.Activity
 import android.content.ClipDescription
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
@@ -9,11 +11,13 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -176,6 +180,43 @@ class ComposerImagePasteTest {
         assertEquals(1, socket.methods.count { it == "session.resume" })
     }
 
+    private val target = mutableStateOf(ChatTarget(gateway, "stored", "Paste test"))
+
+    @Test
+    fun switchingChatsDuringAFileReadDoesNotAttachItToTheNextChat() {
+        showChat()
+        val uri = Uri.parse("content://picker.test/notes.txt")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val activity = composeRule.activity
+        Shadows.shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            object : ByteArrayInputStream("notes".encodeToByteArray()) {
+                override fun close() {
+                    super.close()
+                    closed.countDown()
+                }
+            }
+        }
+        composeRule.onAllNodesWithContentDescription("Add photos or files")[0].performClick()
+        composeRule.onNodeWithText("Files").performClick()
+        try {
+            composeRule.runOnIdle {
+                val request = Shadows.shadowOf(activity).nextStartedActivityForResult
+                activity.activityResultRegistry.dispatchResult(request.requestCode, Activity.RESULT_OK, Intent().setData(uri))
+            }
+            composeRule.waitUntil(5_000) { started.count == 0L }
+            composeRule.runOnIdle { target.value = ChatTarget(gateway, "other", "Other chat") }
+            composeRule.onNodeWithText("Other chat").assertExists()
+        } finally {
+            release.countDown()
+        }
+        composeRule.waitUntil(5_000) { closed.count == 0L }
+        composeRule.runOnIdle { assertTrue(viewModel.attachments.value.isEmpty()) }
+    }
+
     private fun showChat(): InputConnection {
         val store = InMemoryKeyValueStore()
         val cookies = PersistentCookiesStorage(store)
@@ -221,11 +262,10 @@ class ComposerImagePasteTest {
             models.put("chat", viewModel)
             connection.start(gateway.gatewayUrl)
         }
-        val target = ChatTarget(gateway, "stored", "Paste test")
         composeRule.setContent {
             root = LocalView.current
             HermesTheme(ColorScheme.Light) {
-                ChatScreen(target, {}, {}, null, { _, _ -> }, {}, viewModel)
+                ChatScreen(target.value, {}, {}, null, { _, _ -> }, {}, viewModel)
             }
         }
         composeRule.waitUntil(5_000) { viewModel.state.value.model == "fixture-model" }

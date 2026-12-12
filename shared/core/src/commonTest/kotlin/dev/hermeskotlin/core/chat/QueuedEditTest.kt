@@ -410,8 +410,7 @@ class QueuedEditTest {
 
     @Test
     fun anEditOfAPromptAStopDroppedSaysSoNotThatItStarted() = runTest(timeout = 5.seconds) {
-        val chat = queuedChat(backgroundScope, authority = true)
-        publishPending(chat, """["steer","replace"]""")
+        val chat = queuedChat(backgroundScope, authority = false)
         val key = queuedPrompt(chat).key
         chat.interrupt()
 

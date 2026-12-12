@@ -4,6 +4,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Search
 import dev.hermeskotlin.core.bots.MentionQuery
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.completion
 import dev.hermeskotlin.core.chat.pathRefQuery
 import dev.hermeskotlin.core.projects.PathEntry
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -23,6 +24,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class DesktopUxTest {
+
+    @Test
+    fun quickEntryHelpOnlyShowsAnAssignedShortcut() {
+        val keys = "Ctrl+Shift+Space"
+        assertEquals(keys, quickEntryKeys(keys, enabled = true, mac = false, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = false, mac = false, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = true, mac = true, taken = false, status = null))
+        assertNull(quickEntryKeys(keys, enabled = true, mac = false, taken = true, status = null))
+        val bound = QuickEntryHotkey.Status(QuickEntryHotkey.State.Bound, "Super+H")
+        assertEquals("Super+H", quickEntryKeys(keys, true, false, false, bound))
+        assertNull(quickEntryKeys(keys, true, false, false, bound.copy(state = QuickEntryHotkey.State.Declined)))
+        assertEquals("Desktop choice", quickEntryKeys("Desktop choice", true, false, false, bound.copy(trigger = null)))
+    }
 
     @Test
     fun rowClicksByKeysHeld() {
@@ -198,6 +212,25 @@ class DesktopUxTest {
 
         val folder = pathRefQuery("@folder:", 8)!!
         assertEquals(listOf("@folder:main/"), refChoices(null, folder, entries).map { it.insert })
+    }
+
+    @Test
+    fun fileReferencesKeepSpacesWhenPickingFilesAndBrowsingFolders() {
+        val start = pathRefQuery("@file:", 6)!!
+        val entries = listOf(PathEntry("March budget.txt", false), PathEntry("My docs", true))
+        val picks = refChoices(null, start, entries)
+        assertEquals("@file:\"March budget.txt\" ", picks.first().insert)
+        val text = "read " + picks.last().insert
+        assertEquals("read @file:\"My docs/\"", text)
+        val nested = pathRefQuery(text, text.length)!!
+        assertEquals("My docs/", nested.folder)
+        assertEquals(5, nested.start)
+        assertEquals("@file:\"My docs/a.txt\" ", refChoices(null, nested, listOf(PathEntry("a.txt", false))).single().insert)
+        val filtered = pathRefQuery("${text}ab", text.length + 2)!!
+        assertEquals("My docs/ab", filtered.path)
+        assertEquals(text.length + 2, filtered.end)
+        assertEquals("@file:\"My docs/abc.txt\" ", filtered.completion("abc.txt", false))
+        assertNull(pathRefQuery("$text ", text.length + 1))
     }
 
     @Test
