@@ -27,6 +27,12 @@ class InboxFilterTest {
     )
 
     @Test
+    fun reportPreviewKeepsNegativeValuesWhileDroppingBullets() {
+        assertEquals("-12 degrees outdoors", "-12 degrees outdoors".toPreview())
+        assertEquals("Outside -12 Inside 20", "- Outside -12\n* Inside 20".toPreview())
+    }
+
+    @Test
     fun jobFoldersOpenUntilAGroupHasReports() {
         val state = InboxUiState(runs = runs, groups = InboxGroups(mode = ChipMode.Groups))
         val opened = state.copy(filter = state.folders.first().filter)
