@@ -2123,6 +2123,7 @@ class ChatSessionTest {
         return chat to transport
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun aShorterSteerDoesNotHideALaterMatchOnTheNewestPage() = runTest {
         val (chat, transport) = runningChat(backgroundScope, mapOf("session.steer" to """{"status":"queued"}"""))
@@ -2136,6 +2137,7 @@ class ChatSessionTest {
         assertEquals(1, users.count { it.text == "go" })
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun aPartialHistoryReadDoesNotConsumeTheSameSteerTwice() = runTest {
         val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
@@ -2164,6 +2166,7 @@ class ChatSessionTest {
         assertEquals(1, chat.state.value.messages.filterIsInstance<ChatMessage.User>().size)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun steerSurvivesAStartReadThatReturnsAfterAcceptance() = runTest {
         val (connection, transport) = setup(
@@ -2199,6 +2202,7 @@ class ChatSessionTest {
         assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun reopeningKeepsRepeatedSteersUntilTheCombinedRowArrives() = runTest {
         val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
