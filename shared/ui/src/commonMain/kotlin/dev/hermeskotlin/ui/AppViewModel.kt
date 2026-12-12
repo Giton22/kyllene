@@ -640,8 +640,10 @@ class AppViewModel(
         fun current(): Boolean {
             if (generation != callGeneration) return false
             val now = _route.value as? Route.Chat ?: return false
-            // Restoring the saved project at launch keeps the same new chat.
-            return now === route || (route.target.nonce != 0L && now.target == route.target.copy(cwd = now.target.cwd))
+            // Startup can restore a project or follow a compressed bot chat without a new user choice.
+            return now === route ||
+                (route.target.nonce != 0L && now.target == route.target.copy(cwd = now.target.cwd)) ||
+                (route.target.bot != null && now.target == route.target.copy(storedSessionId = now.target.storedSessionId))
         }
         viewModelScope.launch {
             connection.state.first { it is ConnectionState.Connected }

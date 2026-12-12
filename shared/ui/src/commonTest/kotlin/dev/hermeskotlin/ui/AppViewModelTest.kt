@@ -451,6 +451,28 @@ class AppViewModelTest {
     }
 
     @Test
+    fun followingARestoredBotDoesNotDropAPendingShare() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("old", bot = "sample_bot"))
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel()
+        runCurrent()
+        assertEquals("old", vm.target().storedSessionId)
+        val draft = ComposeDraft(text = "Please check this")
+        links.shareToBot("sample_bot", draft)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s1", vm.target().storedSessionId)
+        assertSame(draft, vm.target().draft)
+    }
+
+    @Test
     fun aSlowBotShortcutCannotReplaceANewerChat() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         gateways.save(home)
