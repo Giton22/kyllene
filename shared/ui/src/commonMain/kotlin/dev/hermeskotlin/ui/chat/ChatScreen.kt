@@ -1158,15 +1158,19 @@ internal fun ChatView(
             }
             // Each chat's own: another chat's bar doesn't open on the last one's words.
             val findQuery = remember(chatKey) { TextFieldState() }
+            // A search result's words, while the bar still holds them: those match where every word is, as the list's
+            // search found them. Words typed over them are found as typed.
+            var resultWords by remember(chatKey) { mutableStateOf<String?>(null) }
             val findFocus = remember { FocusRequester() }
             val findText = findQuery.text.toString()
+            val findEveryWord = resultWords != null && findText.trim() == resultWords
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
             val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
-            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
-                if (findOpen) findMatches(listed, findText).map { listed[it].key } else emptyList()
+            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen, findEveryWord) {
+                if (findOpen) findMatches(listed, findText, findEveryWord).map { listed[it].key } else emptyList()
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(findText, findOpen) { foundKey = matches.lastOrNull() }
@@ -1174,10 +1178,10 @@ internal fun ChatView(
             // to show; the one shown stays while it's still a match.
             LaunchedEffect(matches) { if (foundKey !in matches) foundKey = matches.lastOrNull() }
             // Find looks through the whole conversation, not only the newest pages loaded so far, once there are words to
-            // look for. Asked again as the chat comes up (its history read, a saved copy replaced, the link back), so a
+            // look for (two characters at least). Asked again as the chat comes up (its history read, a saved copy replaced, the link back), so a
             // search result's chat, opened with the bar, is searched whole too. Never while the link is down: that would
             // put an error over the chat.
-            val findLoads = findOpen && connected && findText.isNotBlank()
+            val findLoads = findOpen && connected && findLoadsWholeChat(findText)
             LaunchedEffect(findLoads, chatKey, state.storedSessionId, state.olderMessages, state.savedCopyAt == null) {
                 if (findLoads) actions.loadWholeChat()
             }
@@ -1197,6 +1201,7 @@ internal fun ChatView(
                 // isn't opened by it a second time.
                 onFindTaken(request)
                 request.query?.let { findQuery.setTextAndPlaceCursorAtEnd(it) }
+                request.query?.let { resultWords = it.trim() }
                 findFocusOnOpen = request.query == null
                 // Already open (from a search result, without the keyboard): the menu's Find gives it the keyboard.
                 if (findOpen && request.query == null) runCatching { findFocus.requestFocus() }
@@ -1214,6 +1219,7 @@ internal fun ChatView(
             val closeFind: () -> Unit = {
                 findOpen = false
                 findFocusOnOpen = true
+                resultWords = null
                 findClosed++
             }
             // On a phone, Back closes the bar before the chat list behind the chat takes it (#560), as an edit's does;
@@ -1288,11 +1294,7 @@ internal fun ChatView(
                     }
                     // Esc stops the reply, as its Stop does; with none running it leaves an edit.
                     Shortcut.Escape -> when {
-                        findOpen -> true.also {
-                            findOpen = false
-                            findFocusOnOpen = true
-                            findClosed++
-                        }
+                        findOpen -> true.also { closeFind() }
                         state.running && connected -> true.also { actions.interrupt() }
                         editing != null -> true.also { actions.cancelEdit() }
                         else -> false

@@ -33,6 +33,8 @@ data class SessionSummary(
     @Serializable(with = LenientBooleanSerializer::class) @SerialName("is_active") val isActive: Boolean = false,
     /** Search hits only: the matching message excerpt (FTS5 `snippet()`, `>>>`/`<<<` markers stripped). */
     val snippet: String? = null,
+    /** Search hits only: whose message matched (`user`, `assistant`...); none when the id or the title matched. */
+    val role: String? = null,
     /**
      * Every stored id of the chat's compression lineage, this row's included (`_lineage_ids`). After `/compress`
      * the chat goes on under a new id and the list shows that newest one, so an older id still names this chat.

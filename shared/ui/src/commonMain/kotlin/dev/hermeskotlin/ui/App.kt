@@ -63,6 +63,7 @@ import dev.hermeskotlin.ui.bots.StartOverDialog
 import dev.hermeskotlin.ui.bots.BotsViewModel
 import dev.hermeskotlin.ui.bots.LocalBotFaces
 import dev.hermeskotlin.ui.chat.FindRequest
+import dev.hermeskotlin.ui.chat.keepsFindRequest
 import dev.hermeskotlin.ui.chat.searchFindRequest
 import dev.hermeskotlin.ui.chat.ChatScreen
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
@@ -573,6 +574,11 @@ private fun Home(
 
     // The open chat, once it exists on the gateway (a new chat gets its row with the first prompt).
     val openSessionId = chatState.storedSessionId?.takeIf { route.target.storedSessionId != null || chatState.hasConversation }
+    // A search result's Find waits for its chat; another chat asked for instead (a notification, Next chat) drops it, so
+    // it can't open the bar on old words when that chat is opened some other way later. The chat asked for, not the one
+    // showing: that one is still the last chat for a moment after the tap.
+    val askedFor = route.target.storedSessionId
+    LaunchedEffect(askedFor) { if (!keepsFindRequest(findRequest, askedFor)) findRequest = null }
 
     // The open bot's chat was started over elsewhere (Desktop, another phone): follow it to the new one,
     // as Desktop does. Never mid-turn. A chat that only moved on by compression is still this one.

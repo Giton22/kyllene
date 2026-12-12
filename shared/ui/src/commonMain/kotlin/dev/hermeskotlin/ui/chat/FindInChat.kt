@@ -63,10 +63,30 @@ class FindRequest(val sessionId: String? = null, val query: String? = null)
 internal fun takesFindRequest(request: FindRequest?, taken: FindRequest?, openId: String?): Boolean =
     request != null && request !== taken && (request.sessionId == null || request.sessionId == openId)
 
-/** A chat the list's search found ([results] for [searchedFor]) opens with Find on those words; null otherwise. */
+/**
+ * Whether [request] still waits once [askedFor] is the chat asked for: a result's request is dropped when another chat,
+ * or a new one (no id), is asked for in its place. The options menu's is for whichever chat is open.
+ */
+internal fun keepsFindRequest(request: FindRequest?, askedFor: String?): Boolean =
+    request?.sessionId == null || request.sessionId == askedFor
+
+/**
+ * A chat the list's search found by what was said in it ([results] for [searchedFor]) opens with Find on those words;
+ * null otherwise. Not one found by its id or title (no [SessionSummary.role]), or in a tool's output or a system note,
+ * which Find doesn't look through: it would have nothing to show.
+ */
 internal fun searchFindRequest(searchedFor: String?, results: List<SessionSummary>?, sessionId: String): FindRequest? =
-    searchedFor?.trim()?.takeIf { words -> words.isNotEmpty() && results.orEmpty().any { it.id == sessionId } }
+    searchedFor?.trim()?.takeIf { words -> words.isNotEmpty() && results.orEmpty().any { it.id == sessionId && it.role in FINDABLE_ROLES } }
         ?.let { FindRequest(sessionId, it) }
+
+/** The roles of the search hits whose words Find can show: what the person and the agent said. */
+private val FINDABLE_ROLES = setOf("user", "assistant")
+
+/** Whether Find loads the whole chat for [query]: not for one character, which would match nearly every message. */
+internal fun findLoadsWholeChat(query: String): Boolean = query.trim().length >= FIND_LOAD_MIN
+
+/** The fewest characters Find loads the whole chat for, as the chat list's search asks. */
+private const val FIND_LOAD_MIN = 2
 
 /** Whether Find needs older pages loaded first: not on a saved copy, which can't say what came before it. */
 internal fun wantsWholeChat(state: ChatState): Boolean = state.olderMessages && state.savedCopyAt == null
@@ -81,15 +101,16 @@ internal fun findableText(message: ChatMessage): String = when (message) {
 }
 
 /**
- * The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. When no message
- * holds the words together, the ones that hold every word of it, as the chat list's search finds them.
+ * The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. With [everyWord]
+ * (the bar opened on a search result's words), when no message holds the words together, the ones that hold every word
+ * of it, as the chat list's search finds them.
  */
-internal fun findMatches(messages: List<ChatMessage>, query: String): List<Int> {
+internal fun findMatches(messages: List<ChatMessage>, query: String, everyWord: Boolean = false): List<Int> {
     val needle = query.trim()
     if (needle.isEmpty()) return emptyList()
     val together = messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
     val words = needle.split(WHITESPACE).filter { it.isNotEmpty() }
-    if (together.isNotEmpty() || words.size < 2) return together
+    if (!everyWord || together.isNotEmpty() || words.size < 2) return together
     return messages.indices.filter { i -> findableText(messages[i]).let { text -> words.all { text.contains(it, ignoreCase = true) } } }
 }
 
