@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.chat.readableReplyText
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.builtins.ListSerializer
@@ -67,6 +68,7 @@ class BotNotifier(
     /** Each bot's chat as last seen (which session, how many messages, the newest line), so only a change notifies. */
     private val seen = mutableMapOf<String, String>()
     private val pictures = mutableMapOf<String, ByteArray>()
+    private var pictureGateway: GatewayUrl? = null
     private var roster: List<Bot> = emptyList()
     private var liveUpdateAppearance = emptyMap<String, LiveUpdateAppearance>()
     private val _liveUpdateAppearanceRevision = MutableStateFlow(0L)
@@ -76,7 +78,8 @@ class BotNotifier(
     fun botWithChat(storedSessionId: String): Bot? =
         roster.firstOrNull { bot -> bot.canonicalSession?.let { storedSessionId == it.id || storedSessionId == it.openId } == true }
 
-    fun picture(bot: Bot): ByteArray? = pictures[bot.name]
+    fun picture(bot: Bot): ByteArray? =
+        if (gateways.list.value.currentUrl == pictureGateway?.value) pictures[bot.name] else null
 
     /**
      * The bot named [name] as last seen, even before this process reached the gateway: the roster is kept
@@ -206,12 +209,22 @@ class BotNotifier(
 
     /** Reads the roster: keeps the shortcuts to it, and with [track] notes (and with [notify] tells) what each bot's chat did. */
     private suspend fun check(notify: Boolean, watch: Boolean, track: Boolean = true) = lock.withLock {
+        val connected = connection.state.value as? ConnectionState.Connected ?: return@withLock
         val bots = try {
             api.roster().bots.forRoster()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             return@withLock
+        }
+        if (connection.state.value !== connected) return@withLock
+        if (pictureGateway != connected.gateway) {
+            pictureGateway = connected.gateway
+            published = null
+            if (pictures.isNotEmpty()) {
+                pictures.clear()
+                _liveUpdateAppearanceRevision.value++
+            }
         }
         updateRoster(bots)
         if (watch) {
@@ -224,7 +237,11 @@ class BotNotifier(
         val look = shown.map { Bot(name = it.name, isDefault = it.isDefault, displayName = it.displayName, uiMeta = it.uiMeta, hasAvatar = it.hasAvatar) }
         val launcher = launcherEntry()
         if (watch || look != published || launcher != publishedUnder) {
-            if (pictures.loadPictures(shown, reconnect = watch, api::avatar)) _liveUpdateAppearanceRevision.value++
+            val changed = pictures.loadPictures(shown, reconnect = watch) { name ->
+                if (connection.state.value === connected) api.avatar(name) else null
+            }
+            if (connection.state.value !== connected) return@withLock
+            if (changed) _liveUpdateAppearanceRevision.value++
             withContext(Dispatchers.IO) { BotShortcuts.publish(context, shown, pictures) }
             published = look
             publishedUnder = launcher
@@ -269,11 +286,11 @@ internal suspend fun MutableMap<String, ByteArray>.loadPictures(
     reconnect: Boolean,
     avatar: suspend (String) -> ByteArray?,
 ): Boolean {
-    // A reconnected roster can use the same names for different pictures.
+    // The roster has no avatar revision. Refresh on reconnect without discarding a photo on a failed read.
     val names = bots.filter { it.hasAvatar }.map { it.name }
-    var changed = keys.retainAll(if (reconnect) emptySet() else names.toSet())
+    var changed = keys.retainAll(names.toSet())
     for (name in names) {
-        if (name in this) continue
+        if (!reconnect && name in this) continue
         val picture = try {
             avatar(name)
         } catch (e: CancellationException) {
@@ -281,8 +298,8 @@ internal suspend fun MutableMap<String, ByteArray>.loadPictures(
         } catch (_: Exception) {
             null
         }
-        picture?.let {
-            this[name] = it
+        if (picture != null && !picture.contentEquals(this[name])) {
+            this[name] = picture
             changed = true
         }
     }
