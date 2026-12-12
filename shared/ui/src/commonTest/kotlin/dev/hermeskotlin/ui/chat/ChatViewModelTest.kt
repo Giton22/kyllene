@@ -1132,6 +1132,43 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aRefusedRewindAfterSwitchingChatsKeepsTheEditInTheOriginalDraft() = runTest(dispatcher) {
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/sessions/s1/messages") {
+                respond("""{"session_id":"s1","messages":[{"id":1,"role":"user","content":"original","timestamp":1000}]}""", HttpStatusCode.OK, json)
+            } else null
+        }, answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First")
+        vm.open(first)
+        runCurrent()
+        val key = vm.state.value.messages.filterIsInstance<ChatMessage.User>().single().key
+        vm.startEdit(key)
+        assertEquals(key, vm.editing.value)
+        vm.composer.setTextAndPlaceCursorAtEnd("correction")
+        vm.send(null)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("unrelated")
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertNull(vm.editing.value)
+        assertEquals("unrelated", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("correction", vm.composer.text.toString())
+    }
+
+    @Test
     fun undoReturnsTheRemovedPromptToItsOriginalChat() = runTest(dispatcher) {
         checkLateReturn("slash.exec", "/undo", """{"result":{"type":"prefill","message":"removed"}}""", restored = "removed") {
             it.send(null)

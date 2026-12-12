@@ -1612,6 +1612,7 @@ class ChatViewModel(
         cancelEdit()
         viewModelScope.launch {
             if (chat.rewind(key, outgoing) != SendOutcome.NotSent) return@launch
+            if (session.value !== chat) return@launch returnDraft(chat, text, comments = comments)
             // The prompt is back where it was if the gateway turned the edit down; carry on editing it.
             _comments.update { comments + it }
             if (state.value.messages.any { it.key == key }) {
