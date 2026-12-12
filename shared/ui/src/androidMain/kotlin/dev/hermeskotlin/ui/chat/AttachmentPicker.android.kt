@@ -339,6 +339,14 @@ private fun Bitmap.oriented(orientation: Int): Bitmap {
             ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
             ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
             ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                postRotate(90f)
+                postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                postRotate(90f)
+                postScale(1f, -1f)
+            }
         }
     }
     return if (matrix.isIdentity) this else Bitmap.createBitmap(this, 0, 0, width, height, matrix, true)
