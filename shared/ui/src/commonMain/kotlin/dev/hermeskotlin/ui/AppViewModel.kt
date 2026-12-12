@@ -625,15 +625,26 @@ class AppViewModel(
      * [draft] (a share to the bot) goes into its composer, after what the user had typed there.
      */
     private fun openBotLink(bot: String, label: String?, storedSessionId: String?, draft: ComposeDraft? = null, readUpTo: Double? = null) {
-        val gateway = signedInGateway() ?: return
+        val route = _route.value as? Route.Chat ?: return
+        val gateway = route.gateway
         val name = label?.takeIf { it.isNotBlank() } ?: Bot(name = bot).label
         if (storedSessionId != null) {
             _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot, name, draft).copy(readUpTo = readUpTo).also(::followBotChat))
             return
         }
+        // A newer shortcut or chat selection supersedes this link, even while waiting to reconnect.
+        val generation = callGeneration
         viewModelScope.launch {
             connection.state.first { it is ConnectionState.Connected }
-            val id = runCatching { botChats.open(Bot(name = bot)) }.getOrNull()
+            if (_route.value !== route || generation != callGeneration) return@launch
+            val id = try {
+                botChats.open(Bot(name = bot))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (_route.value !== route || generation != callGeneration) return@launch
             when {
                 id != null -> _route.value = Route.Chat(botChatTarget(gateway, id, bot, name, draft))
                 // A share to a bot that's gone (an old shortcut) isn't lost: it waits in a new chat instead,
