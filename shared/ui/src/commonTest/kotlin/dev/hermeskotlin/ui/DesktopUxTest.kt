@@ -214,6 +214,21 @@ class DesktopUxTest {
     }
 
     @Test
+    fun fileReferencesKeepSpacesWhenPickingFilesAndBrowsingFolders() {
+        val start = pathRefQuery("@file:", 6)!!
+        val entries = listOf(PathEntry("March budget.txt", false), PathEntry("My docs", true))
+        val picks = refChoices(null, start, entries)
+        assertEquals("@file:\"March budget.txt\" ", picks.first().insert)
+        val text = "read " + picks.last().insert
+        assertEquals("read @file:\"My docs/\"", text)
+        val nested = pathRefQuery(text, text.length)!!
+        assertEquals("My docs/", nested.folder)
+        assertEquals(5, nested.start)
+        assertEquals("@file:\"My docs/a.txt\" ", refChoices(null, nested, listOf(PathEntry("a.txt", false))).single().insert)
+        assertNull(pathRefQuery("$text ", text.length + 1))
+    }
+
+    @Test
     fun onlyAWordThatStartsAReferenceCounts() {
         assertNull(pathRefQuery("mail@file:x", 11))
         assertNull(pathRefQuery("@file:\"my docs/a", 16))

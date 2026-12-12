@@ -17,10 +17,23 @@ data class PathRefQuery(val start: Int, val end: Int, val kind: PathRefKind, val
 
 /**
  * The `@file:…` or `@folder:…` word the cursor at [cursor] is in, when it's at the start of the text or after
- * whitespace; null otherwise, and for a quoted path (one with spaces), which completion leaves alone.
+ * whitespace; null otherwise, and for quoted paths except a completed folder ready for the next pick.
  */
 fun pathRefQuery(text: String, cursor: Int): PathRefQuery? {
     if (cursor !in 0..text.length) return null
+    // A picked folder can contain spaces. Keep the closing quote in the replacement range.
+    val quote = text.getOrNull(cursor - 1)
+    if (quote != null && quote in "\"'`" && text.getOrNull(cursor - 2) == '/') {
+        val open = text.lastIndexOf(quote, cursor - 2)
+        if (open >= 0) {
+            for (kind in PathRefKind.entries) {
+                val start = open - kind.prefix.length
+                if (text.startsWith(kind.prefix, start) && (start == 0 || text[start - 1].isWhitespace())) {
+                    return PathRefQuery(start, cursor, kind, text.substring(open + 1, cursor - 1))
+                }
+            }
+        }
+    }
     var start = cursor
     while (start > 0 && !text[start - 1].isWhitespace()) start--
     val word = text.substring(start, cursor)
@@ -36,5 +49,9 @@ fun pathRefQuery(text: String, cursor: Int): PathRefQuery? {
  * What a pick of [entry] puts in place of this reference: the full reference, and a space after a file. A folder
  * stays open to go on into, as a shell's completion does; a space ends it.
  */
-fun PathRefQuery.completion(entry: String, dir: Boolean): String =
-    kind.prefix + folder + entry + if (dir) "/" else " "
+fun PathRefQuery.completion(entry: String, dir: Boolean): String {
+    val path = folder + entry + if (dir) "/" else ""
+    val quote = if (path.any { it.isWhitespace() }) "\"'`".firstOrNull { it !in path } else null
+    val value = if (quote == null) path else "$quote$path$quote"
+    return kind.prefix + value + if (dir) "" else " "
+}
