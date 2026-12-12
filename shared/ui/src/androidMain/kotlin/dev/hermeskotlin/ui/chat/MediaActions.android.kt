@@ -57,13 +57,13 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
             resolver.delete(uri, null, null)
             false
         }
-        if (saved) {
-            // Remembered by name, so the card in a later chat knows this file is here already.
-            SavedFiles.remember(context, name, uri)
-            getString(Res.string.android_saved_to, folder)
-        } else {
-            getString(Res.string.android_save_failed, name)
-        }
+        if (!saved) return@withContext getString(Res.string.android_save_failed, name)
+        // Remembered by name, so the card in a later chat knows this file is here already.
+        SavedFiles.remember(context, name, uri)
+        // After the file is published, and never a reason for it to fail: a blocked notification still leaves
+        // the file on the phone.
+        runCatching { notifySavedFile(context, uri, name, mime) }
+        getString(Res.string.android_saved_to, folder)
     }
 
     override suspend fun onPhone(name: String): Boolean = SavedFiles.onPhone(context, name)
