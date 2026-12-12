@@ -261,6 +261,7 @@
     <string name="connect_exposed">此地址不是私有地址，也没有使用 https://，你的密码和对话会以未加密的方式经过互联网。请使用 https://、Tailscale 或你自己的网络。</string>
     <string name="connect_which_address">我该用哪个地址？</string>
     <string name="connect_behind_access">在 Cloudflare Access 之后？</string>
+    <string name="connect_behind_pangolin">在 Pangolin 之后？</string>
     <string name="connect_need_cert">需要客户端证书？</string>
     <string name="connect_continue">继续登录</string>
     <string name="connect_back_to_gateway">返回我的网关</string>
@@ -277,6 +278,11 @@
     <string name="connect_client_secret_detail">在此手机上加密保存，只发送到此地址。</string>
     <string name="connect_client_secret_detail_desktop">在此电脑上加密保存，只发送到此地址。</string>
     <string name="connect_access_half_filled">请同时填写 Client ID 和 Client Secret，或都不填。</string>
+    <string name="connect_pangolin_hint">如果 Pangolin 保护着此地址，请在 Pangolin 中创建资源访问令牌，并在此填写其 Token ID 和 Token Secret。</string>
+    <string name="connect_pangolin_saved">已为此地址保存了 Pangolin 访问令牌</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">请同时填写 Token ID 和 Token Secret，或都不填。</string>
     <string name="connect_cert_demanded">此服务器要求先出示客户端证书才会响应。请选择它提供的证书并再次测试。</string>
     <string name="connect_cert_hint">如果此地址前的代理要求客户端证书，请在此选择，以便测试、登录和对话都会出示它。</string>
     <string name="connect_cert_kept">密钥保存在系统存储中，每个网关只保存它的名称。</string>

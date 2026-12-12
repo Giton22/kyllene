@@ -264,6 +264,7 @@
     <string name="connect_exposed">Ez a cím nem privát, és nem https://, így a jelszavad és a csevegéseid titkosítatlanul mennének át az interneten. Használj https://-t, Tailscale-t vagy a saját hálózatodat.</string>
     <string name="connect_which_address">Melyik címet használjam?</string>
     <string name="connect_behind_access">Cloudflare Access mögött van?</string>
+    <string name="connect_behind_pangolin">Pangolin mögött van?</string>
     <string name="connect_need_cert">Klienstanúsítvány kell?</string>
     <string name="connect_continue">Tovább a bejelentkezéshez</string>
     <string name="connect_back_to_gateway">Vissza a Gateway-emhez</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Titkosítva tárolva ezen a telefonon, és csak erre a címre küldve.</string>
     <string name="connect_client_secret_detail_desktop">Titkosítva tárolva ezen a számítógépen, és csak erre a címre küldve.</string>
     <string name="connect_access_half_filled">Add meg a Client ID-t és a Client Secretet is, vagy egyiket se.</string>
+    <string name="connect_pangolin_hint">Ha a Pangolin védi ezt a címet, hozz létre egy erőforrás-hozzáférési tokent a Pangolinban, és add meg itt a Token ID-t és a Token Secretet.</string>
+    <string name="connect_pangolin_saved">Ehhez a címhez van mentett Pangolin hozzáférési token</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Add meg a Token ID-t és a Token Secretet is, vagy egyiket se.</string>
     <string name="connect_cert_demanded">Ez a szerver klienstanúsítványt kér, mielőtt válaszolna. Válaszd ki azt, amelyet adott, és teszteld újra.</string>
     <string name="connect_cert_hint">Ha a cím előtti proxy klienstanúsítványt kér, válaszd ki itt, hogy a teszt, a bejelentkezés és a csevegés is bemutassa.</string>
     <string name="connect_cert_kept">A kulcs a rendszer tárolójában marad; Gateway-enként csak a neve van elmentve.</string>

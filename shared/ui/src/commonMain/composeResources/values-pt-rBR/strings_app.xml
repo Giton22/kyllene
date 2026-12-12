@@ -264,6 +264,7 @@
     <string name="connect_exposed">Este endereço não é privado e não usa https://, então sua senha e suas conversas passariam pela internet sem criptografia. Use https://, Tailscale ou sua própria rede.</string>
     <string name="connect_which_address">Qual endereço eu uso?</string>
     <string name="connect_behind_access">Atrás do Cloudflare Access?</string>
+    <string name="connect_behind_pangolin">Atrás do Pangolin?</string>
     <string name="connect_need_cert">Precisa de um certificado de cliente?</string>
     <string name="connect_continue">Continuar para entrar</string>
     <string name="connect_back_to_gateway">Voltar ao meu Gateway</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Guardado com criptografia neste celular e enviado só para este endereço.</string>
     <string name="connect_client_secret_detail_desktop">Guardado com criptografia neste computador e enviado só para este endereço.</string>
     <string name="connect_access_half_filled">Digite o Client ID e o Client Secret, ou nenhum dos dois.</string>
+    <string name="connect_pangolin_hint">Se o Pangolin protege este endereço, crie um token de acesso de recurso no Pangolin e digite aqui o Token ID e o Token Secret.</string>
+    <string name="connect_pangolin_saved">Há um token de acesso do Pangolin salvo para este endereço</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Digite o Token ID e o Token Secret, ou nenhum dos dois.</string>
     <string name="connect_cert_demanded">Este servidor pede um certificado de cliente antes de responder. Escolha o que ele forneceu e teste de novo.</string>
     <string name="connect_cert_hint">Se um proxy na frente deste endereço pede um certificado de cliente, escolha-o aqui para que o teste, o login e a conversa o apresentem.</string>
     <string name="connect_cert_kept">A chave fica no armazenamento do sistema; só o nome dela é guardado, por Gateway.</string>

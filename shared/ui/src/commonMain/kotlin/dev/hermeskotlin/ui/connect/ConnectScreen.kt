@@ -124,6 +124,7 @@ fun ConnectScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val accessSaved by viewModel.accessSaved.collectAsStateWithLifecycle()
+    val pangolinSaved by viewModel.pangolinSaved.collectAsStateWithLifecycle()
     val certAlias by viewModel.certAlias.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
@@ -140,6 +141,9 @@ fun ConnectScreen(
         state = state,
         access = remember(viewModel, accessSaved) {
             AccessToken(viewModel.accessClientId, viewModel.accessClientSecret, accessSaved, viewModel::forgetAccessToken)
+        },
+        pangolin = remember(viewModel, pangolinSaved) {
+            PangolinToken(viewModel.pangolinAccessTokenId, viewModel.pangolinAccessTokenSecret, pangolinSaved, viewModel::forgetPangolinAccessToken)
         },
         cert = remember(viewModel, certAlias) {
             ClientCert(certAlias, viewModel::pickClientCert, viewModel::clearClientCert)
@@ -162,6 +166,14 @@ internal class AccessToken(
     val onForget: () -> Unit,
 )
 
+/** The Pangolin resource access token fields, and whether one is saved for this address already. */
+internal class PangolinToken(
+    val tokenId: TextFieldState,
+    val tokenSecret: TextFieldState,
+    val saved: Boolean,
+    val onForget: () -> Unit,
+)
+
 /** The client certificate picked for the address typed, shown by its system-store alias. */
 internal class ClientCert(
     val alias: String?,
@@ -178,6 +190,7 @@ internal fun ConnectView(
     url: TextFieldState,
     state: ConnectUiState,
     access: AccessToken,
+    pangolin: PangolinToken,
     cert: ClientCert,
     onTest: () -> Unit,
     onContinue: (ProbeResult.Reachable) -> Unit,
@@ -265,6 +278,13 @@ internal fun ConnectView(
             HelpRow(Lucide.KeyRound, stringResource(Res.string.connect_behind_access), accessOpen) { accessOpen = !accessOpen }
             if (accessOpen) AccessTokenFields(access, state.accessError, test)
 
+            var pangolinOpen by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(result, state.pangolinError, pangolin.saved) {
+                if (result is ProbeResult.PangolinAccessBlocked || state.pangolinError != null || pangolin.saved) pangolinOpen = true
+            }
+            HelpRow(Lucide.KeyRound, stringResource(Res.string.connect_behind_pangolin), pangolinOpen) { pangolinOpen = !pangolinOpen }
+            if (pangolinOpen) PangolinTokenFields(pangolin, state.pangolinError, test)
+
             if (picker.available) {
                 var certOpen by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(result) {
@@ -319,6 +339,11 @@ internal fun urlErrorText(error: InvalidGatewayUrlException): String = when (err
 @Composable
 private fun accessErrorText(problem: AccessTokenProblem): String = when (problem) {
     AccessTokenProblem.HalfFilled -> stringResource(Res.string.connect_access_half_filled)
+}
+
+@Composable
+private fun pangolinErrorText(problem: AccessTokenProblem): String = when (problem) {
+    AccessTokenProblem.HalfFilled -> stringResource(Res.string.connect_pangolin_half_filled)
 }
 
 /** The bundled username/password provider (`auth_providers` entry). */
@@ -420,6 +445,40 @@ private fun AccessTokenFields(access: AccessToken, error: AccessTokenProblem?, o
         TextField(
             state = access.clientSecret,
             label = stringResource(Res.string.connect_client_secret),
+            password = true,
+            supportingText = stringResource(if (isDesktop) Res.string.connect_client_secret_detail_desktop else Res.string.connect_client_secret_detail),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+            onKeyboardAction = { onTest() },
+        )
+    }
+}
+
+/** A Pangolin resource access token, sent with every request to this gateway's address. */
+@Composable
+private fun PangolinTokenFields(pangolin: PangolinToken, error: AccessTokenProblem?, onTest: () -> Unit) {
+    Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Hint(stringResource(Res.string.connect_pangolin_hint))
+        if (pangolin.saved) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(Status.Ok, stringResource(Res.string.connect_pangolin_saved))
+                Button(
+                    text = stringResource(Res.string.connect_forget),
+                    onClick = pangolin.onForget,
+                    variant = ButtonVariant.Ghost,
+                    size = ButtonSize.Small,
+                )
+            }
+            Hint(stringResource(Res.string.connect_access_keep))
+        }
+        TextField(
+            state = pangolin.tokenId,
+            label = stringResource(Res.string.connect_pangolin_token_id),
+            error = error?.let { pangolinErrorText(it) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+        )
+        TextField(
+            state = pangolin.tokenSecret,
+            label = stringResource(Res.string.connect_pangolin_token_secret),
             password = true,
             supportingText = stringResource(if (isDesktop) Res.string.connect_client_secret_detail_desktop else Res.string.connect_client_secret_detail),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),

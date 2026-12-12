@@ -264,6 +264,7 @@
     <string name="connect_exposed">Cette adresse n’est pas privée et n’utilise pas https:// : votre mot de passe et vos chats traverseraient Internet sans chiffrement. Utilisez plutôt https://, Tailscale ou votre propre réseau.</string>
     <string name="connect_which_address">Quelle adresse utiliser ?</string>
     <string name="connect_behind_access">Derrière Cloudflare Access ?</string>
+    <string name="connect_behind_pangolin">Derrière Pangolin ?</string>
     <string name="connect_need_cert">Besoin d’un certificat client ?</string>
     <string name="connect_continue">Continuer vers la connexion</string>
     <string name="connect_back_to_gateway">Retour à mon Gateway</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Stocké chiffré sur ce téléphone et envoyé uniquement à cette adresse.</string>
     <string name="connect_client_secret_detail_desktop">Stocké chiffré sur cet ordinateur et envoyé uniquement à cette adresse.</string>
     <string name="connect_access_half_filled">Saisissez le Client ID et le Client Secret, ou aucun des deux.</string>
+    <string name="connect_pangolin_hint">Si Pangolin protège cette adresse, créez un jeton d’accès de ressource dans Pangolin et saisissez ici son Token ID et son Token Secret.</string>
+    <string name="connect_pangolin_saved">Un jeton d’accès Pangolin est enregistré pour cette adresse</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Saisissez le Token ID et le Token Secret, ou aucun des deux.</string>
     <string name="connect_cert_demanded">Ce serveur demande un certificat client avant de répondre. Choisissez celui qu’il vous a fourni, puis testez à nouveau.</string>
     <string name="connect_cert_hint">Si un proxy devant cette adresse demande un certificat client, choisissez-le ici pour que le test, la connexion et le chat le présentent.</string>
     <string name="connect_cert_kept">La clé elle-même reste dans le magasin du système ; seul son nom est gardé, par Gateway.</string>

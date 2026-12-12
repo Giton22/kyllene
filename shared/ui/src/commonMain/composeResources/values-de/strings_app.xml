@@ -264,6 +264,7 @@
     <string name="connect_exposed">Diese Adresse ist nicht privat und nutzt kein https://, also gingen Passwort und Chats unverschlüsselt durchs Internet. Nutze stattdessen https://, Tailscale oder dein eigenes Netzwerk.</string>
     <string name="connect_which_address">Welche Adresse nehme ich?</string>
     <string name="connect_behind_access">Hinter Cloudflare Access?</string>
+    <string name="connect_behind_pangolin">Hinter Pangolin?</string>
     <string name="connect_need_cert">Brauchst du ein Client-Zertifikat?</string>
     <string name="connect_continue">Weiter zur Anmeldung</string>
     <string name="connect_back_to_gateway">Zurück zu meinem Gateway</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Verschlüsselt auf diesem Telefon gespeichert und nur an diese Adresse gesendet.</string>
     <string name="connect_client_secret_detail_desktop">Verschlüsselt auf diesem Computer gespeichert und nur an diese Adresse gesendet.</string>
     <string name="connect_access_half_filled">Gib Client ID und Client Secret ein, oder keins von beiden.</string>
+    <string name="connect_pangolin_hint">Schützt Pangolin diese Adresse, erstelle in Pangolin ein Zugangs-Token für diese Ressource und gib hier Token ID und Token Secret ein.</string>
+    <string name="connect_pangolin_saved">Für diese Adresse ist ein Pangolin-Zugangstoken gespeichert</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Gib Token ID und Token Secret ein, oder keins von beiden.</string>
     <string name="connect_cert_demanded">Dieser Server verlangt ein Client-Zertifikat, bevor er antwortet. Wähle das, das du von ihm bekommen hast, und teste erneut.</string>
     <string name="connect_cert_hint">Verlangt ein Proxy vor dieser Adresse ein Client-Zertifikat, wähle es hier, damit Test, Anmeldung und Chat es vorlegen.</string>
     <string name="connect_cert_kept">Der Schlüssel selbst bleibt im Systemspeicher; nur sein Name wird gespeichert, je Gateway.</string>
