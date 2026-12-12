@@ -165,7 +165,7 @@ internal fun quickEntryKeys(keys: String, enabled: Boolean, mac: Boolean, taken:
     when {
         !enabled || mac || taken -> null
         status == null -> keys
-        status.state == QuickEntryHotkey.State.Bound -> status.trigger
+        status.state == QuickEntryHotkey.State.Bound -> status.trigger ?: keys
         else -> null
     }
 
@@ -189,7 +189,9 @@ internal fun ShortcutsDialog(visible: Boolean, quickEntry: Boolean, onDismiss: (
                         // A Mac keeps ⌥↑ / ⌥↓ for the caret, so the chats don't take them there.
                         if (macKeys && combo.startsWith("Alt+Up")) continue
                         val label = if (what == Res.string.app_keys_quick_entry) {
-                            quickEntryKeys(combo, quickEntry, macKeys, QuickEntryHotkey.taken, QuickEntryHotkey.status) ?: continue
+                            val status = QuickEntryHotkey.status
+                            val fallback = if (status == null) combo else stringResource(Res.string.settings_quick_entry_desktop_choice)
+                            quickEntryKeys(fallback, quickEntry, macKeys, QuickEntryHotkey.taken, status) ?: continue
                         } else keysLabel(combo)
                         Row(Modifier.fillMaxWidth()) {
                             Text(stringResource(what), style = Theme[typography][body], color = Theme[colors][textColor], modifier = Modifier.weight(1f))

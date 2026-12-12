@@ -34,7 +34,7 @@ class DesktopUxTest {
         val bound = QuickEntryHotkey.Status(QuickEntryHotkey.State.Bound, "Super+H")
         assertEquals("Super+H", quickEntryKeys(keys, true, false, false, bound))
         assertNull(quickEntryKeys(keys, true, false, false, bound.copy(state = QuickEntryHotkey.State.Declined)))
-        assertNull(quickEntryKeys(keys, true, false, false, bound.copy(trigger = null)))
+        assertEquals("Desktop choice", quickEntryKeys("Desktop choice", true, false, false, bound.copy(trigger = null)))
     }
 
     @Test
