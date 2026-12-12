@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
@@ -984,27 +985,39 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    private val mediaCache = mutableMapOf<String, ByteArray>()
+    /** Files has its own history cursor so it never pages the open transcript. */
+    internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
+        val gateway = owner.gateway.gatewayUrl
+        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+            (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
+                as? ApiResult.Success)?.value?.messages
+        }
+    }
+
+    private val mediaCache = mutableMapOf<Triple<GatewayUrl, String?, String>, ByteArray>()
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
     /**
      * The bytes behind a picture or file the chat shows: a gateway path (`@image:` in a stored prompt,
-     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per source; null when it can't be had.
+     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached by gateway, profile and source.
      */
+    override suspend fun loadMedia(source: String): ByteArray? = loadMedia(source, target)
+
     @OptIn(ExperimentalEncodingApi::class)
-    override suspend fun loadMedia(source: String): ByteArray? {
-        mediaCache[source]?.let { return it }
+    internal suspend fun loadMedia(source: String, owner: ChatTarget?, cacheResult: Boolean = true): ByteArray? {
+        val gateway = owner?.gateway?.gatewayUrl ?: return null
+        val cacheKey = Triple(gateway, owner.profile, source)
+        mediaCache[cacheKey]?.let { return it }
         val result = when {
             source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
             source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
-            else -> {
-                val gateway = target?.gateway?.gatewayUrl ?: return null
-                (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
-            }
+            else -> (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
         } ?: return null
-        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[source] = result
+        if (cacheResult) {
+            if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
+            mediaCache[cacheKey] = result
+        }
         return result
     }
 

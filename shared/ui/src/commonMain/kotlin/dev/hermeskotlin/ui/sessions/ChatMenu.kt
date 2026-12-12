@@ -55,6 +55,7 @@ internal fun ChatMenu(
     onRenamed: (String?) -> Unit,
     /** The chat is deleted; [next] is the one listed in its place, to open (null when none is left). */
     onDeleted: (next: SessionSummary?) -> Unit,
+    onFiles: () -> Unit,
     onUsage: () -> Unit,
     onProcesses: () -> Unit,
     onCheckpoints: () -> Unit,
@@ -109,6 +110,7 @@ internal fun ChatMenu(
             if (isDesktop) scope.launch { exported = media.saveOutcome(bytes, name) } else media.share(bytes, name)
         },
         onCopyId = { clipboard.setText(AnnotatedString(it.id)) },
+        onFiles = { onFiles() },
         onUsage = { onUsage() },
         onProcesses = { onProcesses() },
         onCheckpoints = { onCheckpoints() },

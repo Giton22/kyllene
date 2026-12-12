@@ -573,6 +573,10 @@ private fun Home(
 
     // The open chat, once it exists on the gateway (a new chat gets its row with the first prompt).
     val openSessionId = chatState.storedSessionId?.takeIf { route.target.storedSessionId != null || chatState.hasConversation }
+    val filesSessionId = route.target.storedSessionId ?: openSessionId
+    val filesOpen = key(route.target.gateway.gatewayUrl.value, route.target.profile, filesSessionId, route.target.nonce) {
+        rememberSaveable { mutableStateOf(false) }
+    }
 
     // The open bot's chat was started over elsewhere (Desktop, another phone): follow it to the new one,
     // as Desktop does. Never mid-turn. A chat that only moved on by compression is still this one.
@@ -977,6 +981,8 @@ private fun Home(
                         onOpenChat = app::openSession,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
+                        filesOpen = filesOpen.value,
+                        onCloseFiles = { filesOpen.value = false },
                         // Not while a page or the chat's menu covers it: typing there mustn't land in the composer.
                         keysEnabled = chatShown && !menuOpen,
                         sessionsBadge = if (alerts) sessionsBadge else SessionsBadge(),
@@ -1100,6 +1106,7 @@ private fun Home(
         onDismiss = { menuOpen = false },
         onRenamed = chat::showTitle,
         onDeleted = leaveDeleted,
+        onFiles = { filesOpen.value = true },
         onUsage = chat::openUsage,
         onProcesses = chat::openProcesses,
         onCheckpoints = chat::openCheckpoints,
