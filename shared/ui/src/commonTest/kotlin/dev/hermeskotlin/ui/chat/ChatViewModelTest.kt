@@ -19,6 +19,7 @@ import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.journey.JourneyApi
 import dev.hermeskotlin.core.media.MediaApi
+import dev.hermeskotlin.core.models.ModelOption
 import dev.hermeskotlin.core.models.ModelsApi
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.pet.PetApi
@@ -174,6 +175,30 @@ class ChatViewModelTest {
         // The card that sent it is told, so it doesn't stay "sending" on a send that settled.
         assertTrue(result.isCompleted)
         assertEquals(SendOutcome.Sent, result.await())
+    }
+
+    @Test
+    fun aLateModelWarningCannotSwitchAnotherChat() = runTest(dispatcher) {
+        for (bot in listOf(null, scribe)) {
+            val method = if (bot == null) "config.set" else "profiles.configure"
+            val (vm, _) = viewModel {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1"}"""
+                    method -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat", profile = bot?.name, bot = bot))
+            vm.state.first { it.runtimeSessionId == "rt1" }
+            vm.selectModel(ModelOption("costly", "openai"))
+            val pick = sent.map { Json.parseToJsonElement(it).jsonObject }.last { it["method"]?.jsonPrimitive?.content == method }
+            vm.open(ChatTarget(gateway, "s2", "Other"))
+            socket!!.push("""{"jsonrpc":"2.0","id":${pick["id"]},"result":{"confirm_required":true,"confirm_message":"Switch?"}}""")
+            runCurrent()
+            assertNull(vm.picker.value.confirm, method)
+        }
     }
 
     private val dispatcher = UnconfinedTestDispatcher()

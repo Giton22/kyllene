@@ -960,6 +960,7 @@ class ChatViewModel(
         target?.bot?.let { bot -> return setBotModel(chat, bot, model, confirmed) }
         viewModelScope.launch {
             val result = chat.setModel(model.id, model.provider, confirmed)
+            if (session.value !== chat) return@launch
             if (result is ModelSwitch.NeedsConfirmation) _picker.update { it.copy(confirm = PendingSwitch(model, result.message)) }
         }
     }
@@ -968,10 +969,11 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 val warning = bots.setModel(bot.name, model.id, model.provider, confirmed)
+                if (warning == null) chat.showModel(model.id, model.provider)
+                if (session.value !== chat) return@launch
                 if (warning != null) {
                     _picker.update { it.copy(confirm = PendingSwitch(model, warning)) }
                 } else {
-                    chat.showModel(model.id, model.provider)
                     _picker.update { it.copy(catalog = it.catalog?.copy(currentModel = model.id, currentProvider = model.provider)) }
                 }
             } catch (e: CancellationException) {
