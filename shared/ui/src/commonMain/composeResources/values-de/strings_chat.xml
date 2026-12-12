@@ -514,6 +514,7 @@
     <string name="chat_editing_queued_banner">Du bearbeitest eine eingereihte Nachricht. Senden ändert sie, und sie rückt ans Ende der Warteschlange.</string>
 
     <string name="chat_copy">Kopieren</string>
+    <string name="chat_reply">Antworten</string>
     <string name="chat_edit">Bearbeiten</string>
     <string name="chat_edit_last_prompt">Letzten Prompt bearbeiten</string>
     <string name="chat_branch">Abzweigen</string>
