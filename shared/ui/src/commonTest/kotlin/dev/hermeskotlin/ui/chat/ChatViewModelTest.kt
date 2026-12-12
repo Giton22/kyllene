@@ -178,6 +178,26 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun reopeningPetsKeepsTheLatestGallery() = runTest(dispatcher) {
+        var calls = 0
+        val (vm, _) = viewModel { method ->
+            if (method != "pet.gallery") null
+            else if (++calls == 1) ReadyGateway.HOLD
+            else """{"pets":[{"slug":"current"}]}"""
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        vm.pets.loadGallery()
+        runCurrent()
+        val first = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "pet.gallery" }
+        vm.pets.loadGallery()
+        runCurrent()
+        socket!!.push("""{"jsonrpc":"2.0","id":${first["id"]},"result":{"pets":[{"slug":"old"}]}}""")
+        runCurrent()
+        assertEquals("current", vm.pets.gallery.value.gallery?.pets?.single()?.slug)
+    }
+
+    @Test
     fun reopeningJourneyKeepsTheLatestGraph() = runTest(dispatcher) {
         val first = CompletableDeferred<Unit>()
         var calls = 0

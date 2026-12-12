@@ -28,6 +28,7 @@ class PetController(private val api: PetApi, private val scope: CoroutineScope) 
 
     private var profile: String? = null
     private var refreshJob: Job? = null
+    private var galleryJob: Job? = null
 
     private val _sprite = MutableStateFlow<PetSprite?>(null)
 
@@ -43,6 +44,7 @@ class PetController(private val api: PetApi, private val scope: CoroutineScope) 
     fun bind(profile: String?) {
         if (profile != this.profile) {
             this.profile = profile
+            galleryJob?.cancel()
             _sprite.value = null
             _gallery.value = PetGalleryState()
             thumbnails.clear()
@@ -64,8 +66,9 @@ class PetController(private val api: PetApi, private val scope: CoroutineScope) 
     }
 
     fun loadGallery() {
+        galleryJob?.cancel()
         _gallery.update { it.copy(loading = true, error = null) }
-        scope.launch {
+        galleryJob = scope.launch {
             try {
                 val gallery = api.gallery(profile)
                 _gallery.update { it.copy(gallery = gallery, loading = false) }
