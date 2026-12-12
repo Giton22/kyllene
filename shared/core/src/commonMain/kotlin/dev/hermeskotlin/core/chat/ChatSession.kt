@@ -2856,7 +2856,17 @@ class ChatSession(
     /** Hides a gateway notice on this phone (its ×). The gateway isn't told. */
     fun dismissNotice(key: String) = _state.update { it.withoutNotice(key) }
 
-    /** Hides a finished side-task card and ignores later completions of its task. */
+    /** Only hide the snapshot tapped. The menu and live progress still use the full session state. */
+    fun dismissControl(control: SessionControl) = _state.update {
+        if (it.control === control) it.copy(controlDismissed = true) else it
+    }
+
+    /** Hides only the settled plan the user tapped. */
+    fun dismissPlan(plan: TodoList) = _state.update {
+        if (!it.running && !it.todosLive && it.todos === plan) it.copy(planDismissed = true) else it
+    }
+
+    /** Hides a finished command card and ignores later completions of its side task, if any. */
     fun dismissSideCard(card: ChatMessage.Command) = _state.update { state ->
         val current = state.messages.filterIsInstance<ChatMessage.Command>()
             .firstOrNull { it.rowIdentity === card.rowIdentity && it.canDismiss } ?: return@update state
