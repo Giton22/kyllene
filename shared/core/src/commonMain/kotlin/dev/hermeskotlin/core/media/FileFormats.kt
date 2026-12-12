@@ -30,12 +30,14 @@ fun parseDelimited(text: String, delimiter: Char, maxRows: Int = 1_000, truncate
     var row = ArrayList<String>()
     val cell = StringBuilder()
     var quoted = false
+    var hasQuotedCell = false
     var i = 0
     var more = false
     fun endRow() {
         row += cell.toString()
         cell.clear()
-        if (!(row.size == 1 && row[0].isEmpty())) rows += row
+        if (hasQuotedCell || row.size > 1 || row[0].isNotEmpty()) rows += row
+        hasQuotedCell = false
         row = ArrayList()
     }
     while (i < text.length) {
@@ -53,7 +55,10 @@ fun parseDelimited(text: String, delimiter: Char, maxRows: Int = 1_000, truncate
             }
         } else {
             when (c) {
-                '"' -> if (cell.isEmpty()) quoted = true else cell.append(c)
+                '"' -> if (cell.isEmpty()) {
+                    quoted = true
+                    hasQuotedCell = true
+                } else cell.append(c)
                 delimiter -> {
                     row += cell.toString()
                     cell.clear()
@@ -74,7 +79,7 @@ fun parseDelimited(text: String, delimiter: Char, maxRows: Int = 1_000, truncate
     if (i >= text.length && rows.size < maxRows) {
         if (truncated) {
             more = true
-        } else if (cell.isNotEmpty() || row.isNotEmpty()) {
+        } else if (hasQuotedCell || cell.isNotEmpty() || row.isNotEmpty()) {
             endRow()
         }
     }
