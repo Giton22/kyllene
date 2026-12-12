@@ -2921,13 +2921,15 @@ internal fun UserBubble(
     onBranch: (() -> Unit)?,
     /** It's in the composer being edited. */
     editing: Boolean,
-    /** Find in chat shows this prompt: a long one opens in full, so the words found are on screen. */
+    /** Find in chat shows this prompt: a long one opens in full, its top brought into view as for any tall message. */
     unfold: Boolean = false,
 ) {
     val shape = userBubbleShape()
     // A long prompt (a reading pasted in, say) shows its first lines, with Show all to open it.
     var unfolded by rememberSaveable(message.key) { mutableStateOf(false) }
-    var long by remember(message.text) { mutableStateOf(false) }
+    // More hard lines than the fold shows is long from the first frame, so the row doesn't grow under the list a frame
+    // later; only a prompt that wraps past the fold is known once laid out.
+    var long by remember(message.text) { mutableStateOf(message.text.count { it == '\n' } >= PROMPT_FOLD_LINES) }
     LaunchedEffect(unfold) { if (unfold) unfolded = true }
     val promptLines = if (unfolded) Int.MAX_VALUE else PROMPT_FOLD_LINES
     // Folded, whether lines were cut; opened, whether there are more than the fold shows (a turn of the phone can change it).
