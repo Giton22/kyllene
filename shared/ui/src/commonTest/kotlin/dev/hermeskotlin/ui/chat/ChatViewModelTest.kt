@@ -1367,6 +1367,7 @@ class ChatViewModelTest {
         vm.open(first)
         runCurrent()
         vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.addComment(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Approved"), 0, 0, 0, 8))
         vm.send(null)
         val key = vm.state.first { state ->
             state.messages.any { it is ChatMessage.User && it.check == SendCheck.Unknown }
@@ -1381,9 +1382,34 @@ class ChatViewModelTest {
         socket!!.push("""{"jsonrpc":"2.0","id":${calls.last()["id"]},"error":{"code":4001,"message":"refused"}}""")
         runCurrent()
         assertEquals("second", vm.composer.text.toString())
+        assertTrue(vm.comments.value.isEmpty())
         vm.open(first)
         runCurrent()
         assertEquals("first", vm.composer.text.toString())
+        assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
+    fun aRefusalKeepsBothUnstoredDraftsAndTheirFiles() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { if (it == "session.create") ReadyGateway.HOLD else null })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val fresh = ChatTarget(gateway, null, null, nonce = 1)
+        vm.open(fresh)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.addAttachments(listOf(attachment("one")))
+        vm.send(null)
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.create" }
+        vm.open(fresh.copy(nonce = 2))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("later")
+        vm.addAttachments(listOf(attachment("two")))
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertEquals("first\n\nlater", vm.composer.text.toString())
+        assertEquals(listOf("one", "two"), vm.attachments.value.map { it.id })
     }
 
     @Test

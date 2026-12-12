@@ -1434,7 +1434,8 @@ class ChatViewModel(
     ) {
         val id = chat.state.value.storedSessionId
         val current = session.value
-        if (chat === current || (id != null && current?.gateway == chat.gateway &&
+        // Two unstored chats share one new-chat draft on the same gateway and profile.
+        if (chat === current || (current?.gateway == chat.gateway &&
                 current.profile == chat.profile && current.state.value.storedSessionId == id)) {
             giveBack(text)
             _attachments.update { files + it }
@@ -1443,8 +1444,9 @@ class ChatViewModel(
         }
         val key = trayKey(chat.gateway, chat.profile, id)
         if (files.isNotEmpty()) trays[key] = files + trays[key].orEmpty()
-        if (comments.isNotEmpty()) commentTrays[key] = comments + commentTrays[key].orEmpty()
-        if (text.isNotBlank()) drafts.prepend(chat.gateway, id, text, chat.profile)
+        val (back, typed) = unsend(listOf(text)) { ++lastCommentId }
+        if (comments.isNotEmpty() || back.isNotEmpty()) commentTrays[key] = comments + back + commentTrays[key].orEmpty()
+        if (typed.isNotBlank()) drafts.prepend(chat.gateway, id, typed, chat.profile)
     }
 
     override fun sendPrompt(text: String) {
