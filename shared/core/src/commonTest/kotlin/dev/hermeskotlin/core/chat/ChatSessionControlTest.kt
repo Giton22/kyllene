@@ -55,6 +55,40 @@ class ChatSessionControlTest {
     private val RESUME = """{"session_id":"rt1","running":false}"""
 
     @Test
+    fun dismissingPanelsKeepsTheirDataUntilEachChanges() = runTest {
+        val plan = """{"revision":1,"todos":[{"id":"a","content":"Check","status":"completed"}]}"""
+        val chat = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false,"todo_state":$plan}""",
+            "session.control.read" to """{"control":${ControlFixtures.GOAL_ACTIVE}}""",
+        ))
+        val initial = chat.state.first { it.control != null && it.todos != null }
+        val control = requireNotNull(initial.control)
+        val todos = requireNotNull(initial.todos)
+        val socket = gateway.socket
+        socket.push(event("todo.updated", "rt1", plan))
+        socket.push(event("session.control.update", "rt1", """{"control":${ControlFixtures.GOAL_PAUSED}}"""))
+        val paused = chat.state.first { it.control?.goal?.status == "paused" }
+        chat.dismissControl(requireNotNull(paused.control))
+        chat.dismissPlan(todos)
+        val hidden = chat.state.value
+        assertEquals(paused.control, hidden.control)
+        assertEquals(todos, hidden.todos)
+        assertTrue(hidden.controlDismissed && hidden.planDismissed)
+
+        socket.push(event("session.control.update", "rt1", """{"control":${ControlFixtures.GOAL_PAUSED}}"""))
+        socket.push(event("todo.updated", "rt1", plan))
+        socket.push(event("todo.updated", "rt1", plan.replace("Check", "Review")))
+        chat.state.first { it.todos?.items?.firstOrNull()?.content == "Review" }
+        assertTrue(chat.state.value.controlDismissed)
+        socket.push(event("session.control.update", "rt1", """{"control":${ControlFixtures.GOAL_ACTIVE}}"""))
+        chat.state.first { it.control == control }
+        chat.dismissControl(requireNotNull(paused.control))
+        chat.dismissPlan(todos)
+        assertFalse(chat.state.value.controlDismissed)
+        assertFalse(chat.state.value.planDismissed)
+    }
+
+    @Test
     fun attachReadsTheControlSnapshotOnce() = runTest {
         val chat = setup(
             backgroundScope,

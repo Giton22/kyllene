@@ -212,7 +212,8 @@ internal fun ChatState.withTodos(list: TodoList?): ChatState {
     if (list == null) return this
     val current = todos
     if (current != null && list.revision < current.revision) return this
-    return copy(todos = list, todosLive = running)
+    if (current == list) return copy(todosLive = running)
+    return copy(todos = list, todosLive = running, planDismissed = false)
 }
 
 /**
@@ -221,9 +222,10 @@ internal fun ChatState.withTodos(list: TodoList?): ChatState {
  */
 internal fun ChatState.withControl(next: SessionControl?): ChatState {
     val current = control
-    if (next == null) return if (current == null) this else copy(control = null)
+    if (next == null) return if (current == null) this else copy(control = null, controlDismissed = false)
     if (current != null && next.revision.isNotEmpty() && next.revision == current.revision) return this
-    return copy(control = next)
+    if (current == next) return this
+    return copy(control = next, controlDismissed = false)
 }
 
 /**

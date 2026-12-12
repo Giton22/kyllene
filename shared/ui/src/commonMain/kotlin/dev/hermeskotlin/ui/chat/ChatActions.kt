@@ -6,6 +6,8 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ControlAction
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SessionControl
+import dev.hermeskotlin.core.chat.TodoList
 import dev.hermeskotlin.core.media.LinkPreview
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.slash.SlashSuggestion
@@ -127,7 +129,11 @@ interface ChatActions {
     /** Hides the gateway notice with [key] (its ×). */
     fun dismissNotice(key: String) {}
 
-    /** Hides the finished side-task card the user tapped. */
+    fun dismissControl(control: SessionControl) {}
+
+    fun dismissPlan(plan: TodoList) {}
+
+    /** Hides the finished command card the user tapped. */
     fun dismissSideCard(card: ChatMessage.Command) {}
 
     fun dismissAttachmentError()
