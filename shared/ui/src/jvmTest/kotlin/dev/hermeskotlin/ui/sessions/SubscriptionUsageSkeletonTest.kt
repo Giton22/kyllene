@@ -34,7 +34,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.koin.compose.KoinApplication
+import org.koin.compose.KoinIsolatedContext
+import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -83,6 +84,7 @@ class SubscriptionUsageSkeletonTest {
         val connection = GatewayConnection(AuthApi(http, cookies), { _, _ ->
             if (++attempts == 1) first else second.also { retryOpened.complete(Unit) }
         }, scope)
+        val koin = koinApplication { modules(module { single { GatewayRepository(InMemoryKeyValueStore()) } }) }
         try {
             val models = ModelsApi(connection)
             connection.start(gateway.gatewayUrl)
@@ -99,7 +101,7 @@ class SubscriptionUsageSkeletonTest {
             }
             var visible by mutableStateOf(true)
             setContent {
-                KoinApplication(application = { modules(module { single { GatewayRepository(InMemoryKeyValueStore()) } }) }) {
+                KoinIsolatedContext(koin) {
                     HermesTheme(ColorScheme.Light) { SubscriptionUsagePage(gateway, "work", visible, {}, models, connection, clock) }
                 }
             }
@@ -136,6 +138,7 @@ class SubscriptionUsageSkeletonTest {
         } finally {
             scope.cancel()
             http.close()
+            koin.close()
         }
     }
 }
