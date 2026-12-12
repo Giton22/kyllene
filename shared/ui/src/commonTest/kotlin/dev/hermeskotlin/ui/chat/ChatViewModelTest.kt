@@ -1236,6 +1236,33 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun refusedExplanationReturnsOnlyToTheOriginalChat() = runTest(dispatcher) {
+        val (vm, _) = viewModel(answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.explain(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Approved"), 0, 0, 0, 8))
+        runCurrent()
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertTrue(vm.comments.value.isEmpty())
+        vm.open(first)
+        runCurrent()
+        assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
     fun rejectedSendRestoresTextAndFilesOnlyToTheOriginatingChat() = runTest(dispatcher) {
         val (vm, _) = viewModel(answer = { method ->
             when (method) {

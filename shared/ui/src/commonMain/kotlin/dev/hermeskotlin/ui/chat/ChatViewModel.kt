@@ -1113,7 +1113,7 @@ class ChatViewModel(
             val comment = newComment(++lastCommentId, source, anchor, note = EXPLAIN_NOTE)
             viewModelScope.launch {
                 if (chat.submit(formatReview(listOf(comment), ""), emptyList(), queue = false) == SendOutcome.NotSent) {
-                    _comments.update { listOf(comment) + it }
+                    returnDraft(chat, "", comments = listOf(comment))
                 }
             }
         } else {
