@@ -10,6 +10,13 @@
     <string name="chat_open_named">Ouvrir %1$s</string>
     <string name="chat_open_failed">Aucune application de ce téléphone ne peut ouvrir %1$s</string>
     <string name="chat_file_preview_subtitle">De cette conversation</string>
+    <string name="chat_saved_channel">Fichiers enregistrés</string>
+    <string name="chat_saved_channel_description">Alertes pour les fichiers et images enregistrés sur ce téléphone</string>
+    <string name="chat_saved_complete">Enregistré · Touchez pour ouvrir</string>
+    <string name="chat_saved_open">Ouvrir</string>
+    <string name="chat_saved_on_this_phone">Sur ce téléphone</string>
+    <string name="chat_saved_unreadable">Impossible de lire ce fichier enregistré. Il a peut-être été déplacé ou supprimé.</string>
+    <string name="chat_saved_too_large">Ce fichier enregistré est trop volumineux pour être ouvert ici. Essayez une autre application.</string>
     <string name="chat_share">Partager</string>
     <string name="chat_share_named">Partager : %1$s</string>
     <string name="chat_open_in_app">Ouvrir dans une app</string>

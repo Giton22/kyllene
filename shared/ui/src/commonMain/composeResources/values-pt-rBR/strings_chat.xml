@@ -10,6 +10,13 @@
     <string name="chat_open_named">Abrir %1$s</string>
     <string name="chat_open_failed">Nenhum app neste telefone pode abrir %1$s</string>
     <string name="chat_file_preview_subtitle">Deste chat</string>
+    <string name="chat_saved_channel">Arquivos salvos</string>
+    <string name="chat_saved_channel_description">Avisos de arquivos e imagens salvos neste telefone</string>
+    <string name="chat_saved_complete">Salvo · Toque para abrir</string>
+    <string name="chat_saved_open">Abrir</string>
+    <string name="chat_saved_on_this_phone">Neste telefone</string>
+    <string name="chat_saved_unreadable">Não foi possível ler este arquivo salvo. Ele pode ter sido movido ou excluído.</string>
+    <string name="chat_saved_too_large">Este arquivo salvo é grande demais para abrir aqui. Tente outro aplicativo.</string>
     <string name="chat_share">Compartilhar</string>
     <string name="chat_share_named">Compartilhar: %1$s</string>
     <string name="chat_open_in_app">Abrir em um app</string>
