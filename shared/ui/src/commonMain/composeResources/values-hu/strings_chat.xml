@@ -658,4 +658,9 @@
     <string name="chat_cmd_profile_already">Már ezen vagy: %1$s.</string>
     <string name="chat_cmd_help_failed">Nem sikerült betölteni a parancslistát. Írj be egy / jelet az újrapróbáláshoz.</string>
     <string name="chat_cmd_help_group">Parancsok</string>
+    <string name="chat_usage_subscription_unavailable">Nem érhető el</string>
+    <string name="chat_usage_subscription_limited">Fiók korlátozva</string>
+    <string name="chat_usage_subscription_percent">%1$s% maradt · %2$s% felhasználva</string>
+    <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
+    <string name="chat_usage_subscription_account">%1$s. fiók</string>
 </resources>
