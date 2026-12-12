@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -11,11 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -26,6 +29,9 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.ui.LocalShortcuts
+import dev.hermeskotlin.ui.Shortcut
+import dev.hermeskotlin.ui.ShortcutBus
 import dev.hermeskotlin.ui.preview.PreviewChatActions
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.VoiceChatState
@@ -75,6 +81,25 @@ class ChatScrollPreservationTest {
         unreadFrom = null,
         unreadPagesLoaded = 0,
     )
+
+    @Test
+    fun findUpdatesWhenTheFinalReplyReplacesStreamedText() = runComposeUiTest {
+        val bus = ShortcutBus()
+        val draft = ChatMessage.Assistant("reply", "Draft: Approved", streaming = true)
+        var state by mutableStateOf(ChatState(messages = listOf(draft), running = true, historyLoaded = true))
+        setContent {
+            CompositionLocalProvider(LocalShortcuts provides bus) {
+                Chat(state, readUpTo = null, saved = { null }, onSave = {})
+            }
+        }
+        runOnIdle { assertTrue(bus.fire(Shortcut.FindInChat)) }
+        onNode(isFocused()).performTextInput("Draft:")
+        onNodeWithText("1 of 1").assertExists()
+        runOnIdle {
+            state = state.copy(messages = listOf(draft.copy(text = "Approved", streaming = false)), running = false)
+        }
+        onNodeWithText("No matches").assertExists()
+    }
 
     @Test
     fun theListOpensWhereTheReaderWasByMessage() {

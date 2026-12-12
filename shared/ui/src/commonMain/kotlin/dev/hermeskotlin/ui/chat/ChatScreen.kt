@@ -1150,7 +1150,8 @@ internal fun ChatView(
             val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
-            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
+            val settled = listed.takeIf { findOpen && !state.running }
+            val matches = remember(listed.size, listed.lastOrNull()?.key, settled, findText, findOpen) {
                 if (findOpen) findMatches(listed, findText).map { listed[it].key } else emptyList()
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
