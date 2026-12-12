@@ -2228,6 +2228,100 @@ class ChatSessionTest {
         assertEquals(2, transport.sent.value.count { it.isCall("session.steer") })
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aSteerSentDuringTheFirstReadCannotMatchTheRunningPrompt() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, _) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":true}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        gateway.http = {
+            release.await()
+            json(history)
+        }
+        chat.start()
+        runCurrent()
+        assertTrue(chat.state.value.running)
+        assertFalse(chat.state.value.historyLoaded)
+        assertEquals(SendOutcome.Sent, chat.steer("hello"))
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(2, chat.state.value.messages.filterIsInstance<ChatMessage.User>().count { it.text == "hello" })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun pagingWithAnUnmatchedSteerKeepsTheNewerOfflineTurn() = runTest {
+        val page = (3..62).joinToString(",") { """{"id":$it,"role":"user","content":"Message $it"}""" }
+        history = """{"session_id":"stored-1","messages":[$page]}"""
+        var now = 5_000L
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { now }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":false}""",
+                "session.steer" to """{"status":"queued"}""",
+                "prompt.submit" to """{"status":"streaming","user_row_id":63}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        runCurrent()
+        assertTrue(chat.send("go on"))
+        transport.push(event("message.start", "rt1"))
+        runCurrent()
+        assertTrue(chat.state.value.running)
+        now = 9_000L
+        assertEquals(SendOutcome.Sent, chat.steer("pending"))
+        assertEquals(5_000L, cache.savedTranscript(url, null, "stored-1")?.savedAt)
+        history = """{"session_id":"stored-1","messages":[$page,
+            {"id":63,"role":"user","content":"go on"},{"id":64,"role":"assistant","content":"Done"}]}"""
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        assertEquals(64L, cache.savedTranscript(url, null, "stored-1")?.rows?.last()?.id)
+        assertTrue(chat.state.value.olderMessages)
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"Earlier"}]}"""
+        chat.loadOlder()
+        runCurrent()
+        assertTrue(chat.state.value.messages.any { it.key == "row-1" })
+        assertEquals(64L, cache.savedTranscript(url, null, "stored-1")?.rows?.last()?.id)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun stoppingOnlyDropsUnstoredSteersFromTheInterruptedTurn() = runTest {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":true}""",
+                "session.interrupt" to """{"status":"interrupted"}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        chat.start()
+        runCurrent()
+        assertTrue(chat.state.value.running)
+        assertEquals(SendOutcome.Sent, chat.steer("earlier"))
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        transport.push(event("message.start", "rt1"))
+        runCurrent()
+        assertEquals(SendOutcome.Sent, chat.steer("pending"))
+        chat.interrupt()
+        transport.push(event("message.complete", "rt1", """{"status":"interrupted","text":""}"""))
+        runCurrent()
+        assertFalse(chat.state.value.running)
+        assertEquals(listOf("earlier"), cache.savedTranscript(url, null, "stored-1")?.steers?.map { it.text })
+        assertFalse(chat.state.value.messages.any { it.textOf() == "pending" })
+    }
+
     @Test
     fun steeringGoesThroughSessionSteerIntoTheRunningTurn() = runTest {
         val (chat, transport) = runningChat(backgroundScope, mapOf("session.steer" to """{"status":"queued","text":"use tabs"}"""))

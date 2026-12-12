@@ -97,6 +97,7 @@ class OfflineCache(
         rowsSessionId: String?,
         toolTimings: Map<String, ToolTiming> = emptyMap(),
         steers: List<SavedSteer> = emptyList(),
+        steersOnly: Boolean = false,
     ) = quietly {
         val newest = transcriptWindow(rows)
         val sealed = newest.map { row ->
@@ -127,7 +128,7 @@ class OfflineCache(
             profile = profile.key,
             sessionId = sessionId,
             rowsSessionId = rowsSessionId,
-            savedAt = now(),
+            savedAt = if (steersOnly) dao.transcript(gateway.value, profile.key, sessionId)?.savedAt ?: now() else now(),
         )
         val saved = sealed.takeLast(kept.size).mapIndexed { index, row -> SavedMessageRow(gateway.value, profile.key, sessionId, index, row) }
         val extra = pending?.let { SavedMessageRow(gateway.value, profile.key, sessionId, STEERS, it) }

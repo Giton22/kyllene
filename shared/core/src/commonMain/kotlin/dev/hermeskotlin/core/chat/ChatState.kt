@@ -161,6 +161,7 @@ sealed interface ChatMessage {
         val replyReactionRowId: Long? = null,
         /** An accepted steer can only be replaced by a later stored row. */
         val steerAfter: Long? = null,
+        val steerInTurn: Boolean = false,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
