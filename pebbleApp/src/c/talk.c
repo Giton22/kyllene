@@ -310,6 +310,9 @@ void talk_on_send_failed(int type) {
     prv_copy(s_error, sizeof(s_error), "Couldn't reach Kyllene on your phone.");
     vibes_double_pulse();
     prv_redraw();
+  } else if (type == LINK_HISTORY_REQ && s_loading_chat) {
+    s_loading_chat = false;
+    prv_redraw();
   } else if (type == LINK_STATUS_REQ) {
     // Not even delivered: the answer won't come.
     if (s_answer_timer) app_timer_cancel(s_answer_timer);
