@@ -1343,6 +1343,7 @@ internal fun ChatView(
                                     actions = actions,
                                     connected = connected,
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
+                                    canReact = connected && state.replyReactionsSupported,
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
@@ -2185,6 +2186,7 @@ private fun Messages(
     actions: ChatActions,
     connected: Boolean,
     canChange: Boolean,
+    canReact: Boolean,
     editing: String?,
     /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
     replaceable: Set<String> = emptySet(),
@@ -2507,7 +2509,7 @@ private fun Messages(
                                     readingPaused = readingPaused,
                                     onReadAloud = if (canReadAloud) ({ text -> actions.readAloud(message.key, text) }) else null,
                                     onStopReading = actions::stopReading,
-                                    onReact = if (connected && chat.replyReactionsSupported) {
+                                    onReact = if (canReact) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
                                     onPauseReading = actions::pauseReading,

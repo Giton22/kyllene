@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -81,6 +82,19 @@ class ChatScrollPreservationTest {
         unreadFrom = null,
         unreadPagesLoaded = 0,
     )
+
+    @Test
+    fun unsupportedReactionsDisappearButBranchStaysAvailable() = runComposeUiTest {
+        val reply = ChatMessage.Assistant("row-2", "Ready", reactionRowId = 2)
+        var state by mutableStateOf(ChatState(storedSessionId = "stored", messages = listOf(reply), historyLoaded = true))
+        setContent { Chat(state, readUpTo = null, saved = { null }, onSave = {}) }
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Got it").performClick()
+        runOnIdle { state = state.copy(replyReactionsSupported = false) }
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Branch from here").assertExists()
+        onNodeWithText("Got it").assertDoesNotExist()
+    }
 
     @Test
     fun findUpdatesWhenTheFinalReplyReplacesStreamedText() = runComposeUiTest {
