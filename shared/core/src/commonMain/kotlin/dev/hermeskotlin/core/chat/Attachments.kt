@@ -108,6 +108,7 @@ private val REF_LINE = Regex("""^@(file|image):(?:(["'`])([^\r\n]+?)\2|(\S+))\s*
  */
 internal fun splitAttachmentRefs(text: String, keyPrefix: String): Pair<List<ShownAttachment>, String> {
     val attachments = mutableListOf<ShownAttachment>()
+    val files = mutableSetOf<String>()
     // The gateway appends what each @file: expanded to (agent/context_references.py); like Desktop,
     // show the files as chips and drop the pasted contents and warnings.
     val footer = CONTEXT_FOOTER.find(text)
@@ -116,7 +117,7 @@ internal fun splitAttachmentRefs(text: String, keyPrefix: String): Pair<List<Sho
         INLINE_FILE_REF.findAll(text.substring(match.range.first)).forEach { ref ->
             val path = ref.groupValues[2].ifEmpty { ref.groupValues[3] }
             val name = path.substringAfterLast('/')
-            if (attachments.none { it.name == name }) {
+            if (files.add(path)) {
                 val kind = if (name.endsWith(".pdf", ignoreCase = true)) AttachmentKind.Pdf else AttachmentKind.File
                 attachments += ShownAttachment("$keyPrefix-c${attachments.size}", name, kind)
             }
@@ -126,7 +127,7 @@ internal fun splitAttachmentRefs(text: String, keyPrefix: String): Pair<List<Sho
         val match = REF_LINE.matchEntire(line.trim()) ?: return@filter true
         val path = match.groupValues[3].ifEmpty { match.groupValues[4] }
         val name = path.substringAfterLast('/')
-        if (attachments.any { it.name == name && it.kind != AttachmentKind.Image }) return@filter false
+        if (match.groupValues[1] == "file" && !files.add(path)) return@filter false
         attachments += when {
             match.groupValues[1] == "image" -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.Image, gatewayPath = path)
             name.endsWith(".pdf", ignoreCase = true) -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.Pdf)
