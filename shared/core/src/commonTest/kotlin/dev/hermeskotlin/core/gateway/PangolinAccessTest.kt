@@ -1,5 +1,9 @@
 package dev.hermeskotlin.core.gateway
 
+import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.core.network.PANGOLIN_ACCESS_BLOCKED
+import dev.hermeskotlin.core.network.apiCall
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
@@ -13,10 +17,12 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 
 class PangolinAccessTest {
 
+    private val url = GatewayUrl.parse("https://hermes.example.com")
     private val token = PangolinAccessToken("pangolin-id", "pangolin-secret")
     private val store = InMemoryKeyValueStore()
     private val access = AccessTokens(store)
@@ -96,5 +102,62 @@ class PangolinAccessTest {
         assertEquals("cf-secret", seen.single().headers[CF_ACCESS_CLIENT_SECRET])
         assertEquals("pangolin-id", seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
         assertEquals("pangolin-secret", seen.single().headers[PANGOLIN_ACCESS_TOKEN])
+    }
+
+    @Test
+    fun pangolin401OnTokenAuthedProbeSaysInvalidPangolinToken() = runTest {
+        access.setPangolin(url.host, token)
+        val probe = GatewayProbe(client { respond("Unauthorized", HttpStatusCode.Unauthorized) })
+
+        val result = assertIs<ProbeResult.PangolinAccessBlocked>(probe.probe(url))
+
+        assertEquals(401, result.httpStatus)
+        val failed = assertIs<StageResult.Failed>(result.toStageResult())
+        assertEquals(CheckNote(CheckNote.Kind.PangolinTokenRefused, listOf("401")), failed.problem)
+        assertEquals(CheckNote.Kind.FixCheckPangolinToken, failed.fix.kind)
+    }
+
+    @Test
+    fun pangolin302OnTokenAuthedProbeSaysInvalidPangolinToken() = runTest {
+        access.setPangolin(url.host, token)
+        val redirect = headersOf(HttpHeaders.Location, "https://pangolin.example.com/auth")
+        val probe = GatewayProbe(client { respond("", HttpStatusCode.Found, redirect) })
+
+        val result = assertIs<ProbeResult.PangolinAccessBlocked>(probe.probe(url))
+
+        assertEquals(302, result.httpStatus)
+        val failed = assertIs<StageResult.Failed>(result.toStageResult())
+        assertEquals(CheckNote(CheckNote.Kind.PangolinTokenRefused, listOf("302")), failed.problem)
+        assertEquals(CheckNote.Kind.FixCheckPangolinToken, failed.fix.kind)
+    }
+
+    @Test
+    fun probe401And302WithoutPangolinTokenStayNotHermes() = runTest {
+        val unauthorizedProbe = GatewayProbe(client { respond("Unauthorized", HttpStatusCode.Unauthorized) })
+        assertIs<ProbeResult.NotHermes>(unauthorizedProbe.probe(url))
+
+        val redirectProbe = GatewayProbe(client { respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "/login")) })
+        assertIs<ProbeResult.NotHermes>(redirectProbe.probe(url))
+    }
+
+    @Test
+    fun apiCallRedirectWithPangolinTokenSaysInvalidPangolinToken() = runTest {
+        access.setPangolin(url.host, token)
+        val redirect = headersOf(HttpHeaders.Location, "https://pangolin.example.com/auth")
+        val http = client { respond("", HttpStatusCode.Found, redirect) }
+
+        val result = assertIs<ApiResult.Failed>(apiCall { http.get(url.resolve("api/auth/me")) })
+
+        assertEquals(PANGOLIN_ACCESS_BLOCKED, result.message)
+        assertEquals(GatewayFailure.PangolinAccessBlocked(302), result.failure)
+    }
+
+    @Test
+    fun apiCall401WithPangolinTokenStillTriggersSessionExpired() = runTest {
+        access.setPangolin(url.host, token)
+        val http = client { respond("""{"detail":"Not authenticated"}""", HttpStatusCode.Unauthorized, json) }
+
+        assertEquals(ApiResult.SessionExpired, apiCall { http.get(url.resolve("api/auth/me")) })
+        assertEquals(ApiResult.InvalidCredentials, apiCall(isLogin = true) { http.get(url.resolve("auth/password-login")) })
     }
 }

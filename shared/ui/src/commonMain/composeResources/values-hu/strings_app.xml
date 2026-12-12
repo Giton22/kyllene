@@ -365,6 +365,7 @@
     <string name="check_not_hermes_status">Valami válaszolt itt: %1$s (HTTP %2$s), de nem egy Hermes-vezérlőpult.</string>
     <string name="check_access_token_refused">A Cloudflare Access elutasította ennek a Gateway-nek a szolgáltatási tokenjét (HTTP %1$s).</string>
     <string name="check_access_blocked">A Cloudflare Access megállította a kérést, mielőtt elérte volna a Hermest (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Érvénytelen Pangolin hozzáférési token (HTTP %1$s).</string>
     <string name="check_unreachable">Nem sikerült elérni ezt: %1$s; %2$s</string>
     <string name="check_fix_sign_in_again">Jelentkezz be újra.</string>
     <string name="check_fix_sign_in_password_or_browser">Jelentkezz be újra a vezérlőpult jelszavával vagy a böngészőben.</string>
@@ -382,6 +383,7 @@
     <string name="check_fix_dashboard_port">Használd a vezérlőpult saját portját, alapértelmezés szerint 9119. Proxy mögött ellenőrizd, hogy továbbít-e a vezérlőpultra.</string>
     <string name="check_fix_check_access_token">Ellenőrizd a Client ID-t és a Client Secretet, és hogy az Access alkalmazásnak van-e ezt a tokent tartalmazó Service Auth szabálya.</string>
     <string name="check_fix_add_access_token">Adj hozzá Cloudflare Access szolgáltatási tokent ehhez a Gateway-hez, és adj az Access alkalmazásnak egy ezt tartalmazó Service Auth szabályt.</string>
+    <string name="check_fix_check_pangolin_token">Ellenőrizd a Pangolin Token ID-t és Token Secretet, és hogy a token engedélyezi-e a hozzáférést ehhez az erőforráshoz.</string>
     <string name="check_fix_loopback">Ez a cím erre a telefonra mutat, nem a szerverre. Használd a szerver helyi vagy Tailscale-címét.</string>
     <string name="check_fix_tailscale">Kapcsold be a Tailscale-t ezen a telefonon, és ellenőrizd, hogy a szerver online van-e ugyanabban a tailnetben.</string>
     <string name="check_fix_https">Ellenőrizd, hogy a domain a szerverre mutat-e, a tanúsítvány érvényes-e, és a proxy továbbít-e a vezérlőpultra.</string>

@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.network
 
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import dev.hermeskotlin.core.gateway.isAccessLoginRedirect
 import dev.hermeskotlin.core.gateway.isCloudflareRefusal
 import io.ktor.client.call.body
@@ -53,6 +54,11 @@ internal suspend fun apiCall(isLogin: Boolean = false, block: suspend () -> Http
                     status.value, ACCESS_BLOCKED,
                     GatewayFailure.AccessBlocked(status.value, tokenSent = response.request.headers[CF_ACCESS_CLIENT_ID] != null),
                 )
+            status == HttpStatusCode.Found && response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null ->
+                ApiResult.Failed(
+                    status.value, PANGOLIN_ACCESS_BLOCKED,
+                    GatewayFailure.PangolinAccessBlocked(status.value),
+                )
             status.value >= 500 -> ApiResult.Unavailable(response.errorMessage(), GatewayFailure.ServerError(status.value))
             else -> ApiResult.Failed(status.value, response.errorMessage())
         }
@@ -65,6 +71,10 @@ internal suspend fun apiCall(isLogin: Boolean = false, block: suspend () -> Http
 /** What a request stopped by Cloudflare Access fails with, on any gateway call. */
 const val ACCESS_BLOCKED =
     "Cloudflare stopped the request before it reached Hermes. If Cloudflare Access protects this address, check its service token."
+
+/** What a request stopped by Pangolin after sending a resource access token fails with, on any gateway call. */
+const val PANGOLIN_ACCESS_BLOCKED =
+    "Invalid Pangolin access token. Check the Token ID and Token Secret for this gateway."
 
 private val HttpResponse.isJson: Boolean get() = contentType()?.match(ContentType.Application.Json) == true
 

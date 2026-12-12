@@ -365,6 +365,7 @@
     <string name="check_not_hermes_status">Algo respondeu em %1$s (HTTP %2$s), mas não um painel do Hermes.</string>
     <string name="check_access_token_refused">O Cloudflare Access recusou o token de serviço deste Gateway (HTTP %1$s).</string>
     <string name="check_access_blocked">O Cloudflare Access barrou a solicitação antes que chegasse ao Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Token de acesso do Pangolin inválido (HTTP %1$s).</string>
     <string name="check_unreachable">Não foi possível acessar %1$s: %2$s</string>
     <string name="check_fix_sign_in_again">Entre de novo.</string>
     <string name="check_fix_sign_in_password_or_browser">Entre de novo, com a senha do painel ou no navegador.</string>
@@ -382,6 +383,7 @@
     <string name="check_fix_dashboard_port">Use a porta do próprio painel, 9119 por padrão. Atrás de um proxy, verifique se ele encaminha ao painel.</string>
     <string name="check_fix_check_access_token">Verifique o Client ID e o Client Secret, e se o aplicativo do Access tem uma política Service Auth que inclua este token.</string>
     <string name="check_fix_add_access_token">Adicione um token de serviço do Cloudflare Access para este Gateway e dê ao aplicativo do Access uma política Service Auth que o inclua.</string>
+    <string name="check_fix_check_pangolin_token">Verifique o Token ID e o Token Secret do Pangolin, e se o token permite acesso a este recurso.</string>
     <string name="check_fix_loopback">Este endereço aponta para este celular, não para o servidor. Use o endereço local ou do Tailscale do servidor.</string>
     <string name="check_fix_tailscale">Ative o Tailscale neste celular e verifique se o servidor está on-line na mesma tailnet.</string>
     <string name="check_fix_https">Verifique se o domínio aponta para o servidor, se o certificado é válido e se o proxy encaminha ao painel.</string>

@@ -365,6 +365,7 @@
     <string name="check_not_hermes_status">Quelque chose a répondu à %1$s (HTTP %2$s), mais pas un tableau de bord Hermes.</string>
     <string name="check_access_token_refused">Cloudflare Access a refusé le jeton de service de ce Gateway (HTTP %1$s).</string>
     <string name="check_access_blocked">Cloudflare Access a arrêté la requête avant qu’elle n’atteigne Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Jeton d’accès Pangolin invalide (HTTP %1$s).</string>
     <string name="check_unreachable">Impossible de joindre %1$s : %2$s</string>
     <string name="check_fix_sign_in_again">Reconnectez-vous.</string>
     <string name="check_fix_sign_in_password_or_browser">Reconnectez-vous, avec le mot de passe du tableau de bord ou dans le navigateur.</string>
@@ -382,6 +383,7 @@
     <string name="check_fix_dashboard_port">Utilisez le port propre au tableau de bord, 9119 par défaut. Derrière un proxy, vérifiez qu’il transmet au tableau de bord.</string>
     <string name="check_fix_check_access_token">Vérifiez le Client ID et le Client Secret, et que l’application Access a une règle Service Auth qui inclut ce jeton.</string>
     <string name="check_fix_add_access_token">Ajoutez un jeton de service Cloudflare Access pour ce Gateway, et donnez à l’application Access une règle Service Auth qui l’inclut.</string>
+    <string name="check_fix_check_pangolin_token">Vérifiez le Token ID et le Token Secret Pangolin, et que le jeton autorise l’accès à cette ressource.</string>
     <string name="check_fix_loopback">Cette adresse désigne ce téléphone, pas le serveur. Utilisez plutôt l’adresse locale ou Tailscale du serveur.</string>
     <string name="check_fix_tailscale">Activez Tailscale sur ce téléphone et vérifiez que le serveur est en ligne dans le même tailnet.</string>
     <string name="check_fix_https">Vérifiez que le domaine pointe vers le serveur, que son certificat est valide et que le proxy transmet au tableau de bord.</string>

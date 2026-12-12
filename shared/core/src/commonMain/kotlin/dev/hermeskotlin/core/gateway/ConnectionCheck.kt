@@ -56,6 +56,7 @@ data class CheckNote(val kind: Kind, val args: List<String> = emptyList()) {
         NotHermesStatus,
         AccessTokenRefused,
         AccessBlocked,
+        PangolinTokenRefused,
         Unreachable,
 
         // Fixes.
@@ -75,6 +76,7 @@ data class CheckNote(val kind: Kind, val args: List<String> = emptyList()) {
         FixDashboardPort,
         FixCheckAccessToken,
         FixAddAccessToken,
+        FixCheckPangolinToken,
         FixLoopback,
         FixTailscale,
         FixHttps,
@@ -216,6 +218,10 @@ fun ProbeResult.toStageResult(): StageResult = when (this) {
     } else {
         StageResult.Failed(note(CheckNote.Kind.AccessBlocked, httpStatus.toString()), note(CheckNote.Kind.FixAddAccessToken))
     }
+    is ProbeResult.PangolinAccessBlocked -> StageResult.Failed(
+        note(CheckNote.Kind.PangolinTokenRefused, httpStatus.toString()),
+        note(CheckNote.Kind.FixCheckPangolinToken),
+    )
     is ProbeResult.Unreachable -> StageResult.Failed(note(CheckNote.Kind.Unreachable, url.toString(), reason), reachFix(url))
 }
 

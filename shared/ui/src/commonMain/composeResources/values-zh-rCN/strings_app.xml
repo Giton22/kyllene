@@ -362,6 +362,7 @@
     <string name="check_not_hermes_status">%1$s 上有响应（HTTP %2$s），但不是 Hermes 控制台。</string>
     <string name="check_access_token_refused">Cloudflare Access 拒绝了此网关的服务令牌（HTTP %1$s）。</string>
     <string name="check_access_blocked">Cloudflare Access 在请求到达 Hermes 之前拦截了它（HTTP %1$s）。</string>
+    <string name="check_pangolin_token_refused">Pangolin 访问令牌无效（HTTP %1$s）。</string>
     <string name="check_unreachable">无法访问 %1$s：%2$s</string>
     <string name="check_fix_sign_in_again">请重新登录。</string>
     <string name="check_fix_sign_in_password_or_browser">请重新登录，使用控制台密码或在浏览器中登录。</string>
@@ -379,6 +380,7 @@
     <string name="check_fix_dashboard_port">请使用控制台本身的端口，默认为 9119。如果在代理之后，请检查它是否转发到控制台。</string>
     <string name="check_fix_check_access_token">请检查 Client ID 和 Client Secret，以及 Access 应用是否有包含此令牌的 Service Auth 策略。</string>
     <string name="check_fix_add_access_token">请为此网关添加 Cloudflare Access 服务令牌，并为 Access 应用设置包含它的 Service Auth 策略。</string>
+    <string name="check_fix_check_pangolin_token">请检查 Pangolin 的 Token ID 和 Token Secret，以及此令牌是否允许访问该资源。</string>
     <string name="check_fix_loopback">此地址指向这台手机，而不是服务器。请使用服务器的局域网或 Tailscale 地址。</string>
     <string name="check_fix_tailscale">请在此手机上开启 Tailscale，并检查服务器是否在同一 tailnet 中在线。</string>
     <string name="check_fix_https">请检查域名是否指向服务器、证书是否有效，以及代理是否转发到控制台。</string>

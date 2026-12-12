@@ -371,6 +371,7 @@
     <string name="check_not_hermes_status">Something answered at %1$s (HTTP %2$s), but not a Hermes dashboard.</string>
     <string name="check_access_token_refused">Cloudflare Access turned down this gateway’s service token (HTTP %1$s).</string>
     <string name="check_access_blocked">Cloudflare Access stopped the request before it reached Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Invalid Pangolin access token (HTTP %1$s).</string>
     <string name="check_unreachable">Can’t reach %1$s: %2$s</string>
     <string name="check_fix_sign_in_again">Sign in again.</string>
     <string name="check_fix_sign_in_password_or_browser">Sign in again, with the dashboard password or in the browser.</string>
@@ -388,6 +389,7 @@
     <string name="check_fix_dashboard_port">Use the dashboard’s own port, 9119 by default. Behind a proxy, check that it forwards to the dashboard.</string>
     <string name="check_fix_check_access_token">Check the Client ID and Client Secret, and that the Access application has a Service Auth policy that includes this token.</string>
     <string name="check_fix_add_access_token">Add a Cloudflare Access service token for this gateway, and give the Access application a Service Auth policy that includes it.</string>
+    <string name="check_fix_check_pangolin_token">Check the Pangolin Token ID and Token Secret, and that the token allows access to this resource.</string>
     <string name="check_fix_loopback">This address points at this phone, not the server. Use the server’s local network or Tailscale address instead.</string>
     <string name="check_fix_tailscale">Turn on Tailscale on this phone, and check that the server is online in the same tailnet.</string>
     <string name="check_fix_https">Check that the domain points to the server, its certificate is valid, and the proxy forwards to the dashboard.</string>
