@@ -16,9 +16,14 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
-import dev.hermeskotlin.core.plugins.GenUiPage
+import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.plugins.GenUiApi
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -64,35 +69,39 @@ class ReplyContextMenuReadAloudTest {
     fun aReplyOfOnlyEmojiOffersNoReadAloudOnRightClick() = replyWithNothingToSay("👍 🎉")
 
     @Test
-    fun readAloudSpeaksProseWithoutTheRenderedGenUiReference() = runComposeUiTest {
-        var read: String? = null
-        val files = WidgetFiles(
-            identity = "fixture",
-            load = { error("No file preview") },
-            download = { error("No file download") },
-            loadGenUi = { GenUiPage.Missing },
-        )
-        setContent {
-            HermesTheme(ColorScheme.Dark) {
-                CompositionLocalProvider(LocalDesktopLayout provides true, LocalWidgetFiles provides files) {
-                    Box(Modifier.width(420.dp).testTag("reply")) {
-                        AssistantReply(
-                            message = ChatMessage.Assistant(key = "reply", text = "Here is the board.\n\n::blocks{id=\"7f3a09bc\"}"),
-                            onBranch = {},
-                            onRegenerate = {},
-                            last = true,
-                            onReadAloud = { read = it },
-                        )
+    fun readAloudSpeaksProseWithoutTheRenderedGenUiReference() =
+        createHttpClient(MockEngine { respond("", HttpStatusCode.NotFound) }).use { client ->
+            runComposeUiTest {
+                var read: String? = null
+                val files = WidgetFiles(
+                    identity = "fixture",
+                    load = { error("No file preview") },
+                    download = { error("No file download") },
+                    genUi = GenUiBoardSource(GenUiApi(client), GatewayUrl.parse("https://fixture.example"), null),
+                )
+                setContent {
+                    HermesTheme(ColorScheme.Dark) {
+                        CompositionLocalProvider(LocalDesktopLayout provides true, LocalWidgetFiles provides files) {
+                            Box(Modifier.width(420.dp).testTag("reply")) {
+                                AssistantReply(
+                                    message = ChatMessage.Assistant(key = "reply", text = "Here is the board.\n\n::blocks{id=\"7f3a09bc\"}"),
+                                    onBranch = {},
+                                    onRegenerate = {},
+                                    last = true,
+                                    onReadAloud = { read = it },
+                                )
+                            }
+                        }
                     }
                 }
+
+                onNodeWithContentDescription("More").performClick()
+                onNodeWithText("Read aloud").performClick()
+                waitForIdle()
+                assertEquals("Here is the board.", read)
             }
         }
 
-        onNodeWithContentDescription("More").performClick()
-        onNodeWithText("Read aloud").performClick()
-        waitForIdle()
-        assertEquals("Here is the board.", read)
-    }
 
     @Test
     fun aReplyWithWordsOffersReadAloudOnRightClick() = runComposeUiTest {

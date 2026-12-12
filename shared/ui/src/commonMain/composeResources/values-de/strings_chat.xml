@@ -88,6 +88,11 @@
     <string name="chat_widget_empty">Dieses Widget ist leer.</string>
     <string name="chat_widget_slow">Das Widget hat zu lange zum Laden gebraucht.</string>
     <string name="chat_widget_unreadable">Dieses Widget ließ sich nicht lesen.</string>
+    <string name="chat_genui_reload">Board neu laden</string>
+    <string name="chat_genui_original">Zurück zum ursprünglichen Board</string>
+    <string name="chat_genui_copy_markdown">Aktuelles Markdown kopieren</string>
+    <string name="chat_genui_copy_current">Aktuelles Markdown kopieren (v%1$d)</string>
+    <string name="chat_genui_copy_revision">Markdown kopieren (v%1$d)</string>
     <string name="chat_genui_unavailable">Dieses GenUI-Board ist nicht verfügbar.</string>
     <string name="chat_widget_not_loaded">Dieses Widget ließ sich nicht vom Gateway laden.</string>
     <string name="chat_widget_not_fetched">Dieses Widget ließ sich nicht vom Gateway abrufen.</string>

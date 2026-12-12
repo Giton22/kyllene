@@ -24,7 +24,7 @@ sealed interface GenUiPage {
 }
 
 /** The Hermes GenUI standalone board page, fetched with the owning gateway's authenticated client. */
-class GenUiApi(private val client: HttpClient) {
+class GenUiApi(internal val client: HttpClient) {
 
     suspend fun page(url: GatewayUrl, profile: String?, boardId: String): GenUiPage {
         if (!boardIdPattern.matches(boardId)) return GenUiPage.Failed

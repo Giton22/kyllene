@@ -88,6 +88,11 @@
     <string name="chat_widget_empty">Ez a widget üres.</string>
     <string name="chat_widget_slow">A widget túl sokáig töltött.</string>
     <string name="chat_widget_unreadable">Ez a widget nem olvasható.</string>
+    <string name="chat_genui_reload">Tábla újratöltése</string>
+    <string name="chat_genui_original">Vissza az eredeti táblához</string>
+    <string name="chat_genui_copy_markdown">Aktuális Markdown másolása</string>
+    <string name="chat_genui_copy_current">Aktuális Markdown másolása (v%1$d)</string>
+    <string name="chat_genui_copy_revision">Markdown másolása (v%1$d)</string>
     <string name="chat_genui_unavailable">Ez a GenUI-tábla nem érhető el.</string>
     <string name="chat_widget_not_loaded">Nem sikerült betölteni ezt a widgetet a Gatewayről.</string>
     <string name="chat_widget_not_fetched">Nem sikerült lekérni ezt a widgetet a Gatewayről.</string>
