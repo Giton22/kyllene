@@ -2754,17 +2754,30 @@ class ChatSession(
 
     /** Sets the reasoning effort ([effort] `none` turns thinking off) for this chat only. */
     suspend fun setReasoningEffort(effort: String) =
-        setLive({ it.copy(reasoningEffort = effort, reasoningRevision = it.reasoningRevision + 1) }) {
+        setLive(
+            apply = { it.copy(reasoningEffort = effort, reasoningRevision = it.reasoningRevision + 1) },
+            rollback = { current, previous ->
+                if (current.reasoningRevision == previous.reasoningRevision + 1) current.copy(reasoningEffort = previous.reasoningEffort)
+                else current
+            },
+        ) {
             configSet("reasoning", JsonPrimitive(effort))
         }
 
     /** Turns the priority tier on or off for this chat only. */
-    suspend fun setFast(fast: Boolean) = setLive({ it.copy(fast = fast) }) {
+    suspend fun setFast(fast: Boolean) = setLive(
+        apply = { it.copy(fast = fast) },
+        rollback = { current, previous -> if (current.fast == fast) current.copy(fast = previous.fast) else current },
+    ) {
         configSet("fast", JsonPrimitive(if (fast) "fast" else "normal"))
     }
 
     /** Applies [apply] at once and sends it with [call] when the chat is live; rolls back on failure. */
-    private suspend fun setLive(apply: (ChatState) -> ChatState, call: suspend () -> Unit) {
+    private suspend fun setLive(
+        apply: (ChatState) -> ChatState,
+        rollback: (ChatState, ChatState) -> ChatState,
+        call: suspend () -> Unit,
+    ) {
         val previous = _state.value
         _state.update(apply)
         if (!rowExists && previous.runtimeSessionId == null) return
@@ -2773,7 +2786,7 @@ class ChatSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            _state.update { it.copy(reasoningEffort = previous.reasoningEffort, fast = previous.fast, error = e.message ?: "Couldn't change the setting.") }
+            _state.update { rollback(it, previous).copy(error = e.message ?: "Couldn't change the setting.") }
         }
     }
 
