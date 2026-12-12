@@ -276,6 +276,7 @@ internal fun ChatState.withInfo(info: JsonObject?): ChatState {
         reasoningEffort = info.string("reasoning_effort")?.let { it.ifBlank { null } } ?: reasoningEffort.takeIf { "reasoning_effort" !in info },
         reasoningRevision = if ("reasoning_effort" in info) reasoningRevision + 1 else reasoningRevision,
         fast = info.boolean("fast") ?: fast,
+        fastRevision = if (info.boolean("fast") != null) fastRevision + 1 else fastRevision,
         yolo = info.boolean("yolo") ?: yolo,
         usage = SessionUsage.parse(info["usage"] as? JsonObject) ?: usage,
     )

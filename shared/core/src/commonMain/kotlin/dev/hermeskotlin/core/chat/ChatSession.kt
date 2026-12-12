@@ -2797,8 +2797,10 @@ class ChatSession(
 
     /** Turns the priority tier on or off for this chat only. */
     suspend fun setFast(fast: Boolean) = setLive(
-        apply = { it.copy(fast = fast) },
-        rollback = { current, previous -> if (current.fast == fast) current.copy(fast = previous.fast) else current },
+        apply = { it.copy(fast = fast, fastRevision = it.fastRevision + 1) },
+        rollback = { current, previous ->
+            if (current.fastRevision == previous.fastRevision + 1) current.copy(fast = previous.fast) else current
+        },
     ) {
         configSet("fast", JsonPrimitive(if (fast) "fast" else "normal"))
     }
@@ -2809,8 +2811,7 @@ class ChatSession(
         rollback: (ChatState, ChatState) -> ChatState,
         call: suspend () -> Unit,
     ) {
-        val previous = _state.value
-        _state.update(apply)
+        val previous = _state.getAndUpdate(apply)
         if (!rowExists && previous.runtimeSessionId == null) return
         try {
             call()

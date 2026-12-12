@@ -260,6 +260,7 @@ data class ChatState(
     val reasoningRevision: Long = 0,
     /** Priority tier on; null until the gateway reports it. */
     val fast: Boolean? = null,
+    val fastRevision: Long = 0,
     /**
      * The profile's tier (`config.get fast` without a session): priority on or off, shown until the chat has its own
      * [fast]. Never sent: a new session that isn't told a tier inherits the profile's.

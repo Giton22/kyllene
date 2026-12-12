@@ -2797,6 +2797,22 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aLateFastFailureKeepsTheLatestAcceptedPick() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","info":{"fast":false}}""",
+        ))
+        gateway.answer = { call -> if (call.method == "config.set") null else "{}" }
+        val change = async { chat.setFast(true) }
+        val request = transport.awaitSent { it.isCall("config.set") }
+        gateway.answer = { "{}" }
+        chat.setFast(false)
+        chat.setFast(true)
+        transport.push("""{"jsonrpc":"2.0","id":${request["id"]},"error":{"code":4001,"message":"Unavailable"}}""")
+        change.await()
+        assertEquals(true, chat.state.value.fast)
+    }
+
+    @Test
     fun aLateReasoningFailureKeepsTheAcceptedFastSetting() = runTest {
         val results = mapOf(
             "session.resume" to """{"session_id":"rt1","info":{"reasoning_effort":"low","fast":false}}""",
