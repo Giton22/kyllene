@@ -57,6 +57,7 @@ class ScheduledViewModelTest {
     private val created = mutableListOf<String>()
     /** Holds a create until completed, so a test can act while the save is in flight. */
     private var createGate: CompletableDeferred<Unit>? = null
+    private val deleteGate = CompletableDeferred<Unit>()
     private var createStatus = HttpStatusCode.OK
     private var createdQuery: String? = null
     private var createdBody: String? = null
@@ -79,6 +80,12 @@ class ScheduledViewModelTest {
                         respond("""{"detail":"Gateway is busy"}""", createStatus, json)
                     }
                 }
+                request.method == HttpMethod.Delete -> {
+                    deleteGate.await()
+                    respond("{}", HttpStatusCode.OK, json)
+                }
+                request.url.encodedPath == "/api/cron/jobs/r2/runs" ->
+                    respond("""{"runs":[{"id":"run2","source":"cron","started_at":1700000000}]}""", HttpStatusCode.OK, json)
                 request.method == HttpMethod.Put -> {
                     updatedBody = request.body.toByteArray().decodeToString()
                     respond("""{"id":"a1","name":"Briefing","prompt":"Brief me","schedule":{"kind":"cron","expr":"0 9 * * *"}}""", HttpStatusCode.OK, json)
@@ -108,6 +115,24 @@ class ScheduledViewModelTest {
         {"id":"r3","name":"Somebody else's","prompt":"y","profile":"researcher","schedule":{"kind":"cron","expr":"0 9 * * *"}},
         {"id":"a1","name":"Briefing","prompt":"Brief me","profile":"default","schedule":{"kind":"cron","expr":"0 9 * * *"}}
     ]"""
+
+    @Test
+    fun deletingOneJobKeepsTheNextJobAndItsRunsOpen() = runTest(dispatcher) {
+        jobsBody = routinesBody
+        val vm = viewModel()
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.openJob("a1")
+        vm.deleteJob()
+        vm.openJob("r2")
+        vm.state.first { !it.runsLoading }
+        assertEquals("run2", vm.state.value.runs.single().id)
+        deleteGate.complete(Unit)
+        val state = vm.state.first { !it.busy }
+        assertFalse(state.jobs.any { it.id == "a1" })
+        assertEquals("r2", state.openJobId)
+        assertEquals("run2", state.runs.single().id)
+    }
 
     @Test
     fun previousGatewayCannotReplaceCurrentJobs() = runTest(dispatcher) {
