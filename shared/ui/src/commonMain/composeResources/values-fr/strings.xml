@@ -33,6 +33,8 @@
     <string name="settings_opaque_composer_detail">Ajoute un fond opaque derrière la zone de saisie du chat pour faciliter la lecture.</string>
     <string name="settings_section_chat">Conversation</string>
     <string name="settings_section_voice">Voix</string>
+    <string name="settings_system_calling">Commandes d’appel Android</string>
+    <string name="settings_system_calling_detail">Contrôlez les appels GPT-Live avec Android Auto, Wear OS et les casques Bluetooth.</string>
     <string name="settings_section_notifications">Notifications</string>
     <string name="settings_section_phone">Téléphone</string>
     <string name="settings_section_privacy">Confidentialité</string>
@@ -347,6 +349,10 @@
     <string name="managed_update_restart_title">Redémarrer Kyllene ?</string>
     <string name="managed_update_restart_warning">Terminez les appels et enregistrez votre travail. Le redémarrage ferme toutes les fenêtres ; les modifications et pièces jointes non enregistrées risquent d’être perdues.</string>
     <string name="managed_update_restart_now">Redémarrer maintenant</string>
+    <string name="voice_muted_by_android">Micro coupé par Android</string>
+    <string name="voice_muted_in_kyllene">Micro coupé dans Kyllene</string>
+    <string name="voice_error_system_activation">Android n’a pas pu activer l’appel. Réessaie.</string>
+    <string name="voice_error_system_pickup_timeout">Le délai de connexion de l’appel a expiré. Réessayez.</string>
     <string name="plugin_notifications_what_desktop">Il surveille les conversations de vos bots et envoie chaque nouvelle réponse à cet ordinateur, chiffrée de bout en bout via ntfy.sh, tant que Kyllene est en cours d’exécution.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Recevez des nouvelles de vos bots même hors du réseau de votre Gateway, chiffrées de bout en bout via ntfy.sh. Installe le plugin herald-push sur le Gateway. La réception fonctionne tant que Kyllene est en cours d’exécution.</string>
     <string name="settings_live_updates">Mises à jour en direct</string>

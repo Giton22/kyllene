@@ -33,6 +33,8 @@
     <string name="settings_opaque_composer_detail">Add a solid background behind the chat composer to make it easier to read.</string>
     <string name="settings_section_chat">Chat</string>
     <string name="settings_section_voice">Voice</string>
+    <string name="settings_system_calling">Android call controls</string>
+    <string name="settings_system_calling_detail">Use Android Auto, Wear OS, and Bluetooth headsets to control GPT-Live calls.</string>
     <string name="settings_section_notifications">Notifications</string>
     <string name="settings_section_phone">Phone</string>
     <string name="settings_section_privacy">Privacy</string>
@@ -347,6 +349,10 @@
     <string name="managed_update_restart_title">Restart Kyllene?</string>
     <string name="managed_update_restart_warning">Finish calls and save your work. Restart closes all windows; unsaved changes and attachments may be lost.</string>
     <string name="managed_update_restart_now">Restart now</string>
+    <string name="voice_muted_by_android">Muted by Android</string>
+    <string name="voice_muted_in_kyllene">Muted in Kyllene</string>
+    <string name="voice_error_system_activation">Android could not activate the call. Try again.</string>
+    <string name="voice_error_system_pickup_timeout">The call timed out while connecting. Try again.</string>
 
     <!-- Desktop push reception. -->
     <string name="plugin_notifications_what_desktop">It watches your bots' chats and sends each new reply to this computer while Kyllene is running, end-to-end encrypted through ntfy.sh.</string>

@@ -21,6 +21,7 @@ import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
 import dev.hermeskotlin.core.voice.SpokenAudio
 import dev.hermeskotlin.core.voice.VoiceActivity
+import dev.hermeskotlin.core.voice.LiveSystemCall
 import dev.hermeskotlin.core.voice.VoiceKeepAlive
 import dev.hermeskotlin.core.voice.VoiceRecorder
 import kotlinx.coroutines.CoroutineDispatcher
@@ -51,7 +52,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import dev.hermeskotlin.core.wear.CallChat
 import dev.hermeskotlin.ui.JvmOnly
+import dev.hermeskotlin.ui.calls.resolveWhileCallIsPresent
+import kotlinx.coroutines.async
+import kotlin.test.assertNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -60,6 +65,8 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import dev.hermeskotlin.ui.resources.Res
 import dev.hermeskotlin.ui.resources.voice_error_live_vendor
+import dev.hermeskotlin.ui.resources.voice_muted_by_android
+import dev.hermeskotlin.ui.resources.voice_muted_in_kyllene
 import org.jetbrains.compose.resources.getString
 
 class LiveConversationTest {
@@ -171,13 +178,26 @@ class LiveConversationTest {
         override suspend fun play(audio: SpokenAudio) = Unit
     }
 
-    private fun http(mode: String, offers: MutableList<String>, testDispatcher: CoroutineDispatcher? = null) = createHttpClient(
+    private fun http(
+        mode: String,
+        offers: MutableList<String>,
+        testDispatcher: CoroutineDispatcher? = null,
+        beforeLiveStatus: suspend () -> Unit = {},
+        beforeVoiceConfig: suspend () -> Unit = {},
+    ) = createHttpClient(
         MockEngine(MockEngineConfig().apply {
             testDispatcher?.let { dispatcher = it }
             addHandler { request ->
                 when (request.url.encodedPath) {
                     "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
-                    "/api/audio/voice-live/status" -> respond("""{"ok":true,"mode":"$mode","available":true,"reason":null,"model":"gpt-live-1","voice":"marin"}""", HttpStatusCode.OK, json)
+                    "/api/audio/voice-live/status" -> {
+                        beforeLiveStatus()
+                        respond("""{"ok":true,"mode":"$mode","available":true,"reason":null,"model":"gpt-live-1","voice":"marin"}""", HttpStatusCode.OK, json)
+                    }
+                    "/api/config" -> {
+                        beforeVoiceConfig()
+                        respond("""{"ok":true}""", HttpStatusCode.OK, json)
+                    }
                     "/api/audio/voice-live/session" -> {
                         offers += request.body.toByteArray().decodeToString()
                         respond("""{"ok":true,"session":{"id":"live-1"},"transport":{"type":"webrtc","sdp":"v=0 answer\r\n"}}""", HttpStatusCode.OK, json)
@@ -213,6 +233,287 @@ class LiveConversationTest {
         assertSame(output, voice.chat.first { it.live && it.phase == VoicePhase.Listening }.audioOutput)
         voice.stopChat()
         assertNull(voice.chat.first { it.phase == VoicePhase.Off }.audioOutput)
+    }
+
+    @Test
+    fun systemMuteAndHangupUseTheSameLiveSessionAsCaptions() = runTest {
+        val client = http("gpt-live", mutableListOf())
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        session.start()
+        val appOutput = object : LiveAudioOutput {
+            override val state = MutableStateFlow(LiveAudioRoutes())
+            override suspend fun select(id: Int) = false
+        }
+        val telecomOutput = object : LiveAudioOutput {
+            override val state = MutableStateFlow(LiveAudioRoutes(listOf(
+                dev.hermeskotlin.core.voice.LiveAudioRoute(1, dev.hermeskotlin.core.voice.LiveAudioRouteKind.Earpiece),
+                dev.hermeskotlin.core.voice.LiveAudioRoute(2, dev.hermeskotlin.core.voice.LiveAudioRouteKind.Speaker),
+            ), selectedId = 1))
+            override suspend fun select(id: Int) = id == 2
+        }
+        val call = FakeCall(audioOutput = appOutput)
+        lateinit var mute: (Boolean) -> Unit
+        lateinit var end: () -> Unit
+        var active = false
+        var released = false
+        val keeper = object : VoiceKeepAlive {
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = true
+            override fun release() = Unit
+            override suspend fun registerLiveCall(name: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall {
+                assertEquals("Fixture", name)
+                mute = onMute
+                end = onEnd
+                return object : LiveSystemCall {
+                    override val audioOutput = telecomOutput
+                    override suspend fun activate() { active = true }
+                    override fun close() { released = true }
+                }
+            }
+        }
+        val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope, keepAlive = keeper) { call }
+        voice.startChat(session, gateway, "work", callName = "Fixture")
+        voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        call.receive("""{"type":"error","error":{"message":"A test error"}}""")
+        runCurrent()
+        assertFalse(active)
+        call.receive("""{"type":"session.started"}""")
+        runCurrent()
+        assertTrue(active)
+        assertSame(telecomOutput, voice.chat.value.audioOutput)
+        mute(true)
+        voice.toggleMute()
+        assertTrue(voice.chat.value.muted)
+        call.receive("""{"type":"session.output_transcript.delta","delta":"Still here."}""")
+        assertTrue(voice.chat.first { it.caption == "Still here." }.muted)
+        mute(false)
+        call.receive("""{"type":"session.input_transcript.delta","delta":"I am back."}""")
+        assertFalse(voice.chat.first { it.caption == "I am back." }.muted)
+        voice.toggleMute()
+        assertEquals(Res.string.voice_muted_in_kyllene, muteStatus(voice.chat.value))
+        mute(true)
+        assertEquals(Res.string.voice_muted_by_android, muteStatus(voice.chat.value))
+        mute(false)
+        assertTrue(voice.chat.value.muted)
+        assertEquals(Res.string.voice_muted_in_kyllene, muteStatus(voice.chat.value))
+        voice.toggleMute()
+        assertFalse(voice.chat.value.muted)
+        end()
+        runCurrent()
+        assertTrue(call.closed)
+        assertTrue(released)
+    }
+
+    @Test
+    fun endingAnIncomingSystemCallCancelsItsSuspendedChatLookup() = runTest {
+        val incoming = MutableStateFlow<String?>("ring")
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val result = async {
+            resolveWhileCallIsPresent("ring", incoming) {
+                try {
+                    started.complete(Unit)
+                    awaitCancellation()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+        }
+
+        started.await()
+        incoming.value = "another-call"
+        assertNull(result.await())
+        assertTrue(cancelled.isCompleted)
+        assertNull(resolveWhileCallIsPresent<CallChat>("ring", incoming) { error("Call already gone") })
+        assertEquals(CallChat.Failed("Test"), resolveWhileCallIsPresent("another-call", incoming) {
+            CallChat.Failed("Test")
+        })
+    }
+
+    @Test
+    @JvmOnly
+    fun rejectedOutgoingSystemActivationClosesVoiceAndTelecom() = runTest {
+        rejectedSystemActivationClosesVoiceAndTelecom(incoming = false)
+    }
+
+    @Test
+    @JvmOnly
+    fun rejectedIncomingSystemActivationClosesVoiceAndTelecom() = runTest {
+        rejectedSystemActivationClosesVoiceAndTelecom(incoming = true)
+    }
+
+    private suspend fun TestScope.rejectedSystemActivationClosesVoiceAndTelecom(incoming: Boolean) {
+        val client = http("gpt-live", mutableListOf())
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        session.start()
+        val call = FakeCall()
+        var released = false
+        val registration = object : LiveSystemCall {
+            override suspend fun activate() = error("Platform rejected activation")
+            override fun close() { released = true }
+        }
+        val keeper = object : VoiceKeepAlive {
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = true
+            override fun release() = Unit
+            override suspend fun registerLiveCall(name: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit) =
+                registration.also { assertFalse(incoming) }
+            override suspend fun attachIncomingLiveCall(id: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit) =
+                registration.also { assertEquals("ring", id); assertTrue(incoming) }
+        }
+        val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope, keepAlive = keeper) { call }
+        var answers = 0
+        voice.startChat(session, gateway, "work", incomingSystemCallId = "ring".takeIf { incoming }, onIncomingReady = { answers++ })
+        voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        call.receive("""{"type":"session.started"}""")
+
+        val ended = voice.chat.first { it.phase == VoicePhase.Off }
+        assertTrue(ended.error?.isNotBlank() == true)
+        assertTrue(call.closed)
+        assertTrue(released)
+        assertEquals(0, answers)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun answeredIncomingCallUsesItsExistingSystemConnection() = runTest {
+        val client = http("gpt-live", mutableListOf())
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        session.start()
+        val call = FakeCall()
+        lateinit var disconnect: () -> Unit
+        var activated = false
+        var closed = false
+        val keeper = object : VoiceKeepAlive {
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = true
+            override fun release() = Unit
+            override suspend fun registerLiveCall(name: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall =
+                error("Answering an existing call must not place an outgoing call")
+
+            override suspend fun attachIncomingLiveCall(id: String, onMute: (Boolean) -> Unit, onEnd: () -> Unit): LiveSystemCall {
+                assertEquals("incoming-1", id)
+                disconnect = onEnd
+                return object : LiveSystemCall {
+                    override suspend fun activate() { activated = true }
+                    override fun close() { closed = true }
+                }
+            }
+        }
+        val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope, keepAlive = keeper) { call }
+        var answers = 0
+        voice.startChat(session, gateway, null, opener = CallReason("A question"), incomingSystemCallId = "incoming-1",
+            onIncomingReady = { answers++ })
+        voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        assertFalse(activated)
+        assertEquals(0, answers)
+        call.receive("""{"type":"session.started"}""")
+        runCurrent()
+        assertTrue(activated)
+        disconnect()
+        runCurrent()
+        assertTrue(call.closed)
+        assertTrue(closed)
+        assertEquals(1, answers)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun answeredIncomingCallFallsBackToChainedOnlyIfTheSystemCallStillExists() = runTest {
+        val client = http("chained", mutableListOf(), StandardTestDispatcher(testScheduler))
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        val handedOff = mutableListOf<String>()
+        val keeper = object : VoiceKeepAlive {
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = true
+            override fun release() = Unit
+            override suspend fun handOffIncomingCallToApp(id: String): Boolean {
+                handedOff += id
+                return id == "answered"
+            }
+        }
+        var recordings = 0
+        val recorder = object : VoiceRecorder {
+            override suspend fun record(activity: VoiceActivity, onLevel: (Float) -> Unit, onSpeech: () -> Unit): Recording {
+                recordings++
+                awaitCancellation()
+            }
+            override fun finish() = Unit
+        }
+        val voice = VoiceController(AudioApi(client), recorder, Silent, backgroundScope, backgroundScope, keepAlive = keeper) {
+            error("Chained voice must not create a live call")
+        }
+
+        var answers = 0
+        voice.startChat(session, gateway, null, incomingSystemCallId = "ended", onIncomingReady = { answers++ })
+        runCurrent()
+        assertEquals(VoicePhase.Off, voice.chat.value.phase)
+        assertEquals(0, recordings)
+        assertEquals(0, answers)
+
+        voice.startChat(session, gateway, null, incomingSystemCallId = "answered", onIncomingReady = { answers++ })
+        runCurrent()
+        assertEquals(VoicePhase.Listening, voice.chat.value.phase)
+        assertFalse(voice.chat.value.live)
+        assertEquals(listOf("ended", "answered"), handedOff)
+        assertEquals(1, recordings)
+        assertEquals(1, answers)
+        voice.stopChat()
+    }
+
+    @Test
+    fun hangupDuringLiveStatusCancelsTheLookupWithoutAnswering() = runTest {
+        hangupDuringVoiceSetupLookup(checkingLiveStatus = true)
+    }
+
+    @Test
+    fun hangupDuringChainedSettingsCancelsTheLookupWithoutAnswering() = runTest {
+        hangupDuringVoiceSetupLookup(checkingLiveStatus = false)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.hangupDuringVoiceSetupLookup(checkingLiveStatus: Boolean) {
+        val lookupStarted = CompletableDeferred<Unit>()
+        val lookupCancelled = CompletableDeferred<Unit>()
+        val waitForHangup: suspend () -> Unit = {
+            lookupStarted.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                lookupCancelled.complete(Unit)
+            }
+        }
+        val client = http(if (checkingLiveStatus) "gpt-live" else "chained", mutableListOf(), StandardTestDispatcher(testScheduler),
+            beforeLiveStatus = { if (checkingLiveStatus) waitForHangup() },
+            beforeVoiceConfig = { if (!checkingLiveStatus) waitForHangup() })
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        val incoming = MutableStateFlow<String?>("incoming")
+        val keeper = object : VoiceKeepAlive {
+            override val incomingLiveCall = incoming
+            override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = true
+            override fun release() = Unit
+            override suspend fun handOffIncomingCallToApp(id: String): Boolean =
+                error("An ended call must not hand off to chained audio")
+        }
+        var answers = 0
+        val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope, keepAlive = keeper) {
+            error("An ended call must not open a transport")
+        }
+        voice.startChat(session, gateway, null, incomingSystemCallId = "incoming", onIncomingReady = { answers++ })
+        lookupStarted.await()
+        runCurrent()
+        incoming.value = null
+        voice.chat.first { it.phase == VoicePhase.Off }
+        assertTrue(lookupCancelled.isCompleted)
+        assertEquals(0, answers)
+        assertNull(voice.chat.value.error)
     }
 
     /** One call at a time, app-wide: a live call started on another screen ends this one, and connects after it closed. */

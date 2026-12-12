@@ -167,10 +167,13 @@ android {
     }
 }
 
+val fullDevImplementation by configurations.creating
+
 dependencies {
     implementation(projects.shared.ui)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.telecom)
     // Links in replies open in a Custom Tab; App lock asks through BiometricPrompt (needs a FragmentActivity).
     implementation(libs.androidx.browser)
     implementation(libs.androidx.biometric)
@@ -183,6 +186,7 @@ dependencies {
     // The Pebble companion's link to Kyllene's Pebble watchapp (pebbleApp), through the Pebble phone app.
     implementation(libs.pebblekit2.client)
     debugImplementation(libs.compose.ui.tooling)
+    fullDevImplementation(libs.androidx.car.app)
     testImplementation(libs.junit4)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
