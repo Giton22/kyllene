@@ -140,7 +140,7 @@ fun TodoPanel(todos: TodoList?, live: Boolean, hazeState: HazeState, onDismiss: 
         enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
     ) {
-        (todos ?: shown)?.let { list ->
+        (if (visible) todos else shown)?.let { list ->
             Panel(list, live = live || settling, hazeState, onDismiss)
         }
     }
