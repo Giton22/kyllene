@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
@@ -1341,6 +1342,47 @@ class ChatViewModelTest {
         vm.open(first)
         runCurrent()
         assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
+    fun aRefusedResendReturnsOnlyToTheOriginalChat() = runTest(dispatcher) {
+        var firstSend = true
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath.endsWith("/messages")) respond("{}", HttpStatusCode.ServiceUnavailable, json)
+            else null
+        }, answer = { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> if (firstSend) {
+                    firstSend = false
+                    error("Connection lost")
+                } else ReadyGateway.HOLD
+                else -> null
+            }
+        })
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val first = ChatTarget(gateway, "s1", "First", profile = "work")
+        vm.open(first)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.send(null)
+        val key = vm.state.first { state ->
+            state.messages.any { it is ChatMessage.User && it.check == SendCheck.Unknown }
+        }.messages.filterIsInstance<ChatMessage.User>().single().key
+        vm.resend(key)
+        runCurrent()
+        val calls = sent.map { Json.parseToJsonElement(it).jsonObject }.filter { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        assertEquals(2, calls.size)
+        vm.open(first.copy(storedSessionId = "s2"))
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("second")
+        socket!!.push("""{"jsonrpc":"2.0","id":${calls.last()["id"]},"error":{"code":4001,"message":"refused"}}""")
+        runCurrent()
+        assertEquals("second", vm.composer.text.toString())
+        vm.open(first)
+        runCurrent()
+        assertEquals("first", vm.composer.text.toString())
     }
 
     @Test

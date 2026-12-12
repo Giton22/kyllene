@@ -1660,7 +1660,7 @@ class ChatViewModel(
         val chat = session.value ?: return
         viewModelScope.launch {
             // Not sent again after all: the text waits in the composer like any failed send.
-            chat.resend(key)?.let(::giveBack)
+            chat.resend(key)?.let { returnDraft(chat, it) }
         }
     }
 
