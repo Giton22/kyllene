@@ -34,33 +34,38 @@ class AssistantScreenHoldTest {
 
     @Test
     fun listeningHoldsTheScreen() {
-        assertTrue(holdsScreen(listening = true, ChatState(), lost))
+        assertTrue(holdsScreen(listening = true, sending = false, ChatState(), lost))
     }
 
     @Test
     fun aRunningTurnHoldsTheScreen() {
-        assertTrue(holdsScreen(listening = false, ChatState(running = true), connected))
+        assertTrue(holdsScreen(listening = false, sending = false, ChatState(running = true), connected))
     }
 
     @Test
     fun aTurnWaitingOnThePersonLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, ChatState(running = true, inputRequests = listOf(approval)), connected))
+        assertFalse(holdsScreen(listening = false, sending = false, ChatState(running = true, inputRequests = listOf(approval)), connected))
+    }
+
+    /** Dictation is over and the turn hasn't started: the question waits on its picture or on the gateway. */
+    @Test
+    fun aQuestionOnItsWayHoldsTheScreen() {
+        assertTrue(holdsScreen(listening = false, sending = true, ChatState(), connected))
     }
 
     @Test
-    fun theHoldComesBackOnceTheRequestIsAnswered() {
-        val waiting = ChatState(running = true, inputRequests = listOf(approval))
-        assertTrue(holdsScreen(listening = false, waiting.copy(inputRequests = emptyList()), connected))
+    fun aQuestionOnItsWayOverALostConnectionLetsTheScreenTimeOut() {
+        assertFalse(holdsScreen(listening = false, sending = true, ChatState(), lost))
     }
 
     @Test
     fun aLostConnectionLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, ChatState(running = true), lost))
+        assertFalse(holdsScreen(listening = false, sending = false, ChatState(running = true), lost))
     }
 
     @Test
     fun anIdlePanelLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, ChatState(), connected))
+        assertFalse(holdsScreen(listening = false, sending = false, ChatState(), connected))
     }
 
     private class SilentTransport : RpcTransport {
