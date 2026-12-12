@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.cache.OfflineCache
+import dev.hermeskotlin.core.cache.SavedSteer
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -843,6 +844,7 @@ class ChatSession(
             if (result.string("status") !in TURN_STARTING_STATUSES) ownTurnsPending = (ownTurnsPending - 1).coerceAtLeast(0)
             // The stored rows decide once the turn is over, so what shows matches the gateway's transcript.
             rewound = true
+            if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
             stashedTurnStartedAtMillis = null
             _state.update { state ->
                 val nextStart = state.turnStartedAtMillis ?: nowMillis()
@@ -1207,6 +1209,7 @@ class ChatSession(
             is SlashResult.Prefill -> {
                 result.notice?.takeIf { it.isNotBlank() }?.let { finishCommand(key, it.trim()) } ?: removeMessage(key)
                 // `/undo` took turns off the stored transcript; show it without them.
+                if (command.name == "undo") forgetLocalSteers()
                 if (rowExists) loadHistory()
                 result.message
             }
@@ -1258,6 +1261,7 @@ class ChatSession(
         // The authority hands back the prompt as typed (typed_prompt_content); a picture or file sent with it stays out.
         val content = (receipt?.get("target_message") as? JsonObject)?.get("content")
         val text = SessionMessage(role = "user", content = content).storedText
+        forgetLocalSteers()
         loadHistory()
         val turnWord = if (turns == 1) "turn" else "turns"
         val messageWord = if (count == 1) "message" else "messages"
@@ -2346,6 +2350,17 @@ class ChatSession(
         _state.update {
             it.copy(messages = it.messages + ChatMessage.User(key, trimmed, pending = true), keySeq = it.keySeq + 1, error = null)
         }
+        val afterRow = maxOf(
+            rows.maxOfOrNull { it.id ?: 0L } ?: 0L,
+            latestSavedRows?.first?.maxOfOrNull { it.id ?: 0L } ?: 0L,
+            _state.value.messages.maxOfOrNull { message ->
+                when (message) {
+                    is ChatMessage.User -> message.agentReactionRowId
+                    is ChatMessage.Assistant -> message.reactionRowId
+                    else -> null
+                } ?: message.firstStoredRowId() ?: 0L
+            } ?: 0L,
+        )
         val reply = try {
             steerOnGateway(client, runtimeId, trimmed, generation)
         } catch (e: CancellationException) {
@@ -2388,9 +2403,25 @@ class ChatSession(
         }
         _state.update { state ->
             // Like a correction: what streamed so far stays above it, the rest of the turn continues below.
-            state.copy(messages = state.messages.updateUser(key) { it.copy(pending = false) }).sealReplyBefore(key)
+            val accepted = state.messages.updateUser(key) {
+                val baseline = maxOf(afterRow, rows.lastPlainPromptId())
+                // Preserve the distinction from an already loaded, empty transcript across reopening.
+                val marker = if (baseline == 0L && !state.historyLoaded) BEFORE_HISTORY else baseline
+                it.copy(pending = false, steerAfter = marker, steerInTurn = state.running)
+            }
+            state.copy(messages = accepted.withoutStoredSteers(rows)).sealReplyBefore(key)
         }
+        saveSteers()
+        // Once Sent returns the chat may immediately close and cancel its scope.
+        saveJob?.join()
         return SendOutcome.Sent
+    }
+
+    private fun saveSteers() {
+        _state.value.storedSessionId?.let { id ->
+            val (saved, session) = latestSavedRows ?: (rows to rowsSessionId)
+            saveCopy(id, saved, session, steersOnly = true)
+        }
     }
 
     /**
@@ -3302,7 +3333,19 @@ class ChatSession(
             stashedTurnStartedAtMillis = null
             rebuiltToolIds = emptySet()
         }
-        _state.update { it.reduce(event, now, toolStartedAt) }
+        val endingSteers = event.type == "message.complete" && _state.value.messages.any { it is ChatMessage.User && it.steerInTurn }
+        val stoppedSteers = endingSteers && (event.payload as? JsonObject).string("status") == "interrupted"
+        _state.update { state ->
+            val next = state.reduce(event, now, toolStartedAt)
+            if (!endingSteers) next
+            else {
+                // Stop can discard an unread steer. Earlier turns may still be waiting for history.
+                next.copy(messages = next.messages.mapNotNull {
+                    if (it !is ChatMessage.User || !it.steerInTurn) it
+                    else if (stoppedSteers) null else it.copy(steerInTurn = false)
+                })
+            }
+        }
         when (event.type) {
             // Timed here, not on screen, so it ends on time even while the chat isn't showing. A notice that
             // replaced this one by the time it runs out has its own timer.
@@ -3349,7 +3392,9 @@ class ChatSession(
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
                 _state.update { it.copy(inputRequests = emptyList()) }
-                val reread = foreignTurn || rewound || stoppedUnnamed(event.payload as? JsonObject)
+                if (stoppedSteers) saveSteers()
+                // A steer already consumed before Stop can have a stored row even without a receipt.
+                val reread = foreignTurn || rewound || stoppedSteers || stoppedUnnamed(event.payload as? JsonObject)
                 // The receipt just named the prompt's row, so a reaction held during the turn can land now. One it
                 // didn't name is read from the transcript, by the read below when there is one.
                 landHeldReactions(now).takeUnless { reread }?.forEach { held -> scope.launch { loadHistory(reaction = held) } }
@@ -3445,8 +3490,14 @@ class ChatSession(
             _state.value.messages.none { it is ChatMessage.User && it.agentReactionRowId == reactionRow }
         ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && !_state.value.historyLoaded) {
             cache?.savedTranscript(gateway, profile, id)?.let { saved ->
+                if (saved.steers.isNotEmpty()) _state.update { state ->
+                    val restored = saved.steers.mapIndexed { index, steer ->
+                        ChatMessage.User("saved-steer-$index", steer.text, steerAfter = steer.afterRow)
+                    }
+                    state.copy(messages = restored + state.messages)
+                }
                 rows = saved.rows
                 rowsSessionId = saved.rowsSessionId
                 olderSkew = 0
@@ -3483,6 +3534,7 @@ class ChatSession(
                     saveJob?.cancel()
                     savedCopyKey = null
                     latestSavedRows = null
+                    forgetLocalSteers(deleted = true)
                     cache?.forgetChat(gateway, profile, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
@@ -3505,11 +3557,19 @@ class ChatSession(
         }
     }
 
+    private fun forgetLocalSteers(deleted: Boolean = false) {
+        _state.update { state ->
+            state.copy(messages = state.messages.filterNot { it is ChatMessage.User && it.steerAfter != null })
+        }
+        if (!deleted && savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
+    }
+
     private data class SavedCopyKey(
         val rowCount: Int,
         val newestRow: Long?,
         val reactions: List<Triple<Long?, String?, String?>>,
         val toolTimings: Map<String, ToolTiming>,
+        val steers: List<SavedSteer>,
     )
     private var savedCopyKey: SavedCopyKey? = null
     private var latestSavedRows: Pair<List<SessionMessage>, String?>? = null
@@ -3517,7 +3577,7 @@ class ChatSession(
     private val savedCopyRefreshMutex = Mutex()
 
     /** Writes [saved] as the device's copy of chat [id], off the history lock; a newer copy replaces one still being written. */
-    private fun saveCopy(id: String, saved: List<SessionMessage>, savedSessionId: String?) {
+    private fun saveCopy(id: String, saved: List<SessionMessage>, savedSessionId: String?, steersOnly: Boolean = false) {
         val cache = cache ?: return
         val retained = OfflineCache.transcriptWindow(saved)
         val reactions = retained.mapNotNull { row ->
@@ -3528,12 +3588,15 @@ class ChatSession(
         val ids = retained.asSequence().filter { it.role == "tool" }.mapNotNull { it.toolCallId }
             .groupingBy { it }.eachCount().filterValues { it == 1 }.keys
         val timing = _state.value.messages.observedToolTimings().filterKeys { it in ids }
-        val key = SavedCopyKey(retained.size, retained.lastOrNull()?.id, reactions, timing)
+        val steers = _state.value.messages.withoutStoredSteers(saved).mapNotNull { message ->
+            if (message is ChatMessage.User && message.steerAfter != null) SavedSteer(message.text, message.steerAfter) else null
+        }
+        val key = SavedCopyKey(retained.size, retained.lastOrNull()?.id, reactions, timing, steers)
         if (key == savedCopyKey) return
         savedCopyKey = key
         latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId, timing) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId, timing, steers, steersOnly) }
     }
 
     private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
@@ -3634,11 +3697,12 @@ class ChatSession(
                         // The live reply took in the turn's saved steps, which this page brings again.
                         messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
                             .withToolTimings(state.messages.observedToolTimings())
-                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored))
+                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
                             .withSavedStepsFolded(),
                         olderMessages = full,
                     )
                 }
+                if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
                 true
             }
         } finally {
@@ -3657,7 +3721,7 @@ class ChatSession(
         relaid: Boolean = false,
         cachedTimings: Map<String, ToolTiming> = emptyMap(),
         freshRows: Set<Long> = emptySet(),
-        shownBeforeRead: List<ChatMessage> = emptyList(),
+        shownBeforeRead: List<ChatMessage>? = null,
     ) = _state.update { state ->
         // Read again on each try of the update, so the one that lands says what the rows were laid out with.
         val startedAt = turnStart().also { rowsLaidOutFor = it }
@@ -3672,7 +3736,7 @@ class ChatSession(
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
             .withToolTimings(cachedTimings + state.messages.observedToolTimings())
-            .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead)
+            .keepShownAgentReactions(state.messages, freshRows, shownBeforeRead.orEmpty())
         // A prompt sent without a reply that the transcript now has arrived after all.
         val storedPrompts = stored.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }
         // Only the gateway's transcript says a prompt arrived; the saved copy is from before it.
@@ -3690,8 +3754,16 @@ class ChatSession(
                 else copies > 0
             }
         }
+        // A read already in flight when a steer was sent can bring the running prompt for the first time.
+        val pending = if (shownBeforeRead == null) unsettled else unsettled.map { message ->
+            if (message is ChatMessage.User && message.steerAfter != null &&
+                (message.steerAfter == BEFORE_HISTORY || shownBeforeRead.none { it.key == message.key })
+            ) {
+                message.copy(steerAfter = maxOf(message.steerAfter, rows.lastPlainPromptId()))
+            } else message
+        }
         // Moving live rows after the saved transcript can bring identical notices together.
-        val liveRows = unsettled.coalescingLiveNotices()
+        val liveRows = pending.withoutStoredSteers(rows).coalescingLiveNotices()
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
         val messages = (stored + liveRows).withSavedStepsFolded()
         // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
@@ -4701,6 +4773,52 @@ private fun List<ChatMessage>.withToolTimings(timings: Map<String, ToolTiming>):
     }
 }
 
+private const val BEFORE_HISTORY = -1L
+
+private fun List<SessionMessage>.lastPlainPromptId(): Long =
+    lastOrNull { it.role == "user" && it.displayKind.isNullOrEmpty() && it.id != null }?.id ?: 0L
+
+/** Hermes can combine consecutive steers in one row, or carry a leftover into a plain prompt. */
+private fun List<ChatMessage>.withoutStoredSteers(rows: List<SessionMessage>): List<ChatMessage> {
+    val waiting = mapNotNull { (it as? ChatMessage.User)?.takeIf { user -> user.steerAfter != null } }
+    if (waiting.isEmpty()) return this
+    val matched = mutableMapOf<String, Long>()
+    for (row in rows) {
+        val id = row.id ?: continue
+        if (row.role != "user" || (!row.displayKind.isNullOrEmpty() && row.displayKind != "steer")) continue
+        val text = unwrapCorrection(TranscriptRows.promptText(row).trim())
+        // A shorter steer can be a prefix of a later one. Only consume a complete match.
+        candidates@ for (start in waiting.indices) {
+            var offset = 0
+            for (index in start..waiting.lastIndex) {
+                val message = waiting[index]
+                val after = message.steerAfter ?: break
+                if (message.key in matched || id <= after || !text.startsWith(message.text, offset)) break
+                offset += message.text.length
+                if (offset == text.length) {
+                    for (part in start..index) matched[waiting[part].key] = id
+                    break@candidates
+                }
+                if (text[offset++] != '\n') break
+            }
+        }
+    }
+    if (matched.isEmpty()) return this
+    // A second read of the same row must not consume the next identical steer.
+    var through = 0L
+    return mapNotNull {
+        val id = matched[it.key]
+        when {
+            id != null -> {
+                through = maxOf(through, id)
+                null
+            }
+            it is ChatMessage.User && it.steerAfter != null && it.steerAfter < through -> it.copy(steerAfter = through)
+            else -> it
+        }
+    }
+}
+
 /**
  * Messages the stored transcript can't contain yet: the streaming reply and prompts still being sent.
  * A reply that ended with a warning stays too: the warning is usually that it wasn't saved.
@@ -4709,7 +4827,7 @@ private val ChatMessage.isLocalOnly: Boolean
     get() = when (this) {
         is ChatMessage.Assistant -> streaming || warning != null
         // A queued prompt isn't in the transcript until its turn starts.
-        is ChatMessage.User -> pending || queued || check != null
+        is ChatMessage.User -> pending || queued || check != null || steerAfter != null
         is ChatMessage.Notice -> !stored
         is ChatMessage.Event -> false
         is ChatMessage.Command -> true

@@ -159,6 +159,9 @@ sealed interface ChatMessage {
         val hidden: Boolean = false,
         /** The assistant row that prompted a locally generated reaction follow-up. */
         val replyReactionRowId: Long? = null,
+        /** An accepted steer can only be replaced by a later stored row. */
+        val steerAfter: Long? = null,
+        val steerInTurn: Boolean = false,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
