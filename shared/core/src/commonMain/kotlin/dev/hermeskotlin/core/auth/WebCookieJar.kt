@@ -4,6 +4,8 @@ import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import io.ktor.http.Url
 import io.ktor.http.isSecure
 import io.ktor.util.date.getTimeMillis
@@ -92,12 +94,22 @@ class WebCookieJar(
     }
 
     /**
-     * The host's Cloudflare Access service token, over https only, as every other gateway request sends it.
-     * Access answers with its own cookie, which carries the page's later requests through.
+     * The host's Cloudflare Access service token and/or Pangolin resource access token, over https only, as
+     * every other gateway request sends them.
      */
     private suspend fun accessHeaders(url: Url): Map<String, String> {
         if (!url.protocol.isSecure()) return emptyMap()
-        val token = access.get(url.host) ?: return emptyMap()
-        return mapOf(CF_ACCESS_CLIENT_ID to token.clientId, CF_ACCESS_CLIENT_SECRET to token.clientSecret)
+        return buildMap {
+            access.get(url.host)?.let { token ->
+                put(CF_ACCESS_CLIENT_ID, token.clientId)
+                put(CF_ACCESS_CLIENT_SECRET, token.clientSecret)
+            }
+            access.getPangolin(url.host)
+                ?.takeIf { it.pangolinAccessTokenId.isNotBlank() && it.pangolinAccessTokenSecret.isNotBlank() }
+                ?.let { token ->
+                    put(PANGOLIN_ACCESS_TOKEN_ID, token.pangolinAccessTokenId)
+                    put(PANGOLIN_ACCESS_TOKEN, token.pangolinAccessTokenSecret)
+                }
+        }
     }
 }
