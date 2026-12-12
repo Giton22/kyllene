@@ -178,6 +178,28 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun reopeningUsageKeepsTheLatestTotals() = runTest(dispatcher) {
+        val first = CompletableDeferred<Unit>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/sessions/s1") {
+                val count = ++calls
+                if (count == 1) first.await()
+                respond("""{"input_tokens":$count}""", HttpStatusCode.OK, json)
+            } else null
+        })
+        vm.usage.load(gateway.gatewayUrl, "s1", null, null)
+        runCurrent()
+        assertEquals(1, calls)
+        vm.usage.load(gateway.gatewayUrl, "s1", null, null)
+        runCurrent()
+        assertEquals(2L, vm.usage.state.value.totals?.inputTokens)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(2L, vm.usage.state.value.totals?.inputTokens)
+    }
+
+    @Test
     fun aLateModelWarningCannotSwitchAnotherChat() = runTest(dispatcher) {
         for (bot in listOf(null, scribe)) {
             val method = if (bot == null) "config.set" else "profiles.configure"
