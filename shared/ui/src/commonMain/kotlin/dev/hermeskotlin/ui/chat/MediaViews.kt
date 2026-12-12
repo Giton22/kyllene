@@ -369,6 +369,9 @@ internal fun ReplyFile(
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    // Tapping the file itself opens it in another app, as a file in a chat does on WhatsApp; the buttons stay
+    // Save and Share.
+    val openNamed = stringResource(Res.string.chat_open_named, item.name)
 
     fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
@@ -406,7 +409,11 @@ internal fun ReplyFile(
         .background(Theme[colors][surface])
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
     Row(
-        container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
+        container
+            .clickable(enabled = enabled && !busy, onClickLabel = openNamed) {
+                withBytes { bytes, name -> actions.open(bytes, name)?.let(notify) }
+            }
+            .padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (insidePreview) 0.dp else 10.dp),
     ) {
