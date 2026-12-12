@@ -1216,7 +1216,7 @@ class ChatViewModel(
         viewModelScope.launch {
             val arg = command.arg
             suspend fun onGateway() = chat.runCommand(command)?.let { text ->
-                if (composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
+                restorePrompts(chat, listOf(text))
             }
             when (val route = SlashRoute.of(command.name, catalog())) {
                 // A bot keeps one chat forever, so a fresh start there is a fresh context, as on Desktop.
@@ -1408,7 +1408,7 @@ class ChatViewModel(
                 RunningSend.Queue -> chat.submit(outgoing, attachments, queue = true)
                 RunningSend.StopAndSend -> {
                     val result = chat.stopAndSubmit(outgoing, attachments)
-                    returnDropped(chat, result.dropped)
+                    restorePrompts(chat, result.dropped)
                     result.outcome
                 }
             }
@@ -1473,12 +1473,12 @@ class ChatViewModel(
 
     override fun interrupt() {
         val chat = session.value ?: return
-        viewModelScope.launch { returnDropped(chat, chat.interrupt()) }
+        viewModelScope.launch { restorePrompts(chat, chat.interrupt()) }
     }
 
-    private suspend fun returnDropped(chat: ChatSession, dropped: List<String>) {
-        if (dropped.isEmpty()) return
-        val (comments, text) = unsend(dropped.filter { it.isNotBlank() }) { ++lastCommentId }
+    private suspend fun restorePrompts(chat: ChatSession, prompts: List<String>) {
+        if (prompts.isEmpty()) return
+        val (comments, text) = unsend(prompts.filter { it.isNotBlank() }) { ++lastCommentId }
         returnDraft(chat, text, comments = comments)
     }
 
@@ -1490,11 +1490,7 @@ class ChatViewModel(
         if (state.messages.lastOrNull { it is ChatMessage.User }?.key != key) return
         val undo = SlashCommand.parse("/undo") ?: return
         viewModelScope.launch {
-            val text = takeComments(listOf(chat.runCommand(undo) ?: return@launch))
-            // Whatever was being typed stays, after the prompt that comes back.
-            val typed = composer.text.toString()
-            if (text.isBlank()) return@launch
-            composer.setTextAndPlaceCursorAtEnd(if (typed.isBlank()) text else "$text\n\n$typed")
+            chat.runCommand(undo)?.let { restorePrompts(chat, listOf(it)) }
         }
     }
 

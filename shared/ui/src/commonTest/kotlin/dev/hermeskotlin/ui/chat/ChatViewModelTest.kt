@@ -1131,10 +1131,18 @@ class ChatViewModelTest {
         checkLateReturn("session.steer", "/steer shorter", """{"error":{"code":4001,"message":"refused"}}""") { it.send(null) }
     }
 
+    @Test
+    fun undoReturnsTheRemovedPromptToItsOriginalChat() = runTest(dispatcher) {
+        checkLateReturn("slash.exec", "/undo", """{"result":{"type":"prefill","message":"removed"}}""", restored = "removed") {
+            it.send(null)
+        }
+    }
+
     private suspend fun TestScope.checkLateReturn(
         held: String,
         text: String,
         reply: String,
+        restored: String = text,
         send: suspend (ChatViewModel) -> Unit,
     ) {
         val (vm, _) = viewModel(answer = { method ->
@@ -1162,7 +1170,7 @@ class ChatViewModelTest {
         assertEquals("unrelated", vm.composer.text.toString())
         vm.open(first)
         runCurrent()
-        assertEquals(text, vm.composer.text.toString())
+        assertEquals(restored, vm.composer.text.toString())
     }
 
     @Test
