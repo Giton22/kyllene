@@ -31,6 +31,20 @@
     <string name="chat_kind_text">Szöveg</string>
     <string name="chat_kind_picture">Kép</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Képek</string>
+    <string name="chat_shared_other_files">Egyéb fájlok</string>
+    <string name="chat_shared_no_images">Nincs kép ebben a beszélgetésben.</string>
+    <string name="chat_shared_no_files">Nincs más fájl ebben a beszélgetésben.</string>
+    <string name="chat_shared_no_images_yet">Az eddig betöltött üzenetekben nincs kép.</string>
+    <string name="chat_shared_no_files_yet">Az eddig betöltött üzenetekben nincs más fájl.</string>
+    <string name="chat_shared_on_device">Ezen az eszközön</string>
+    <string name="chat_shared_from_chat">A beszélgetésből</string>
+    <string name="chat_shared_show_more">Továbbiak megjelenítése</string>
+    <string name="chat_shared_no_device_files">Ezen a lapon nincsenek mentett fájlok.</string>
+    <string name="chat_shared_device_unavailable">A mentett fájlok nem olvashatók.</string>
+    <string name="chat_shared_earlier_failed">Nem sikerült betölteni a korábbi üzeneteket.</string>
+    <string name="chat_shared_unavailable">A kép nem érhető el</string>
+    <string name="chat_shared_web_image">Külső kép</string>
     <string name="chat_kind_file">Fájl</string>
 
     <string name="chat_file_line">%1$d. sor</string>

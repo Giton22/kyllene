@@ -3675,6 +3675,7 @@ internal fun SessionActionsSheet(
     onDelete: ((SessionSummary) -> Unit)?,
     onExport: ((SessionSummary) -> Unit)? = null,
     onCopyId: ((SessionSummary) -> Unit)? = null,
+    onFiles: ((SessionSummary) -> Unit)? = null,
     onUsage: ((SessionSummary) -> Unit)? = null,
     onProcesses: ((SessionSummary) -> Unit)? = null,
     onCheckpoints: ((SessionSummary) -> Unit)? = null,
@@ -3728,6 +3729,7 @@ internal fun SessionActionsSheet(
                 )
             }
         }
+        onFiles?.let { SheetAction(stringResource(Res.string.chat_attach_files), Lucide.Folder, act(it)) }
         onUsage?.let { SheetAction(stringResource(Res.string.sessions_usage_and_cost), Lucide.Gauge, act(it)) }
         onProcesses?.let { SheetAction(stringResource(Res.string.sessions_background_processes), Lucide.SquareTerminal, act(it)) }
         onCheckpoints?.let { SheetAction(stringResource(Res.string.sessions_checkpoints), Lucide.History, act(it)) }
