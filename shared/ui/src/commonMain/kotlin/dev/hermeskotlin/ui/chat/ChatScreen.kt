@@ -3339,7 +3339,7 @@ private val ReplyGap = 10.dp
 private class ReplyGrowth(
     val row: Modifier = Modifier,
     val paragraph: Modifier = Modifier,
-    val followingGallery: Modifier = Modifier,
+    val followingMedia: Modifier = Modifier,
 )
 
 /** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
@@ -3367,10 +3367,10 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
 
     // The paragraph already reports its animated height. Only interpolate the remaining growth.
     val row = replyReveal(emptyHeight, progress) { textHeight }
-    val followingGallery = Modifier.offset {
+    val followingMedia = Modifier.offset {
         IntOffset(0, -lerp(ReplyGap.roundToPx(), 0, progress.value))
     }
-    return ReplyGrowth(row, paragraph, followingGallery)
+    return ReplyGrowth(row, paragraph, followingMedia)
 }
 
 @Composable
@@ -3516,7 +3516,10 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal?.then(growth.followingGallery))
+        if (media.isNotEmpty()) ReplyMediaList(
+            media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
+            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+        )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))

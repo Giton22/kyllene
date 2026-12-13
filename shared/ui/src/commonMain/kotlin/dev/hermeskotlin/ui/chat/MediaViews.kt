@@ -135,6 +135,7 @@ internal fun ReplyMediaList(
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
     reveal: Modifier? = Modifier,
+    modifier: Modifier = Modifier,
 ) {
     val gallerySources = remember(gallery) { gallery.map { it.source }.toSet() }
     val files = LocalWidgetFiles.current
@@ -145,7 +146,7 @@ internal fun ReplyMediaList(
             (showGallery && reveal != null && item.source == gallery.firstOrNull()?.source)
     }
     if (!hasContent) return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Keyed, so a picture's loaded bytes never show under another one when the list changes.
         media.forEach { item -> key(item.source) {
             val file = widgetFile(item)
