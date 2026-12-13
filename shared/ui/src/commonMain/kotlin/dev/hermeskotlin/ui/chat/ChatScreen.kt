@@ -2438,21 +2438,26 @@ private fun Messages(
         }
         // Only a finished reply inserted between previously adjacent visible messages.
         // Paging, scrolling back and restoring the conversation must not replay an entrance.
+        var openingReply by remember { mutableStateOf<String?>(null) }
         val inserted = remember(messages.size) {
             if (messages.size != previousReplyMessages.size + 1) null else {
                 val visible = listState.layoutInfo.visibleItemsInfo
                 val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
                 val index = next?.index ?: -1
                 val row = messages.getOrNull(index) as? ChatMessage.Assistant
-                index.takeIf {
-                    row != null && !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
+                row?.key?.takeIf {
+                    !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
                         messages.getOrNull(index + 1)?.key == next?.key
                 }
             }
-        }
+        } ?: openingReply
+        // A new turn or an older page may arrive before the opening finishes.
         val progress = if (inserted == null) null else key(inserted) {
-            revealProgress { anchor(inserted) }
+            revealProgress {
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == inserted }?.let { anchor(it.index) }
+            }
         }
+        SideEffect { openingReply = inserted.takeIf { progress != null } }
         val gap = if (isDesktop) 16.dp else 20.dp
         LazyColumn(
             state = listState,
@@ -2473,7 +2478,7 @@ private fun Messages(
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
                 // During insertion the gap opens with the row. Keep the list's normal spacing
                 // for scrolling, so a large wheel movement keeps the same item boundaries.
-                val entrance = if (index == inserted) replyReveal(0, progress) else Modifier
+                val entrance = if (message.key == inserted) replyReveal(0, progress) else Modifier
                 val row = if (progress != null && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
                 Column(row) {
                     // The line marking where the new messages start sits on top of the first of them.

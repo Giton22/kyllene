@@ -178,7 +178,10 @@ class ChatScrollRestorationTest {
                 else listOf(reply.copy(text = reply.text + "\n\n" + update))
             state.value = state.value.copy(messages = before + changed + after)
         }
-        repeat(12) {
+        repeat(12) { frame ->
+            if (frame == 5 && history && insert) composeRule.runOnIdle {
+                state.value = state.value.copy(messages = state.value.messages + ChatMessage.User("new", "One more"))
+            }
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.waitForIdle()
             if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
