@@ -372,6 +372,9 @@ internal fun ReplyFile(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var preview by remember(item) { mutableStateOf<ChatPreview?>(null) }
+    // Asked when the chat opens, not remembered, so a copy deleted from Files gets Save back.
+    var onPhone by remember(item) { mutableStateOf(false) }
+    LaunchedEffect(item) { onPhone = actions.onPhone(item.name) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
@@ -436,10 +439,12 @@ internal fun ReplyFile(
             val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
             Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
-            IconButton(
-                Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
-                onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)) } },
-            )
+            if (!onPhone) {
+                IconButton(
+                    Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
+                    onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)); onPhone = actions.onPhone(name) } },
+                )
+            }
             IconButton(
                 shareIcon, contentDescription = shareNamed(item.name), enabled = enabled,
                 onClick = { withBytes { bytes, name -> actions.shareFailure(bytes, name)?.let(notify) } },
