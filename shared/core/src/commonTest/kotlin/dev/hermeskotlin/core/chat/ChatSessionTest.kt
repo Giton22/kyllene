@@ -5026,9 +5026,29 @@ class ChatSessionTest {
 
         assertEquals("local-2" to null, chat.branchFrom(chat.state.value.messages.last { it is ChatMessage.Assistant }.key))
         assertEquals("23", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
+        // A background turn can land before the next history refresh. Branch only through our reply.
+        storedSessions["local-1"] = """{"session_id":"local-1","messages":[
+            {"id":21,"role":"user","content":"Keep replies short.","display_kind":"hidden"},
+            {"id":22,"role":"user","content":"hi"},{"id":23,"role":"assistant","content":"Done."},
+            {"id":24,"role":"user","content":"background","display_kind":"hidden","display_metadata":{"submission_id":"notice"}},
+            {"id":25,"role":"assistant","content":"Update."}]}"""
+        assertEquals("local-2" to null, chat.branchFrom(chat.state.value.messages.last { it is ChatMessage.Assistant }.key))
+        assertEquals("23", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
         // Its prompt, which the authority's submit names no row for: the newest prompt shown, not its reply.
         chat.branchFrom(chat.state.value.messages.first { it is ChatMessage.User }.key)
         assertEquals("22", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
+
+        // The background reply itself is selectable if its completion arrives before history catches up.
+        val saved = gateway.http
+        gateway.http = { json("{}", HttpStatusCode.ServiceUnavailable) }
+        transport.push(event("message.start", "local-1"))
+        transport.push(event("message.complete", "local-1",
+            """{"text":"Update.","status":"complete","persisted_turn":{"final_assistant_row_id":25}}"""))
+        runCurrent()
+        gateway.http = saved
+        val update = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().single { it.text == "Update." }
+        assertEquals("local-2" to null, chat.branchFrom(update.key))
+        assertEquals("25", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
     }
 
     @Test

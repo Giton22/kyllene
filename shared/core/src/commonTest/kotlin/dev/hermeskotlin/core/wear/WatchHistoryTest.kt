@@ -22,6 +22,16 @@ class WatchHistoryTest {
     }
 
     @Test
+    fun aBackgroundAnswerDoesNotRepeatThePreviousQuestion() {
+        val rows = listOf(
+            row(1, "user", "Hi"), row(2, "assistant", "Hello"),
+            row(3, "user", "private").copy(displayKind = "hidden", displayMetadata = JsonPrimitive("""{"submission_id":"new"}""")),
+            row(4, "assistant", "Done"),
+        )
+        assertEquals(LastExchange(null, "Done"), lastExchange(rows))
+    }
+
+    @Test
     fun aPromptStillWaitingShowsTheReplyBeforeIt() {
         val rows = listOf(row(1, "user", "Asked"), row(2, "assistant", "Answered"), row(3, "user", "Not answered yet"))
         assertEquals(LastExchange("Asked", "Answered"), lastExchange(rows))

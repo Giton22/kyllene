@@ -121,7 +121,7 @@ Output:
             id = id, role = role, content = JsonPrimitive(text), toolCalls = toolCalls?.let(HermesJson::parseToJsonElement),
             toolCallId = toolCallId, displayKind = kind,
         )
-        val messages = historyToMessages(
+        val rows =
             listOf(
                 row(1, "user", "Message from 🤖 hermes (@hermes): how is it going?"),
                 row(2, "assistant", "All idle here."),
@@ -135,8 +135,10 @@ Output:
                 row(10, "user", "Message from 🤖 scribe (@scribe): here it is"),
                 row(11, "assistant", "Scribe sent the draft."),
                 row(12, "assistant", "Your request was not processed.", kind = "failed_turn"),
-            ),
-        )
+            )
+        val messages = historyToMessages(rows)
+        val direct = historyToMessages(rows.filterNot { it.id == 8L || it.id == 9L })
+        assertNull(direct.filterIsInstance<ChatMessage.Assistant>().last { it.text == "Scribe sent the draft." }.repliedTo)
         val replies = messages.filterIsInstance<ChatMessage.Assistant>()
         assertEquals("hermes", replies[0].repliedTo)
         // The silent answer to scribe's ping shows nothing at all.
