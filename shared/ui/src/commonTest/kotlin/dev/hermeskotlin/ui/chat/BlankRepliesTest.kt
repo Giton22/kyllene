@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.chat.TurnUsage
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -26,6 +27,14 @@ class BlankRepliesTest {
     fun quietToolsLeaveNoEmptyHeaderWhenActivityIsHidden() {
         val quiet = thought.copy(silentBackground = true, tools = listOf(ToolActivity(id = "t", name = "search")))
         val rows = listOf(quiet)
+        val counted = listOf(quiet.copy(usage = TurnUsage(10, 5, 0, 1)))
+        assertEquals(counted, counted.withoutBlankReplies(false, false, showUsage = true))
+        assertEquals(emptyList(), counted.withoutBlankReplies(false, false, showUsage = false))
+        val live = quiet.copy(silentBackground = false, streaming = true, text = "NO_RE")
+        assertEquals(emptyList(), listOf(live).withoutBlankReplies(showReasoning = false, showTools = false))
+        assertEquals(listOf(live), listOf(live).withoutBlankReplies(false, false, listOf(live.key)))
+        val words = live.copy(text = "No, thanks.")
+        assertEquals(listOf(words), listOf(words).withoutBlankReplies(showReasoning = false, showTools = false))
         assertEquals(emptyList(), rows.withoutBlankReplies(showReasoning = false, showTools = false))
         assertEquals(rows, rows.withoutBlankReplies(showReasoning = true, showTools = false))
         assertEquals(rows, rows.withoutBlankReplies(showReasoning = false, showTools = true))

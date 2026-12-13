@@ -74,16 +74,22 @@ class ChatReducerTest {
 
     @Test
     fun successfulBlankDeliveryRetiresOnlyTheBareStreamedMarker() {
+        assertTrue(TranscriptRows.mayBeSilence("NO_"))
+        assertTrue(TranscriptRows.mayBeSilence("*NO_"))
         assertTrue(TranscriptRows.mayBeSilence("NO_RE"))
         assertTrue(TranscriptRows.mayBeSilence("*NO_RE"))
         assertFalse(TranscriptRows.isSilence("+SILENT+"))
         assertTrue(TranscriptRows.mayBeSilence("NO_REPLY"))
         assertFalse(TranscriptRows.mayBeSilence("NO problem"))
+        assertFalse(TranscriptRows.mayBeSilence("No,"))
+        assertFalse(TranscriptRows.isSilence("~NO_REPLY~"))
         val live = ChatState().reduce(event("message.start"))
             .reduce(event("message.delta", """{"text":"NO"}"""))
             .reduce(event("message.delta", """{"text":"_REPLY"}"""))
         assertTrue(live.reduce(event("message.complete", """{"status":"complete","text":null}""")).messages.isEmpty())
         assertTrue(live.reduce(event("message.complete", """{"status":"complete","reasoning":"Quiet"}""")).messages.isEmpty())
+        assertTrue(live.reduce(event("message.complete", """{"text":null}""")).messages.isEmpty())
+        assertTrue(live.reduce(event("message.complete", """{"status":"complete","text":"NO_REPLY"}""")).messages.isEmpty())
         val delivered = ChatState().reduce(event("message.complete", """{"status":"complete","text":"No reply."}"""))
         assertEquals("No reply.", assertIs<ChatMessage.Assistant>(delivered.messages.single()).text)
         val stopped = live.reduce(event("message.complete", """{"status":"interrupted"}"""))

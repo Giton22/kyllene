@@ -170,15 +170,17 @@ object TranscriptRows {
     /** Hold only a possible marker while streaming. The reducer still keeps every delta. */
     fun mayBeSilence(text: String): Boolean {
         if (text.length > 64) return false
-        val candidate = silenceCandidate(text) ?: return false
-        return candidate.isNotEmpty() && SILENCE.any { it.startsWith(candidate) }
+        // A comma after “No” rules out a prefix, but an underscore may be part of NO_REPLY.
+        val prefix = silenceCandidate(text, partial = true) ?: return false
+        return (prefix.isNotEmpty() && SILENCE.any { it.startsWith(prefix) }) || isSilence(text)
     }
 
-    private fun silenceCandidate(text: String): String? {
+    private fun silenceCandidate(text: String, partial: Boolean = false): String? {
         val stripped = text.trim()
         if (stripped.isEmpty() || stripped.length > 64) return null
         // Keep brackets structural and symbols such as '+' intact, as in Hermes.
-        return stripped.trim { it != '[' && it != ']' && it.category.name.endsWith("_PUNCTUATION") }
+        fun edge(c: Char) = c != '[' && c != ']' && c.category.name.endsWith("_PUNCTUATION")
+        return (if (partial) stripped.trimStart(::edge) else stripped.trim(::edge))
             .uppercase().replace(Regex("\\s+"), " ").trim()
     }
 

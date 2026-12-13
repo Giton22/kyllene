@@ -1156,8 +1156,13 @@ internal fun ChatView(
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
             val showTools = LocalAppSettings.current.showToolActivity
-            val listed = remember(state.messages, showReasoning, showTools) {
-                state.messages.withoutBlankReplies(showReasoning, showTools)
+            val showUsage = LocalAppSettings.current.showUsage
+            val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
+                gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
+            }
+            val listed = remember(state.messages, showReasoning, showTools, showUsage, gatewayCards) {
+                val anchors = gatewayCards.mapNotNull { it.anchor?.replyKey(state.messages) }
+                state.messages.withoutBlankReplies(showReasoning, showTools, anchors, showUsage)
             }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
@@ -1292,9 +1297,6 @@ internal fun ChatView(
                             LocalAppSettings.current.wallpaperStrength,
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
-                    }
-                    val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
-                        gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         CompositionLocalProvider(
@@ -3791,13 +3793,22 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
  * Hide generated follow-ups unless their delivery needs attention, and omit finished replies whose only
  * content is reasoning when the reasoning setting is off.
  */
-internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean, showTools: Boolean = true): List<ChatMessage> =
+internal fun List<ChatMessage>.withoutBlankReplies(
+    showReasoning: Boolean,
+    showTools: Boolean = true,
+    cardAnchors: List<String> = emptyList(),
+    showUsage: Boolean = true,
+): List<ChatMessage> =
     filterNot {
         if (it is ChatMessage.User) {
             return@filterNot it.hidden && it.check == null
         }
-        if (it is ChatMessage.Assistant && it.silentBackground && !showTools &&
-            (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
+        // With tools hidden the progress panel is enough until there is something to read.
+        if (!showTools && it is ChatMessage.Assistant && it.key !in cardAnchors && it.commentary.isEmpty() &&
+            (!showUsage || it.usage == null) && it.reactionRowId == null && it.userReaction == null &&
+            (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
+            (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
+            it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
                 tool.agentScreen != null || tool.generatedImage != null || tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
             }) return@filterNot true
         !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&

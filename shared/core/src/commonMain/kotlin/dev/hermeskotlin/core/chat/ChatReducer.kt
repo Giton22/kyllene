@@ -326,8 +326,8 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
         ?: if (finalText.isBlank() && error == null && warning == null) return endTurn(messages, finalUsage) else messages.size
     val base = messages.getOrNull(index) as? ChatMessage.Assistant ?: ChatMessage.Assistant(key = "live-$keySeq")
     // The viewer can receive the marker in deltas before the gateway suppresses its delivery.
-    val silent = payload.string("status") == "complete" && error == null && warning == null &&
-        payload.string("text").isNullOrBlank() && TranscriptRows.isSilence(base.text)
+    val silent = outcome == TurnOutcome.Complete && error == null && warning == null &&
+        TranscriptRows.isSilence(base.text) && (finalText.isBlank() || TranscriptRows.isSilence(finalText))
     val reply = base.copy(
         // What streamed holds every segment, so it stays. A completed turn's final text is its last response, which
         // fills in what didn't stream (a non-streaming provider, deltas missed). A stopped or failed turn's may be the
