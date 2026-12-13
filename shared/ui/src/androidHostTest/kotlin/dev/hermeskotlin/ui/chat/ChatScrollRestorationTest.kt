@@ -139,6 +139,25 @@ class ChatScrollRestorationTest {
     }
 
     @Test
+    fun movingAnExistingReplyDoesNotReplayItsEntrance() {
+        val before = longMessages().take(40)
+        val reply = ChatMessage.Assistant("existing", "Already displayed")
+        val prompt = ChatMessage.User("follow", "Which route?")
+        val state = mutableStateOf(ChatState(messages = before + prompt + reply, historyLoaded = true))
+        showRestorableChat(StateRestorationTester(composeRule), null, state)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle {
+            state.value = state.value.copy(messages = before + reply + prompt + ChatMessage.User("tail", "Thanks"))
+        }
+        repeat(5) { composeRule.mainClock.advanceTimeByFrame(); composeRule.waitForIdle() }
+        val top = composeRule.onNodeWithText(reply.text).fetchSemanticsNode().positionInRoot.y
+        composeRule.mainClock.advanceTimeBy(500)
+        val settled = composeRule.onNodeWithText(reply.text).fetchSemanticsNode().positionInRoot.y
+        assertTrue(kotlin.math.abs(top - settled) <= 1f, "Existing reply moved from $top to $settled")
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun lateParagraphOpensAboveTheFollowingPromptWhileReadingHistory() = checkLateReply(history = true)
 
     @Test
@@ -171,6 +190,8 @@ class ChatScrollRestorationTest {
         val tracked = if (caption) "Message 40:" else reply.text
         val start = top(tracked)
         val anchor = if (last) null else top(prompt.text)
+        var previousTop = start
+        var largestStep = 0f
         val update = "Trail update. The bridge is closed until Friday. Take the path around the north shore."
         composeRule.mainClock.autoAdvance = false
         composeRule.runOnIdle {
@@ -179,16 +200,25 @@ class ChatScrollRestorationTest {
             state.value = state.value.copy(messages = before + changed + after)
         }
         repeat(12) { frame ->
-            if (frame == 5 && history && insert) composeRule.runOnIdle {
-                state.value = state.value.copy(messages = state.value.messages + ChatMessage.User("new", "One more"))
+            if (frame == 5 && insert) composeRule.runOnIdle {
+                val rows = state.value.messages
+                // Exercise both orders while the first reply is still opening.
+                val at = if (history) before.size + 1 else rows.lastIndex
+                val next = rows.take(at) + ChatMessage.Assistant("another", "Second update") + rows.drop(at)
+                state.value = state.value.copy(messages = next)
             }
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.waitForIdle()
             if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+            val current = top(tracked)
+            largestStep = maxOf(largestStep, kotlin.math.abs(previousTop - current))
+            previousTop = current
         }
         val during = top(tracked)
         composeRule.mainClock.advanceTimeBy(500)
-        assertTrue(top(tracked) < during && during < start, "Expected a gradual reveal")
+        val end = top(tracked)
+        assertTrue(end < during && during < start, "Expected a gradual reveal")
+        assertTrue(largestStep < (start - end) / 3, "Jumped $largestStep in one frame")
         if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
         composeRule.mainClock.autoAdvance = true
     }

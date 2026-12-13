@@ -46,6 +46,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.core.media.GatewayFileKind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.requiredSize
@@ -2438,7 +2439,7 @@ private fun Messages(
         }
         // Only a finished reply inserted between previously adjacent visible messages.
         // Paging, scrolling back and restoring the conversation must not replay an entrance.
-        var openingReply by remember { mutableStateOf<String?>(null) }
+        var openingReplies by remember { mutableStateOf(emptySet<String>()) }
         val inserted = remember(messages.size) {
             if (messages.size != previousReplyMessages.size + 1) null else {
                 val visible = listState.layoutInfo.visibleItemsInfo
@@ -2447,24 +2448,29 @@ private fun Messages(
                 val row = messages.getOrNull(index) as? ChatMessage.Assistant
                 row?.key?.takeIf {
                     !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
-                        messages.getOrNull(index + 1)?.key == next?.key
+                        messages.getOrNull(index + 1)?.key == next?.key &&
+                        previousReplyMessages.none { it.key == row.key }
                 }
             }
-        } ?: openingReply
-        // A new turn or an older page may arrive before the opening finishes.
-        val progress = if (inserted == null) null else key(inserted) {
-            revealProgress {
-                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == inserted }?.let { anchor(it.index) }
-            }
         }
-        SideEffect { openingReply = inserted.takeIf { progress != null } }
+        // A new turn or another insertion must not cut an opening short.
+        val opening = if (inserted == null) openingReplies else openingReplies + inserted
+        val reveals = mutableMapOf<String, State<Float>>()
+        for (id in opening) key(id) {
+            val progress = revealProgress {
+                // Anchor below the last opening even when the newer insertion came first in the list.
+                listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key in opening }?.let { anchor(it.index) }
+            }
+            if (progress != null) reveals[id] = progress
+        }
+        SideEffect { openingReplies = reveals.keys }
         val gap = if (isDesktop) 16.dp else 20.dp
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(if (progress == null) gap else 0.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2478,8 +2484,8 @@ private fun Messages(
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
                 // During insertion the gap opens with the row. Keep the list's normal spacing
                 // for scrolling, so a large wheel movement keeps the same item boundaries.
-                val entrance = if (message.key == inserted) replyReveal(0, progress) else Modifier
-                val row = if (progress != null && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
+                val entrance = replyReveal(0, reveals[message.key], outer = true)
+                val row = if (reveals.isNotEmpty() && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
                 Column(row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
@@ -3363,7 +3369,7 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
     var emptyHeight by remember { mutableIntStateOf(0) }
     val start = remember(text) {
         if (text.length > previous.length && text.startsWith(previous)) {
-            if (previous.isBlank()) 0 else textHeight
+            if (previous.isBlank()) 0.takeIf { emptyHeight > 0 } else textHeight.takeIf { it > 0 }
         } else null
     }
     SideEffect { previous = text }
@@ -3396,9 +3402,14 @@ private fun revealProgress(onFrame: () -> Unit): State<Float>? {
     return if (finished) null else progress.asState()
 }
 
-private fun replyReveal(start: Int, progress: State<Float>?, revealed: () -> Int = { 0 }): Modifier {
+private fun replyReveal(start: Int, progress: State<Float>?, outer: Boolean = false, revealed: () -> Int = { 0 }): Modifier {
     if (progress == null) return Modifier
-    return Modifier.clipToBounds().layout { measurable, constraints ->
+    // The exchange rail and search outline extend into the side margins.
+    val clip = if (!outer) Modifier.clipToBounds() else Modifier.drawWithContent {
+        val margin = 16.dp.toPx()
+        clipRect(left = -margin, right = size.width + margin) { this@drawWithContent.drawContent() }
+    }
+    return clip.layout { measurable, constraints ->
         val child = measurable.measure(constraints)
         val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
         layout(child.width, visible) {
