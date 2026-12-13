@@ -60,6 +60,9 @@ internal fun mimeTypeOf(name: String): String = when (name.substringAfterLast('.
     "zip" -> "application/zip"
     "mp3" -> "audio/mpeg"
     "mp4" -> "video/mp4"
+    // The package installer's own type: without it an .apk goes out as octet-stream, and the chooser
+    // offers every app that takes bytes instead of the thing that installs them.
+    "apk" -> "application/vnd.android.package-archive"
     "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     else -> "application/octet-stream"
