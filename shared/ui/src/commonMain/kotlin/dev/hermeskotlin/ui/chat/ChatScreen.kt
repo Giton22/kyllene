@@ -2244,6 +2244,12 @@ private fun Messages(
     val awayFromBottom by remember { derivedStateOf { listState.layoutInfo.hiddenBelow() > 600 } }
     // Following while the reader sits right at the end; where they drag to decides whether it carries on.
     var pinned by remember { mutableStateOf(opening.pinned) }
+    val previews = remember { saved?.previews ?: mutableMapOf() }
+    val showPreviews = LocalAppSettings.current.showLinkPreviews
+    LaunchedEffect(messages, showPreviews) {
+        if (!showPreviews) previews.clear()
+        else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
+    }
     var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
     var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
@@ -2342,6 +2348,7 @@ private fun Messages(
             positioned = positioned,
             unreadFrom = unreadFrom,
             unreadPagesLoaded = unreadPagesLoaded,
+            previews = previews,
         )
     }
     val saveViewport by rememberUpdatedState(onSaveViewport)
@@ -2426,14 +2433,18 @@ private fun Messages(
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
-        fun anchor(index: Int) {
+        fun anchor(index: Int, growth: Int = 0) {
             if (listState.isScrollInProgress) return
             if (pinned) {
                 listState.requestScrollToItem(messages.lastIndex, LIST_END)
             } else {
                 val next = messages.getOrNull(index + 1)
-                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
-                    listState.requestScrollToItem(index + 1, -it.offset)
+                val below = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }
+                if (below != null) {
+                    listState.requestScrollToItem(index + 1, -below.offset)
+                } else if (growth > 0) {
+                    // A visible preview can open above the composer without a following prompt to hold.
+                    listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + growth)
                 }
             }
         }
@@ -2560,6 +2571,9 @@ private fun Messages(
                                     },
                                     last = message.key == lastReply,
                                     galleryAtEnd = index == messages.lastIndex,
+                                    previews = previews,
+                                    following = { pinned },
+                                    onPreviewFrame = { anchor(index, it) },
                                     onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
@@ -3383,7 +3397,7 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
 
     // Open the text itself so the existing picture and actions stay visible. A first caption
     // also adds spacing and reply controls, so bring those in on the same clock.
-    val progress = if (start == null) null else key(text) { revealProgress(onFrame) }
+    val progress = if (start == null) null else key(text) { revealProgress { onFrame() } }
     val measured = Modifier.onSizeChanged { textHeight = it.height }
     if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
     val paragraph = measured.then(replyReveal(start, progress))
@@ -3398,17 +3412,23 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
 }
 
 @Composable
-private fun revealProgress(onFrame: () -> Unit): State<Float>? {
+internal fun revealProgress(onFrame: (Float) -> Unit): State<Float>? {
     val progress = remember { Animatable(0f) }
     val anchor by rememberUpdatedState(onFrame)
     LaunchedEffect(progress) {
-        progress.animateTo(1f, tween(440)) { anchor() }
+        progress.animateTo(1f, tween(440)) { anchor(value) }
     }
     val finished by remember { derivedStateOf { progress.value == 1f } }
     return if (finished) null else progress.asState()
 }
 
-private fun replyReveal(start: Int, progress: State<Float>?, outer: Boolean = false, revealed: () -> Int = { 0 }): Modifier {
+internal fun replyReveal(
+    start: Int,
+    progress: State<Float>?,
+    outer: Boolean = false,
+    fromBottom: Boolean = false,
+    revealed: () -> Int = { 0 },
+): Modifier {
     if (progress == null) return Modifier
     // The exchange rail and search outline extend into the side margins.
     val clip = if (!outer) Modifier.clipToBounds() else Modifier.drawWithContent {
@@ -3419,7 +3439,7 @@ private fun replyReveal(start: Int, progress: State<Float>?, outer: Boolean = fa
         val child = measurable.measure(constraints)
         val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
         layout(child.width, visible) {
-            child.placeRelativeWithLayer(0, 0) {
+            child.placeRelativeWithLayer(0, if (fromBottom) visible - child.height else 0) {
                 if (start == 0) alpha = progress.value
             }
         }
@@ -3448,6 +3468,9 @@ internal fun AssistantReply(
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
     galleryAtEnd: Boolean = last,
+    previews: MutableMap<String, ReplyPreviews>? = null,
+    following: () -> Boolean = { last },
+    onPreviewFrame: (Int) -> Unit = {},
     onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
@@ -3544,7 +3567,9 @@ internal fun AssistantReply(
                 key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
             }
         }
-        if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
+        if (settings.showLinkPreviews && !message.streaming) {
+            LinkPreviewCards(text, message.key, previews, following, onPreviewFrame)
+        }
         if (media.isNotEmpty()) ReplyMediaList(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
             messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,

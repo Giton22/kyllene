@@ -2,14 +2,12 @@ package dev.hermeskotlin.ui.chat
 
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.test.ComposeUiTestConfig
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -22,16 +20,21 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.media.LinkPreview
+import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.preview.PreviewChatActions
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.VoiceChatState
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -86,10 +89,11 @@ class ChatScrollRestorationTest {
         restoration: StateRestorationTester,
         readUpTo: Double?,
         state: State<ChatState> = mutableStateOf(ChatState(messages = longMessages(), historyLoaded = true)),
+        previews: ChatActions? = null,
     ) {
         restoration.setContent {
             HermesTheme(ColorScheme.Light) {
-                Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(LocalAppSettings provides AppSettings(showLinkPreviews = previews != null)) {
                     ChatView(
                         title = "Chat",
                         state = state.value,
@@ -106,7 +110,7 @@ class ChatScrollRestorationTest {
                         sprite = null,
                         placeholder = "Message",
                         notice = null,
-                        actions = PreviewChatActions(),
+                        actions = previews ?: PreviewChatActions(),
                         readUpTo = readUpTo,
                         onOpenSidebar = {},
                         onNewChat = {},
@@ -136,6 +140,93 @@ class ChatScrollRestorationTest {
     private fun findVisibleMiddleMessage(range: IntRange): Int? {
         val visible = range.filter(::isDisplayed)
         return visible.getOrNull(visible.size / 2)
+    }
+
+    @Test
+    fun linkPreviewOpensAtTheBottomAndKeepsItsSpaceOnScrollBack() = checkPreview(history = false)
+
+    @Test
+    fun linkPreviewOpensAboveTheNextPromptInHistory() = checkPreview(history = true)
+
+    @Test
+    fun linkPreviewOpensUpWithoutAFollowingPrompt() = checkPreview(history = true, last = true)
+
+    private fun checkPreview(history: Boolean, last: Boolean = false) {
+        val result = CompletableDeferred<LinkPreview>()
+        var requests = 0
+        val actions = object : ChatActions by PreviewChatActions() {
+            override suspend fun loadLinkPreview(url: String): LinkPreview? {
+                requests++
+                return when {
+                    requests == 1 -> result.await()
+                    history -> LinkPreview(url, "Changed title ".repeat(10), "New details ".repeat(20), null)
+                    else -> null
+                }
+            }
+        }
+        val url = "https://example.org/"
+        val reply = ChatMessage.Assistant("link", "Read [this page]($url)")
+        val prompt = ChatMessage.User("later", "What happened next?")
+        val after = if (last) emptyList() else listOf(prompt) + if (history) longMessages().takeLast(20) else emptyList()
+        val messages = longMessages().take(40) + reply + after
+        if (history) saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
+        val state = mutableStateOf(ChatState(messages = messages, historyLoaded = true))
+        val restoration = StateRestorationTester(composeRule)
+        showRestorableChat(restoration, null, state, actions)
+        composeRule.waitUntil(5000) { requests == 1 }
+        fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y
+        val start = top("Read ")
+        val anchor = if (last) null else top(prompt.text)
+        composeRule.mainClock.autoAdvance = false
+        result.complete(LinkPreview(url, "Page title", "Details", null))
+        repeat(10) {
+            composeRule.mainClock.advanceTimeByFrame()
+            if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+        }
+        val during = top("Read ")
+        val domain = composeRule.onNodeWithText("example.org", useUnmergedTree = true)
+        val domainTop = domain.fetchSemanticsNode().positionInRoot.y
+        composeRule.mainClock.advanceTimeBy(600)
+        val end = top("Read ")
+        assertTrue(end < during && during < start, "The preview should open over several frames")
+        // In history the bottom of the card stays put. At the end its top follows the reply text.
+        val distance = domainTop - domain.fetchSemanticsNode().positionInRoot.y
+        assertTrue(kotlin.math.abs(distance - (if (history) 0f else during - end)) <= 1f)
+        if (anchor == null) return
+        assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+        composeRule.mainClock.autoAdvance = true
+
+        if (!history) {
+            val edited = reply.copy(text = reply.text + " again")
+            composeRule.runOnIdle { state.value = state.value.copy(messages = messages.dropLast(2) + edited + prompt) }
+            composeRule.mainClock.advanceTimeBy(600)
+            composeRule.waitForIdle()
+            composeRule.waitUntil(5000) { requests >= 2 }
+            composeRule.waitForIdle()
+            composeRule.onNode(hasText("again", substring = true)).assertIsDisplayed()
+        }
+        val list = composeRule.onNode(hasScrollToIndexAction())
+        list.performScrollToIndex(0)
+        composeRule.waitForIdle()
+        list.performScrollToIndex(40)
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5000) { requests > if (history) 1 else 2 }
+        composeRule.onNodeWithText("Page title").assertIsDisplayed()
+        val gap = top(prompt.text) - top("Read ")
+        assertTrue(kotlin.math.abs(gap - (anchor - end)) <= 1f, "The preview space should survive disposal")
+        if (history) {
+            restoration.emulateSavedInstanceStateRestore()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Page title").assertIsDisplayed()
+            assertTrue(kotlin.math.abs(top(prompt.text) - top("Read ") - gap) <= 1f)
+        } else {
+            // Removing the reply must forget its cards even if a later row reuses the key.
+            composeRule.runOnIdle { state.value = state.value.copy(messages = messages.dropLast(2) + prompt) }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle { state.value = state.value.copy(messages = messages.dropLast(2) + reply.copy(text = reply.text + " again") + prompt) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Page title").assertDoesNotExist()
+        }
     }
 
     @Test
