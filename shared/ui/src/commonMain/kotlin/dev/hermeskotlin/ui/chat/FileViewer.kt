@@ -461,7 +461,8 @@ internal fun FileViewerPage(
                 // The switch takes the room the buttons leave: it fills its width and would push them off screen.
                 if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json || kind == GatewayFileKind.Html) {
                     val source = stringResource(Res.string.chat_file_source)
-                    val shown = stringResource(if (kind == GatewayFileKind.Json || kind == GatewayFileKind.Html) Res.string.chat_file_formatted else Res.string.chat_file_preview)
+                    // One word for the drawn side of every file that has this switch, against Source.
+                    val shown = stringResource(Res.string.chat_file_preview)
                     SegmentedControl(
                         options = listOf(false, true),
                         selected = raw,
