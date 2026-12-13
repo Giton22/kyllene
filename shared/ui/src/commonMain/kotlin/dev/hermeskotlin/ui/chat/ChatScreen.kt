@@ -57,6 +57,8 @@ import com.composables.icons.lucide.Folder
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -298,6 +300,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.TranscriptRows
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.GatewayNotice
@@ -1152,7 +1155,15 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
+            val showTools = LocalAppSettings.current.showToolActivity
+            val showUsage = LocalAppSettings.current.showUsage
+            val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
+                gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
+            }
+            val listed = remember(state.messages, showReasoning, showTools, showUsage, gatewayCards) {
+                val anchors = gatewayCards.mapNotNull { it.anchor?.replyKey(state.messages) }
+                state.messages.withoutBlankReplies(showReasoning, showTools, anchors, showUsage)
+            }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
             val settled = listed.takeIf { findOpen && !state.running }
@@ -1286,9 +1297,6 @@ internal fun ChatView(
                             LocalAppSettings.current.wallpaperStrength,
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
-                    }
-                    val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
-                        gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         CompositionLocalProvider(
@@ -1681,7 +1689,11 @@ private fun ColumnScope.Dock(
     ComposerBackdrop(opaqueHaze) {
         reconnectBanner?.invoke()
         // One place says what's happening: the current action, with the status text and plan folded beneath.
-        AnimatedVisibility(visible = state.running, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = state.running,
+            enter = expandVertically(tween(440), Alignment.Bottom) + fadeIn(tween(300)),
+            exit = shrinkVertically(tween(350), Alignment.Bottom) + fadeOut(tween(220)),
+        ) {
             ProgressPanel(
                 step = currentStep(state),
                 status = state.status,
@@ -2448,11 +2460,32 @@ private fun Messages(
                 }
             }
         }
-        // Only a finished reply inserted between previously adjacent visible messages.
+        // History replaces the live row under a different key. Fold from its last visible height
+        // only when the same tool activity is still on screen, never on a fresh history load.
+        val settled = (messages.lastOrNull() as? ChatMessage.Assistant)?.takeIf { it.silentBackground }
+        val fold = if (settled == null) Modifier else key(settled.key) {
+            val start = remember {
+                val live = previousReplyMessages.lastOrNull() as? ChatMessage.Assistant
+                if (live == null || live.silentBackground || live.tools.lastOrNull()?.id != settled.tools.lastOrNull()?.id) null
+                else listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key == live.key }?.size
+            }
+            val progress = if (start == null) null else revealProgress { anchor(messages.lastIndex) }
+            if (start == null || progress == null) Modifier else Modifier.layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width, lerp(maxOf(start, child.height), child.height, progress.value)) {
+                    child.placeRelative(0, 0)
+                }
+            }
+        }
+        // Open a new live row at the foot, or a finished reply inserted between visible messages.
         // Paging, scrolling back and restoring the conversation must not replay an entrance.
         var openingReplies by remember { mutableStateOf(emptySet<String>()) }
         val inserted = remember(messages.size) {
             if (messages.size != previousReplyMessages.size + 1) null else {
+                val last = messages.lastOrNull() as? ChatMessage.Assistant
+                if (pinned && last?.streaming == true && last.text.isBlank() &&
+                    messages.getOrNull(messages.lastIndex - 1)?.key == previousReplyMessages.lastOrNull()?.key
+                ) return@remember last.key
                 val visible = listState.layoutInfo.visibleItemsInfo
                 val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
                 val index = next?.index ?: -1
@@ -2503,7 +2536,7 @@ private fun Messages(
                 // for scrolling, so a large wheel movement keeps the same item boundaries.
                 val entrance = replyReveal(0, reveals[message.key], outer = true)
                 val row = if (reveals.isNotEmpty() && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
-                Column(row) {
+                Column(if (message === settled) row.then(fold) else row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -3481,7 +3514,8 @@ internal fun AssistantReply(
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
-    val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
+    val visibleText = if (message.streaming && TranscriptRows.mayBeSilence(message.text)) "" else message.text
+    val (text, media) = remember(visibleText, generated, unservable) { extractReplyMedia(visibleText, generated + unservable) }
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
@@ -3522,21 +3556,28 @@ internal fun AssistantReply(
         }
     }
     val growth = lateParagraph(text, message.streaming, onRevealFrame)
+    // Start at the header so the first tool opens as gently as subsequent steps.
+    val liveSteps = remember(message.key) { message.streaming }
+    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generated.isEmpty())
     Column(
         Modifier.fillMaxWidth()
+            .then(if (easeTools) Modifier.animateContentSize(tween(320)) else Modifier)
             .then(growth.row)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
         verticalArrangement = Arrangement.spacedBy(ReplyGap),
     ) {
-        ReplyHeader(message.timestamp.takeUnless { message.streaming })
+        if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
         if (showReasoning) Reasoning(message.reasoning, message.streaming)
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
-        if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
+        if (showTools) {
+            if (message.streaming) LiveSteps(listedTools, message.key)
+            else Tools(listedTools, message.key, silent = message.silentBackground)
+        }
         if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
@@ -3752,11 +3793,24 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
  * Hide generated follow-ups unless their delivery needs attention, and omit finished replies whose only
  * content is reasoning when the reasoning setting is off.
  */
-internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
+internal fun List<ChatMessage>.withoutBlankReplies(
+    showReasoning: Boolean,
+    showTools: Boolean = true,
+    cardAnchors: List<String> = emptyList(),
+    showUsage: Boolean = true,
+): List<ChatMessage> =
     filterNot {
         if (it is ChatMessage.User) {
             return@filterNot it.hidden && it.check == null
         }
+        // With tools hidden the progress panel is enough until there is something to read.
+        if (!showTools && it is ChatMessage.Assistant && it.key !in cardAnchors && it.commentary.isEmpty() &&
+            (!showUsage || it.usage == null) && it.reactionRowId == null && it.userReaction == null &&
+            (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
+            (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
+            it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
+                tool.agentScreen != null || tool.generatedImage != null || tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
+            }) return@filterNot true
         !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
     }
