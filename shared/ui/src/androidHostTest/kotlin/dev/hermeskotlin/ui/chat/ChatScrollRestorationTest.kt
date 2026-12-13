@@ -139,6 +139,35 @@ class ChatScrollRestorationTest {
     }
 
     @Test
+    fun lateGalleryRevealsGraduallyWithoutMovingTheFollowingPrompt() {
+        val reply = ChatMessage.Assistant("photo", "Here are the routes.")
+        val prompt = ChatMessage.User("later", "Which is closest?")
+        val state = mutableStateOf(ChatState(messages = longMessages() + reply + prompt, historyLoaded = true))
+        showRestorableChat(StateRestorationTester(composeRule), null, state)
+        fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y
+        val anchor = top("Which is closest?")
+        composeRule.mainClock.autoAdvance = false
+        fun addImages(lines: String) {
+            val start = top(reply.text)
+            composeRule.runOnIdle {
+                val updated = reply.copy(text = reply.text + "\n\n" + lines)
+                state.value = state.value.copy(messages = longMessages() + updated + prompt)
+            }
+            repeat(12) {
+                composeRule.mainClock.advanceTimeByFrame()
+                assertTrue(kotlin.math.abs(top("Which is closest?") - anchor) <= 1f)
+            }
+            val during = top(reply.text)
+            composeRule.mainClock.advanceTimeBy(500)
+            assertTrue(top(reply.text) < during && during < start, "The gallery should open over several frames")
+            assertTrue(kotlin.math.abs(top("Which is closest?") - anchor) <= 1f)
+        }
+        addImages("MEDIA:/lake.jpg")
+        addImages("MEDIA:/lake.jpg\nMEDIA:/coast.jpg")
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun midChatPositionSurvivesStateRestorationWithoutReadUpTo() {
         val restoration = StateRestorationTester(composeRule)
         showRestorableChat(restoration, readUpTo = null)
