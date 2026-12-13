@@ -46,6 +46,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.core.media.GatewayFileKind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.requiredSize
@@ -189,6 +190,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
@@ -203,6 +205,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
@@ -2424,12 +2427,57 @@ private fun Messages(
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
+        fun anchor(index: Int) {
+            if (listState.isScrollInProgress) return
+            if (pinned) {
+                listState.requestScrollToItem(messages.lastIndex, LIST_END)
+            } else {
+                val next = messages.getOrNull(index + 1)
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
+                    listState.requestScrollToItem(index + 1, -it.offset)
+                }
+            }
+        }
+        // Only a finished reply inserted between previously adjacent visible messages.
+        // Paging, scrolling back and restoring the conversation must not replay an entrance.
+        var openingReplies by remember { mutableStateOf(emptySet<String>()) }
+        val inserted = remember(messages.size) {
+            if (messages.size != previousReplyMessages.size + 1) null else {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
+                val index = next?.index ?: -1
+                val row = messages.getOrNull(index) as? ChatMessage.Assistant
+                row?.key?.takeIf {
+                    !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
+                        messages.getOrNull(index + 1)?.key == next?.key &&
+                        previousReplyMessages.none { it.key == row.key }
+                }
+            }
+        }
+        // A new turn or another insertion must not cut an opening short.
+        val opening = if (inserted == null) openingReplies else openingReplies + inserted
+        val reveals = mutableMapOf<String, State<Float>>()
+        for (id in opening) key(id) {
+            val progress = revealProgress {
+                // Anchor below the last opening even when the newer insertion came first in the list.
+                listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key in opening }?.let { anchor(it.index) }
+            }
+            if (progress != null) reveals[id] = progress
+        }
+        SideEffect {
+            // The previous frame may have requested the following prompt at its old index.
+            if (inserted in reveals && inserted !in openingReplies && openingReplies.isNotEmpty()) {
+                anchor(messages.indexOfLast { it.key in reveals })
+            }
+            openingReplies = reveals.keys
+        }
+        val gap = if (isDesktop) 16.dp else 20.dp
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(if (isDesktop) 16.dp else 20.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2441,7 +2489,11 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                Column {
+                // During insertion the gap opens with the row. Keep the list's normal spacing
+                // for scrolling, so a large wheel movement keeps the same item boundaries.
+                val entrance = replyReveal(0, reveals[message.key], outer = true)
+                val row = if (reveals.isNotEmpty() && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
+                Column(row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -2511,19 +2563,7 @@ private fun Messages(
                                     galleryAtEnd = index == messages.lastIndex,
                                     previews = previews,
                                     following = { pinned },
-                                    onGalleryFrame = {
-                                        if (!listState.isScrollInProgress) {
-                                            if (pinned) {
-                                                listState.requestScrollToItem(messages.lastIndex, LIST_END)
-                                            } else {
-                                                // Keep the next visible row in place while the reply grows above it.
-                                                val next = messages.getOrNull(index + 1)
-                                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
-                                                    listState.requestScrollToItem(index + 1, -it.offset)
-                                                }
-                                            }
-                                        }
-                                    },
+                                    onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
@@ -3321,6 +3361,80 @@ private fun ConfirmChange(
     )
 }
 
+private val ReplyGap = 10.dp
+
+private class ReplyGrowth(
+    val row: Modifier = Modifier,
+    val paragraph: Modifier = Modifier,
+    val followingMedia: Modifier = Modifier,
+)
+
+/** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
+@Composable
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): ReplyGrowth {
+    if (streaming) return ReplyGrowth()
+    var previous by remember { mutableStateOf(text) }
+    var textHeight by remember { mutableIntStateOf(0) }
+    var emptyHeight by remember { mutableIntStateOf(0) }
+    val start = remember(text) {
+        if (text.length > previous.length && text.startsWith(previous)) {
+            if (previous.isBlank()) 0.takeIf { emptyHeight > 0 } else textHeight.takeIf { it > 0 }
+        } else null
+    }
+    SideEffect { previous = text }
+    if (text.isBlank()) return ReplyGrowth(row = Modifier.onSizeChanged { emptyHeight = it.height })
+
+    // Open the text itself so the existing picture and actions stay visible. A first caption
+    // also adds spacing and reply controls, so bring those in on the same clock.
+    val progress = if (start == null) null else key(text) { revealProgress(onFrame) }
+    val measured = Modifier.onSizeChanged { textHeight = it.height }
+    if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
+    val paragraph = measured.then(replyReveal(start, progress))
+    if (start > 0) return ReplyGrowth(paragraph = paragraph)
+
+    // The paragraph already reports its animated height. Only interpolate the remaining growth.
+    val row = replyReveal(emptyHeight, progress) { textHeight }
+    val followingMedia = Modifier.offset {
+        IntOffset(0, -lerp(ReplyGap.roundToPx(), 0, progress.value))
+    }
+    return ReplyGrowth(row, paragraph, followingMedia)
+}
+
+@Composable
+internal fun revealProgress(onFrame: () -> Unit): State<Float>? {
+    val progress = remember { Animatable(0f) }
+    val anchor by rememberUpdatedState(onFrame)
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(440)) { anchor() }
+    }
+    val finished by remember { derivedStateOf { progress.value == 1f } }
+    return if (finished) null else progress.asState()
+}
+
+internal fun replyReveal(
+    start: Int,
+    progress: State<Float>?,
+    outer: Boolean = false,
+    fromBottom: Boolean = false,
+    revealed: () -> Int = { 0 },
+): Modifier {
+    if (progress == null) return Modifier
+    // The exchange rail and search outline extend into the side margins.
+    val clip = if (!outer) Modifier.clipToBounds() else Modifier.drawWithContent {
+        val margin = 16.dp.toPx()
+        clipRect(left = -margin, right = size.width + margin) { this@drawWithContent.drawContent() }
+    }
+    return clip.layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
+        layout(child.width, visible) {
+            child.placeRelativeWithLayer(0, if (fromBottom) visible - child.height else 0) {
+                if (start == 0) alpha = progress.value
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
@@ -3345,7 +3459,7 @@ internal fun AssistantReply(
     galleryAtEnd: Boolean = last,
     previews: MutableMap<String, ReplyPreviews>? = null,
     following: () -> Boolean = { last },
-    onGalleryFrame: () -> Unit = {},
+    onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
@@ -3359,7 +3473,7 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
-    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onGalleryFrame)
+    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3395,11 +3509,13 @@ internal fun AssistantReply(
             )
         }
     }
+    val growth = lateParagraph(text, message.streaming, onRevealFrame)
     Column(
         Modifier.fillMaxWidth()
+            .then(growth.row)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(ReplyGap),
     ) {
         ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
@@ -3427,7 +3543,7 @@ internal fun AssistantReply(
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
                     remember(text) { linkFileUris(text) },
-                    modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
+                    modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
                     streaming = message.streaming,
                 )
             }
@@ -3440,9 +3556,12 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) {
-            LinkPreviewCards(text, message.key, previews, following, onGalleryFrame)
+            LinkPreviewCards(text, message.key, previews, following, onRevealFrame)
         }
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal)
+        if (media.isNotEmpty()) ReplyMediaList(
+            media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
+            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+        )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))

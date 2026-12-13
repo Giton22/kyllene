@@ -1,7 +1,5 @@
 package dev.hermeskotlin.ui.chat
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,9 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +94,7 @@ internal fun LinkPreviewCards(
     current.urls.forEach { url ->
         key(url) {
             var card by remember { mutableStateOf(current.cards[url]) }
-            val progress = remember { Animatable(if (card == null) 0f else 1f) }
+            val restored = remember { card != null }
             LaunchedEffect(current, load) {
                 val loaded = load(url) ?: return@LaunchedEffect
                 if (current !== row) return@LaunchedEffect
@@ -110,17 +106,9 @@ internal fun LinkPreviewCards(
                 card = LinkPreview(url, details.title, details.description, loaded.image)
             }
             card?.let {
-                val down = remember { following() }
-                LaunchedEffect(progress) {
-                    if (progress.value < 1f) progress.animateTo(1f, tween(440)) { anchor() }
-                }
-                LinkPreviewCard(it, Modifier.clipToBounds().layout { measurable, constraints ->
-                    val child = measurable.measure(constraints)
-                    val visible = (child.height * progress.value).toInt()
-                    layout(child.width, visible) {
-                        child.placeRelative(0, if (down) 0 else visible - child.height)
-                    }
-                })
+                val fromBottom = remember { !following() }
+                val progress = if (restored) null else revealProgress(onFrame)
+                LinkPreviewCard(it, replyReveal(0, progress, fromBottom = fromBottom))
             }
         }
     }
