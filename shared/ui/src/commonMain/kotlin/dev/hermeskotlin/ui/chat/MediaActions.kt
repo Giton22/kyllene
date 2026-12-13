@@ -14,6 +14,9 @@ interface MediaActions {
      */
     suspend fun saveOutcome(bytes: ByteArray, name: String): SaveOutcome? = SaveOutcome(save(bytes, name), saved = true)
 
+    /** Whether [name] was saved here before and is still on the device, so the chat can leave Save off the card. */
+    suspend fun onPhone(name: String): Boolean = false
+
     /** Opens the system share sheet for the file. */
     fun share(bytes: ByteArray, name: String)
 
