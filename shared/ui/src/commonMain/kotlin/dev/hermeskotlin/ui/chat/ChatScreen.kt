@@ -2463,7 +2463,13 @@ private fun Messages(
             }
             if (progress != null) reveals[id] = progress
         }
-        SideEffect { openingReplies = reveals.keys }
+        SideEffect {
+            // The previous frame may have requested the following prompt at its old index.
+            if (inserted in reveals && inserted !in openingReplies && openingReplies.isNotEmpty()) {
+                anchor(messages.indexOfLast { it.key in reveals })
+            }
+            openingReplies = reveals.keys
+        }
         val gap = if (isDesktop) 16.dp else 20.dp
         LazyColumn(
             state = listState,
