@@ -2079,12 +2079,24 @@ class ChatSession(
         val since = currentRows()?.takeLastWhile { it.id !in known } ?: return null
         // Read as the chat shows them: a `user` row may be a note (a model switch, a finished process), not a prompt.
         val prompts = historyToMessages(since).filterIsInstance<ChatMessage.User>().mapNotNullTo(HashSet()) { it.firstStoredRowId() }
-        val stored = since.indices.filter { since[it].id in prompts }
+        val turns = since.indices.filter { since[it].id in prompts }
+        // Background submissions end the preceding reply but have no live prompt to pair with.
+        val stored = turns.filterNot { since[it].isHiddenSubmission() && !since[it].isHiddenReactionPrompt() }
         val live = messages.withIndex().filter { it.value is ChatMessage.User && it.value.firstStoredRowId() == null }
         if (live.size != stored.size) return null
         val sent = live.count { it.index <= index }
         if (message is ChatMessage.User) return since[stored[sent - 1]].id
-        val end = stored.getOrNull(sent) ?: since.size
+        val start = stored.getOrNull(sent - 1) ?: -1
+        val end = turns.firstOrNull { it > start } ?: since.size
+        if (turns.size != stored.size && message is ChatMessage.Assistant) {
+            // Two live answers can follow the same visible prompt before history catches up.
+            message.reactionRowId?.let { id -> return id.takeIf { since.any { it.id == id && it.role == "assistant" } } }
+            val prompt = live.lastOrNull { it.index < index } ?: return null
+            if (messages.subList(prompt.index + 1, index).any { it is ChatMessage.Assistant }) return null
+            // Without a receipt, never cut at a silent or different answer.
+            val answer = historyToMessages(since.subList(start + 1, end)).filterIsInstance<ChatMessage.Assistant>().singleOrNull()
+            if (answer?.text != message.text) return null
+        }
         return (since.getOrNull(end - 1) ?: rows.lastOrNull())?.id
     }
 
