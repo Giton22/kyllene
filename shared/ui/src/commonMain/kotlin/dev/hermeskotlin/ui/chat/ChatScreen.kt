@@ -2244,7 +2244,12 @@ private fun Messages(
     val awayFromBottom by remember { derivedStateOf { listState.layoutInfo.hiddenBelow() > 600 } }
     // Following while the reader sits right at the end; where they drag to decides whether it carries on.
     var pinned by remember { mutableStateOf(opening.pinned) }
-    val previews = remember(LocalAppSettings.current.showLinkPreviews) { mutableMapOf<String, ReplyPreviews>() }
+    val previews = remember { saved?.previews ?: mutableMapOf() }
+    val showPreviews = LocalAppSettings.current.showLinkPreviews
+    LaunchedEffect(messages, showPreviews) {
+        if (!showPreviews) previews.clear()
+        else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
+    }
     var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
     var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
@@ -2343,6 +2348,7 @@ private fun Messages(
             positioned = positioned,
             unreadFrom = unreadFrom,
             unreadPagesLoaded = unreadPagesLoaded,
+            previews = previews,
         )
     }
     val saveViewport by rememberUpdatedState(onSaveViewport)

@@ -98,6 +98,7 @@ internal fun LinkPreviewCards(
             LaunchedEffect(current, load) {
                 val loaded = load(url) ?: return@LaunchedEffect
                 if (current !== row) return@LaunchedEffect
+                // Refresh only the thumbnail. A different title or description could resize a restored row.
                 val details = current.cards.getOrPut(url) {
                     LinkPreview(url, loaded.title, loaded.description, null)
                 }

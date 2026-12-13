@@ -167,7 +167,8 @@ class ChatScrollRestorationTest {
         val messages = longMessages().take(40) + reply + prompt + if (history) longMessages().takeLast(20) else emptyList()
         if (history) saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
         val state = mutableStateOf(ChatState(messages = messages, historyLoaded = true))
-        showRestorableChat(StateRestorationTester(composeRule), null, state, actions)
+        val restoration = StateRestorationTester(composeRule)
+        showRestorableChat(restoration, null, state, actions)
         composeRule.waitUntil(5000) { requests == 1 }
         fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y
         val start = top("Read ")
@@ -208,6 +209,19 @@ class ChatScrollRestorationTest {
         composeRule.onNodeWithText("Page title").assertIsDisplayed()
         val gap = top(prompt.text) - top("Read ")
         assertTrue(kotlin.math.abs(gap - (anchor - end)) <= 1f, "The preview space should survive disposal")
+        if (history) {
+            restoration.emulateSavedInstanceStateRestore()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Page title").assertIsDisplayed()
+            assertTrue(kotlin.math.abs(top(prompt.text) - top("Read ") - gap) <= 1f)
+        } else {
+            // Removing the reply must forget its cards even if a later row reuses the key.
+            composeRule.runOnIdle { state.value = state.value.copy(messages = messages.dropLast(2) + prompt) }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle { state.value = state.value.copy(messages = messages.dropLast(2) + reply.copy(text = reply.text + " again") + prompt) }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Page title").assertDoesNotExist()
+        }
     }
 
     @Test
