@@ -87,7 +87,8 @@ internal fun LinkPreviewCards(
         val urls = withContext(Dispatchers.Default) { replyWebLinks(text) }
         val next = ReplyPreviews(text, urls)
         // A caption can grow while keeping its links. Carry those cards across even if a retry fails.
-        for (url in urls) saved?.cards?.get(url)?.let { next.cards[url] = it }
+        val previous = value ?: saved
+        for (url in urls) previous?.cards?.get(url)?.let { next.cards[url] = it }
         if (next.cards.isEmpty()) previews?.remove(messageKey) else previews?.set(messageKey, next)
         value = next
     }
@@ -100,6 +101,7 @@ internal fun LinkPreviewCards(
             val progress = remember { Animatable(if (card == null) 0f else 1f) }
             LaunchedEffect(current, load) {
                 val loaded = load(url) ?: return@LaunchedEffect
+                if (current !== row) return@LaunchedEffect
                 val details = current.cards.getOrPut(url) {
                     LinkPreview(url, loaded.title, loaded.description, null)
                 }
