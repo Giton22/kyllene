@@ -371,9 +371,11 @@ internal fun ReplyFile(
     val notify = LocalNotice.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var preview by remember(item) { mutableStateOf<ChatPreview?>(null) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    val openNamed = stringResource(Res.string.chat_open_named, item.name)
 
     fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
@@ -411,7 +413,11 @@ internal fun ReplyFile(
         .background(Theme[colors][surface])
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
     Row(
-        container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
+        container
+            .clickable(enabled = enabled && !busy, onClickLabel = openNamed) {
+                withBytes { bytes, name -> preview = ChatPreview(name, bytes) }
+            }
+            .padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (insidePreview) 0.dp else 10.dp),
     ) {
@@ -440,6 +446,7 @@ internal fun ReplyFile(
             )
         }
     }
+    preview?.let { ChatFilePreview(it, onDismiss = { preview = null }) }
 }
 
 /** Shows a short message over the chat (a save result, a failed download). */
