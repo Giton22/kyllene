@@ -44,7 +44,6 @@
     </plurals>
     <string name="chat_pdf_page_of">Page %1$d sur %2$d</string>
     <string name="chat_file_source">Source</string>
-    <string name="chat_file_formatted">Mis en forme</string>
     <string name="chat_file_preview">Aperçu</string>
     <string name="chat_file_wrap">Renvoyer à la ligne</string>
     <string name="chat_file_no_wrap">Ne pas renvoyer à la ligne</string>

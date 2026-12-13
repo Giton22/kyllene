@@ -44,7 +44,6 @@
     </plurals>
     <string name="chat_pdf_page_of">Seite %1$d von %2$d</string>
     <string name="chat_file_source">Quelltext</string>
-    <string name="chat_file_formatted">Formatiert</string>
     <string name="chat_file_preview">Vorschau</string>
     <string name="chat_file_wrap">Zeilen umbrechen</string>
     <string name="chat_file_no_wrap">Zeilen nicht umbrechen</string>

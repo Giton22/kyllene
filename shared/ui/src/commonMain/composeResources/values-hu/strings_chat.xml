@@ -44,7 +44,6 @@
     </plurals>
     <string name="chat_pdf_page_of">%1$d. oldal / %2$d</string>
     <string name="chat_file_source">Forrás</string>
-    <string name="chat_file_formatted">Formázott</string>
     <string name="chat_file_preview">Előnézet</string>
     <string name="chat_file_wrap">Sortörés</string>
     <string name="chat_file_no_wrap">Nincs sortörés</string>

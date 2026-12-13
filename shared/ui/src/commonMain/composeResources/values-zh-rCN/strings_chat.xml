@@ -43,7 +43,6 @@
     </plurals>
     <string name="chat_pdf_page_of">第 %1$d 页，共 %2$d 页</string>
     <string name="chat_file_source">源码</string>
-    <string name="chat_file_formatted">格式化</string>
     <string name="chat_file_preview">预览</string>
     <string name="chat_file_wrap">自动换行</string>
     <string name="chat_file_no_wrap">不换行</string>
