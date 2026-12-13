@@ -81,13 +81,25 @@ internal fun ChatState.withPendingAdmissions(pending: JsonElement?): ChatState {
 }
 
 /**
- * On opening a chat the pending list is the only copy of waiting prompts. Hermes offers replace
+ * On resume the pending list can be the only copy of waiting prompts. Hermes offers replace
  * for interactive text, excluding hidden reactions and automation (session_queued_controls.py).
  */
 internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
-    if (pending !is JsonArray || replaceableAdmissions.isEmpty()) return this
+    if (pending !is JsonArray) return this
+    // A cancellation or replacement can be missed while disconnected. Keep local sends
+    // and edits awaiting a reply, which can race the snapshot.
+    val listed = pending.mapNotNullTo(mutableSetOf()) { (it as? JsonObject).string("admission_id") }
+    val kept = messages.filterNot { message ->
+        message is ChatMessage.User && message.queued && message.key.startsWith("queued-") &&
+            message.admissionId !in listed && message.admissionId !in startedAdmissions &&
+            unansweredQueuedEdits.values.none { it.key == message.key }
+    }
     val admissions = startedAdmissions.toMutableSet()
     val submissions = mutableSetOf<String>()
+    for (message in kept) if (message is ChatMessage.User) {
+        message.admissionId?.let(admissions::add)
+        message.submissionId?.let(submissions::add)
+    }
     val restored = pending.mapNotNull { item ->
         val row = item as? JsonObject ?: return@mapNotNull null
         val id = row.replaceableId() ?: return@mapNotNull null
@@ -105,7 +117,7 @@ internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
             submissionId = input, admissionId = id,
         )
     }
-    return if (restored.isEmpty()) this else copy(messages = messages + restored)
+    return copy(messages = kept + restored)
 }
 
 /**

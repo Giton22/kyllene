@@ -611,7 +611,7 @@ private fun ChatState.releaseQueuedInOrder(eligible: (ChatMessage.User) -> Boole
 internal fun ChatState.lastPromptRow(): Long =
     messages.maxOfOrNull { (it as? ChatMessage.User)?.agentReactionRowId ?: 0L } ?: 0L
 
-private fun ChatState.releasePrompt(index: Int): List<ChatMessage> {
+internal fun ChatState.releasePrompt(index: Int): List<ChatMessage> {
     val prompt = messages[index] as ChatMessage.User
     if (!prompt.queued) return messages
     val after = lastPromptRow()

@@ -3339,12 +3339,12 @@ class ChatSession(
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
         if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) {
-            // Another viewer can cancel a restored prompt. Our own edit still needs its bubble
+            // Another viewer can cancel a queued prompt. Our own edit still needs its bubble
             // until the replacement admission arrives, possibly after this cancellation.
             _state.update { state ->
                 if (state.unansweredQueuedEdits.values.any { it.replaced == event.admissionId }) state
                 else state.copy(messages = state.messages.filterNot {
-                    it is ChatMessage.User && it.queued && it.admissionId == event.admissionId && it.key.startsWith("queued-")
+                    it is ChatMessage.User && it.queued && it.admissionId == event.admissionId
                 })
             }
             return
@@ -3772,17 +3772,25 @@ class ChatSession(
             val before = shownBeforeRead?.firstOrNull { it.key == message.key } as? ChatMessage.User
             val waiting = before == null || before.pending || before.queued
             if (!state.running && (shownBeforeRead == null || !waiting)) return false
+            // A receipt settles the prompt, except for a read begun while it was still waiting.
+            if (message.rowId != null) return shownBeforeRead != null && waiting && rows.none { it.id == message.rowId }
+            // Even a newer matching prompt may belong to a turn that already answered.
+            // A read begun before the start may already include that prompt when it returns.
+            val candidate = rows.lastOrNull {
+                (it.role == "user" && it.displayKind.isNullOrEmpty()) || (it.role == "assistant" && it.storedToolCalls.isEmpty())
+            }
             return rows.none { row ->
                 if (row.role != "user") return@none false
-                if (message.rowId != null) return@none row.id == message.rowId
                 val submission = displayMetadataObject(row.displayMetadata).string("submission_id")
                 if (submission != null) return@none submission == message.submissionId
-                if (!row.displayKind.isNullOrEmpty() || (row.id ?: 0L) <= message.queuedAfter) return@none false
-                if (waiting && message.queuedAfter == 0L) return@none false
+                if (row !== candidate || (row.id ?: 0L) <= message.queuedAfter) return@none false
                 val text = unwrapCorrection(TranscriptRows.promptText(row).trim())
-                if (message.attachments.isEmpty()) return@none text == (message.sentText ?: message.text)
+                if (message.attachments.isEmpty()) return@none row.imageCount == 0 && text == (message.sentText ?: message.text)
                 val (files, shown) = splitAttachmentRefs(text, message.key)
-                shown == message.text && files.map { it.name } == message.attachments.map { it.name }
+                // Staged images travel separately from the file references in the text.
+                fun List<ShownAttachment>.refs() = filterNot { it.kind == AttachmentKind.Image }.map { it.name }
+                shown == message.text && files.size + row.imageCount == message.attachments.size &&
+                    files.refs() == message.attachments.refs()
             }
         }
         val live = if (corrected >= 0) {
@@ -4068,6 +4076,17 @@ class ChatSession(
             val waiting = if ((resumable || rebuildTo != null) && held == null) mutableListOf<ReceivedEvent>().also { held = it } else null
             Triple(resumable, waiting, rebuildTo)
         }
+        // Without replay, a queued turn may have started while disconnected. Release it
+        // before merging history so its stored prompt can take over just as on message.start.
+        if (reconnected && !resumable && client.sessionAuthority && running) {
+            val started = (result["pending"] as? JsonArray)?.filterIsInstance<JsonObject>()
+                ?.firstOrNull { it.string("status") == "started" && it.boolean("steering") != true }
+                .string("admission_id")
+            if (started != null) _state.update { state ->
+                val index = state.messages.indexOfFirst { it is ChatMessage.User && it.queued && it.admissionId == started }
+                if (index < 0) state else state.copy(running = true, messages = state.releasePrompt(index))
+            }
+        }
         if (reconnected && (!resumable || (!_state.value.historyRead && !historyMutex.isLocked))) loadHistory()
         if (connectedClient() !== client) throw StaleResume()
         val receipt = pending?.boundary?.receipt
@@ -4123,7 +4142,7 @@ class ChatSession(
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
                 .withPendingAdmissions(result["pending"])
-                .let { if (client.sessionAuthority && attachSuccessSeq == 1L) it.restoreQueued(result["pending"]) else it }
+                .let { if (client.sessionAuthority) it.restoreQueued(result["pending"]) else it }
                 // Opened without one (a branch on the session authority, whose `session.mutate` names no title).
                 .let { if (it.title.isNullOrBlank()) it.copy(title = (result["info"] as? JsonObject).string("title")?.takeIf(String::isNotBlank)) else it }
                 // Nothing runs, so the agent is built; its clear may have gone while this phone was away.
