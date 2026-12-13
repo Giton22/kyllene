@@ -2241,6 +2241,7 @@ private fun Messages(
     val awayFromBottom by remember { derivedStateOf { listState.layoutInfo.hiddenBelow() > 600 } }
     // Following while the reader sits right at the end; where they drag to decides whether it carries on.
     var pinned by remember { mutableStateOf(opening.pinned) }
+    val previews = remember(LocalAppSettings.current.showLinkPreviews) { mutableMapOf<String, ReplyPreviews>() }
     var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
     var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
@@ -2508,6 +2509,8 @@ private fun Messages(
                                     },
                                     last = message.key == lastReply,
                                     galleryAtEnd = index == messages.lastIndex,
+                                    previews = previews,
+                                    following = { pinned },
                                     onGalleryFrame = {
                                         if (!listState.isScrollInProgress) {
                                             if (pinned) {
@@ -3340,6 +3343,8 @@ internal fun AssistantReply(
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
     galleryAtEnd: Boolean = last,
+    previews: MutableMap<String, ReplyPreviews>? = null,
+    following: () -> Boolean = { last },
     onGalleryFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
@@ -3434,7 +3439,9 @@ internal fun AssistantReply(
                 key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
             }
         }
-        if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
+        if (settings.showLinkPreviews && !message.streaming) {
+            LinkPreviewCards(text, message.key, previews, following, onGalleryFrame)
+        }
         if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal)
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
