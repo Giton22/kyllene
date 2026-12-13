@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 import java.io.File
+import java.security.MessageDigest
 
 @Composable
 actual fun rememberMediaActions(): MediaActions {
@@ -70,7 +72,39 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    override suspend fun open(bytes: ByteArray, name: String): String? = withContext(Dispatchers.IO) {
+        // A copy the receiving app can read, keyed by the bytes so the same file is written once.
+        val dir = File(context.cacheDir, "$OPEN_DIR/${bytes.size}-${contentKey(bytes)}").apply { mkdirs() }
+        val file = File(dir, name.replace('/', '_'))
+        if (!file.exists()) file.writeBytes(bytes)
+        openFile(context, file, name)
+    }
+
     private companion object {
         const val SHARE_DIR = "shared"
+        const val OPEN_DIR = "opened"
     }
 }
+
+/**
+ * [file] opened by another app: a chooser over `ACTION_VIEW` with a read grant, or the words for "nothing can
+ * open this" when no app takes the type (a chooser over nothing reads as a broken button). [uriFor] is the
+ * FileProvider hand-off, given so a host test needs no app manifest.
+ */
+internal suspend fun openFile(
+    context: Context,
+    file: File,
+    name: String,
+    uriFor: (File) -> Uri = { FileProvider.getUriForFile(context, "${context.packageName}.attachments", it) },
+): String? {
+    val view = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uriFor(file), mimeTypeOf(name))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (view.resolveActivity(context.packageManager) == null) return getString(Res.string.chat_open_failed, name)
+    context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
+}
+
+/** Distinguishes two files that share a name and a size. */
+private fun contentKey(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }

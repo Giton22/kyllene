@@ -4,4 +4,6 @@
     <cache-path name="camera" path="camera/" />
     <!-- Pictures and files from the chat handed to the share sheet. -->
     <cache-path name="shared" path="shared/" />
+    <!-- The same for a file tapped open in another app (MediaActions.open). -->
+    <cache-path name="opened" path="opened/" />
 </paths>
