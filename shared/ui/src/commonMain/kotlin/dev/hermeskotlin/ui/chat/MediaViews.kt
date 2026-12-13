@@ -109,6 +109,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 
+internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
+
 /** Opens the full-screen viewer for a picture. */
 internal val LocalOpenImage = staticCompositionLocalOf<(ViewerImage) -> Unit> { {} }
 
@@ -132,6 +134,7 @@ internal fun ReplyMediaList(
     showGallery: Boolean = true,
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
+    reveal: Modifier? = Modifier,
 ) {
     val gallerySources = remember(gallery) { gallery.map { it.source }.toSet() }
     val files = LocalWidgetFiles.current
@@ -139,7 +142,7 @@ internal fun ReplyMediaList(
         (widgetFile(item) != null && files != null) ||
             !item.isImage ||
             item.source !in gallerySources ||
-            (showGallery && item.source == gallery.firstOrNull()?.source)
+            (showGallery && reveal != null && item.source == gallery.firstOrNull()?.source)
     }
     if (!hasContent) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,7 +152,9 @@ internal fun ReplyMediaList(
             when {
                 file != null && files != null -> InlineWidget(item, file, files, messageKey)
                 item.isImage && item.source in gallerySources -> {
-                    if (showGallery && item.source == gallery.first().source) imageState.content(gallery)
+                    if (showGallery && reveal != null && item.source == gallery.first().source) {
+                        Box(reveal) { imageState.content(gallery) }
+                    }
                 }
                 item.isImage -> ReplyImage(
                     item,
@@ -637,8 +642,12 @@ private class PictureFrame(
 @Composable
 private fun rememberPictureFrame(image: ViewerImage, maxEdge: Int, load: suspend (String) -> ByteArray?): PictureFrame {
     var attempt by remember { mutableIntStateOf(0) }
-    val data by produceState<LoadedBytes?>(image.bytes?.let(::LoadedBytes), attempt) {
-        if (image.bytes != null) return@produceState
+    val initial = image.bytes ?: if (attempt == 0 && image.gallery != null && maxEdge == INLINE_EDGE && image.fetch == null) {
+        val cached = LocalCachedMedia.current
+        remember(cached, image.source) { image.source?.let(cached) }
+    } else null
+    val data by produceState<LoadedBytes?>(initial?.let(::LoadedBytes), attempt) {
+        if (initial != null) return@produceState
         value = null
         val fetch = image.fetch
         value = if (fetch != null) {

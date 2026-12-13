@@ -1290,6 +1290,7 @@ internal fun ChatView(
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         CompositionLocalProvider(
                             LocalMediaLoader provides actions::loadMedia,
+                            LocalCachedMedia provides actions::cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
@@ -2506,6 +2507,20 @@ private fun Messages(
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
                                     },
                                     last = message.key == lastReply,
+                                    galleryAtEnd = index == messages.lastIndex,
+                                    onGalleryFrame = {
+                                        if (!listState.isScrollInProgress) {
+                                            if (pinned) {
+                                                listState.requestScrollToItem(messages.lastIndex, LIST_END)
+                                            } else {
+                                                // Keep the next visible row in place while the reply grows above it.
+                                                val next = messages.getOrNull(index + 1)
+                                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
+                                                    listState.requestScrollToItem(index + 1, -it.offset)
+                                                }
+                                            }
+                                        }
+                                    },
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
@@ -3324,6 +3339,8 @@ internal fun AssistantReply(
     onReact: ((ReplyReaction) -> Unit)? = null,
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
+    galleryAtEnd: Boolean = last,
+    onGalleryFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
@@ -3337,6 +3354,7 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
+    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onGalleryFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3386,7 +3404,7 @@ internal fun AssistantReply(
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
         if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key)
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3417,7 +3435,7 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key)
+        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal)
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
