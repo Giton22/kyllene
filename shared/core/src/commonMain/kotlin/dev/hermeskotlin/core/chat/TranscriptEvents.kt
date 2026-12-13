@@ -165,14 +165,21 @@ object TranscriptRows {
      * A reply that is only one of Hermes' intentional-silence tokens: the bot chose to say nothing, which shows
      * as nothing (gateway/response_filters.py `is_intentional_silence_response`).
      */
-    fun isSilence(text: String): Boolean {
+    fun isSilence(text: String): Boolean = silenceCandidate(text) in SILENCE
+
+    /** Hold only a possible marker while streaming. The reducer still keeps every delta. */
+    fun mayBeSilence(text: String): Boolean {
+        if (text.length > 64) return false
+        val candidate = silenceCandidate(text) ?: return false
+        return candidate.isNotEmpty() && SILENCE.any { it.startsWith(candidate) }
+    }
+
+    private fun silenceCandidate(text: String): String? {
         val stripped = text.trim()
-        if (stripped.isEmpty() || stripped.length > 64) return false
-        fun normal(value: String) = value.uppercase().replace(Regex("\\s+"), " ").trim()
-        if (normal(stripped) in SILENCE) return true
-        // Edge punctuation (other than brackets) is stripped too: *NO_REPLY*, .NO_REPLY
-        val trimmed = stripped.trim { !it.isLetterOrDigit() && !it.isWhitespace() && it != '[' && it != ']' && it != '_' }
-        return trimmed.isNotEmpty() && normal(trimmed) in SILENCE
+        if (stripped.isEmpty() || stripped.length > 64) return null
+        // Keep brackets structural and symbols such as '+' intact, as in Hermes.
+        return stripped.trim { it != '[' && it != ']' && it.category.name.endsWith("_PUNCTUATION") }
+            .uppercase().replace(Regex("\\s+"), " ").trim()
     }
 
     /** `message_agent`'s acknowledgement: which background process carries the message, and to whom. */

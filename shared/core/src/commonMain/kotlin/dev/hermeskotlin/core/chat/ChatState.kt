@@ -191,6 +191,8 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        /** Stored tool activity closed by an explicit silence marker on a gateway background delivery. */
+        val silentBackground: Boolean = false,
     ) : ChatMessage
 
     /**

@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
@@ -20,6 +21,18 @@ class BlankRepliesTest {
         ChatMessage.Assistant("a5", reasoning = "Stopped early.", outcome = TurnOutcome.Interrupted),
         ChatMessage.Assistant("a6", reasoning = "It failed.", outcome = TurnOutcome.Error, error = "Provider error"),
     )
+
+    @Test
+    fun quietToolsLeaveNoEmptyHeaderWhenActivityIsHidden() {
+        val quiet = thought.copy(silentBackground = true, tools = listOf(ToolActivity(id = "t", name = "search")))
+        val rows = listOf(quiet)
+        assertEquals(emptyList(), rows.withoutBlankReplies(showReasoning = false, showTools = false))
+        assertEquals(rows, rows.withoutBlankReplies(showReasoning = true, showTools = false))
+        assertEquals(rows, rows.withoutBlankReplies(showReasoning = false, showTools = true))
+        val screen = AgentScreen(listOf("form"), setOf("pick"), wait = false)
+        val form = listOf(quiet.copy(tools = listOf(quiet.tools.single().copy(agentScreen = screen))))
+        assertEquals(form, form.withoutBlankReplies(showReasoning = false, showTools = false))
+    }
 
     @Test
     fun aReplyOfOnlyReasoningIsNotListedWhileReasoningIsHidden() {
