@@ -37,6 +37,7 @@
     <string name="chat_kind_json">JSON</string>
     <string name="chat_kind_table">Table</string>
     <string name="chat_kind_code">Code</string>
+    <string name="chat_kind_html">HTML</string>
     <string name="chat_kind_text">Text</string>
     <string name="chat_kind_picture">Picture</string>
     <string name="chat_kind_pdf">PDF</string>

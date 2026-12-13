@@ -173,6 +173,7 @@ enum class GatewayFileKind(val label: String) {
     Json("JSON"),
     Table("Table"),
     Code("Code"),
+    Html("HTML"),
     Text("Text"),
     Image("Picture"),
 
@@ -194,6 +195,7 @@ enum class GatewayFileKind(val label: String) {
                 ext in TABLE -> Table
                 ext in IMAGE -> Image
                 ext == "pdf" -> Pdf
+                ext in HTML -> Html
                 ext in CODE || lower in CODE_NAMES -> Code
                 ext in TEXT || ext.isEmpty() || lower.startsWith(".") -> Text
                 ext in BINARY -> Other
@@ -209,10 +211,11 @@ enum class GatewayFileKind(val label: String) {
         // can't show the picture and still saves or shares it. TIFF has a small decoder of Herald's own (baseline
         // strips only; anything else gets the same message), and SVG is shown as code.
         private val IMAGE = setOf("png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "heif", "avif", "ico", "tif", "tiff")
+        private val HTML = setOf("html", "htm")
         private val TEXT = setOf("txt", "log", "text", "out", "err", "rst", "adoc", "org", "env", "lock", "jsonl", "ndjson")
         private val CODE = setOf(
             "kt", "kts", "java", "py", "js", "mjs", "cjs", "jsx", "ts", "tsx", "go", "rs", "rb", "php", "c", "h", "cc", "cpp",
-            "hpp", "cs", "swift", "m", "scala", "lua", "r", "pl", "sh", "bash", "zsh", "fish", "ps1", "sql", "html", "htm",
+            "hpp", "cs", "swift", "m", "scala", "lua", "r", "pl", "sh", "bash", "zsh", "fish", "ps1", "sql",
             "css", "scss", "less", "vue", "svelte", "xml", "svg", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties",
             "gradle", "dart", "ex", "exs", "hs", "zig", "nim", "tf", "proto", "graphql", "diff", "patch",
         )
