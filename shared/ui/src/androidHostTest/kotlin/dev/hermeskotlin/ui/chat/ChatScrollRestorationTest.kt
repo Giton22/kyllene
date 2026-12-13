@@ -148,7 +148,10 @@ class ChatScrollRestorationTest {
     @Test
     fun linkPreviewOpensAboveTheNextPromptInHistory() = checkPreview(history = true)
 
-    private fun checkPreview(history: Boolean) {
+    @Test
+    fun linkPreviewOpensUpWithoutAFollowingPrompt() = checkPreview(history = true, last = true)
+
+    private fun checkPreview(history: Boolean, last: Boolean = false) {
         val result = CompletableDeferred<LinkPreview>()
         var requests = 0
         val actions = object : ChatActions by PreviewChatActions() {
@@ -164,7 +167,8 @@ class ChatScrollRestorationTest {
         val url = "https://example.org/"
         val reply = ChatMessage.Assistant("link", "Read [this page]($url)")
         val prompt = ChatMessage.User("later", "What happened next?")
-        val messages = longMessages().take(40) + reply + prompt + if (history) longMessages().takeLast(20) else emptyList()
+        val after = if (last) emptyList() else listOf(prompt) + if (history) longMessages().takeLast(20) else emptyList()
+        val messages = longMessages().take(40) + reply + after
         if (history) saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
         val state = mutableStateOf(ChatState(messages = messages, historyLoaded = true))
         val restoration = StateRestorationTester(composeRule)
@@ -172,12 +176,12 @@ class ChatScrollRestorationTest {
         composeRule.waitUntil(5000) { requests == 1 }
         fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y
         val start = top("Read ")
-        val anchor = top(prompt.text)
+        val anchor = if (last) null else top(prompt.text)
         composeRule.mainClock.autoAdvance = false
         result.complete(LinkPreview(url, "Page title", "Details", null))
         repeat(10) {
             composeRule.mainClock.advanceTimeByFrame()
-            assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+            if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
         }
         val during = top("Read ")
         val domain = composeRule.onNodeWithText("example.org", useUnmergedTree = true)
@@ -188,6 +192,7 @@ class ChatScrollRestorationTest {
         // In history the bottom of the card stays put. At the end its top follows the reply text.
         val distance = domainTop - domain.fetchSemanticsNode().positionInRoot.y
         assertTrue(kotlin.math.abs(distance - (if (history) 0f else during - end)) <= 1f)
+        if (anchor == null) return
         assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
         composeRule.mainClock.autoAdvance = true
 

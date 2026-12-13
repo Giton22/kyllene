@@ -2433,14 +2433,18 @@ private fun Messages(
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
-        fun anchor(index: Int) {
+        fun anchor(index: Int, growth: Int = 0) {
             if (listState.isScrollInProgress) return
             if (pinned) {
                 listState.requestScrollToItem(messages.lastIndex, LIST_END)
             } else {
                 val next = messages.getOrNull(index + 1)
-                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
-                    listState.requestScrollToItem(index + 1, -it.offset)
+                val below = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }
+                if (below != null) {
+                    listState.requestScrollToItem(index + 1, -below.offset)
+                } else if (growth > 0) {
+                    // A visible preview can open above the composer without a following prompt to hold.
+                    listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + growth)
                 }
             }
         }
@@ -2569,6 +2573,7 @@ private fun Messages(
                                     galleryAtEnd = index == messages.lastIndex,
                                     previews = previews,
                                     following = { pinned },
+                                    onPreviewFrame = { anchor(index, it) },
                                     onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
@@ -3392,7 +3397,7 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
 
     // Open the text itself so the existing picture and actions stay visible. A first caption
     // also adds spacing and reply controls, so bring those in on the same clock.
-    val progress = if (start == null) null else key(text) { revealProgress(onFrame) }
+    val progress = if (start == null) null else key(text) { revealProgress { onFrame() } }
     val measured = Modifier.onSizeChanged { textHeight = it.height }
     if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
     val paragraph = measured.then(replyReveal(start, progress))
@@ -3407,11 +3412,11 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
 }
 
 @Composable
-internal fun revealProgress(onFrame: () -> Unit): State<Float>? {
+internal fun revealProgress(onFrame: (Float) -> Unit): State<Float>? {
     val progress = remember { Animatable(0f) }
     val anchor by rememberUpdatedState(onFrame)
     LaunchedEffect(progress) {
-        progress.animateTo(1f, tween(440)) { anchor() }
+        progress.animateTo(1f, tween(440)) { anchor(value) }
     }
     val finished by remember { derivedStateOf { progress.value == 1f } }
     return if (finished) null else progress.asState()
@@ -3465,6 +3470,7 @@ internal fun AssistantReply(
     galleryAtEnd: Boolean = last,
     previews: MutableMap<String, ReplyPreviews>? = null,
     following: () -> Boolean = { last },
+    onPreviewFrame: (Int) -> Unit = {},
     onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
@@ -3562,7 +3568,7 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) {
-            LinkPreviewCards(text, message.key, previews, following, onRevealFrame)
+            LinkPreviewCards(text, message.key, previews, following, onPreviewFrame)
         }
         if (media.isNotEmpty()) ReplyMediaList(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,

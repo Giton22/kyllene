@@ -26,6 +26,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +78,7 @@ internal fun LinkPreviewCards(
     messageKey: String,
     previews: MutableMap<String, ReplyPreviews>?,
     following: () -> Boolean,
-    onFrame: () -> Unit,
+    onFrame: (Int) -> Unit,
 ) {
     val saved = previews?.get(messageKey)
     val row by produceState(saved?.takeIf { it.text == text }, text) {
@@ -103,15 +106,31 @@ internal fun LinkPreviewCards(
                     LinkPreview(url, loaded.title, loaded.description, null)
                 }
                 previews?.set(messageKey, current)
-                if (card == null) anchor()
+                if (card == null) anchor(0)
                 card = LinkPreview(url, details.title, details.description, loaded.image)
             }
             card?.let {
                 val fromBottom = remember { !following() }
-                val progress = if (restored) null else revealProgress(onFrame)
-                LinkPreviewCard(it, replyReveal(0, progress, fromBottom = fromBottom))
+                val motion = if (restored) Modifier else previewReveal(fromBottom, onFrame)
+                LinkPreviewCard(it, motion)
             }
         }
+    }
+}
+
+@Composable
+private fun previewReveal(fromBottom: Boolean, onFrame: (Int) -> Unit): Modifier {
+    var height by remember { mutableStateOf(0) }
+    var previous by remember { mutableStateOf(0f) }
+    val progress = revealProgress { fraction ->
+        onFrame(lerp(0, height, fraction) - lerp(0, height, previous))
+        previous = fraction
+    } ?: return Modifier
+    val reveal = replyReveal(0, progress, fromBottom = fromBottom)
+    if (!fromBottom) return reveal
+    // Never pull the reader down for a card opening outside the viewport.
+    return reveal.onGloballyPositioned {
+        height = if (it.boundsInWindow().height > 0f) it.size.height else 0
     }
 }
 
