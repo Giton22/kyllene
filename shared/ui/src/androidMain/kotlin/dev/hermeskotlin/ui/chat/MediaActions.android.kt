@@ -57,8 +57,16 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
             resolver.delete(uri, null, null)
             false
         }
-        if (saved) getString(Res.string.android_saved_to, folder) else getString(Res.string.android_save_failed, name)
+        if (saved) {
+            // Remembered by name, so the card in a later chat knows this file is here already.
+            SavedFiles.remember(context, name, uri)
+            getString(Res.string.android_saved_to, folder)
+        } else {
+            getString(Res.string.android_save_failed, name)
+        }
     }
+
+    override suspend fun onPhone(name: String): Boolean = SavedFiles.onPhone(context, name)
 
     override fun share(bytes: ByteArray, name: String) {
         // A fresh folder per share keeps the original file name, which the receiving app shows.
