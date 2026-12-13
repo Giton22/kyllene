@@ -203,6 +203,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
@@ -2428,7 +2429,7 @@ private fun Messages(
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(if (isDesktop) 16.dp else 20.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.Bottom,
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2440,7 +2441,33 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                Column {
+                val inserted = remember(message.key) {
+                    // Only a new row between two neighbours already on screen. Scrolling back
+                    // or paging in older history must never replay an entrance.
+                    val previous = messages.getOrNull(index - 1)?.key
+                    val next = messages.getOrNull(index + 1)?.key
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                    val at = visible.indexOfFirst { it.key == previous }
+                    message is ChatMessage.Assistant && !message.streaming && message.text.isNotBlank() && at >= 0 &&
+                        next != null && visible.getOrNull(at + 1)?.key == next
+                }
+                val onRevealFrame: () -> Unit = {
+                    if (!listState.isScrollInProgress) {
+                        if (pinned) {
+                            listState.requestScrollToItem(messages.lastIndex, LIST_END)
+                        } else {
+                            // Keep the next visible row in place while the reply grows above it.
+                            val next = messages.getOrNull(index + 1)
+                            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
+                                listState.requestScrollToItem(index + 1, -it.offset)
+                            }
+                        }
+                    }
+                }
+                // Include the gap in the reveal so even the first frame keeps the next row in place.
+                val gap = if (index == messages.lastIndex) 0.dp else if (isDesktop) 16.dp else 20.dp
+                val entrance = if (inserted) replyReveal(0, onRevealFrame) else Modifier
+                Column(entrance.padding(bottom = gap)) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -2508,19 +2535,7 @@ private fun Messages(
                                     },
                                     last = message.key == lastReply,
                                     galleryAtEnd = index == messages.lastIndex,
-                                    onGalleryFrame = {
-                                        if (!listState.isScrollInProgress) {
-                                            if (pinned) {
-                                                listState.requestScrollToItem(messages.lastIndex, LIST_END)
-                                            } else {
-                                                // Keep the next visible row in place while the reply grows above it.
-                                                val next = messages.getOrNull(index + 1)
-                                                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
-                                                    listState.requestScrollToItem(index + 1, -it.offset)
-                                                }
-                                            }
-                                        }
-                                    },
+                                    onRevealFrame = onRevealFrame,
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
@@ -3318,6 +3333,41 @@ private fun ConfirmChange(
     )
 }
 
+/** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
+@Composable
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): Modifier {
+    if (streaming) return Modifier
+    var previous by remember { mutableStateOf(text) }
+    var height by remember { mutableIntStateOf(0) }
+    // Measure the reply including its controls, which can appear with the first caption.
+    val start = remember(text) {
+        height.takeIf { it > 0 && text.length > previous.length && text.startsWith(previous) }
+    }
+    SideEffect { previous = text }
+    val reveal = if (start == null) Modifier else key(text) { replyReveal(start, onFrame) }
+    return Modifier.onSizeChanged { height = it.height }.then(reveal)
+}
+
+@Composable
+private fun replyReveal(start: Int, onFrame: () -> Unit): Modifier {
+    val progress = remember { Animatable(0f) }
+    val anchor by rememberUpdatedState(onFrame)
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(440)) { anchor() }
+    }
+    val finished by remember { derivedStateOf { progress.value == 1f } }
+    if (finished) return Modifier
+    return Modifier.clipToBounds().layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        val visible = lerp(start.coerceAtMost(child.height), child.height, progress.value)
+        layout(child.width, visible) {
+            child.placeRelativeWithLayer(0, 0) {
+                if (start == 0) alpha = progress.value
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
@@ -3340,7 +3390,7 @@ internal fun AssistantReply(
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
     galleryAtEnd: Boolean = last,
-    onGalleryFrame: () -> Unit = {},
+    onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
@@ -3354,7 +3404,7 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
-    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onGalleryFrame)
+    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3392,6 +3442,7 @@ internal fun AssistantReply(
     }
     Column(
         Modifier.fillMaxWidth()
+            .then(lateParagraph(text, message.streaming, onRevealFrame))
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
         verticalArrangement = Arrangement.spacedBy(10.dp),

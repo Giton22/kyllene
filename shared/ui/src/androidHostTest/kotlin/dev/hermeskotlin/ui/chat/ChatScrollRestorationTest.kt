@@ -139,6 +139,58 @@ class ChatScrollRestorationTest {
     }
 
     @Test
+    fun lateParagraphOpensAboveTheFollowingPromptWhileReadingHistory() = checkLateReply(history = true)
+
+    @Test
+    fun insertedReplyOpensAboveTheFollowingPrompt() = checkLateReply(insert = true)
+
+    @Test
+    fun insertedReplyKeepsTheFollowingPromptInHistory() = checkLateReply(history = true, insert = true)
+
+    @Test
+    fun lastReplyRevealsLateTextGradually() = checkLateReply(last = true)
+
+    @Test
+    fun firstCaptionKeepsTheFollowingPromptInHistory() = checkLateReply(history = true, caption = true)
+
+    private fun checkLateReply(history: Boolean = false, insert: Boolean = false, last: Boolean = false, caption: Boolean = false) {
+        val reply = ChatMessage.Assistant("routes", if (caption) "MEDIA:/lake.jpg" else "Here are the routes.")
+        val prompt = ChatMessage.User("later", "Which is closest?")
+        val before = longMessages().take(40)
+        val after = when {
+            last -> emptyList()
+            history -> listOf(prompt) + longMessages().takeLast(20)
+            else -> listOf(prompt)
+        }
+        val state = mutableStateOf(ChatState(messages = before + reply + after, historyLoaded = true))
+        if (history) {
+            saved = TranscriptViewport("test-chat", "m39", 0, false, null, false, true, true, true, null, 0)
+        }
+        showRestorableChat(StateRestorationTester(composeRule), null, state)
+        fun top(text: String) = composeRule.onNode(hasText(text, substring = true)).fetchSemanticsNode().positionInRoot.y
+        val tracked = if (caption) "Message 40:" else reply.text
+        val start = top(tracked)
+        val anchor = if (last) null else top(prompt.text)
+        val update = "Trail update. The bridge is closed until Friday. Take the path around the north shore."
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle {
+            val changed = if (insert) listOf(reply, ChatMessage.Assistant("extra", update))
+                else listOf(reply.copy(text = reply.text + "\n\n" + update))
+            state.value = state.value.copy(messages = before + changed + after)
+        }
+        repeat(12) {
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.waitForIdle()
+            if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+        }
+        val during = top(tracked)
+        composeRule.mainClock.advanceTimeBy(500)
+        assertTrue(top(tracked) < during && during < start, "Expected a gradual reveal")
+        if (anchor != null) assertTrue(kotlin.math.abs(top(prompt.text) - anchor) <= 1f)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun lateGalleryRevealsGraduallyWithoutMovingTheFollowingPrompt() {
         val reply = ChatMessage.Assistant("photo", "Here are the routes.")
         val prompt = ChatMessage.User("later", "Which is closest?")
