@@ -3334,10 +3334,18 @@ private fun ConfirmChange(
     )
 }
 
+private val ReplyGap = 10.dp
+
+private class ReplyGrowth(
+    val row: Modifier = Modifier,
+    val paragraph: Modifier = Modifier,
+    val followingGallery: Modifier = Modifier,
+)
+
 /** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
 @Composable
-private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): Pair<Modifier, Modifier> {
-    if (streaming) return Modifier to Modifier
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): ReplyGrowth {
+    if (streaming) return ReplyGrowth()
     var previous by remember { mutableStateOf(text) }
     var textHeight by remember { mutableIntStateOf(0) }
     var emptyHeight by remember { mutableIntStateOf(0) }
@@ -3347,14 +3355,22 @@ private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit)
         } else null
     }
     SideEffect { previous = text }
-    if (text.isBlank()) return Modifier.onSizeChanged { emptyHeight = it.height } to Modifier
+    if (text.isBlank()) return ReplyGrowth(row = Modifier.onSizeChanged { emptyHeight = it.height })
 
     // Open the text itself so the existing picture and actions stay visible. A first caption
     // also adds spacing and reply controls, so bring those in on the same clock.
     val progress = if (start == null) null else key(text) { revealProgress(onFrame) }
-    val row = if (start == 0) replyReveal(emptyHeight, progress) else Modifier
-    val paragraph = Modifier.onSizeChanged { textHeight = it.height }
-    return row to if (start == null) paragraph else paragraph.then(replyReveal(start, progress))
+    val measured = Modifier.onSizeChanged { textHeight = it.height }
+    if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
+    val paragraph = measured.then(replyReveal(start, progress))
+    if (start > 0) return ReplyGrowth(paragraph = paragraph)
+
+    // The paragraph already reports its animated height. Only interpolate the remaining growth.
+    val row = replyReveal(emptyHeight, progress) { textHeight }
+    val followingGallery = Modifier.offset {
+        IntOffset(0, -lerp(ReplyGap.roundToPx(), 0, progress.value))
+    }
+    return ReplyGrowth(row, paragraph, followingGallery)
 }
 
 @Composable
@@ -3368,11 +3384,11 @@ private fun revealProgress(onFrame: () -> Unit): State<Float>? {
     return if (finished) null else progress.asState()
 }
 
-private fun replyReveal(start: Int, progress: State<Float>?): Modifier {
+private fun replyReveal(start: Int, progress: State<Float>?, revealed: () -> Int = { 0 }): Modifier {
     if (progress == null) return Modifier
     return Modifier.clipToBounds().layout { measurable, constraints ->
         val child = measurable.measure(constraints)
-        val visible = lerp(start.coerceAtMost(child.height), child.height, progress.value)
+        val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
         layout(child.width, visible) {
             child.placeRelativeWithLayer(0, 0) {
                 if (start == 0) alpha = progress.value
@@ -3453,13 +3469,13 @@ internal fun AssistantReply(
             )
         }
     }
-    val (rowReveal, textReveal) = lateParagraph(text, message.streaming, onRevealFrame)
+    val growth = lateParagraph(text, message.streaming, onRevealFrame)
     Column(
         Modifier.fillMaxWidth()
-            .then(rowReveal)
+            .then(growth.row)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(ReplyGap),
     ) {
         ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
@@ -3487,7 +3503,7 @@ internal fun AssistantReply(
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
                     remember(text) { linkFileUris(text) },
-                    modifier = if (isDesktop) textReveal.pointerHoverIcon(PointerIcon.Text) else textReveal,
+                    modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
                     streaming = message.streaming,
                 )
             }
@@ -3500,7 +3516,7 @@ internal fun AssistantReply(
             }
         }
         if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal)
+        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key, reveal = reveal?.then(growth.followingGallery))
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
