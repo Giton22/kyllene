@@ -374,10 +374,8 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
 private fun ChatState.withPromptRow(persisted: JsonObject?): ChatState {
     val submission = persisted.string("submission_id") ?: return this
     // Its turn has run, so it waits for nothing, whatever the order its start and its reply were read in.
-    if (messages.any { it is ChatMessage.User && it.submissionId == submission && it.queued }) {
-        return copy(messages = messages.map { if (it is ChatMessage.User && it.submissionId == submission) it.copy(queued = false) else it })
-            .withPromptRow(persisted)
-    }
+    val queued = messages.indexOfFirst { it is ChatMessage.User && it.submissionId == submission && it.queued }
+    if (queued >= 0) return copy(messages = releasePrompt(queued)).withPromptRow(persisted)
     val row = persisted.long("user_row_id") ?: return this
     if (messages.none { it is ChatMessage.User && it.submissionId == submission && it.rowId == null }) return this
     return copy(messages = messages.map { if (it is ChatMessage.User && it.submissionId == submission && it.rowId == null) it.copy(rowId = row) else it })
@@ -579,7 +577,7 @@ private fun ChatState.releaseQueued(admission: String?): ChatState {
         val index = messages.indexOfFirst { it is ChatMessage.User && it.admissionId == admission }
         if (index >= 0) {
             val open = messages.openReplyIndex()
-            val released = messages.toMutableList().apply { set(index, (get(index) as ChatMessage.User).copy(queued = false)) }
+            val released = releasePrompt(index)
             // A reply still open above it is a turn whose end was missed (a resume that said running): it ended before
             // this one began, so it ends here, tools and all, and this turn's reply goes below its prompt.
             if (open !in 0 until index) return started.copy(messages = released)
@@ -607,7 +605,17 @@ private fun ChatState.releaseQueuedInOrder(eligible: (ChatMessage.User) -> Boole
     if (messages.openReplyIndex() >= 0) return this
     val index = messages.indexOfFirst { it is ChatMessage.User && it.queued && eligible(it) }
     if (index < 0) return this
-    return copy(messages = messages.toMutableList().apply { set(index, (get(index) as ChatMessage.User).copy(queued = false)) })
+    return copy(messages = releasePrompt(index))
+}
+
+internal fun ChatState.lastPromptRow(): Long =
+    messages.maxOfOrNull { (it as? ChatMessage.User)?.agentReactionRowId ?: 0L } ?: 0L
+
+private fun ChatState.releasePrompt(index: Int): List<ChatMessage> {
+    val prompt = messages[index] as ChatMessage.User
+    if (!prompt.queued) return messages
+    val after = lastPromptRow()
+    return messages.toMutableList().apply { set(index, prompt.copy(queued = false, queuedAfter = after)) }
 }
 
 /** Applies [change] to the reply being streamed, or opens a new one at the end. */
