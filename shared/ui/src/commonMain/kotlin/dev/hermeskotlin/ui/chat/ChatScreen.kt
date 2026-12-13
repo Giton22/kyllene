@@ -2425,12 +2425,41 @@ private fun Messages(
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
+        fun anchor(index: Int) {
+            if (listState.isScrollInProgress) return
+            if (pinned) {
+                listState.requestScrollToItem(messages.lastIndex, LIST_END)
+            } else {
+                val next = messages.getOrNull(index + 1)
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
+                    listState.requestScrollToItem(index + 1, -it.offset)
+                }
+            }
+        }
+        // Only a finished reply inserted between previously adjacent visible messages.
+        // Paging, scrolling back and restoring the conversation must not replay an entrance.
+        val inserted = remember(messages.size) {
+            if (messages.size != previousReplyMessages.size + 1) null else {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
+                val index = next?.index ?: -1
+                val row = messages.getOrNull(index) as? ChatMessage.Assistant
+                index.takeIf {
+                    row != null && !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
+                        messages.getOrNull(index + 1)?.key == next?.key
+                }
+            }
+        }
+        val progress = if (inserted == null) null else key(inserted) {
+            revealProgress { anchor(inserted) }
+        }
+        val gap = if (isDesktop) 16.dp else 20.dp
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.Bottom,
+            verticalArrangement = Arrangement.spacedBy(if (progress == null) gap else 0.dp, Alignment.Bottom),
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2442,33 +2471,11 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                val inserted = remember(message.key) {
-                    // Only a new row between two neighbours already on screen. Scrolling back
-                    // or paging in older history must never replay an entrance.
-                    val previous = messages.getOrNull(index - 1)?.key
-                    val next = messages.getOrNull(index + 1)?.key
-                    val visible = listState.layoutInfo.visibleItemsInfo
-                    val at = visible.indexOfFirst { it.key == previous }
-                    message is ChatMessage.Assistant && !message.streaming && message.text.isNotBlank() && at >= 0 &&
-                        next != null && visible.getOrNull(at + 1)?.key == next
-                }
-                val onRevealFrame: () -> Unit = {
-                    if (!listState.isScrollInProgress) {
-                        if (pinned) {
-                            listState.requestScrollToItem(messages.lastIndex, LIST_END)
-                        } else {
-                            // Keep the next visible row in place while the reply grows above it.
-                            val next = messages.getOrNull(index + 1)
-                            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }?.let {
-                                listState.requestScrollToItem(index + 1, -it.offset)
-                            }
-                        }
-                    }
-                }
-                // Include the gap in the reveal so even the first frame keeps the next row in place.
-                val gap = if (index == messages.lastIndex) 0.dp else if (isDesktop) 16.dp else 20.dp
-                val entrance = if (inserted) replyReveal(0, revealProgress(onRevealFrame)) else Modifier
-                Column(entrance.padding(bottom = gap)) {
+                // During insertion the gap opens with the row. Keep the list's normal spacing
+                // for scrolling, so a large wheel movement keeps the same item boundaries.
+                val entrance = if (index == inserted) replyReveal(0, progress) else Modifier
+                val row = if (progress != null && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
+                Column(row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -2536,7 +2543,7 @@ private fun Messages(
                                     },
                                     last = message.key == lastReply,
                                     galleryAtEnd = index == messages.lastIndex,
-                                    onRevealFrame = onRevealFrame,
+                                    onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
