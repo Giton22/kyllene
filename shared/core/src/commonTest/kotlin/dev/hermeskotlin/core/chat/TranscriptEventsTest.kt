@@ -130,9 +130,11 @@ Output:
                 row(5, "user", "Ask scribe for the draft"),
                 row(6, "assistant", "", toolCalls = """[{"id":"c1","function":{"name":"message_agent","arguments":"{\"target\":\"@scribe\",\"message\":\"draft?\"}"}}]"""),
                 row(7, "tool", """{"status":"queued","delivery_id":"d","to":"@scribe","process_id":"proc_5"}""", toolCallId = "c1"),
-                row(8, "user", "Message from 🤖 scribe (@scribe): here it is"),
-                row(9, "assistant", "Scribe sent the draft."),
-                row(10, "assistant", "Your request was not processed.", kind = "failed_turn"),
+                row(8, "user", "background", kind = "hidden").copy(displayMetadata = JsonPrimitive("""{"submission_id":"new"}""")),
+                row(9, "assistant", "NO_REPLY"),
+                row(10, "user", "Message from 🤖 scribe (@scribe): here it is"),
+                row(11, "assistant", "Scribe sent the draft."),
+                row(12, "assistant", "Your request was not processed.", kind = "failed_turn"),
             ),
         )
         val replies = messages.filterIsInstance<ChatMessage.Assistant>()

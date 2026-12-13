@@ -343,6 +343,45 @@ class HistoryToMessagesTest {
     }
 
     @Test
+    fun hiddenSubmissionsKeepCompletedRepliesAndTheirToolsSeparateAfterReload() {
+        val rows = listOf(
+            SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("First"), timestamp = 1.0),
+            SessionMessage(id = 2, role = "user", displayKind = "hidden", content = JsonPrimitive("private"),
+                displayMetadata = buildJsonObject { put("submission_id", "second") }),
+            SessionMessage(id = 3, role = "assistant", toolCalls = toolCall("terminal"), timestamp = 3.0),
+            SessionMessage(id = 4, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal"),
+            SessionMessage(id = 5, role = "assistant", content = JsonPrimitive("Second"), timestamp = 5.0),
+            SessionMessage(id = 6, role = "user", displayKind = "hidden",
+                displayMetadata = JsonPrimitive("""{"submission_id":"third"}""")),
+            SessionMessage(id = 7, role = "assistant", content = JsonPrimitive("Third"), timestamp = 7.0),
+        )
+
+        for (start in listOf(6.0, null)) {
+            val messages = historyToMessages(rows, turnStartedAt = start)
+            val visible = messages.filterNot { it is ChatMessage.User && it.hidden }
+            assertEquals(listOf("row-1", "row-3", "row-7"), visible.map { it.key })
+            val replies = visible.map { assertIs<ChatMessage.Assistant>(it) }
+            assertEquals(listOf("First", "Second", "Third"), replies.map { it.text })
+            assertEquals(listOf(1L, 5L, 7L), replies.map { it.reactionRowId })
+            assertEquals(listOf(0, 1, 0), replies.map { it.tools.size })
+            assertEquals("ok", replies[1].tools.single().output)
+        }
+    }
+
+    @Test
+    fun hiddenContextWithoutASubmissionDoesNotSplitToolSteps() {
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "assistant", toolCalls = toolCall("terminal")),
+            SessionMessage(id = 2, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal"),
+            SessionMessage(id = 3, role = "user", displayKind = "hidden", content = JsonPrimitive("context")),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Done")),
+        ))
+        val reply = assertIs<ChatMessage.Assistant>(messages.single())
+        assertEquals("Done", reply.text)
+        assertEquals("ok", reply.tools.single().output)
+    }
+
+    @Test
     fun toolStepsMergeIntoOneReplyAndToolRowsDropOut() {
         val messages = historyToMessages(
             listOf(

@@ -706,9 +706,11 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     }
     rows.forEachIndexed { index, row ->
         val key = row.id?.let { "row-$it" } ?: "h$index"
-        if (row.isHiddenReactionPrompt()) {
+        val reaction = row.isHiddenReactionPrompt()
+        if (reaction || row.isHiddenSubmission()) {
             messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
-            messagedSinceUser.clear()
+            // A background submission doesn't cancel the person's request to hear from another bot.
+            if (reaction) messagedSinceUser.clear()
             replyingTo = null
             return@forEachIndexed
         }
