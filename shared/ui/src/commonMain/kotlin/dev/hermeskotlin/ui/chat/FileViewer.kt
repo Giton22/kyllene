@@ -82,6 +82,7 @@ import com.composables.icons.lucide.FileImage
 import com.composables.icons.lucide.FileSpreadsheet
 import com.composables.icons.lucide.FileText
 import com.composables.icons.lucide.FileWarning
+import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Lucide
 import dev.hermeskotlin.ui.shareIcon
 import com.composables.icons.lucide.WrapText
@@ -402,7 +403,8 @@ internal fun FileViewerPage(
         notice = actions.shareFailure(bytes, file.name)?.let { Notice(it, error = true) }
     }
 
-    val textual = ready != null && kind != GatewayFileKind.Markdown && kind != GatewayFileKind.Table || ready != null && raw
+    val drawn = kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Html
+    val textual = ready != null && !drawn || ready != null && raw
 
     Column(Modifier.fillMaxSize().background(Theme[colors][background]).windowInsetsPadding(WindowInsets.safeDrawing)) {
         Row(
@@ -457,9 +459,9 @@ internal fun FileViewerPage(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // The switch takes the room the buttons leave: it fills its width and would push them off screen.
-                if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json) {
+                if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json || kind == GatewayFileKind.Html) {
                     val source = stringResource(Res.string.chat_file_source)
-                    val shown = stringResource(if (kind == GatewayFileKind.Json) Res.string.chat_file_formatted else Res.string.chat_file_preview)
+                    val shown = stringResource(if (kind == GatewayFileKind.Json || kind == GatewayFileKind.Html) Res.string.chat_file_formatted else Res.string.chat_file_preview)
                     SegmentedControl(
                         options = listOf(false, true),
                         selected = raw,
@@ -623,6 +625,10 @@ private const val PICTURE_EDGE = 1600
 private fun FileBody(file: GatewayFile, kind: GatewayFileKind, text: FileText, raw: Boolean, wrap: Boolean) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val framed = Modifier.fillMaxSize().clip(shape).background(Theme[colors][well]).border(1.dp, Theme[colors][stroke], shape)
+    // An HTML file is a page. Where the platform has no browser to draw it with, it keeps its source.
+    if (kind == GatewayFileKind.Html && !raw) {
+        if (HtmlBody(text.text, rememberWidgetTheme(), Modifier.fillMaxSize())) return
+    }
     when {
         // Rendered Markdown reads as a page of its own, not a box on one.
         kind == GatewayFileKind.Markdown && !raw ->
@@ -813,6 +819,7 @@ internal fun kindIcon(kind: GatewayFileKind): ImageVector = when (kind) {
     GatewayFileKind.Json -> Lucide.Braces
     GatewayFileKind.Table -> Lucide.FileSpreadsheet
     GatewayFileKind.Code -> Lucide.FileCode
+    GatewayFileKind.Html -> Lucide.Globe
     GatewayFileKind.Image -> Lucide.FileImage
     GatewayFileKind.Pdf -> Lucide.BookOpen
     GatewayFileKind.Other -> Lucide.File
@@ -821,6 +828,7 @@ internal fun kindIcon(kind: GatewayFileKind): ImageVector = when (kind) {
 /** The highlighter's name for a file the gateway gave no language for. */
 private fun languageOf(file: GatewayFile): String? = when (file.kind) {
     GatewayFileKind.Json -> "json"
+    GatewayFileKind.Html -> "html"
     GatewayFileKind.Code -> file.extension.ifEmpty { file.name.lowercase() }
     else -> null
 }
@@ -857,6 +865,7 @@ internal fun kindLabel(kind: GatewayFileKind): String = stringResource(
         GatewayFileKind.Json -> Res.string.chat_kind_json
         GatewayFileKind.Table -> Res.string.chat_kind_table
         GatewayFileKind.Code -> Res.string.chat_kind_code
+        GatewayFileKind.Html -> Res.string.chat_kind_html
         GatewayFileKind.Text -> Res.string.chat_kind_text
         GatewayFileKind.Image -> Res.string.chat_kind_picture
         GatewayFileKind.Pdf -> Res.string.chat_kind_pdf

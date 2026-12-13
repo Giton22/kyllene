@@ -31,6 +31,7 @@
     <string name="chat_kind_json">JSON</string>
     <string name="chat_kind_table">Táblázat</string>
     <string name="chat_kind_code">Kód</string>
+    <string name="chat_kind_html">HTML</string>
     <string name="chat_kind_text">Szöveg</string>
     <string name="chat_kind_picture">Kép</string>
     <string name="chat_kind_pdf">PDF</string>
