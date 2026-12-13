@@ -116,6 +116,7 @@ internal class ReplyImageGalleryState {
             // The decoded photo's proportions and the thumbnail strip can arrive separately.
             scope.launch {
                 val target = size.height.toFloat()
+                if (height.targetValue == target) return@launch
                 if (height.value < 0f) height.snapTo(target)
                 else height.animateTo(target, tween(if (entering) 440 else 220)) { anchor() }
                 entering = false
@@ -298,7 +299,8 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 @Composable
 private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
     val load = LocalMediaLoader.current
-    val cached = if (canLoad) LocalCachedMedia.current(item.source) else null
+    val cache = LocalCachedMedia.current
+    val cached = remember(cache, item.source, canLoad) { if (canLoad) cache(item.source) else null }
     val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt) {
         if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
     }

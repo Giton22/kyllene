@@ -85,6 +85,29 @@ class ReplyImageGallerySwipeTest {
     private val inViewer = hasAnyAncestor(isDialog())
 
     @Test
+    fun remountingAtTheSameHeightDoesNotRestartTheReveal() {
+        var delta by mutableStateOf(0)
+        val frames = mutableListOf<Int>()
+        compose.setContent {
+            val state = remember { ReplyImageGalleryState() }
+            val step = delta
+            val reveal = state.reveal(step > 0, atEnd = step < 2) { frames.add(step) }
+            if (reveal != null) androidx.compose.runtime.key(step) { Spacer(reveal.height(160.dp)) }
+        }
+        compose.mainClock.autoAdvance = false
+        repeat(48) {
+            compose.runOnIdle { delta++ }
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        compose.runOnIdle {
+            assertTrue(frames.isNotEmpty())
+            assertTrue("Still anchoring at step ${frames.last()}", frames.last() < 45)
+        }
+        compose.mainClock.autoAdvance = true
+    }
+
+    @Test
     fun returningGalleryUsesCachedPicturesWithoutReloadingOrGrantingConsent() {
         val png = pictureBytes()
         val web = ReplyMedia("https://example.com/image.png", "Web", isImage = true)

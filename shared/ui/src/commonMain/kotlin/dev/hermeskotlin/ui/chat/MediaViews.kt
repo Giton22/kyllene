@@ -644,7 +644,7 @@ private fun rememberPictureFrame(image: ViewerImage, maxEdge: Int, load: suspend
     var attempt by remember { mutableIntStateOf(0) }
     val initial = image.bytes ?: if (attempt == 0 && image.gallery != null && maxEdge == INLINE_EDGE && image.fetch == null) {
         val cached = LocalCachedMedia.current
-        image.source?.let(cached)
+        remember(cached, image.source) { image.source?.let(cached) }
     } else null
     val data by produceState<LoadedBytes?>(initial?.let(::LoadedBytes), attempt) {
         if (initial != null) return@produceState
