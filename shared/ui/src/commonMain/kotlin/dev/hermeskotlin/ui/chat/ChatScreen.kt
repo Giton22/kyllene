@@ -189,6 +189,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
@@ -2466,7 +2467,7 @@ private fun Messages(
                 }
                 // Include the gap in the reveal so even the first frame keeps the next row in place.
                 val gap = if (index == messages.lastIndex) 0.dp else if (isDesktop) 16.dp else 20.dp
-                val entrance = if (inserted) replyReveal(0, onRevealFrame) else Modifier
+                val entrance = if (inserted) replyReveal(0, revealProgress(onRevealFrame)) else Modifier
                 Column(entrance.padding(bottom = gap)) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
@@ -3335,28 +3336,40 @@ private fun ConfirmChange(
 
 /** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
 @Composable
-private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): Modifier {
-    if (streaming) return Modifier
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): Pair<Modifier, Modifier> {
+    if (streaming) return Modifier to Modifier
     var previous by remember { mutableStateOf(text) }
-    var height by remember { mutableIntStateOf(0) }
-    // Measure the reply including its controls, which can appear with the first caption.
+    var textHeight by remember { mutableIntStateOf(0) }
+    var emptyHeight by remember { mutableIntStateOf(0) }
     val start = remember(text) {
-        height.takeIf { it > 0 && text.length > previous.length && text.startsWith(previous) }
+        if (text.length > previous.length && text.startsWith(previous)) {
+            if (previous.isBlank()) 0 else textHeight
+        } else null
     }
     SideEffect { previous = text }
-    val reveal = if (start == null) Modifier else key(text) { replyReveal(start, onFrame) }
-    return Modifier.onSizeChanged { height = it.height }.then(reveal)
+    if (text.isBlank()) return Modifier.onSizeChanged { emptyHeight = it.height } to Modifier
+
+    // Open the text itself so the existing picture and actions stay visible. A first caption
+    // also adds spacing and reply controls, so bring those in on the same clock.
+    val progress = if (start == null) null else key(text) { revealProgress(onFrame) }
+    val row = if (start == 0) replyReveal(emptyHeight, progress) else Modifier
+    val paragraph = Modifier.onSizeChanged { textHeight = it.height }
+    return row to if (start == null) paragraph else paragraph.then(replyReveal(start, progress))
 }
 
 @Composable
-private fun replyReveal(start: Int, onFrame: () -> Unit): Modifier {
+private fun revealProgress(onFrame: () -> Unit): State<Float>? {
     val progress = remember { Animatable(0f) }
     val anchor by rememberUpdatedState(onFrame)
     LaunchedEffect(progress) {
         progress.animateTo(1f, tween(440)) { anchor() }
     }
     val finished by remember { derivedStateOf { progress.value == 1f } }
-    if (finished) return Modifier
+    return if (finished) null else progress.asState()
+}
+
+private fun replyReveal(start: Int, progress: State<Float>?): Modifier {
+    if (progress == null) return Modifier
     return Modifier.clipToBounds().layout { measurable, constraints ->
         val child = measurable.measure(constraints)
         val visible = lerp(start.coerceAtMost(child.height), child.height, progress.value)
@@ -3440,9 +3453,10 @@ internal fun AssistantReply(
             )
         }
     }
+    val (rowReveal, textReveal) = lateParagraph(text, message.streaming, onRevealFrame)
     Column(
         Modifier.fillMaxWidth()
-            .then(lateParagraph(text, message.streaming, onRevealFrame))
+            .then(rowReveal)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -3473,7 +3487,7 @@ internal fun AssistantReply(
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
                     remember(text) { linkFileUris(text) },
-                    modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
+                    modifier = if (isDesktop) textReveal.pointerHoverIcon(PointerIcon.Text) else textReveal,
                     streaming = message.streaming,
                 )
             }
