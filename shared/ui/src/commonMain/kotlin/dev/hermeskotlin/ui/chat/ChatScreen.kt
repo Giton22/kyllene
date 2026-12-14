@@ -585,7 +585,7 @@ fun ChatScreen(
                 BotReplyThreadPane(
                     state, root, draft, connected, viewModel, onClose = closeThreads,
                     onBack = if (threadList) ({ replyThread = null }) else null,
-                    onSend = { text, result -> viewModel.sendReplyInThread(target, root, text, result) },
+                    onSend = { text, steerKey, result -> viewModel.sendReplyInThread(target, root, text, steerKey, result) },
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
                     editing = editing, readAloud = readAloud,
                     canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
@@ -5009,11 +5009,17 @@ internal fun runningSegments(mode: RunningSend): List<RunningSend> =
  * offers the way that isn't shown.
  */
 @Composable
-private fun RunningSendSegments(mode: RunningSend, attachments: Boolean, enabled: Boolean, onSend: (RunningSend) -> Unit) {
+internal fun RunningSendSegments(
+    mode: RunningSend,
+    attachments: Boolean,
+    enabled: Boolean,
+    allowStopAndSend: Boolean = true,
+    onSend: (RunningSend) -> Unit,
+) {
     val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
     val shown = runningSegments(mode)
-    val others = RunningSend.entries.filter { it !in shown && !(it == RunningSend.Steer && attachments) }
+    val others = if (!allowStopAndSend) emptyList() else RunningSend.entries.filter { it !in shown && !(it == RunningSend.Steer && attachments) }
     // Read for every mode up front: the semantics below are set outside composition.
     val labels = RunningSend.entries.associateWith { stringResource(it.label) }
     val summaries = RunningSend.entries.associateWith { stringResource(it.summary) }

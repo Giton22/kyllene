@@ -114,7 +114,11 @@ private fun ChatMessage.localThreadRoot(): Long? = when (this) {
 fun ChatMessage.replyThreadRoot(links: BotReplyThreads?): Long? =
     links?.let { links ->
         replyThreadRowId()?.let(links::rootOf) ?: otherReplyThreadRows().firstNotNullOfOrNull(links::rootOf)
-    } ?: localThreadRoot()
+    } ?: when (this) {
+        is ChatMessage.User -> steeredPromptRow
+        is ChatMessage.Assistant -> steeredPromptRow
+        else -> null
+    }?.let { links?.rootOf(it) } ?: localThreadRoot()
 
 internal val ChatMessage.User.isQueuedThreadWithoutIdentity: Boolean
     get() = queued && replyThreadRoot != null && submissionId == null && admissionId == null
@@ -193,7 +197,7 @@ internal fun List<SessionMessage>.recoverBotReplyThreadTurns(
         recovered += BotReplyThreadTurn(submission, root, user, answer)
     }
     forEachIndexed { index, row ->
-        if (row.role == "user") {
+        if (row.role == "user" && row.displayKind != "steer") {
             closeTurn(index)
             promptIndex = index.takeIf { row.threadSubmissionId() in threadsBySubmission }
         }

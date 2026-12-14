@@ -286,12 +286,16 @@ class ChatSession(
             .mapNotNull { (it as? JsonPrimitive)?.longOrNull }.toSet()
         when {
             onlyThisPrompt && answer != null -> recordReplyThreadTurns(listOf(BotReplyThreadTurn(key, root, row, answer)))
-            onlyThisPrompt && row in storedRows && storedRows.size > 1 -> scope.launch {
+            row in storedRows && storedRows.size > 1 && (onlyThisPrompt || (userRows?.size ?: 0) > 1) -> scope.launch {
                 loadHistory()
                 val confirmed = rows.filter { it.id in storedRows }
                 val reply = historyToMessages(confirmed).filterIsInstance<ChatMessage.Assistant>()
                     .lastOrNull()?.replyThreadRowId()?.takeUnless { it == root || it == row }
-                if (confirmed.filter { it.role == "user" }.singleOrNull()?.id == row && reply != null) {
+                // A steer belongs to this turn. A redirect or a missing user row is still ambiguous.
+                val prompts = confirmed.filter { it.role == "user" }
+                val sameTurn = prompts.firstOrNull()?.id == row && prompts.drop(1).all { it.displayKind == "steer" } &&
+                    (userRows == null || prompts.map { it.id } == userRows.map { (it as? JsonPrimitive)?.longOrNull })
+                if (sameTurn && reply != null && (answer == null || answer == reply)) {
                     recordReplyThreadTurns(listOf(BotReplyThreadTurn(key, root, row, reply)))
                 } else {
                     showStandaloneThreadInline(key, row)
@@ -2673,22 +2677,29 @@ class ChatSession(
      * and that turn shows up like one started elsewhere, its prompt pulled from the transcript.
      * A card answer opts out of client fallback so a refused steer cannot start another turn.
      */
-    suspend fun steer(text: String, fallbackToPrompt: Boolean = true): SendOutcome {
+    suspend fun steer(text: String, fallbackToPrompt: Boolean = true, replyThreadRoot: Long? = null): SendOutcome {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return SendOutcome.NotSent
         val client = connectedClient()
         val runtimeId = client?.let(::liveRuntimeId)
         val generation = executionGeneration
-        if (!_state.value.running || client == null || runtimeId == null ||
-            (!fallbackToPrompt && client.sessionAuthority && generation == null)
+        val wrongThread = replyThreadRoot != null && _state.value.runningReplyThread()?.second != replyThreadRoot
+        if (wrongThread || !_state.value.running || client == null || runtimeId == null ||
+            ((!fallbackToPrompt || replyThreadRoot != null) && client.sessionAuthority && generation == null)
         ) {
-            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            if (fallbackToPrompt) return submit(trimmed, queue = true, replyThreadRoot = replyThreadRoot)
             _state.update { it.copy(error = STEER_NOT_SENT) }
             return SendOutcome.NotSent
         }
         val key = "local-${_state.value.keySeq}"
         _state.update {
-            it.copy(messages = it.messages + ChatMessage.User(key, trimmed, pending = true), keySeq = it.keySeq + 1, error = null)
+            val prompt = ChatMessage.User(key, trimmed, pending = true, replyThreadRoot = replyThreadRoot)
+            // Keep the live reply (and its thread link) open below the steer.
+            val messages = if (replyThreadRoot == null) it.messages + prompt else it.messages.toMutableList().apply {
+                val open = indexOfLast { row -> row is ChatMessage.Assistant && row.streaming }
+                add(if (open >= 0) open else size, prompt)
+            }
+            it.copy(messages = messages, keySeq = it.keySeq + 1, error = null)
         }
         val afterRow = maxOf(
             rows.maxOfOrNull { it.id ?: 0L } ?: 0L,
@@ -2708,9 +2719,9 @@ class ChatSession(
         } catch (e: RpcException) {
             removeMessage(key)
             if (fallbackToPrompt) {
-                if (e.code == STEER_UNSUPPORTED) return submit(trimmed)
+                if (e.code == STEER_UNSUPPORTED) return submit(trimmed, queue = replyThreadRoot != null, replyThreadRoot = replyThreadRoot)
                 // Refused before any agent saw it: it can run next as an ordinary prompt.
-                if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true)
+                if (client.sessionAuthority && e.reason in UNDELIVERED_STEER_REFUSALS) return submit(trimmed, queue = true, replyThreadRoot = replyThreadRoot)
             }
             _state.update { it.copy(error = e.message.ifBlank { STEER_NOT_SENT }) }
             return SendOutcome.NotSent
@@ -2737,7 +2748,7 @@ class ChatSession(
         }
         if (status != STEER_ACCEPTED) {
             removeMessage(key)
-            if (fallbackToPrompt) return submit(trimmed, queue = true)
+            if (fallbackToPrompt) return submit(trimmed, queue = true, replyThreadRoot = replyThreadRoot)
             _state.update { it.copy(error = STEER_NOT_SENT) }
             return SendOutcome.NotSent
         }
@@ -3907,7 +3918,7 @@ class ChatSession(
             cache?.savedTranscript(gateway, profile, id)?.let { saved ->
                 if (saved.steers.isNotEmpty()) _state.update { state ->
                     val restored = saved.steers.mapIndexed { index, steer ->
-                        ChatMessage.User("saved-steer-$index", steer.text, steerAfter = steer.afterRow)
+                        ChatMessage.User("saved-steer-$index", steer.text, steerAfter = steer.afterRow, replyThreadRoot = steer.replyThreadRoot)
                     }
                     state.copy(messages = restored + state.messages)
                 }
@@ -4006,7 +4017,7 @@ class ChatSession(
             .groupingBy { it }.eachCount().filterValues { it == 1 }.keys
         val timing = _state.value.messages.observedToolTimings().filterKeys { it in ids }
         val steers = _state.value.messages.withoutStoredSteers(saved).mapNotNull { message ->
-            if (message is ChatMessage.User && message.steerAfter != null) SavedSteer(message.text, message.steerAfter) else null
+            if (message is ChatMessage.User && message.steerAfter != null) SavedSteer(message.text, message.steerAfter, message.replyThreadRoot) else null
         }
         val key = SavedCopyKey(retained.size, retained.lastOrNull()?.id, reactions, timing, steers)
         if (key == savedCopyKey) return

@@ -700,6 +700,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     // Who this bot has messaged since the person last spoke: their answers aren't replies to fold away.
     val messagedSinceUser = mutableSetOf<String>()
     var replyingTo: String? = null
+    var promptRow: Long? = null
     var silentActivity = IntRange.EMPTY
     val shownRequestTextsByUid = mutableMapOf<String, MutableSet<String>>()
     val shownRequestTexts = mutableSetOf<String>()
@@ -714,6 +715,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     }
     rows.forEachIndexed { index, row ->
         val key = row.id?.let { "row-$it" } ?: "h$index"
+        if (row.role == "user" && row.displayKind != "steer") promptRow = row.id
         val reaction = row.isHiddenReactionPrompt()
         if (reaction || row.isHiddenSubmission()) {
             if (!reaction) silentActivity = rows.silentActivityAfter(index)
@@ -795,11 +797,16 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     (liveSessionId == null || row.sessionId == null || row.sessionId == liveSessionId)
                 if (text.isNotEmpty() || attachments.isNotEmpty()) {
                     rememberRequest(row, shownText)
+                    // A stored steer splits the assistant's steps from its final answer.
+                    val steered = promptRow.takeIf { row.displayKind == "steer" }
+                    val step = messages.lastOrNull() as? ChatMessage.Assistant
+                    if (steered != null && step != null) messages[messages.lastIndex] = step.copy(steeredPromptRow = steered)
                     messages += ChatMessage.User(
                         key,
                         text,
                         attachments = attachments,
                         submissionId = row.threadSubmissionId(),
+                        steeredPromptRow = steered,
                         rowId = row.id?.takeIf { cuttable },
                         reactionRowId = row.id?.takeIf { !cuttable && restated == null },
                         agentReaction = row.agentReaction.takeIf { restated == null },

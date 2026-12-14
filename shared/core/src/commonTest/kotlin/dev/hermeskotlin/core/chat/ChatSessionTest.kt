@@ -5723,6 +5723,33 @@ class ChatSessionTest {
     }
 
     @Test
+    fun standaloneThreadKeepsStoredSteersAndEarlierStepsWithTheFinalAnswer() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":3}""",
+            "session.steer" to """{"status":"queued"}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        ))
+        chat.refreshReplyThreads()
+        chat.submit("Question", replyThreadRoot = 2)
+        transport.push(event("message.start", "rt1"))
+        chat.state.first { it.runningReplyThread()?.second == 2L }
+        assertEquals(SendOutcome.Sent, chat.steer("Use tabs", replyThreadRoot = 2))
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"user","content":"hello"},{"id":2,"role":"assistant","content":"Hi! What next?"},
+            {"id":3,"role":"user","content":"Question"},{"id":4,"role":"assistant","content":"Checking"},
+            {"id":5,"role":"user","display_kind":"steer","content":"Use tabs"},
+            {"id":6,"role":"assistant","content":"Done"}]}"""
+        transport.push(event("message.complete", "rt1",
+            """{"text":"Done","status":"complete","persisted_turn":{"user_row_id":3,"user_row_ids":[3,5],"row_ids":[3,4,5,6],"final_assistant_row_id":6}}"""))
+
+        testScheduler.runCurrent()
+        val finished = chat.state.value
+        assertEquals(listOf(3L, 6L), finished.replyThreads?.membersOf(2))
+        assertEquals(listOf("Question", "Checking", "Use tabs", "Done"), finished.replyThreadMessages(2).drop(1).map { it.textOf() })
+    }
+
+    @Test
     fun aStandaloneToolOnlyThreadReadsOnlyTheRowsNamedByItsReceipt() = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "prompt.submit" to """{"status":"streaming","user_row_id":3}""",
@@ -5798,6 +5825,44 @@ class ChatSessionTest {
         assertEquals(listOf("hello", "Hi! What next?", "Keyboard question", "Keyboard answer"),
             shown.replyThreadMessages(null).map { it.textOf() })
         assertEquals(0, transport.sent.value.count { it.isCall("profiles.configure") })
+    }
+
+    @Test
+    fun staleThreadSteerQueuesInItsOriginalThreadInsteadOfChangingAnInlineTurn() = runTest {
+        val (chat, transport) = runningChat(backgroundScope, mapOf("prompt.submit" to """{"status":"queued"}"""))
+        assertEquals(SendOutcome.Sent, chat.steer("Wait for me", replyThreadRoot = 2))
+        assertFalse(transport.sent.value.any { it.isCall("session.steer") })
+        val prompt = transport.sent.value.single { it.isCall("prompt.submit") }
+        assertTrue(prompt.param("text").orEmpty().contains("Thread ID: 2"))
+        assertTrue(chat.state.value.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single().queued)
+    }
+
+    @Test
+    fun steeringAThreadKeepsTheTurnAndItsAnswerTogether() = runTest {
+        history = threeTurns
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"admission_id":"a1","status":"queued"}""",
+            "session.steer" to """{"status":"queued"}""",
+            "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{}}]}""",
+            "profiles.configure" to """{"applied":{"ui_meta":true}}""",
+        )) { it.rewound() }
+        chat.submit("Keyboard question", queue = true, replyThreadRoot = 2)
+        val submission = transport.awaitSent { it.isCall("prompt.submit") }.param("submission_id")
+        transport.push(authorityEvent("message.start", "a1"))
+        transport.push(authorityEvent("message.delta", "a1", """{"text":"Checking"}"""))
+        chat.state.first { it.runningReplyThread()?.second == 2L }
+        assertEquals(SendOutcome.Sent, chat.steer("Use tabs", replyThreadRoot = 2))
+        assertEquals("Use tabs", transport.sent.value.single { it.isCall("session.steer") }.param("text"))
+        transport.push(authorityEvent("message.delta", "a1", """{"text":" options"}"""))
+        testScheduler.runCurrent()
+        val live = chat.state.value
+        assertEquals(2L, live.runningReplyThread()?.second)
+        assertTrue(live.replyThreadMessages(2).any { it.textOf() == "Use tabs" })
+        assertFalse(live.replyThreadMessages(null).any { it.textOf().contains("options") || it.textOf() == "Use tabs" })
+        transport.push(authorityEvent("message.complete", "a1",
+            """{"text":"Checking options","status":"complete","persisted_turn":{"user_row_id":9,"final_assistant_row_id":10,"submission_id":"$submission"}}"""))
+        chat.state.first { it.replyThreads?.membersOf(2) == listOf(9L, 10L) }
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
     }
 
     @Test

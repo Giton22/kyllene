@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
 import dev.hermeskotlin.core.bots.BotsApi
@@ -1448,13 +1449,21 @@ class ChatViewModel(
         }
     }
 
-    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, onResult: (SendOutcome) -> Unit) {
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, steerKey: String?, onResult: (SendOutcome) -> Unit) {
         val chat = session.value
         if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
             onResult(SendOutcome.NotSent)
             return
         }
-        viewModelScope.launch { onResult(chat.submit(text, queue = chat.state.value.running, replyThreadRoot = root)) }
+        viewModelScope.launch {
+            val current = chat.state.value
+            val outcome = if (steerKey != null && current.runningReplyThread() == (steerKey to root)) {
+                chat.steer(text, replyThreadRoot = root)
+            } else {
+                chat.submit(text, queue = current.running, replyThreadRoot = root)
+            }
+            onResult(outcome)
+        }
     }
 
     /** A refusal can arrive after another chat has taken the composer. */

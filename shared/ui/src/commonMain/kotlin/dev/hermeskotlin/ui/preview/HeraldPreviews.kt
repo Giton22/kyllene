@@ -318,7 +318,7 @@ fun HeraldPreview(
                     }
                     if (scene == PreviewScene.BotThreads) BotThreadList(state, onOpen = {}, onClose = {}, onOlder = {})
                     else BotReplyThreadPane(state, 1, remember { TextFieldState() }, connected = true,
-                        actions = remember { PreviewChatActions() }, onClose = {}, onSend = { _, _ -> }, onRetrySync = {})
+                        actions = remember { PreviewChatActions() }, onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {})
                 }
                 PreviewScene.ImageGallery -> SampleChat(
                     ChatSamples.imageGallery,

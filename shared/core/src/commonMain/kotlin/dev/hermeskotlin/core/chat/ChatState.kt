@@ -159,6 +159,7 @@ sealed interface ChatMessage {
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
         val replyThreadRoot: Long? = null,
+        internal val steeredPromptRow: Long? = null,
         /** Hide a generated reaction prompt unless delivery needs attention. */
         val hidden: Boolean = false,
         /** The assistant row that prompted a locally generated reaction follow-up. */
@@ -196,6 +197,7 @@ sealed interface ChatMessage {
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
         val replyThreadRoot: Long? = null,
+        internal val steeredPromptRow: Long? = null,
         /** The preferred stable thread row, including a stored fallback for tool-only replies. */
         internal val storedReplyRowId: Long? = reactionRowId,
         /** Earlier and later assistant steps merged into this bubble can already have saved thread links. */

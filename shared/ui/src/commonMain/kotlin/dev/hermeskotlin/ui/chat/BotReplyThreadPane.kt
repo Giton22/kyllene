@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Lucide
@@ -41,6 +42,7 @@ import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.replyThreadMessages
 import dev.hermeskotlin.core.chat.runningReplyThread
+import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.core.media.GatewayFileKind
 import dev.hermeskotlin.designsystem.background
@@ -80,7 +82,7 @@ internal fun BotReplyThreadPane(
     connected: Boolean,
     actions: ChatActions,
     onClose: () -> Unit,
-    onSend: (String, (SendOutcome) -> Unit) -> Unit,
+    onSend: (text: String, steerKey: String?, result: (SendOutcome) -> Unit) -> Unit,
     onRetrySync: suspend () -> Unit,
     docked: Boolean = isDesktop,
     onBack: (() -> Unit)? = null,
@@ -128,11 +130,14 @@ internal fun BotReplyThreadPane(
         }
     }
     val canSend = connected && draft.text.isNotBlank() && messages.isNotEmpty() && state.inputRequests.isEmpty()
-    val send = {
+    val live = state.runningReplyThread()?.takeIf { it.second == root }
+    val preference by actions.runningSend.collectAsStateWithLifecycle()
+    val mode = if (live != null && preference == RunningSend.Steer) RunningSend.Steer else RunningSend.Queue
+    fun send(way: RunningSend = mode) {
         val value = draft.text.toString()
         if (canSend && value.isNotBlank()) {
             draft.edit { replace(0, length, "") }
-            onSend(value) { outcome ->
+            onSend(value, live?.first?.takeIf { way == RunningSend.Steer }) { outcome ->
                 if (outcome == SendOutcome.NotSent) {
                     draft.edit {
                         val suffix = if (length > 0) "\n\n" else ""
@@ -197,18 +202,31 @@ internal fun BotReplyThreadPane(
                 ComposerTextInput(
                     draft,
                     Modifier.weight(1f).focusRequester(focus).onPreviewKeyEvent { event ->
-                        if (!enterSends || composerKey(event) != ComposerKey.Send) return@onPreviewKeyEvent false
-                        send()
+                        if (!enterSends) return@onPreviewKeyEvent false
+                        when (composerKey(event)) {
+                            ComposerKey.Send -> send()
+                            ComposerKey.Queue -> send(RunningSend.Queue)
+                            else -> return@onPreviewKeyEvent false
+                        }
                         true
                     },
-                    onSend = send,
+                    onSend = { send() },
                 ) {
                     Text(stringResource(Res.string.chat_reply_in_thread), color = Theme[colors][textSecondary])
                 }
-                if (docked && state.runningReplyThread()?.second == root) {
+                if (docked && live != null) {
                     ComposerButton(Lucide.Square, stringResource(Res.string.chat_stop_task), onClick = actions::interrupt, enabled = connected)
                 }
-                ComposerButton(Lucide.ArrowUp, stringResource(Res.string.chat_send), onClick = send, enabled = canSend)
+                if (!state.running || draft.text.isBlank()) {
+                    ComposerButton(Lucide.ArrowUp, stringResource(Res.string.chat_send), onClick = { send() }, enabled = canSend)
+                } else if (live == null) {
+                    ComposerButton(RunningSend.Queue.icon, stringResource(RunningSend.Queue.summary), onClick = { send() }, enabled = canSend)
+                }
+            }
+            if (live != null && draft.text.isNotBlank()) {
+                Box(Modifier.align(Alignment.End)) {
+                    RunningSendSegments(mode, attachments = false, enabled = canSend, allowStopAndSend = false, onSend = ::send)
+                }
             }
         }
     }

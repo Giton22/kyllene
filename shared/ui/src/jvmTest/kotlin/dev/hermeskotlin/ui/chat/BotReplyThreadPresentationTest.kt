@@ -64,7 +64,7 @@ class BotReplyThreadPresentationTest {
             DesktopChat {
                 val answer = shown.replyThreads?.unreadAnswer(1)
                 BotReplyThreadPane(shown, 1L, remember { TextFieldState() }, true, remember { PreviewChatActions() },
-                    onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true,
+                    onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {}, docked = true,
                     onReadLatest = { answer?.let { seen.add(it) } })
             }
         }
@@ -90,7 +90,7 @@ class BotReplyThreadPresentationTest {
                 }
                 CompositionLocalProvider(LocalWindowInfo provides info) {
                     BotReplyThreadPane(state, 1L, remember { TextFieldState() }, true, remember { PreviewChatActions() },
-                        onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true, onReadLatest = { read = true })
+                        onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {}, docked = true, onReadLatest = { read = true })
                 }
             }
         }
@@ -100,6 +100,45 @@ class BotReplyThreadPresentationTest {
             focused = true
         }
         waitUntil { read }
+    }
+
+    @Test
+    fun newAnswerMovesAnOlderThreadAboveThePreviousLeader() = runComposeUiTest {
+        var shown by mutableStateOf(state.copy(messages = state.messages +
+            ChatMessage.Assistant("other", "Other topic", replyThreadRoot = 2)))
+        setContent { DesktopChat { BotThreadList(shown, {}, {}, {}) } }
+        fun top(text: String) = onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("Other topic") < top("The newest threaded answer."))
+        runOnIdle {
+            shown = shown.copy(messages = shown.messages +
+                ChatMessage.Assistant("new", "Fresh answer", replyThreadRoot = 1))
+        }
+        assertTrue(top("Fresh answer") < top("Other topic"))
+    }
+
+    @Test
+    fun runningThreadOffersSteerOnlyForItsOwnTurn() = runComposeUiTest {
+        val live = ChatMessage.Assistant("live", "Working", streaming = true, replyThreadRoot = 1)
+        var shown by mutableStateOf(state.copy(running = true, messages = state.messages + live))
+        val draft = TextFieldState("Try tabs")
+        val keys = mutableListOf<String?>()
+        setContent {
+            DesktopChat {
+                BotReplyThreadPane(shown, 1L, draft, true, remember { PreviewChatActions() },
+                    onClose = {}, onSend = { _, key, result -> keys.add(key); result(SendOutcome.NotSent) }, onRetrySync = {}, docked = true)
+            }
+        }
+        val steer = hasContentDescription("Steer:", substring = true)
+        onNode(steer).assertIsDisplayed().performClick()
+        onNode(hasContentDescription("Queue:", substring = true)).assertIsDisplayed().performClick()
+        onNode(hasSetTextAction()).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        runOnIdle {
+            assertEquals(listOf("live", null, null), keys)
+            assertEquals("Try tabs", draft.text.toString())
+            shown = shown.copy(messages = state.messages + live.copy(replyThreadRoot = 2))
+        }
+        onNode(steer).assertDoesNotExist()
+        onNode(hasContentDescription("Sends it once the reply ends")).assertIsDisplayed()
     }
 
     @Test
@@ -227,7 +266,7 @@ class BotReplyThreadPresentationTest {
                 BotReplyThreadPane(
                     state = state, root = 1L, draft = draft, connected = true,
                     actions = remember { PreviewChatActions() }, onClose = {},
-                    onSend = { text, result ->
+                    onSend = { text, _, result ->
                         sent += text
                         result(SendOutcome.Sent)
                     },
@@ -346,7 +385,7 @@ class BotReplyThreadPresentationTest {
                 if (opened) {
                     BotReplyThreadPane(
                         state = shown, root = 1L, draft = remember { TextFieldState() }, connected = true,
-                        actions = actions, onClose = { opened = false }, onSend = { _, _ -> }, onRetrySync = {},
+                        actions = actions, onClose = { opened = false }, onSend = { _, _, _ -> }, onRetrySync = {},
                     )
                 } else {
                     Conversation(shown, actions, rail = null)
@@ -417,7 +456,7 @@ class BotReplyThreadPresentationTest {
             BotReplyThreadPane(
                 state = state, root = 1L, draft = remember { TextFieldState() },
                 connected = true, actions = actions,
-                onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = docked,
+                onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {}, docked = docked,
             )
         }
     }
