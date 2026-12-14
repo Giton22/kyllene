@@ -181,6 +181,7 @@ internal fun BotReplyThreadPane(
                     }
                 }
             }
+            if (!docked) RunningTaskCard(state, connected, actions)
             if (state.inputRequests.isNotEmpty()) {
                 Text(stringResource(Res.string.chat_status_needs_answer), style = Theme[typography][bodySmall])
                 Button(stringResource(Res.string.chat_close), onClick = onClose, variant = ButtonVariant.Secondary)
@@ -207,7 +208,7 @@ internal fun BotReplyThreadPane(
                 ) {
                     Text(stringResource(Res.string.chat_reply_in_thread), color = Theme[colors][textSecondary])
                 }
-                if (state.runningReplyThread()?.second == root) {
+                if (docked && state.runningReplyThread()?.second == root) {
                     ComposerButton(Lucide.Square, stringResource(Res.string.chat_stop_task), onClick = actions::interrupt, enabled = connected)
                 }
                 ComposerButton(Lucide.ArrowUp, stringResource(Res.string.chat_send), onClick = send, enabled = canSend)

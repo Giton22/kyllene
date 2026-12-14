@@ -1713,6 +1713,28 @@ private fun ComposerBackdrop(hazeState: HazeState?, content: @Composable ColumnS
     }
 }
 
+@Composable
+internal fun ColumnScope.RunningTaskCard(state: ChatState, connected: Boolean, actions: ChatActions) {
+    // One place says what's happening: the current action, with the status text and plan folded beneath.
+    AnimatedVisibility(
+        visible = state.running,
+        enter = expandVertically(tween(440), Alignment.Bottom) + fadeIn(tween(300)),
+        exit = shrinkVertically(tween(350), Alignment.Bottom) + fadeOut(tween(220)),
+    ) {
+        ProgressPanel(
+            step = currentStep(state),
+            status = state.status,
+            tool = state.runningTool(),
+            todos = state.livePlan(),
+            turnKey = runningTurnKey(state),
+            turnStartedAtMillis = state.turnStartedAtMillis,
+            onStop = actions::interrupt,
+            // Not once it's over: the card fades out with the turn already ended.
+            canStop = connected && state.running,
+        )
+    }
+}
+
 /** What floats at the bottom of the chat: banners, the live status, and the composer or the agent's question. */
 @Composable
 private fun ColumnScope.Dock(
@@ -1814,24 +1836,7 @@ private fun ColumnScope.Dock(
     // One solid backing from the reconnect banner down to the composer, so no transcript shows between the panels.
     ComposerBackdrop(opaqueHaze) {
         reconnectBanner?.invoke()
-        // One place says what's happening: the current action, with the status text and plan folded beneath.
-        AnimatedVisibility(
-            visible = state.running,
-            enter = expandVertically(tween(440), Alignment.Bottom) + fadeIn(tween(300)),
-            exit = shrinkVertically(tween(350), Alignment.Bottom) + fadeOut(tween(220)),
-        ) {
-            ProgressPanel(
-                step = currentStep(state),
-                status = state.status,
-                tool = state.runningTool(),
-                todos = state.livePlan(),
-                turnKey = runningTurnKey(state),
-                turnStartedAtMillis = state.turnStartedAtMillis,
-                onStop = actions::interrupt,
-                // Not once it's over: the card fades out with the turn already ended.
-                canStop = connected && state.running,
-            )
-        }
+        RunningTaskCard(state, connected, actions)
         if (!state.running) TodoPanel(state.todos.takeUnless { state.planDismissed }, state.todosLive, panelHaze, actions::dismissPlan)
         // The chat's automation sits here whether or not a turn runs: the goal works on its own between turns.
         SessionControlStrip(state.control.takeUnless { state.controlDismissed }, panelHaze, onOpenControl, actions::dismissControl)

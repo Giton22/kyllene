@@ -296,6 +296,26 @@ class BotReplyThreadPresentationTest {
     }
 
     @Test
+    fun fullPageThreadShowsTheChatTaskEvenWhenItStartedOutsideTheThread() = runComposeUiTest {
+        var shown by mutableStateOf(state.copy(running = true, status = "Checking the keyboard"))
+        var interrupts = 0
+        val actions = object : ChatActions by PreviewChatActions() {
+            override fun interrupt() { interrupts++ }
+        }
+        setContent { DesktopChat { ThreadPane(shown, actions, docked = false) } }
+
+        val stop = hasContentDescription("Stop the task") and hasAnyAncestor(isDialog())
+        onNodeWithText("Checking the keyboard").assertIsDisplayed()
+        onNode(stop).assertIsDisplayed().performClick()
+        runOnIdle {
+            assertEquals(1, interrupts)
+            shown = shown.copy(running = false)
+        }
+        onNode(stop).assertDoesNotExist()
+        onNodeWithText("Checking the keyboard").assertDoesNotExist()
+    }
+
+    @Test
     fun queuedThreadReplyAppearsInTheMobileThreadAndDesktopMainChat() = runComposeUiTest {
         val queued = ChatMessage.User("local-queue", "Waiting for compaction", queued = true, replyThreadRoot = 1)
         val shown = state.copy(messages = state.messages + queued, running = true)
