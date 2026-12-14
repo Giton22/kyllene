@@ -10,7 +10,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class HistoryToMessagesTest {
 
@@ -366,6 +368,34 @@ class HistoryToMessagesTest {
             assertEquals(listOf(0, 1, 0), replies.map { it.tools.size })
             assertEquals("ok", replies[1].tools.single().output)
         }
+    }
+
+    @Test
+    fun silentHiddenSubmissionKeepsItsOwnCompletedTools() {
+        val prompt = SessionMessage(id = 2, role = "user", displayKind = "hidden", content = JsonPrimitive("private"),
+            displayMetadata = buildJsonObject { put("submission_id", "background") })
+        val step = SessionMessage(id = 3, role = "assistant", toolCalls = toolCall("terminal"))
+        val result = SessionMessage(id = 4, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal")
+        val marker = SessionMessage(id = 5, role = "assistant", content = JsonPrimitive("NO_REPLY"))
+        val rows = listOf(SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("Earlier")), prompt, step, result, marker)
+        val messages = historyToMessages(rows)
+        assertTrue(assertIs<ChatMessage.User>(messages[1]).hidden)
+        val replies = messages.filterIsInstance<ChatMessage.Assistant>()
+        assertEquals(listOf("Earlier", ""), replies.map { it.text })
+        assertEquals(listOf(1L, null), replies.map { it.reactionRowId })
+        assertEquals("ok", replies.last().tools.single().output)
+        assertTrue(replies.last().silentBackground)
+
+        fun reply(vararg input: SessionMessage) = historyToMessages(input.toList()).filterIsInstance<ChatMessage.Assistant>().single()
+        val reaction = prompt.copy(content = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Earlier"))))
+        assertFalse(reply(reaction, step, result, marker).silentBackground)
+        assertFalse(reply(prompt.copy(displayMetadata = null), step, result, marker).silentBackground)
+        assertFalse(reply(prompt, step, marker).silentBackground)
+        assertFalse(reply(prompt, step, result).silentBackground)
+        assertFalse(reply(prompt, step, result.copy(content = JsonPrimitive("""{"success":false}""")), marker).silentBackground)
+        val alert = reply(prompt, step, result, marker.copy(content = JsonPrimitive("Check this")))
+        assertFalse(alert.silentBackground)
+        assertEquals("Check this", alert.text)
     }
 
     @Test
