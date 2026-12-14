@@ -131,16 +131,19 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
         }
         if (expanded) {
             val limit = if (inlineDetails) tools.size else INLINE_TOOL_LIMIT
-            val visibleCalls = tools.takeLast(limit)
-            // Keep each visible call's offset relative to the first call in the turn.
-            val offsets = remember(tools, limit) { toolTimelineOffsets(tools).takeLast(limit) }
-            val showOffsets = offsets.any { it != null }
-            visibleCalls.forEachIndexed { index, tool ->
+            // Keep early failures in a silent summary, with offsets measured from the first call.
+            val visible = remember(tools, limit, silent) {
+                tools.indices.filter { it >= tools.size - limit || (silent && tools[it].failed) }
+            }
+            val offsets = remember(tools) { toolTimelineOffsets(tools) }
+            val showOffsets = visible.any { offsets[it] != null }
+            visible.forEachIndexed { index, position ->
+                val tool = tools[position]
                 key(tool.id) {
                     if (inlineDetails) {
-                        InlineTranscriptToolRow(tool, messageKey, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex)
+                        InlineTranscriptToolRow(tool, messageKey, offsets[position], showOffsets, index > 0, index < visible.lastIndex)
                     } else {
-                        ToolTimelineRow(tool, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex) {
+                        ToolTimelineRow(tool, offsets[position], showOffsets, index > 0, index < visible.lastIndex) {
                             if (openToolDetails != null) openToolDetails(messageKey, tool.id)
                             else selectedToolId = tool.id
                         }

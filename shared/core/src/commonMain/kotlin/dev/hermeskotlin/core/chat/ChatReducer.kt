@@ -643,14 +643,14 @@ private val CORRECTION_FRAME = Regex("""^\[OUT-OF-BAND USER MESSAGE[^\]]*]\s*([\
 /** A correction's stored row → what the person typed; anything else unchanged. */
 internal fun unwrapCorrection(text: String): String = CORRECTION_FRAME.find(text)?.groupValues?.get(1) ?: text
 
-// A partial page or a tool-only turn without the final marker says nothing about that decision.
+// A failed tool still has a result. Only the final silence marker confirms there was no reply.
 private fun List<SessionMessage>.silentActivityAfter(prompt: Int): IntRange {
     val pending = mutableSetOf<String>()
     for (index in prompt + 1 until size) {
         val row = this[index]
         if (row.isHidden || row.stopped || row.displayKind == "failed_turn" || row.sessionId != this[prompt].sessionId) break
         when (row.role) {
-            "tool" -> if (!pending.remove(row.toolCallId) || ToolDetails.failed(row.content)) break
+            "tool" -> if (!pending.remove(row.toolCallId)) break
             "assistant" -> {
                 if (row.commentary.isNotEmpty() || row.imageCount > 0) break
                 val calls = row.storedToolCalls

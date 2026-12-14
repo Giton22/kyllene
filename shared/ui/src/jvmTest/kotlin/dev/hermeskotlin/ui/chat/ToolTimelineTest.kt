@@ -95,6 +95,24 @@ class ToolTimelineTest {
     }
 
     @Test
+    fun silentActivityKeepsEarlierFailuresAlongsideTheLatestCalls() = runComposeUiTest {
+        val calls = tools + (1..10).map { ToolActivity("retry-$it", "terminal", detail = "Retry $it", startedAt = 50.0 + it) }
+        setContent {
+            HermesTheme(ColorScheme.Dark) { Tools(calls, "silent", silent = true) }
+        }
+
+        onNodeWithText("Check backup snapshots").assertDoesNotExist()
+        onNodeWithText("No alert · 12 tool calls").performClick()
+        onAllNodes(opensToolDetails).assertCountEquals(11)
+        onNodeWithText("Read the backup log").assertDoesNotExist()
+        onNodeWithText("+0.2s").assertExists()
+        onNodeWithText("Retry 10").assertExists()
+        onNode(opensDetails("Check backup snapshots"))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Failed")).performClick()
+        onNodeWithText("Snapshot listing timed out").assertExists()
+    }
+
+    @Test
     fun onlyTheLatestTenCallsAreInlineAndEarlierCallsAreInDetails() = runComposeUiTest {
         val calls = (1..12).map { index ->
             ToolActivity("call-$index", "terminal", detail = "Call $index", startedAt = index.toDouble(), output = "Result $index")
