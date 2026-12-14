@@ -1726,7 +1726,10 @@ private fun ColumnScope.Dock(
             // The task's Stop is on the live task card above.
             InputRequestPanel(state.inputRequests, connected, onAnswer = actions::answer, onStop = null)
         } else if (!state.connectionRequest?.installs.isNullOrEmpty()) {
-            ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+            // Measure the composer first when a tall, read-only card shares a short screen.
+            Box(Modifier.weight(1f, fill = false)) {
+                ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+            }
         }
         if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off) {
             // Full screen, the voice screen has these; the panel would only animate unseen beneath it.

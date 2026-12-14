@@ -3527,7 +3527,8 @@ class ChatSession(
                     else state.copy(connectionRequest = next.after(current))
                 }.connectionRequest
                 if (previous?.id != next.id || previous.deadlineMillis != next.deadlineMillis || previous.installs.isEmpty()) {
-                    if (_state.value.connectionRequest?.seq == next.seq) expireConnection(next)
+                    val current = _state.value.connectionRequest
+                    if (current?.id == next.id && current.seq == next.seq) expireConnection(current)
                 }
             }
             "clarify.request", "approval.request" -> {
