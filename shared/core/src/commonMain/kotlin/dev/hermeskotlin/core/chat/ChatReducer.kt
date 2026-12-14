@@ -643,13 +643,8 @@ private val CORRECTION_FRAME = Regex("""^\[OUT-OF-BAND USER MESSAGE[^\]]*]\s*([\
 /** A correction's stored row → what the person typed; anything else unchanged. */
 internal fun unwrapCorrection(text: String): String = CORRECTION_FRAME.find(text)?.groupValues?.get(1) ?: text
 
-// Hermes gateway/response_filters.py: machinery deliveries can intentionally end without a reply.
 // A partial page or a tool-only turn without the final marker says nothing about that decision.
 private fun List<SessionMessage>.silentActivityAfter(prompt: Int): IntRange {
-    when (this[prompt].displayKind) {
-        "internal_notification", "process_complete", "async_delegation_complete" -> Unit
-        else -> return IntRange.EMPTY
-    }
     val pending = mutableSetOf<String>()
     for (index in prompt + 1 until size) {
         val row = this[index]
@@ -708,6 +703,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
         val key = row.id?.let { "row-$it" } ?: "h$index"
         val reaction = row.isHiddenReactionPrompt()
         if (reaction || row.isHiddenSubmission()) {
+            if (!reaction) silentActivity = rows.silentActivityAfter(index)
             messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
             // A background submission doesn't cancel the person's request to hear from another bot.
             if (reaction) messagedSinceUser.clear()
@@ -732,7 +728,11 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
         }
         when (row.role) {
             "user" -> {
-                silentActivity = rows.silentActivityAfter(index)
+                // Hermes gateway/response_filters.py: machinery deliveries can intentionally end without a reply.
+                silentActivity = when (row.displayKind) {
+                    "internal_notification", "process_complete", "async_delegation_complete" -> rows.silentActivityAfter(index)
+                    else -> IntRange.EMPTY
+                }
                 // Without the task list compaction may fold into the last prompt (or a bot's message), which is for the agent.
                 val displayText = TranscriptRows.promptText(row).trim()
                 val noise = TranscriptRows.isNoise(displayText, row.displayKind, row.displayMetadata)
