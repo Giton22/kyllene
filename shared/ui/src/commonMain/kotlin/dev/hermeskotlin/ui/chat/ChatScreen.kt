@@ -1291,7 +1291,14 @@ internal fun ChatView(
             }
             // A new loader each time the link comes back, so cards that failed offline try again; good ones come from the cache.
             val linkPreviewLoader = remember<suspend (String) -> LinkPreview?>(actions, connected) { { url -> actions.loadLinkPreview(url) } }
-            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
+            val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+            var galleryPaneHeight by remember { mutableIntStateOf(0) }
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged {
+                paneHeight = it.height
+                paneWidth = it.width
+                // Sample both in the same layout pass, including when returning with the keyboard open.
+                galleryPaneHeight = it.height + keyboard.getBottom(density)
+            }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                     if (wallpaper != null) {
                         // Under the transcript in the blur around the jump button and the reconnect banner too.
@@ -1302,9 +1309,7 @@ internal fun ChatView(
                         )
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
-                        // Keep the preview size steady as the keyboard takes space below the composer.
-                        val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars).getBottom(density)
-                        val viewport = with(density) { (paneHeight + keyboard).toDp() } - listInset
+                        val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
                             LocalGalleryViewport provides viewport,
                             LocalMediaLoader provides actions::loadMedia,
