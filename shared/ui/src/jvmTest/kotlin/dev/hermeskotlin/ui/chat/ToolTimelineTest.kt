@@ -31,6 +31,7 @@ import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.DesktopBack
@@ -95,6 +96,24 @@ class ToolTimelineTest {
     }
 
     @Test
+    fun silentRoutineOpensItsDetailsAndReasoningWithItsTools() = runComposeUiTest {
+        val routine = TranscriptEvent.Routine("Garden", "Check soil")
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                Tools(tools, "garden", silent = true, routine = routine, reasoning = "Review logs")
+            }
+        }
+        onNodeWithText("Reasoning").assertDoesNotExist()
+        onNodeWithText("Check soil").assertDoesNotExist()
+        onNodeWithText("Routine “Garden” ran · No alert · 2 tools").performClick()
+        onNodeWithText("Check soil").assertExists()
+        onNodeWithText("Reasoning").performClick()
+        onNodeWithText("Review logs").assertExists()
+        onNode(opensDetails("Check backup snapshots")).performClick()
+        onNodeWithText("Snapshot listing timed out").assertExists()
+    }
+
+    @Test
     fun silentActivityKeepsEarlierFailuresAlongsideTheLatestCalls() = runComposeUiTest {
         val calls = tools + (1..10).map { ToolActivity("retry-$it", "terminal", detail = "Retry $it", startedAt = 50.0 + it) }
         setContent {
@@ -102,7 +121,7 @@ class ToolTimelineTest {
         }
 
         onNodeWithText("Check backup snapshots").assertDoesNotExist()
-        onNodeWithText("No alert · 12 tool calls").performClick()
+        onNodeWithText("No alert · 12 tools").performClick()
         onAllNodes(opensToolDetails).assertCountEquals(11)
         onNodeWithText("Read the backup log").assertDoesNotExist()
         onNodeWithText("+0.2s").assertExists()

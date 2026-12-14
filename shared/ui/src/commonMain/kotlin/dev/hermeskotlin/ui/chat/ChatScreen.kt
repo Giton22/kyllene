@@ -3523,6 +3523,7 @@ internal fun AssistantReply(
     // Messages to other bots get their own line below, so they aren't listed again among the tools.
     val listedTools = message.tools.filter { it.name != MESSAGE_AGENT_TOOL }
     val showTools = settings.showToolActivity && listedTools.isNotEmpty()
+    val routine = message.silentRoutine?.event as? TranscriptEvent.Routine
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
@@ -3581,14 +3582,17 @@ internal fun AssistantReply(
     ) {
         if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        if (showReasoning && (!showTools || routine == null)) Reasoning(message.reasoning, message.streaming)
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
-            else Tools(listedTools, message.key, silent = message.silentBackground)
+            else Tools(
+                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                reasoning = message.reasoning.takeIf { routine != null && showReasoning },
+            )
         }
         if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
@@ -3811,9 +3815,13 @@ internal fun List<ChatMessage>.withoutBlankReplies(
     cardAnchors: List<String> = emptyList(),
     showUsage: Boolean = true,
 ): List<ChatMessage> =
-    filterNot {
-        if (it is ChatMessage.User) {
-            return@filterNot it.hidden && it.check == null
+    filterIndexed { index, it ->
+        if (it is ChatMessage.User) return@filterIndexed !it.hidden || it.check != null
+        if (showTools && it is ChatMessage.Event && it.event is TranscriptEvent.Routine) {
+            val next = getOrNull(index + 1) as? ChatMessage.Assistant
+            if (next?.silentRoutine == it && next.tools.any { tool -> tool.name != MESSAGE_AGENT_TOOL }) {
+                return@filterIndexed false
+            }
         }
         // With tools hidden the progress panel is enough until there is something to read.
         if (!showTools && it is ChatMessage.Assistant && it.key !in cardAnchors && it.commentary.isEmpty() &&
@@ -3822,9 +3830,9 @@ internal fun List<ChatMessage>.withoutBlankReplies(
             (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
             it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
                 tool.agentScreen != null || tool.generatedImage != null || tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
-            }) return@filterNot true
-        !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
-            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
+            }) return@filterIndexed false
+        !(!showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
+            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted)
     }
 
 /**
