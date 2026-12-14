@@ -118,6 +118,7 @@ class SkillsHubViewModel(private val api: SkillsHubApi) : ViewModel(), SkillsHub
 
     /** Loads the featured and official lists, again if they were loaded before. */
     override fun refresh() {
+        if (_state.value.results?.error != null) return search(query.text.toString())
         val url = gateway?.gatewayUrl ?: return
         val profile = profile
         loadJob?.cancel()
