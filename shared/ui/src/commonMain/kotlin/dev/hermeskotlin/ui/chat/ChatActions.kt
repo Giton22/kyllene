@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ControlAction
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SessionControl
 import dev.hermeskotlin.core.chat.TodoList
@@ -60,6 +61,7 @@ interface ChatActions {
     /** Starts a `/btw` side question about the selection in the composer. */
     fun askAside(source: CommentSource, anchor: SelectionAnchor)
 
+    fun answerConnection(request: ConnectionRequest, name: String, allow: Boolean)
     fun answer(request: InputRequest, result: JsonObject)
 
     fun pickSuggestion(suggestion: SlashSuggestion)

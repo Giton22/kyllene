@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -108,6 +109,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.ClarifyQuestion
 import dev.hermeskotlin.core.chat.InputAnswers
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.accentSoft
@@ -169,9 +171,63 @@ internal fun InputRequestPanel(
         return
     }
     val onMinimize = { minimizedWith = requests.mapTo(HashSet()) { it.id } }.takeIf { request.minimizable }
+    RequestCard(question = request is InputRequest.Clarify) {
+        // Keyed, so nothing carries over to the next request: a password shown with the eye stays hidden.
+        key(request.id) {
+            when (request) {
+                is InputRequest.Approval -> ApprovalContent(request, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
+                is InputRequest.Clarify -> if (draft != null) {
+                    ClarifyContent(request, draft, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
+                }
+                is InputRequest.Secret -> SecretContent(request, more, connected, onStop.takeIf { connected }) { onAnswer(request, it) }
+                is InputRequest.VaultSaveLogin -> SaveLoginContent(request, more, connected, onStop.takeIf { connected }) { onAnswer(request, it) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConnectionPanel(request: ConnectionRequest, connected: Boolean, answer: (ConnectionRequest, String, Boolean) -> Unit) {
+    key(request.id, request.seq) {
+        var armed by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(APPROVAL_ARM_DELAY_MS)
+            armed = true
+        }
+        RequestCard(question = false) {
+            Header(Lucide.ShieldAlert, Theme[colors][warning], Theme[colors][warningSoft], stringResource(Res.string.chat_mcp_install), null)
+            if (request.unconfirmed) Text(stringResource(Res.string.chat_mcp_unconfirmed))
+            else if (request.sending != null) Text(stringResource(Res.string.chat_mcp_waiting))
+            for (server in request.installs) {
+                Text(server.name, style = Theme[typography][label].copy(fontWeight = FontWeight.SemiBold))
+                val launch = server.launch
+                if (launch == null) {
+                    Text(stringResource(Res.string.chat_mcp_desktop))
+                    continue
+                }
+                Text(stringResource(if (server.remote) Res.string.chat_mcp_contact else Res.string.chat_mcp_run))
+                SelectionContainer {
+                    Column {
+                        Text(launch, style = Theme[typography][code])
+                        server.directory?.let { Text(stringResource(Res.string.chat_mcp_directory, it)) }
+                        if (server.environment.isNotEmpty()) Text(stringResource(Res.string.chat_mcp_env, server.environment.joinToString()))
+                    }
+                }
+                val ready = connected && armed && request.sending == null
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    AnswerPill(stringResource(Res.string.chat_skip), false, ready, { answer(request, server.name, false) }, Modifier)
+                    AnswerPill(stringResource(Res.string.chat_mcp_allow), true, ready, { answer(request, server.name, true) }, Modifier)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestCard(question: Boolean, content: @Composable () -> Unit) {
     // A floating card ringed in the request's own soft tint: amber for what needs care, the accent for a question.
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
-    val ring = Theme[colors][if (request is InputRequest.Clarify) accentSoft else warningSoft]
+    val ring = Theme[colors][if (question) accentSoft else warningSoft]
     val focusInside = remember { mutableStateOf(false) }
     CompositionLocalProvider(LocalFocusInPanel provides focusInside) {
     Box(
@@ -189,17 +245,7 @@ internal fun InputRequestPanel(
             Modifier.heightIn(max = 460.dp).verticalScrollWithBar().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Keyed, so nothing carries over to the next request: a password shown with the eye stays hidden.
-            key(request.id) {
-                when (request) {
-                    is InputRequest.Approval -> ApprovalContent(request, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
-                    is InputRequest.Clarify -> if (draft != null) {
-                        ClarifyContent(request, draft, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
-                    }
-                    is InputRequest.Secret -> SecretContent(request, more, connected, onStop.takeIf { connected }) { onAnswer(request, it) }
-                    is InputRequest.VaultSaveLogin -> SaveLoginContent(request, more, connected, onStop.takeIf { connected }) { onAnswer(request, it) }
-                }
-            }
+            content()
         }
     }
     }

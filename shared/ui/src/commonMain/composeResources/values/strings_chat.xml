@@ -349,6 +349,15 @@
     <string name="chat_request_pill_approval">Approval needed</string>
     <string name="chat_request_pill_question">Question waiting</string>
     <string name="chat_stop_task_button">Stop task</string>
+    <string name="chat_mcp_install">Install MCP server?</string>
+    <string name="chat_mcp_allow">Allow install</string>
+    <string name="chat_mcp_run">The gateway will run this command.</string>
+    <string name="chat_mcp_contact">The gateway will contact this address.</string>
+    <string name="chat_mcp_directory">Working directory: %1$s</string>
+    <string name="chat_mcp_env">Environment variables: %1$s</string>
+    <string name="chat_mcp_desktop">Review and finish setup in Hermes Desktop.</string>
+    <string name="chat_mcp_waiting">Waiting for the gateway…</string>
+    <string name="chat_mcp_unconfirmed">Answer unconfirmed. Check the request in Hermes Desktop.</string>
     <string name="chat_approval_title">Allow this command?</string>
     <string name="chat_approval_tool">Hermes wants to run this with %1$s.</string>
     <string name="chat_approval_full_command">Show full command</string>

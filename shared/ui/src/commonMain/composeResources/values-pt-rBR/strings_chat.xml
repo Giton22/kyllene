@@ -325,6 +325,15 @@
     <string name="chat_request_pill_approval">Permissão necessária</string>
     <string name="chat_request_pill_question">Pergunta pendente</string>
     <string name="chat_stop_task_button">Parar tarefa</string>
+    <string name="chat_mcp_install">Instalar servidor MCP?</string>
+    <string name="chat_mcp_allow">Permitir instalação</string>
+    <string name="chat_mcp_run">O gateway executará este comando.</string>
+    <string name="chat_mcp_contact">O gateway entrará em contato com este endereço.</string>
+    <string name="chat_mcp_directory">Diretório de trabalho: %1$s</string>
+    <string name="chat_mcp_env">Variáveis de ambiente: %1$s</string>
+    <string name="chat_mcp_desktop">Confira e conclua a configuração no Hermes Desktop.</string>
+    <string name="chat_mcp_waiting">Aguardando o gateway…</string>
+    <string name="chat_mcp_unconfirmed">Resposta não confirmada. Confira a solicitação no Hermes Desktop.</string>
     <string name="chat_approval_title">Permitir este comando?</string>
     <string name="chat_approval_tool">O Hermes quer executá-lo com %1$s.</string>
     <string name="chat_approval_full_command">Mostrar o comando completo</string>

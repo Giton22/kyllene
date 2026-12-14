@@ -325,6 +325,15 @@
     <string name="chat_request_pill_approval">Autorisation requise</string>
     <string name="chat_request_pill_question">Question en attente</string>
     <string name="chat_stop_task_button">Arrêter la tâche</string>
+    <string name="chat_mcp_install">Installer le serveur MCP ?</string>
+    <string name="chat_mcp_allow">Autoriser l’installation</string>
+    <string name="chat_mcp_run">La passerelle exécutera cette commande.</string>
+    <string name="chat_mcp_contact">La passerelle contactera cette adresse.</string>
+    <string name="chat_mcp_directory">Dossier de travail : %1$s</string>
+    <string name="chat_mcp_env">Variables d’environnement : %1$s</string>
+    <string name="chat_mcp_desktop">Vérifiez et terminez la configuration dans Hermes Desktop.</string>
+    <string name="chat_mcp_waiting">En attente de la passerelle…</string>
+    <string name="chat_mcp_unconfirmed">Réponse non confirmée. Vérifiez la demande dans Hermes Desktop.</string>
     <string name="chat_approval_title">Autoriser cette commande ?</string>
     <string name="chat_approval_tool">Hermes veut l’exécuter avec %1$s.</string>
     <string name="chat_approval_full_command">Afficher la commande complète</string>
