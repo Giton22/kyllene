@@ -187,12 +187,18 @@ class BrowserSignInTest {
         assertEquals(listOf("hold", "release"), events)
         assertEquals(1, gw.sent("mcp.servers.oauth.callback").size)
         assertTrue(gw.sent("mcp.servers.oauth.cancel").isEmpty())
-        gw.answer = { call ->
-            if (call.method.endsWith(".start")) {
-                """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=current&redirect_uri=$redirect"}"""
-            } else """{"ok":false}"""
+
+        for (refused in listOf("callback", "poll")) {
+            gw.answer = { call ->
+                when (call.method) {
+                    "mcp.servers.oauth.start" ->
+                        """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=current&redirect_uri=$redirect"}"""
+                    "mcp.servers.oauth.$refused" -> """{"ok":false}"""
+                    else -> """{"ok":true,"status":"approved"}"""
+                }
+            }
+            assertEquals(McpSignInResult.Failed, browser.signInMcp(client, "work", "docs") { listener.opened = Url(it) })
         }
-        assertEquals(McpSignInResult.Failed, browser.signInMcp(client, "work", "docs") { listener.opened = Url(it) })
     }
 
     @Test
