@@ -1,6 +1,8 @@
 package dev.hermeskotlin.core.auth
 
+import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
@@ -23,6 +25,60 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BrowserSignInTest {
+    @Test
+    fun restrictedDeviceClosesListenerBeforeStartingAnMcpFlow() = runTest {
+        val gw = FakeGateway(backgroundScope)
+        gw.start(awaitConnected = true)
+        val client = (gw.connection.state.value as ConnectionState.Connected).client
+        val keeper = FakeKeepAlive().apply { restricted.value = true }
+        val (browser, listener) = signIn(keepAlive = keeper) { error("unexpected callback") }
+        assertEquals(McpSignInResult.Restricted, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
+        assertTrue(gw.sent("mcp.servers.oauth.start").isEmpty())
+        assertTrue(listener.closed)
+        assertEquals(listOf("hold", "release"), events)
+    }
+
+    @Test
+    fun cancellationDuringStartReleasesTheReturnedSessionWithoutOpeningTheBrowser() = runTest {
+        val gw = FakeGateway(backgroundScope)
+        gw.start(awaitConnected = true)
+        val client = (gw.connection.state.value as ConnectionState.Connected).client
+        val start = CompletableDeferred<FakeGateway.Call>()
+        var cancelled: String? = null
+        gw.answer = { call ->
+            if (call.method.endsWith(".cancel")) cancelled = call.param("session_id")
+            if (call.method.endsWith(".start")) null.also { start.complete(call) } else """{"ok":true}"""
+        }
+        val (browser, listener) = signIn { error("unexpected callback") }
+        val job = launch { browser.signInMcp(client, null, "docs") { listener.opened = Url(it) } }
+        val call = start.await()
+        job.cancel()
+        gw.socket.push(call.reply("""{"ok":true,"session_id":"late","auth_url":"https://example.org/auth?state=x&redirect_uri=http://127.0.0.1:43210/callback"}"""))
+        job.join()
+        assertNull(listener.opened)
+        assertTrue(listener.closed)
+        assertEquals("late", cancelled)
+    }
+
+    @Test
+    fun deniedOrTimedOutSignInCancelsOnlyThatFlow() = runTest {
+        val gw = FakeGateway(backgroundScope)
+        gw.start(awaitConnected = true)
+        val client = (gw.connection.state.value as ConnectionState.Connected).client
+        gw.answer = { call ->
+            if (call.method.endsWith(".start")) {
+                """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=x&redirect_uri=http://127.0.0.1:43210/callback"}"""
+            } else """{"ok":true,"status":"pending"}"""
+        }
+        val (browser, listener) = signIn { mapOf("state" to "x", "error" to "access_denied") }
+        assertEquals(McpSignInResult.Failed, browser.signInMcp(client, null, "docs") { listener.opened = Url(it) })
+        assertTrue(gw.sent("mcp.servers.oauth.callback").isEmpty())
+        val (next, receiver) = signIn { mapOf("state" to "x", "code" to "dummy") }
+        assertEquals(McpSignInResult.TimedOut, next.signInMcp(client, null, "docs") { receiver.opened = Url(it) })
+        assertTrue(receiver.closed)
+        assertEquals(2, gw.sent("mcp.servers.oauth.cancel").size)
+    }
+
 
     private val url = GatewayUrl.parse("https://hermes.example.com/hermes")
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -90,6 +146,65 @@ class BrowserSignInTest {
             override suspend fun awaitCallback(): Map<String, String> = CompletableDeferred<Map<String, String>>().await()
             override fun close() = closed()
         }
+    }
+
+    @Test
+    fun mcpSignInRelaysOnlyTheMatchingCallbackAndWaitsForApproval() = runTest {
+        val gw = FakeGateway(backgroundScope)
+        val redirect = "http://127.0.0.1:43210/callback"
+        var calls = 0
+        var polls = 0
+        val (browser, listener) = signIn {
+            if (++calls == 1) mapOf("state" to "old", "code" to "ignore")
+            else mapOf("state" to "current", "code" to "sample", "iss" to "https://example.org", "extra" to "ignore")
+        }
+        gw.answer = reply@{ call ->
+            if (!call.method.startsWith("mcp.servers.oauth.")) return@reply "{}"
+            assertEquals("docs", call.param("name"))
+            assertEquals("work", call.param("profile"))
+            if (!call.method.endsWith(".start")) assertEquals("flow", call.param("session_id"))
+            when (call.method) {
+                "mcp.servers.oauth.start" -> {
+                    assertEquals(redirect, call.param("client_redirect_uri"))
+                    """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=current&redirect_uri=http%3A%2F%2F127.0.0.1%3A43210%2Fcallback"}"""
+                }
+                "mcp.servers.oauth.callback" -> {
+                    assertEquals("current", call.param("state"))
+                    assertEquals("sample", call.param("code"))
+                    assertEquals("https://example.org", call.param("iss"))
+                    assertNull(call.param("extra"))
+                    """{"ok":true}"""
+                }
+                "mcp.servers.oauth.poll" -> if (++polls == 1) """{"ok":true,"status":"pending"}""" else """{"ok":true,"status":"approved"}"""
+                else -> "{}"
+            }
+        }
+        gw.start(awaitConnected = true)
+        val client = (gw.connection.state.value as ConnectionState.Connected).client
+        assertEquals(McpSignInResult.Approved, browser.signInMcp(client, "work", "docs") { listener.opened = Url(it) })
+        assertEquals(2, polls)
+        assertTrue(listener.closed)
+        assertEquals(listOf("hold", "release"), events)
+        assertEquals(1, gw.sent("mcp.servers.oauth.callback").size)
+        assertTrue(gw.sent("mcp.servers.oauth.cancel").isEmpty())
+    }
+
+    @Test
+    fun pinnedRedirectAndOldGatewayOfferDesktopWithoutOpeningBrowser() = runTest {
+        val gw = FakeGateway(backgroundScope)
+        gw.start(awaitConnected = true)
+        val client = (gw.connection.state.value as ConnectionState.Connected).client
+        val (browser, listener) = signIn { error("unexpected callback") }
+        gw.answer = reply@{ call ->
+            if (call.method.endsWith(".start")) {
+                """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=x&redirect_uri=http://localhost:5555/callback"}"""
+            } else """{"ok":true}"""
+        }
+        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
+        assertTrue(listener.closed)
+        assertEquals(1, gw.sent("mcp.servers.oauth.cancel").size)
+        gw.answer = { "error:-32601" }
+        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
     }
 
     @Test

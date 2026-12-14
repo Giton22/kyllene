@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.media.webUrl
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -9,6 +10,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+
+/** An existing chat handoff must return to a remote endpoint, never the gateway's loopback. */
+class McpBrowserLink private constructor(val url: String, val host: String) {
+    companion object {
+        internal fun parse(raw: String): McpBrowserLink? {
+            val url = webUrl(raw)?.takeIf { it.protocol.name == "https" } ?: return null
+            val redirect = url.parameters.getAll("redirect_uri")?.singleOrNull() ?: return null
+            if (webUrl(redirect)?.protocol?.name != "https") return null
+            return McpBrowserLink(raw, url.host)
+        }
+    }
+}
 
 enum class InstallState { Pending, Installing, Failed, Connected, Unavailable, Skipped }
 
@@ -24,6 +37,7 @@ data class McpInstall(
     val fields: List<InstallField> = emptyList(),
     val instructions: String? = null,
     val state: InstallState = InstallState.Pending,
+    val browser: McpBrowserLink? = null,
 ) {
     val actionable: Boolean get() = launch != null && (state == InstallState.Pending || state == InstallState.Failed)
     internal fun accepts(values: Map<String, String>): Boolean =
@@ -104,7 +118,12 @@ data class ConnectionRequest(
                     "pending" -> InstallState.Pending
                     "failed" -> InstallState.Failed
                     "expired" -> return@mapNotNull McpInstall(name)
-                    "initiated" -> if (row.present("connect_url")) return@mapNotNull McpInstall(name) else InstallState.Installing
+                    "initiated" -> if (row.present("connect_url")) {
+                        val link = row.string("connect_url")?.takeIf {
+                            names[name.trim().lowercase()] == 1 && row.boolean("resolved") != true
+                        }?.let(McpBrowserLink::parse)
+                        return@mapNotNull McpInstall(name, browser = link)
+                    } else InstallState.Installing
                     "connected" -> if (!row.string("discovery_error").isNullOrBlank()) InstallState.Unavailable else InstallState.Connected
                     "skipped" -> InstallState.Skipped
                     else -> return@mapNotNull null

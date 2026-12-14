@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -236,6 +237,16 @@ private fun InstallRow(server: McpInstall, ready: Boolean, answer: (Boolean, Map
         if (expanded) server.fields.associate { it.name to TextFieldState(it.initial) } else emptyMap()
     }
     DisposableEffect(drafts) { onDispose { drafts.values.forEach { it.clearText() } } }
+    val link = server.browser
+    if (link != null) {
+        val handler = LocalUriHandler.current
+        var failed by remember(link.url) { mutableStateOf(false) }
+        if (failed) Text(stringResource(Res.string.chat_mcp_desktop))
+        else AnswerPill(stringResource(Res.string.sessions_mcp_browser, link.host), true, ready, {
+            failed = runCatching { handler.openUri(link.url) }.isFailure
+        }, Modifier)
+        return
+    }
     if (!server.actionable) {
         if (server.state == InstallState.Pending || server.state == InstallState.Failed) Text(stringResource(Res.string.chat_mcp_desktop))
         return
