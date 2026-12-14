@@ -671,4 +671,6 @@
     <string name="chat_usage_subscription_percent">%1$s% restant · %2$s% utilisé</string>
     <string name="chat_usage_subscription_cached">Utilisation de l’abonnement</string>
     <string name="chat_usage_subscription_account">Compte %1$s</string>
+    <string name="chat_mcp_expired">Demande expirée.</string>
+    <string name="chat_mcp_rejected">La passerelle a refusé la réponse. Vérifiez les informations et réessayez.</string>
 </resources>

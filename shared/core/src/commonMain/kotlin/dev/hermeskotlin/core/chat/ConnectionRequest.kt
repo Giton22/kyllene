@@ -23,7 +23,7 @@ class McpBrowserLink private constructor(val url: String, val host: String) {
     }
 }
 
-enum class InstallState { Pending, Installing, Failed, Connected, Unavailable, Skipped }
+enum class InstallState { Pending, Installing, Failed, Connected, Unavailable, Skipped, Expired }
 
 data class InstallField(val name: String, val label: String, val secret: Boolean, val required: Boolean, val initial: String)
 
@@ -55,6 +55,8 @@ data class ConnectionRequest(
     val installs: List<McpInstall>,
     val sending: InstallAttempt? = null,
     val unconfirmed: Boolean = false,
+    val rejected: Boolean = false,
+    private val unsupported: Boolean = false,
     val allVisible: Boolean = false,
     private val changedTarget: String? = null,
 ) {
@@ -62,9 +64,15 @@ data class ConnectionRequest(
         installs.none { it.state == InstallState.Installing } &&
         installs.any { it.state == InstallState.Pending || it.state == InstallState.Failed }
 
+    internal fun desktopOnly() = copy(
+        sending = null, unsupported = true, allVisible = false,
+        installs = installs.map { if (it.actionable) McpInstall(it.name, state = it.state) else it },
+    )
+
     internal fun after(current: ConnectionRequest?): ConnectionRequest {
         if (current?.id != id) return this
         if (current.seq >= seq) return current
+        if (current.unsupported) return desktopOnly()
         // An update about another server is not a receipt for our answer.
         val sent = current.sending ?: return this
         if (sent.name != null) {
@@ -117,7 +125,7 @@ data class ConnectionRequest(
                 val state = when (row.string("state")) {
                     "pending" -> InstallState.Pending
                     "failed" -> InstallState.Failed
-                    "expired" -> return@mapNotNull McpInstall(name)
+                    "expired" -> InstallState.Expired
                     "initiated" -> if (row.present("connect_url")) {
                         val link = row.string("connect_url")?.takeIf {
                             names[name.trim().lowercase()] == 1 && row.boolean("resolved") != true

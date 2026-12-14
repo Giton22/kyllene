@@ -34,6 +34,44 @@ class ConnectionRequestTest {
         assertEquals(null, link("http://login.example.org/auth?redirect_uri=" + remote))
     }
 
+    @Test
+    fun resumedDeadlineUsesGatewayTimeDespiteDeviceClockSkew() = runTest(timeout = 5.seconds) {
+        val card = snapshot(1).replace("4102444800.5", "1735689690")
+        val (_, chat) = open(card, serverDate = "Wed, 01 Jan 2025 00:00:00 GMT")
+        assertTrue(chat.answerConnection(requireNotNull(chat.state.value.connectionRequest), "demo", true))
+        testScheduler.advanceTimeBy(92_000)
+        assertEquals(null, chat.state.value.connectionRequest)
+    }
+
+
+    @Test
+    fun rejectedAnswerAllowsCorrectionButExpiredRowsCannotBeAnswered() = runTest(timeout = 5.seconds) {
+        val (gw, chat) = open(snapshot(1), """{"status":"error"}""")
+        assertFalse(chat.answerConnection(requireNotNull(chat.state.value.connectionRequest), "demo", true))
+        val updated = requireNotNull(chat.state.value.connectionRequest)
+        assertTrue(updated.sending == null)
+        assertFalse(chat.answerConnection(updated, "demo", false))
+        assertEquals(2, gw.sent("connection.respond").size)
+        gw.socket.push(event("connection.update", "rt1", snapshot(2, target.replace("pending", "expired"))))
+        testScheduler.runCurrent()
+        val expired = requireNotNull(chat.state.value.connectionRequest)
+        assertFalse(expired.canContinue)
+        assertFalse(expired.installs.single().actionable)
+    }
+
+    @Test
+    fun unsupportedRepliesPreserveConnectedRowsAcrossSnapshots() = runTest(timeout = 5.seconds) {
+        val rows = target + "," + target.replace("demo", "other").replace("pending", "connected")
+        val (gw, chat) = open(snapshot(1, rows), "error:-32601")
+        assertFalse(chat.answerConnection(requireNotNull(chat.state.value.connectionRequest), "demo", true))
+        assertEquals(InstallState.Connected, chat.state.value.connectionRequest?.installs?.last()?.state)
+        gw.socket.push(event("connection.update", "rt1", snapshot(2, rows)))
+        testScheduler.runCurrent()
+        val updated = requireNotNull(chat.state.value.connectionRequest)
+        assertFalse(updated.installs.first().actionable)
+        assertFalse(updated.canContinue)
+    }
+
     private val target = """{"kind":"mcp","action":"install","name":"demo","state":"pending",""" +
         """"launch":{"kind":"stdio","target":"demo --serve","env":["LANG"],"cwd":"/tmp"}}"""
     private fun snapshot(seq: Int, rows: String = target, settled: Boolean = false) =
@@ -42,8 +80,10 @@ class ConnectionRequestTest {
     private suspend fun TestScope.open(
         pending: String = "null",
         response: String = """{"status":"ok","settled":false}""",
+        serverDate: String? = null,
     ): Pair<FakeGateway, ChatSession> {
         val gw = FakeGateway(backgroundScope).apply {
+            ticketDate = serverDate
             ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
             answer = { call ->
                 when (call.method) {

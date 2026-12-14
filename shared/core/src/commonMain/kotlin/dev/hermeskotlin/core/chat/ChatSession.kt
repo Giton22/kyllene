@@ -2970,11 +2970,17 @@ class ChatSession(
         }
     }
 
+    private fun openConnectionCard(payload: JsonObject?): ConnectionRequest? {
+        val card = ConnectionRequest.parse(payload) ?: return null
+        val offset = (connection.state.value as? ConnectionState.Connected)?.clockOffsetMillis ?: 0
+        return card.copy(deadlineMillis = card.deadlineMillis + offset).takeIf { it.deadlineMillis > nowMillis() }
+    }
+
     private fun GatewayEvent.connectionSnapshot(): ConnectionRequest? {
         val data = payload as? JsonObject ?: return null
         val owner = data["owner"] as? JsonObject
         if (owner != null && (owner.string("type") != "session" || owner.string("session_id") != sessionId)) return null
-        return ConnectionRequest.parse(data)?.takeIf { it.deadlineMillis > nowMillis() }
+        return openConnectionCard(data)
     }
 
     private fun expireConnection(request: ConnectionRequest) {
@@ -3003,14 +3009,14 @@ class ChatSession(
             val row = request.installs.singleOrNull { it.name == name && it.actionable } ?: return false
             if (allow && !row.accepts(values)) return false
         }
-        val pending = request.copy(sending = InstallAttempt(name))
+        val pending = request.copy(sending = InstallAttempt(name), rejected = false)
         // Reserve this exact card once, even if a tool event updates the rest of the chat during the tap.
         val before = _state.getAndUpdate { if (it.connectionRequest === request) it.copy(connectionRequest = pending) else it }
         if (before.connectionRequest !== request) return false
         return try {
             val reply = client.request("connection.respond", request.answer(runtime, profile, name, allow, values)) as? JsonObject
             if (reply.string("status") != "ok") {
-                markUnconfirmed(pending)
+                finishFailedAnswer(pending, rejected = reply.string("status") == "error")
                 return false
             }
             if (reply.boolean("settled") == true) {
@@ -3023,18 +3029,25 @@ class ChatSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            markUnconfirmed(pending, unsupported = e is RpcException && e.code == METHOD_NOT_FOUND)
+            finishFailedAnswer(
+                pending,
+                unsupported = e is RpcException && e.code == METHOD_NOT_FOUND,
+                rejected = e is RpcException && e.reason in setOf("INVALID_ANSWER", "INVALID_PARAMS"),
+            )
             false
         }
     }
 
-    private fun markUnconfirmed(pending: ConnectionRequest, unsupported: Boolean = false) {
+    private fun finishFailedAnswer(pending: ConnectionRequest, unsupported: Boolean = false, rejected: Boolean = false) {
         _state.update { state ->
             val current = state.connectionRequest
             if (current?.id != pending.id || current.sending !== pending.sending) return@update state
-            // The gateway may already have acted. Don't offer consent a second time.
-            val next = if (unsupported) current.copy(sending = null, allVisible = false, installs = current.installs.map { McpInstall(it.name) })
-            else current.copy(unconfirmed = true)
+            val next = when {
+                unsupported -> current.desktopOnly()
+                rejected -> current.copy(sending = null, rejected = true)
+                // The gateway may already have acted. Don't offer consent a second time.
+                else -> current.copy(unconfirmed = true)
+            }
             state.copy(connectionRequest = next)
         }
     }
@@ -4135,8 +4148,7 @@ class ChatSession(
         val inflight = result["inflight"] as? JsonObject
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
         val open = InputRequest.parseResume(result)
-        val pendingCard = ConnectionRequest.parse(result["pending_connection"] as? JsonObject)
-            ?.takeIf { it.deadlineMillis > nowMillis() }
+        val pendingCard = openConnectionCard(result["pending_connection"] as? JsonObject)
         val streamed = inflight.string("assistant").orEmpty()
         val epoch = replayEpoch(client, result)
         val (resumable, waiting, rebuildTo) = streamMutex.withLock {
