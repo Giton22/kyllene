@@ -3031,7 +3031,7 @@ class ChatSession(
         } catch (e: Exception) {
             finishFailedAnswer(
                 pending,
-                unsupported = e is RpcException && e.code == METHOD_NOT_FOUND,
+                unsupported = e is RpcException && (e.code == METHOD_NOT_FOUND || e.reason == "UNSUPPORTED_RUNTIME"),
                 rejected = e is RpcException && e.reason in setOf("INVALID_ANSWER", "INVALID_PARAMS"),
             )
             false
@@ -3041,7 +3041,8 @@ class ChatSession(
     private fun finishFailedAnswer(pending: ConnectionRequest, unsupported: Boolean = false, rejected: Boolean = false) {
         _state.update { state ->
             val current = state.connectionRequest
-            if (current?.id != pending.id || current.sending !== pending.sending) return@update state
+            if (current?.id != pending.id) return@update state
+            if (current.sending !== pending.sending && !(unsupported && current.sending == null)) return@update state
             val next = when {
                 unsupported -> current.desktopOnly()
                 rejected -> current.copy(sending = null, rejected = true)

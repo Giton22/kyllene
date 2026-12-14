@@ -35,6 +35,27 @@ class ConnectionRequestTest {
     }
 
     @Test
+    fun unsupportedReplyAfterAnotherClientCompletesTheFirstServerStillDisablesTheSecond() = runTest(timeout = 5.seconds) {
+        val other = target.replace("demo", "other")
+        val (gw, chat) = open(snapshot(1, "$target,$other"))
+        val sent = kotlinx.coroutines.CompletableDeferred<FakeGateway.Call>()
+        gw.answer = { call ->
+            if (call.method == "connection.respond") null.also { sent.complete(call) } else "{}"
+        }
+        val answer = async { chat.answerConnection(requireNotNull(chat.state.value.connectionRequest), "demo", true) }
+        val call = sent.await()
+        val connected = target.replace("pending", "connected")
+        gw.socket.push(event("connection.update", "rt1", snapshot(2, "$connected,$other")))
+        testScheduler.runCurrent()
+        gw.socket.push(call.error(-32601))
+        assertFalse(answer.await())
+        val updated = requireNotNull(chat.state.value.connectionRequest)
+        assertEquals(InstallState.Connected, updated.installs.first().state)
+        assertFalse(updated.installs.last().actionable)
+        assertFalse(updated.canContinue)
+    }
+
+    @Test
     fun resumedDeadlineUsesGatewayTimeDespiteDeviceClockSkew() = runTest(timeout = 5.seconds) {
         val card = snapshot(1).replace("4102444800.5", "1735689690")
         val (_, chat) = open(card, serverDate = "Wed, 01 Jan 2025 00:00:00 GMT")
