@@ -327,8 +327,8 @@
     <string name="chat_stop_task_button">Feladat leállítása</string>
     <string name="chat_mcp_install">Telepíti az MCP-kiszolgálót?</string>
     <string name="chat_mcp_allow">Telepítés engedélyezése</string>
-    <string name="chat_mcp_run">Az átjáró futtatja ezt a parancsot.</string>
-    <string name="chat_mcp_contact">Az átjáró ehhez a címhez kapcsolódik.</string>
+    <string name="chat_mcp_run">A telepítés felülírhatja az azonos nevű kiszolgáló beállításait. Az átjáró futtatja ezt a parancsot.</string>
+    <string name="chat_mcp_contact">A telepítés felülírhatja az azonos nevű kiszolgáló beállításait. Az átjáró ehhez a címhez kapcsolódik.</string>
     <string name="chat_mcp_directory">Munkakönyvtár: %1$s</string>
     <string name="chat_mcp_env">Környezeti változók: %1$s</string>
     <string name="chat_mcp_desktop">Ellenőrizze és fejezze be a beállítást a Hermes Desktopban.</string>

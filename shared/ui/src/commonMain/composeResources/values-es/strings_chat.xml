@@ -327,8 +327,8 @@
     <string name="chat_stop_task_button">Detener tarea</string>
     <string name="chat_mcp_install">¿Instalar el servidor MCP?</string>
     <string name="chat_mcp_allow">Permitir instalación</string>
-    <string name="chat_mcp_run">La puerta de enlace ejecutará este comando.</string>
-    <string name="chat_mcp_contact">La puerta de enlace contactará con esta dirección.</string>
+    <string name="chat_mcp_run">La instalación puede sustituir la configuración de un servidor con el mismo nombre. La puerta de enlace ejecutará este comando.</string>
+    <string name="chat_mcp_contact">La instalación puede sustituir la configuración de un servidor con el mismo nombre. La puerta de enlace contactará con esta dirección.</string>
     <string name="chat_mcp_directory">Directorio de trabajo: %1$s</string>
     <string name="chat_mcp_env">Variables de entorno: %1$s</string>
     <string name="chat_mcp_desktop">Revisa y completa la configuración en Hermes Desktop.</string>

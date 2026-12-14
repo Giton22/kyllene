@@ -327,8 +327,8 @@
     <string name="chat_stop_task_button">Aufgabe stoppen</string>
     <string name="chat_mcp_install">MCP-Server installieren?</string>
     <string name="chat_mcp_allow">Installation erlauben</string>
-    <string name="chat_mcp_run">Das Gateway führt diesen Befehl aus.</string>
-    <string name="chat_mcp_contact">Das Gateway kontaktiert diese Adresse.</string>
+    <string name="chat_mcp_run">Die Installation kann die Einstellungen eines gleichnamigen Servers ersetzen. Das Gateway führt diesen Befehl aus.</string>
+    <string name="chat_mcp_contact">Die Installation kann die Einstellungen eines gleichnamigen Servers ersetzen. Das Gateway kontaktiert diese Adresse.</string>
     <string name="chat_mcp_directory">Arbeitsverzeichnis: %1$s</string>
     <string name="chat_mcp_env">Umgebungsvariablen: %1$s</string>
     <string name="chat_mcp_desktop">Einrichtung in Hermes Desktop prüfen und abschließen.</string>
