@@ -56,6 +56,27 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class BotReplyThreadPresentationTest {
     @Test
+    fun lateThreadLinkClearsTheDotWhileTheSameReplyIsStillVisible() = runComposeUiTest {
+        val reply = ChatMessage.Assistant("live", "Just finished", reactionRowId = 8, replyThreadRoot = 1)
+        var shown by mutableStateOf(state.copy(messages = state.messages + reply))
+        val seen = mutableListOf<Long>()
+        setContent {
+            DesktopChat {
+                val answer = shown.replyThreads?.unreadAnswer(1)
+                BotReplyThreadPane(shown, 1L, remember { TextFieldState() }, true, remember { PreviewChatActions() },
+                    onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true,
+                    onReadLatest = { answer?.let { seen.add(it) } })
+            }
+        }
+        onNodeWithText("Just finished").assertIsDisplayed()
+        runOnIdle {
+            assertTrue(6L in seen)
+            shown = shown.copy(replyThreads = state.replyThreads!!.withTurn(1, 7, 8))
+        }
+        runOnIdle { assertTrue(8L in seen) }
+    }
+
+    @Test
     fun coveredThreadWaitsForWindowFocusBeforeReportingTheLatestReply() = runComposeUiTest {
         var focused by mutableStateOf(false)
         var read = false

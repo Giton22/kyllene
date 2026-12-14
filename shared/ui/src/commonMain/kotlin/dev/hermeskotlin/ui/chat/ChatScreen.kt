@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.mutableStateMapOf
 import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.hasReplyThreadRow
 import dev.hermeskotlin.core.chat.hasRunningReplyThread
 import dev.hermeskotlin.core.chat.replyThreadCount
 import dev.hermeskotlin.core.chat.replyThreadMessages
@@ -569,9 +570,9 @@ fun ChatScreen(
         { BotThreadList(state, onOpen = { replyThread = it }, onClose = closeThreads, onOlder = viewModel::loadOlder) }
     } else threadRoot?.let { root ->
         val unread = state.replyThreads?.unreadAnswer(root)?.takeIf { answer ->
-            state.messages.any { it is ChatMessage.Assistant && it.replyThreadRowId() == answer }
+            state.messages.any { it is ChatMessage.Assistant && it.hasReplyThreadRow(answer) }
         }
-        val readChat = root == latestThread && readPosition != null
+        val readChat = root == latestThread && readPosition != null && !state.running
         val draft = threadDrafts.getOrPut(root) { TextFieldState() }
         val content: @Composable () -> Unit = {
             CompositionLocalProvider(
@@ -588,7 +589,7 @@ fun ChatScreen(
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
                     editing = editing, readAloud = readAloud,
                     canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
-                    onReadLatest = if ((readChat || unread != null) && screenShown && connected && state.historyRead && !state.running) {
+                    onReadLatest = if ((readChat || unread != null) && screenShown && connected && state.historyRead) {
                         {
                             if (readChat) viewModel.readLatest(target, state)
                             if (unread != null) viewModel.markThreadRead(target, root, unread)
@@ -2384,6 +2385,8 @@ internal fun Messages(
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
     onReadLatest: (() -> Unit)? = null,
+    /** A thread link can arrive after its answer is already on screen. */
+    unreadAnswer: Long? = null,
     /** The reply being read aloud, by its key. */
     reading: String? = null,
     /** The reply being read is held where it is. */
@@ -2583,7 +2586,7 @@ internal fun Messages(
     val renderedEnd by rememberUpdatedState(messages.size to newest?.key)
     // Asked again whenever the messages change, not just the tail: a page loaded above, or a row redrawn, can turn
     // down an ask made while the rendered list and the chat's differed for a frame.
-    LaunchedEffect(listState, positioned, onReadLatest != null, messages) {
+    LaunchedEffect(listState, positioned, onReadLatest != null, messages, unreadAnswer) {
         if (!positioned || onReadLatest == null) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo

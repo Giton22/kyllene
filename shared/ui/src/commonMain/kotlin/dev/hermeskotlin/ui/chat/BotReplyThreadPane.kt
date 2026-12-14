@@ -170,6 +170,7 @@ internal fun BotReplyThreadPane(
                             fold = remember { ComposerFold() }, actions = threadActions, connected = connected,
                             canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
                             replaceable = state.replaceableAdmissions - state.replacingAdmissions,
+                            unreadAnswer = state.replyThreads?.unreadAnswer(root),
                             onReadLatest = if (LocalWindowInfo.current.isWindowFocused) onReadLatest else null,
                             reading = readAloud.key, readingPaused = readAloud.paused, canReadAloud = canReadAloud,
                             showLiveTools = !docked, canReact = connected && state.replyReactionsSupported,

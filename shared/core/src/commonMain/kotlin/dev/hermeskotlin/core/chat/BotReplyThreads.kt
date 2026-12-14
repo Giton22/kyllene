@@ -102,7 +102,7 @@ fun ChatMessage.replyThreadRowId(links: BotReplyThreads?): Long? {
     return otherReplyThreadRows().firstOrNull(links::hasRoot) ?: row
 }
 
-internal fun ChatMessage.hasReplyThreadRow(row: Long): Boolean =
+fun ChatMessage.hasReplyThreadRow(row: Long): Boolean =
     row == replyThreadRowId() || row in otherReplyThreadRows()
 
 private fun ChatMessage.localThreadRoot(): Long? = when (this) {
