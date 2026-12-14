@@ -332,6 +332,15 @@
     <string name="chat_mcp_directory">Arbeitsverzeichnis: %1$s</string>
     <string name="chat_mcp_env">Umgebungsvariablen: %1$s</string>
     <string name="chat_mcp_desktop">Einrichtung in Hermes Desktop prüfen und abschließen.</string>
+    <string name="chat_mcp_setup">Einrichten</string>
+    <string name="chat_mcp_required">Erforderlich</string>
+    <string name="chat_mcp_installing">Installation läuft…</string>
+    <string name="chat_mcp_connected">Verbunden</string>
+    <string name="chat_mcp_unavailable">Verbunden, aber die Tools sind nicht verfügbar.</string>
+    <string name="chat_mcp_skipped">Übersprungen</string>
+    <string name="chat_mcp_failed">Installation fehlgeschlagen. Prüfe die Serverangaben und versuche es erneut.</string>
+    <string name="chat_mcp_continue">Ohne die übrigen Server fortfahren</string>
+    <string name="chat_mcp_continue_hint">Damit endet die Einrichtung für alle. Bereits installierte Server bleiben erhalten.</string>
     <string name="chat_mcp_waiting">Warten auf das Gateway…</string>
     <string name="chat_mcp_unconfirmed">Antwort unbestätigt. Anfrage in Hermes Desktop prüfen.</string>
     <string name="chat_approval_title">Diesen Befehl erlauben?</string>

@@ -2990,17 +2990,25 @@ class ChatSession(
         }
     }
 
-    suspend fun answerConnection(request: ConnectionRequest, name: String, allow: Boolean): Boolean {
+    /** A null name is the explicit operation-wide Continue action. */
+    suspend fun answerConnection(
+        request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String> = emptyMap(),
+    ): Boolean {
         val client = connectedClient() ?: return false
         val runtime = liveRuntimeId(client) ?: return false
         if (request.sending != null || request.deadlineMillis <= nowMillis()) return false
-        if (request.installs.none { it.name == name && it.launch != null }) return false
-        val pending = request.copy(sending = name)
+        if (name == null) {
+            if (allow || !request.canContinue || values.isNotEmpty()) return false
+        } else {
+            val row = request.installs.singleOrNull { it.name == name && it.actionable } ?: return false
+            if (allow && !row.accepts(values)) return false
+        }
+        val pending = request.copy(sending = InstallAttempt(name))
         // Reserve this exact card once, even if a tool event updates the rest of the chat during the tap.
         val before = _state.getAndUpdate { if (it.connectionRequest === request) it.copy(connectionRequest = pending) else it }
         if (before.connectionRequest !== request) return false
         return try {
-            val reply = client.request("connection.respond", request.answer(runtime, profile, name, allow)) as? JsonObject
+            val reply = client.request("connection.respond", request.answer(runtime, profile, name, allow, values)) as? JsonObject
             if (reply.string("status") != "ok") {
                 markUnconfirmed(pending)
                 return false
@@ -3023,9 +3031,9 @@ class ChatSession(
     private fun markUnconfirmed(pending: ConnectionRequest, unsupported: Boolean = false) {
         _state.update { state ->
             val current = state.connectionRequest
-            if (current?.id != pending.id || current.sending != pending.sending) return@update state
+            if (current?.id != pending.id || current.sending !== pending.sending) return@update state
             // The gateway may already have acted. Don't offer consent a second time.
-            val next = if (unsupported) current.copy(sending = null, installs = current.installs.map { McpInstall(it.name) })
+            val next = if (unsupported) current.copy(sending = null, allVisible = false, installs = current.installs.map { McpInstall(it.name) })
             else current.copy(unconfirmed = true)
             state.copy(connectionRequest = next)
         }

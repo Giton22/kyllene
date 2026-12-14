@@ -1728,7 +1728,9 @@ private fun ColumnScope.Dock(
         } else if (!state.connectionRequest?.installs.isNullOrEmpty()) {
             // Measure the composer first when a tall, read-only card shares a short screen.
             Box(Modifier.weight(1f, fill = false)) {
-                ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+                key(actions, state.runtimeSessionId) {
+                    ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+                }
             }
         }
         if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off) {
@@ -1886,7 +1888,7 @@ internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: S
 
 private val ChatState.needsAnswer: Boolean
     get() = inputRequests.isNotEmpty() || connectionRequest?.let { request ->
-        request.sending == null && request.installs.any { it.launch != null }
+        request.sending == null && request.installs.any { it.actionable }
     } == true
 
 /** [chatStatus]'s choice. */

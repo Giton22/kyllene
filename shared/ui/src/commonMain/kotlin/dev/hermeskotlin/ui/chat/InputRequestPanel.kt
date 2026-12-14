@@ -110,6 +110,8 @@ import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.ClarifyQuestion
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.ConnectionRequest
+import dev.hermeskotlin.core.chat.InstallState
+import dev.hermeskotlin.core.chat.McpInstall
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.accentSoft
@@ -187,38 +189,89 @@ internal fun InputRequestPanel(
 }
 
 @Composable
-internal fun ConnectionPanel(request: ConnectionRequest, connected: Boolean, answer: (ConnectionRequest, String, Boolean) -> Unit) {
-    key(request.id, request.seq) {
-        var armed by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) {
+internal fun ConnectionPanel(
+    request: ConnectionRequest,
+    connected: Boolean,
+    answer: (ConnectionRequest, String?, Boolean, Map<String, String>) -> Unit,
+) {
+    key(request.id) {
+        var armed by remember(request.seq) { mutableStateOf(false) }
+        LaunchedEffect(request.seq) {
             delay(APPROVAL_ARM_DELAY_MS)
             armed = true
         }
+        val ready = connected && armed && request.sending == null
         RequestCard(question = false) {
             Header(Lucide.ShieldAlert, Theme[colors][warning], Theme[colors][warningSoft], stringResource(Res.string.chat_mcp_install), null)
             if (request.unconfirmed) Text(stringResource(Res.string.chat_mcp_unconfirmed))
             else if (request.sending != null) Text(stringResource(Res.string.chat_mcp_waiting))
             for (server in request.installs) {
-                Text(server.name, style = Theme[typography][label].copy(fontWeight = FontWeight.SemiBold))
-                val launch = server.launch
-                if (launch == null) {
-                    Text(stringResource(Res.string.chat_mcp_desktop))
-                    continue
-                }
-                Text(stringResource(if (server.remote) Res.string.chat_mcp_contact else Res.string.chat_mcp_run))
-                SelectionContainer {
-                    Column {
-                        Text(launch, style = Theme[typography][code])
-                        server.directory?.let { Text(stringResource(Res.string.chat_mcp_directory, it)) }
-                        if (server.environment.isNotEmpty()) Text(stringResource(Res.string.chat_mcp_env, server.environment.joinToString()))
-                    }
-                }
-                val ready = connected && armed && request.sending == null
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    AnswerPill(stringResource(Res.string.chat_skip), false, ready, { answer(request, server.name, false) }, Modifier)
-                    AnswerPill(stringResource(Res.string.chat_mcp_allow), true, ready, { answer(request, server.name, true) }, Modifier)
+                key(server.name, server.launch, server.fields, server.directory, server.environment, server.remote) {
+                    InstallRow(server, ready) { allow, values -> answer(request, server.name, allow, values) }
                 }
             }
+            if (request.canContinue) {
+                Text(stringResource(Res.string.chat_mcp_continue_hint))
+                AnswerPill(stringResource(Res.string.chat_mcp_continue), false, ready, { answer(request, null, false, emptyMap()) }, Modifier)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstallRow(server: McpInstall, ready: Boolean, answer: (Boolean, Map<String, String>) -> Unit) {
+    Text(server.name, style = Theme[typography][label].copy(fontWeight = FontWeight.SemiBold))
+    val status = when (server.state) {
+        InstallState.Installing -> Res.string.chat_mcp_installing
+        InstallState.Connected -> Res.string.chat_mcp_connected
+        InstallState.Unavailable -> Res.string.chat_mcp_unavailable
+        InstallState.Skipped -> Res.string.chat_mcp_skipped
+        InstallState.Failed -> Res.string.chat_mcp_failed
+        InstallState.Pending -> null
+    }
+    status?.let { Text(stringResource(it)) }
+    var expanded by remember { mutableStateOf(false) }
+    // Keep edits across an attempt for the same setup, never in saved UI or chat state.
+    val drafts = remember(expanded) {
+        if (expanded) server.fields.associate { it.name to TextFieldState(it.initial) } else emptyMap()
+    }
+    DisposableEffect(drafts) { onDispose { drafts.values.forEach { it.clearText() } } }
+    if (!server.actionable) {
+        if (server.state == InstallState.Pending || server.state == InstallState.Failed) Text(stringResource(Res.string.chat_mcp_desktop))
+        return
+    }
+    Text(stringResource(if (server.remote) Res.string.chat_mcp_contact else Res.string.chat_mcp_run))
+    SelectionContainer {
+        Column {
+            Text(requireNotNull(server.launch), style = Theme[typography][code])
+            server.directory?.let { Text(stringResource(Res.string.chat_mcp_directory, it)) }
+            if (server.environment.isNotEmpty()) Text(stringResource(Res.string.chat_mcp_env, server.environment.joinToString()))
+        }
+    }
+    if (expanded || server.fields.isEmpty()) server.instructions?.let { Text(it) }
+    if (expanded) {
+        for (field in server.fields) {
+            TextField(
+                state = drafts.getValue(field.name),
+                label = field.label,
+                enabled = ready,
+                password = field.secret,
+                supportingText = if (field.required) stringResource(Res.string.chat_mcp_required) else null,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            )
+        }
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        if (expanded) AnswerPill(stringResource(Res.string.common_back), false, ready, { expanded = false }, Modifier)
+        AnswerPill(stringResource(Res.string.chat_skip), false, ready, { answer(false, emptyMap()) }, Modifier)
+        if (!expanded && server.fields.isNotEmpty()) {
+            AnswerPill(stringResource(Res.string.chat_mcp_setup), true, ready, { expanded = true }, Modifier)
+        } else {
+            val label = if (server.state == InstallState.Failed) Res.string.chat_retry else Res.string.chat_mcp_allow
+            val valid = server.fields.all { !it.required || drafts.getValue(it.name).text.isNotBlank() }
+            AnswerPill(stringResource(label), true, ready && valid, {
+                answer(true, drafts.mapValues { it.value.text.toString() })
+            }, Modifier)
         }
     }
 }

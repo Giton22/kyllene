@@ -1654,9 +1654,9 @@ class ChatViewModel(
         viewModelScope.launch { chat.stopSubagent(subagentId) }
     }
 
-    override fun answerConnection(request: ConnectionRequest, name: String, allow: Boolean) {
+    override fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>) {
         val chat = session.value ?: return
-        viewModelScope.launch { chat.answerConnection(request, name, allow) }
+        viewModelScope.launch { chat.answerConnection(request, name, allow, values) }
     }
 
     override fun answer(request: InputRequest, result: JsonObject) {

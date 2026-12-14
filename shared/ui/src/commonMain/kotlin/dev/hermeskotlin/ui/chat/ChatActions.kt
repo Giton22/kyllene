@@ -61,7 +61,7 @@ interface ChatActions {
     /** Starts a `/btw` side question about the selection in the composer. */
     fun askAside(source: CommentSource, anchor: SelectionAnchor)
 
-    fun answerConnection(request: ConnectionRequest, name: String, allow: Boolean)
+    fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>)
     fun answer(request: InputRequest, result: JsonObject)
 
     fun pickSuggestion(suggestion: SlashSuggestion)

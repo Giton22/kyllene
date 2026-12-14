@@ -332,6 +332,15 @@
     <string name="chat_mcp_directory">Dossier de travail : %1$s</string>
     <string name="chat_mcp_env">Variables d’environnement : %1$s</string>
     <string name="chat_mcp_desktop">Vérifiez et terminez la configuration dans Hermes Desktop.</string>
+    <string name="chat_mcp_setup">Configurer</string>
+    <string name="chat_mcp_required">Obligatoire</string>
+    <string name="chat_mcp_installing">Installation en cours…</string>
+    <string name="chat_mcp_connected">Connecté</string>
+    <string name="chat_mcp_unavailable">Connecté, mais les outils sont indisponibles.</string>
+    <string name="chat_mcp_skipped">Ignoré</string>
+    <string name="chat_mcp_failed">Échec de l’installation. Vérifiez les informations du serveur et réessayez.</string>
+    <string name="chat_mcp_continue">Continuer sans les autres serveurs</string>
+    <string name="chat_mcp_continue_hint">La configuration prendra fin pour tout le monde. Les serveurs déjà installés seront conservés.</string>
     <string name="chat_mcp_waiting">En attente de la passerelle…</string>
     <string name="chat_mcp_unconfirmed">Réponse non confirmée. Vérifiez la demande dans Hermes Desktop.</string>
     <string name="chat_approval_title">Autoriser cette commande ?</string>
