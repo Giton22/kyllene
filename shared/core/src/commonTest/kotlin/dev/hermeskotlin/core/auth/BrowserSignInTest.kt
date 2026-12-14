@@ -32,7 +32,7 @@ class BrowserSignInTest {
         val client = (gw.connection.state.value as ConnectionState.Connected).client
         val keeper = FakeKeepAlive().apply { restricted.value = true }
         val (browser, listener) = signIn(keepAlive = keeper) { error("unexpected callback") }
-        assertEquals(McpSignInResult.Restricted, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
+        assertEquals(McpSignInResult.Restricted, browser.signInMcp(client, null, "docs") { kotlin.test.fail("unexpected browser") })
         assertTrue(gw.sent("mcp.servers.oauth.start").isEmpty())
         assertTrue(listener.closed)
         assertEquals(listOf("hold", "release"), events)
@@ -200,11 +200,11 @@ class BrowserSignInTest {
                 """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=x&redirect_uri=http://localhost:5555/callback"}"""
             } else """{"ok":true}"""
         }
-        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
+        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { kotlin.test.fail("unexpected browser") })
         assertTrue(listener.closed)
         assertEquals(1, gw.sent("mcp.servers.oauth.cancel").size)
         gw.answer = { "error:-32601" }
-        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { error("unexpected browser") })
+        assertEquals(McpSignInResult.Desktop, browser.signInMcp(client, null, "docs") { kotlin.test.fail("unexpected browser") })
     }
 
     @Test
