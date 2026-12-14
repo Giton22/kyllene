@@ -671,4 +671,6 @@
     <string name="chat_usage_subscription_percent">%1$s% maradt · %2$s% felhasználva</string>
     <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
     <string name="chat_usage_subscription_account">%1$s. fiók</string>
+    <string name="chat_mcp_expired">A kérés lejárt.</string>
+    <string name="chat_mcp_rejected">Az átjáró elutasította a választ. Ellenőrizd az adatokat és próbáld újra.</string>
 </resources>

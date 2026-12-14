@@ -671,4 +671,6 @@
     <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
     <string name="chat_usage_subscription_cached">Uso de la suscripción</string>
     <string name="chat_usage_subscription_account">Cuenta %1$s</string>
+    <string name="chat_mcp_expired">Solicitud caducada.</string>
+    <string name="chat_mcp_rejected">La puerta de enlace rechazó la respuesta. Revisa los datos y vuelve a intentarlo.</string>
 </resources>

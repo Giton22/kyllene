@@ -203,7 +203,8 @@ internal fun ConnectionPanel(
         val ready = connected && armed && request.sending == null
         RequestCard(question = false) {
             Header(Lucide.ShieldAlert, Theme[colors][warning], Theme[colors][warningSoft], stringResource(Res.string.chat_mcp_install), null)
-            if (request.unconfirmed) Text(stringResource(Res.string.chat_mcp_unconfirmed))
+            if (request.rejected) Text(stringResource(Res.string.chat_mcp_rejected))
+            else if (request.unconfirmed) Text(stringResource(Res.string.chat_mcp_unconfirmed))
             else if (request.sending != null) Text(stringResource(Res.string.chat_mcp_waiting))
             for (server in request.installs) {
                 key(server.name, server.launch, server.fields, server.directory, server.environment, server.remote) {
@@ -227,6 +228,7 @@ private fun InstallRow(server: McpInstall, ready: Boolean, answer: (Boolean, Map
         InstallState.Unavailable -> Res.string.chat_mcp_unavailable
         InstallState.Skipped -> Res.string.chat_mcp_skipped
         InstallState.Failed -> Res.string.chat_mcp_failed
+        InstallState.Expired -> Res.string.chat_mcp_expired
         InstallState.Pending -> null
     }
     status?.let { Text(stringResource(it)) }

@@ -704,4 +704,6 @@
     <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
     <string name="chat_usage_subscription_cached">Subscription usage</string>
     <string name="chat_usage_subscription_account">Account %1$s</string>
+    <string name="chat_mcp_expired">Request expired.</string>
+    <string name="chat_mcp_rejected">The gateway rejected the answer. Check the details and try again.</string>
 </resources>

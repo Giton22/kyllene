@@ -671,4 +671,6 @@
     <string name="chat_usage_subscription_percent">%1$s% verbleibend · %2$s% verbraucht</string>
     <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
     <string name="chat_usage_subscription_account">Konto %1$s</string>
+    <string name="chat_mcp_expired">Anfrage abgelaufen.</string>
+    <string name="chat_mcp_rejected">Das Gateway hat die Antwort abgelehnt. Prüfe die Angaben und versuche es erneut.</string>
 </resources>
