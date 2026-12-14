@@ -2970,6 +2970,13 @@ class ChatSession(
         }
     }
 
+    private fun GatewayEvent.connectionSnapshot(): ConnectionRequest? {
+        val data = payload as? JsonObject ?: return null
+        val owner = data["owner"] as? JsonObject
+        if (owner != null && (owner.string("type") != "session" || owner.string("session_id") != sessionId)) return null
+        return ConnectionRequest.parse(data)?.takeIf { it.deadlineMillis > nowMillis() }
+    }
+
     private fun expireConnection(request: ConnectionRequest) {
         if (request.installs.isEmpty()) return
         scope.launch {
@@ -3008,19 +3015,20 @@ class ChatSession(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is RpcException && e.code == METHOD_NOT_FOUND) {
-                val desktop = request.copy(installs = request.installs.map { McpInstall(it.name) })
-                _state.update { if (it.connectionRequest === pending) it.copy(connectionRequest = desktop) else it }
-            } else {
-                // The gateway may already have acted. Wait for its next snapshot before offering consent again.
-                markUnconfirmed(pending)
-            }
+            markUnconfirmed(pending, unsupported = e is RpcException && e.code == METHOD_NOT_FOUND)
             false
         }
     }
 
-    private fun markUnconfirmed(pending: ConnectionRequest) {
-        _state.update { if (it.connectionRequest === pending) it.copy(connectionRequest = pending.copy(unconfirmed = true)) else it }
+    private fun markUnconfirmed(pending: ConnectionRequest, unsupported: Boolean = false) {
+        _state.update { state ->
+            val current = state.connectionRequest
+            if (current?.id != pending.id || current.sending != pending.sending) return@update state
+            // The gateway may already have acted. Don't offer consent a second time.
+            val next = if (unsupported) current.copy(sending = null, installs = current.installs.map { McpInstall(it.name) })
+            else current.copy(unconfirmed = true)
+            state.copy(connectionRequest = next)
+        }
     }
 
     private suspend fun followConnection() {
@@ -3512,21 +3520,14 @@ class ChatSession(
                 }
             }
             "connection.request", "connection.update" -> {
-                val payload = event.payload as? JsonObject ?: return
-                val owner = payload["owner"] as? JsonObject
-                if (owner != null && (owner.string("type") != "session" || owner.string("session_id") != event.sessionId)) return
-                val next = ConnectionRequest.parse(payload) ?: return
+                val next = event.connectionSnapshot() ?: return
                 val previous = _state.getAndUpdate { state ->
                     val current = state.connectionRequest
-                    when {
-                        next.deadlineMillis <= nowMillis() -> state
-                        current?.id == next.id && current.seq >= next.seq -> state
-                        current?.id != next.id && event.type == "connection.update" -> state
-                        else -> state.copy(connectionRequest = next)
-                    }
+                    if (current?.id != next.id && event.type == "connection.update") state
+                    else state.copy(connectionRequest = next.after(current))
                 }.connectionRequest
                 if (previous?.id != next.id || previous.deadlineMillis != next.deadlineMillis || previous.installs.isEmpty()) {
-                    if (_state.value.connectionRequest === next) expireConnection(next)
+                    if (_state.value.connectionRequest?.seq == next.seq) expireConnection(next)
                 }
             }
             "clarify.request", "approval.request" -> {
@@ -4125,7 +4126,7 @@ class ChatSession(
         val inflight = result["inflight"] as? JsonObject
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
         val open = InputRequest.parseResume(result)
-        val connectionCard = ConnectionRequest.parse(result["pending_connection"] as? JsonObject)
+        val pendingCard = ConnectionRequest.parse(result["pending_connection"] as? JsonObject)
             ?.takeIf { it.deadlineMillis > nowMillis() }
         val streamed = inflight.string("assistant").orEmpty()
         val epoch = replayEpoch(client, result)
@@ -4176,6 +4177,11 @@ class ChatSession(
         if (connectedClient() !== client) throw StaleResume()
         val receipt = pending?.boundary?.receipt
         val early = receipt?.early.orEmpty()
+        // A connection update can precede the resume reply without a transcript sequence.
+        val connectionCard = pendingCard?.let { card ->
+            early.filter { it.type == "connection.update" }.mapNotNull { it.connectionSnapshot() }
+                .filter { it.id == card.id }.fold(card) { current, next -> next.after(current) }
+        }
         val interruptedReplay = client.sessionAuthority && (
             receipt?.overflow == true || early.any {
                 it.type == REPLAY_GAP || (epoch != null && it.replayEpoch != null && it.replayEpoch != epoch)
@@ -4224,7 +4230,7 @@ class ChatSession(
                 // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
                 responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
                 inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
-                connectionRequest = connectionCard,
+                connectionRequest = connectionCard?.after(state.connectionRequest),
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
                 .withPendingAdmissions(result["pending"])

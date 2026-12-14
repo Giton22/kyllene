@@ -1727,7 +1727,8 @@ private fun ColumnScope.Dock(
             InputRequestPanel(state.inputRequests, connected, onAnswer = actions::answer, onStop = null)
         } else if (!state.connectionRequest?.installs.isNullOrEmpty()) {
             ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
-        } else if (voiceChat.phase != VoicePhase.Off) {
+        }
+        if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off) {
             // Full screen, the voice screen has these; the panel would only animate unseen beneath it.
             if (!voiceFull) {
                 VoicePanel(
@@ -1740,7 +1741,7 @@ private fun ColumnScope.Dock(
                     onSendNow = actions::sendVoiceNow,
                 )
             }
-        } else {
+        } else if (composerShown) {
             Column(Modifier.onSizeChanged { onReferenceListsHeight(it.height) }) {
                 AnimatedVisibility(visible = mentions.isNotEmpty() && suggestions.isEmpty() && !listsAway, enter = fadeIn(), exit = fadeOut()) {
                     var shown by remember { mutableStateOf(mentions) }
@@ -1881,7 +1882,9 @@ internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: S
     chatStatusPick(state, connected, connectionLabel, place).let { BarStatus(it.text.text(), it.tone) }
 
 private val ChatState.needsAnswer: Boolean
-    get() = inputRequests.isNotEmpty() || !connectionRequest?.installs.isNullOrEmpty()
+    get() = inputRequests.isNotEmpty() || connectionRequest?.let { request ->
+        request.sending == null && request.installs.any { it.launch != null }
+    } == true
 
 /** [chatStatus]'s choice. */
 internal fun chatStatusPick(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): ChatStatusPick = when {

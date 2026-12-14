@@ -66,6 +66,63 @@ class ConnectionRequestTest {
     }
 
     @Test
+    fun uniqueMixedCaseNameKeepsItsLaunchAndOriginalSpelling() = runTest(timeout = 5.seconds) {
+        val (gw, chat) = open(snapshot(0, target.replaceFirst("demo", " GitHub ")))
+        val request = requireNotNull(chat.state.value.connectionRequest)
+        assertEquals("demo --serve", request.installs.single().launch)
+        assertTrue(chat.answerConnection(request, " GitHub ", true))
+        val params = gw.sent("connection.respond").single()["params"]!!.jsonObject
+        assertEquals(Json.parseToJsonElement("""{"targets":[{"name":" GitHub ","status":"approved"}]}"""), params["result"])
+    }
+
+    @Test
+    fun otherTargetUpdateDoesNotReopenAnAnswerWhileWaitingForItsReceipt() = runTest(timeout = 5.seconds) {
+        val (gw, chat) = open(snapshot(0, "$target,${target.replace("demo", "other")}"))
+        gw.answer = { call ->
+            if (call.method == "connection.respond") {
+                call.socket.push(event("connection.update", "rt1", snapshot(1)))
+                "error:-32000"
+            } else "{}"
+        }
+        val request = requireNotNull(chat.state.value.connectionRequest)
+        assertFalse(chat.answerConnection(request, "demo", true))
+        testScheduler.runCurrent()
+        val updated = requireNotNull(chat.state.value.connectionRequest)
+        assertEquals(1, updated.installs.size)
+        assertTrue(updated.unconfirmed)
+        assertFalse(chat.answerConnection(updated, "demo", true))
+        assertEquals(1, gw.sent("connection.respond").size)
+    }
+
+    @Test
+    fun olderResumeCannotReopenASettledServer() = runTest(timeout = 5.seconds) {
+        val (gw, chat) = open(snapshot(1))
+        gw.socket.push(event("connection.update", "rt1", snapshot(2, settled = true)))
+        testScheduler.runCurrent()
+        val first = gw.socket
+        first.serverClose(1006)
+        chat.state.first { it.runtimeSessionId == null }
+        chat.state.first { it.runtimeSessionId == "rt1" && gw.socket !== first }
+        assertTrue(chat.state.value.connectionRequest?.installs.isNullOrEmpty())
+    }
+
+    @Test
+    fun settlementDuringResumeOutranksTheOlderPendingSnapshot() = runTest(timeout = 5.seconds) {
+        val (gw, chat) = open(snapshot(1))
+        val first = gw.socket
+        first.serverClose(1006)
+        chat.state.first { it.runtimeSessionId == null }
+        gw.answer = { call ->
+            if (call.method == "session.resume") {
+                call.socket.push(event("connection.update", "rt1", snapshot(2, settled = true)))
+                """{"session_id":"rt1","running":true,"pending_connection":${snapshot(1)}}"""
+            } else "{}"
+        }
+        chat.state.first { it.runtimeSessionId == "rt1" && gw.socket !== first }
+        assertTrue(chat.state.value.connectionRequest?.installs.isNullOrEmpty())
+    }
+
+    @Test
     fun resumeSkipsOneServerAndIgnoresOldAndOtherSessionFrames() = runTest(timeout = 5.seconds) {
         val second = target.replace("demo", "second")
         val (gw, chat) = open(snapshot(2, "$target,$second"))

@@ -28,6 +28,14 @@ data class ConnectionRequest(
     val sending: String? = null,
     val unconfirmed: Boolean = false,
 ) {
+    internal fun after(current: ConnectionRequest?): ConnectionRequest {
+        if (current?.id != id) return this
+        if (current.seq >= seq) return current
+        // An update about another server is not a receipt for our answer.
+        if (current.sending == null || installs.none { it.name == current.sending && it.launch != null }) return this
+        return copy(sending = current.sending, unconfirmed = current.unconfirmed)
+    }
+
     internal fun answer(session: String, profile: String?, name: String, allow: Boolean) = buildJsonObject {
         profile?.let { put("profile", it) }
         putJsonObject("owner") {
@@ -60,7 +68,7 @@ data class ConnectionRequest(
                 }
                 val name = row.string("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 when (row.string("state")) {
-                    "pending" -> if (names[name] == 1) row.install(name) else McpInstall(name)
+                    "pending" -> if (names[name.trim().lowercase()] == 1) row.install(name) else McpInstall(name)
                     "failed", "expired" -> McpInstall(name)
                     "initiated" -> if (row.present("connect_url")) McpInstall(name) else null
                     else -> null
