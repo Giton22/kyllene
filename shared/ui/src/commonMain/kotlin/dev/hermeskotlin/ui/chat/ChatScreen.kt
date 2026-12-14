@@ -160,7 +160,10 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -1288,7 +1291,14 @@ internal fun ChatView(
             }
             // A new loader each time the link comes back, so cards that failed offline try again; good ones come from the cache.
             val linkPreviewLoader = remember<suspend (String) -> LinkPreview?>(actions, connected) { { url -> actions.loadLinkPreview(url) } }
-            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
+            val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+            var galleryPaneHeight by remember { mutableIntStateOf(0) }
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged {
+                paneHeight = it.height
+                paneWidth = it.width
+                // Sample both in the same layout pass, including when returning with the keyboard open.
+                galleryPaneHeight = it.height + keyboard.getBottom(density)
+            }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                     if (wallpaper != null) {
                         // Under the transcript in the blur around the jump button and the reconnect banner too.
@@ -1299,7 +1309,9 @@ internal fun ChatView(
                         )
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
+                        val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalGalleryViewport provides viewport,
                             LocalMediaLoader provides actions::loadMedia,
                             LocalCachedMedia provides actions::cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
