@@ -88,7 +88,7 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 
 /** Completed tools read like the other disclosures in the reply. The list itself is a flat timeline. */
 @Composable
-internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false) {
+internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false) {
     var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
@@ -115,11 +115,11 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
                 icons.forEach { ToolKindIcon(it) }
             }
             Text(
-                pluralStringResource(Res.plurals.chat_tools_ran, tools.size, tools.size),
+                pluralStringResource(if (silent) Res.plurals.chat_silent_tools else Res.plurals.chat_tools_ran, tools.size, tools.size),
                 style = Theme[typography][caption],
                 color = Theme[colors][textSecondary],
             )
-            total?.let {
+            if (!silent) total?.let {
                 Text("· " + formatDuration(it), style = Theme[typography][caption], color = Theme[colors][textTertiary])
             }
             UnstyledIcon(

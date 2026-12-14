@@ -1463,6 +1463,22 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun cachedGalleryPicturesStayWithTheirGatewayAndProfile() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, "same-id", "Chat", profile = "work")
+        val source = "data:image/png;base64,AQID"
+        vm.open(first)
+        val bytes = assertNotNull(vm.loadMedia(source))
+        assertSame(bytes, vm.cachedMedia(source))
+        vm.open(first.copy(profile = "home"))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first.copy(gateway = SavedGateway("https://other.example")))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first)
+        assertSame(bytes, vm.cachedMedia(source))
+    }
+
+    @Test
     fun matchingChatIdsKeepSeparateDraftsAcrossGatewaysAndProfiles() = runTest(dispatcher) {
         val drafts = DraftStore(InMemoryKeyValueStore())
         val (vm, _) = viewModel(drafts)

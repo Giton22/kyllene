@@ -216,6 +216,7 @@ internal data class TranscriptViewport(
     val positioned: Boolean,
     val unreadFrom: String?,
     val unreadPagesLoaded: Int,
+    val previews: MutableMap<String, ReplyPreviews> = mutableMapOf(),
 )
 
 /**
@@ -998,7 +999,11 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    private val mediaCache = mutableMapOf<String, ByteArray>()
+    private val mediaCache = mutableMapOf<Triple<GatewayUrl?, String?, String>, ByteArray>()
+
+    private fun mediaKey(source: String) = Triple(target?.gateway?.gatewayUrl, target?.profile, source)
+
+    override fun cachedMedia(source: String): ByteArray? = mediaCache[mediaKey(source)]
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
@@ -1008,7 +1013,8 @@ class ChatViewModel(
      */
     @OptIn(ExperimentalEncodingApi::class)
     override suspend fun loadMedia(source: String): ByteArray? {
-        mediaCache[source]?.let { return it }
+        val key = mediaKey(source)
+        mediaCache[key]?.let { return it }
         val result = when {
             source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
             source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
@@ -1018,7 +1024,7 @@ class ChatViewModel(
             }
         } ?: return null
         if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[source] = result
+        mediaCache[key] = result
         return result
     }
 

@@ -330,11 +330,14 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
     val base = messages.getOrNull(index) as? ChatMessage.Assistant ?: ChatMessage.Assistant(key = "live-$keySeq")
     val storedReplyRowId = (payload?.get("persisted_turn") as? JsonObject)
         .long("final_assistant_row_id")?.takeIf { it > 0 }
+    // The viewer can receive the marker in deltas before the gateway suppresses its delivery.
+    val silent = outcome == TurnOutcome.Complete && error == null && warning == null &&
+        TranscriptRows.isSilence(base.text) && (finalText.isBlank() || TranscriptRows.isSilence(finalText))
     val reply = base.copy(
         // What streamed holds every segment, so it stays. A completed turn's final text is its last response, which
         // fills in what didn't stream (a non-streaming provider, deltas missed). A stopped or failed turn's may be the
         // whole reply kept so far, so it only stands in for nothing.
-        text = if (outcome == TurnOutcome.Complete) {
+        text = if (silent) "" else if (outcome == TurnOutcome.Complete) {
             withFinalResponse(
                 text = base.text,
                 final = finalText,
@@ -355,11 +358,11 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
         warning = warning,
         timestamp = now ?: base.timestamp,
         // The completion receipt names the committed row even after the session rotates.
-        reactionRowId = storedReplyRowId ?: base.reactionRowId,
+        reactionRowId = if (silent) null else storedReplyRowId ?: base.reactionRowId,
         storedReplyRowId = storedReplyRowId ?: base.storedReplyRowId,
     )
     // A turn that ended with nothing to show (e.g. interrupted at once) leaves no bubble, unless it failed or warns.
-    val empty = reply.text.isBlank() && reply.reasoning.isBlank() && reply.commentary.isEmpty() && reply.tools.isEmpty() && reply.error == null && warning == null
+    val empty = reply.text.isBlank() && (silent || reply.reasoning.isBlank()) && reply.commentary.isEmpty() && reply.tools.isEmpty() && reply.error == null && warning == null
     val removedEmpty = index < messages.size && empty && outcome != TurnOutcome.Error
     val updated = messages.toMutableList().apply {
         when {
@@ -379,10 +382,8 @@ private fun ChatState.complete(payload: JsonObject?, now: Double?): ChatState {
 private fun ChatState.withPromptRow(persisted: JsonObject?): ChatState {
     val submission = persisted.string("submission_id") ?: return this
     // Its turn has run, so it waits for nothing, whatever the order its start and its reply were read in.
-    if (messages.any { it is ChatMessage.User && it.submissionId == submission && it.queued }) {
-        return copy(messages = messages.map { if (it is ChatMessage.User && it.submissionId == submission) it.copy(queued = false) else it })
-            .withPromptRow(persisted)
-    }
+    val queued = messages.indexOfFirst { it is ChatMessage.User && it.submissionId == submission && it.queued }
+    if (queued >= 0) return copy(messages = releasePrompt(queued)).withPromptRow(persisted)
     val row = persisted.long("user_row_id") ?: return this
     if (messages.none { it is ChatMessage.User && it.submissionId == submission && it.rowId == null }) return this
     return copy(messages = messages.map { if (it is ChatMessage.User && it.submissionId == submission && it.rowId == null) it.copy(rowId = row) else it })
@@ -584,7 +585,7 @@ private fun ChatState.releaseQueued(admission: String?): ChatState {
         val index = messages.indexOfFirst { it is ChatMessage.User && it.admissionId == admission }
         if (index >= 0) {
             val open = messages.openReplyIndex()
-            val released = messages.toMutableList().apply { set(index, (get(index) as ChatMessage.User).copy(queued = false)) }
+            val released = releasePrompt(index)
             // A reply still open above it is a turn whose end was missed (a resume that said running): it ended before
             // this one began, so it ends here, tools and all, and this turn's reply goes below its prompt.
             if (open !in 0 until index) return started.copy(messages = released)
@@ -616,11 +617,21 @@ private fun ChatState.releaseQueuedInOrder(eligible: (ChatMessage.User) -> Boole
     // Legacy queue order can release the waiting bubble, but the anonymous start cannot prove which
     // saved reply will belong to that prompt. Leave the running turn inline.
     val unconfirmedThread = prompt.isQueuedThreadWithoutIdentity
-    val released = prompt.copy(queued = false, replyThreadRoot = prompt.replyThreadRoot.takeUnless { unconfirmedThread })
+    val released = prompt.copy(queued = false, queuedAfter = lastPromptRow(), replyThreadRoot = prompt.replyThreadRoot.takeUnless { unconfirmedThread })
     return copy(
         messages = messages.toMutableList().apply { set(index, released) },
         unconfirmedThreadNoticeKey = if (unconfirmedThread) prompt.key else unconfirmedThreadNoticeKey,
     )
+}
+
+internal fun ChatState.lastPromptRow(): Long =
+    messages.maxOfOrNull { (it as? ChatMessage.User)?.agentReactionRowId ?: 0L } ?: 0L
+
+internal fun ChatState.releasePrompt(index: Int): List<ChatMessage> {
+    val prompt = messages[index] as ChatMessage.User
+    if (!prompt.queued) return messages
+    val after = lastPromptRow()
+    return messages.toMutableList().apply { set(index, prompt.copy(queued = false, queuedAfter = after)) }
 }
 
 /** Applies [change] to the reply being streamed, or opens a new one at the end. */
@@ -645,6 +656,31 @@ private val CORRECTION_FRAME = Regex("""^\[OUT-OF-BAND USER MESSAGE[^\]]*]\s*([\
 /** A correction's stored row → what the person typed; anything else unchanged. */
 internal fun unwrapCorrection(text: String): String = CORRECTION_FRAME.find(text)?.groupValues?.get(1) ?: text
 
+// A partial page or a tool-only turn without the final marker says nothing about that decision.
+private fun List<SessionMessage>.silentActivityAfter(prompt: Int): IntRange {
+    val pending = mutableSetOf<String>()
+    for (index in prompt + 1 until size) {
+        val row = this[index]
+        if (row.isHidden || row.stopped || row.displayKind == "failed_turn" || row.sessionId != this[prompt].sessionId) break
+        when (row.role) {
+            "tool" -> if (!pending.remove(row.toolCallId) || ToolDetails.failed(row.content)) break
+            "assistant" -> {
+                if (row.commentary.isNotEmpty() || row.imageCount > 0) break
+                val calls = row.storedToolCalls
+                if (calls.isEmpty()) {
+                    if (index > prompt + 1 && pending.isEmpty() && TranscriptRows.isSilence(row.text)) {
+                        return prompt + 1..index
+                    }
+                    break
+                }
+                if (row.text.isNotBlank() || calls.any { it.id == null || !pending.add(it.id) }) break
+            }
+            else -> break
+        }
+    }
+    return IntRange.EMPTY
+}
+
 /**
  * Stored rows → chat messages: tool results and system rows drop out, hidden reactions keep a turn boundary, and consecutive
  * assistant rows (text and tool-call steps) merge into one reply listing every tool it used.
@@ -664,6 +700,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     // Who this bot has messaged since the person last spoke: their answers aren't replies to fold away.
     val messagedSinceUser = mutableSetOf<String>()
     var replyingTo: String? = null
+    var silentActivity = IntRange.EMPTY
     val shownRequestTextsByUid = mutableMapOf<String, MutableSet<String>>()
     val shownRequestTexts = mutableSetOf<String>()
     val shownLegacyRequestTexts = mutableSetOf<String>()
@@ -677,9 +714,12 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     }
     rows.forEachIndexed { index, row ->
         val key = row.id?.let { "row-$it" } ?: "h$index"
-        if (row.isHiddenReactionPrompt()) {
+        val reaction = row.isHiddenReactionPrompt()
+        if (reaction || row.isHiddenSubmission()) {
+            if (!reaction) silentActivity = rows.silentActivityAfter(index)
             messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
-            messagedSinceUser.clear()
+            // A background submission doesn't cancel the person's request to hear from another bot.
+            if (reaction) messagedSinceUser.clear()
             replyingTo = null
             return@forEachIndexed
         }
@@ -701,6 +741,11 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
         }
         when (row.role) {
             "user" -> {
+                // Hermes gateway/response_filters.py: machinery deliveries can intentionally end without a reply.
+                silentActivity = when (row.displayKind) {
+                    "internal_notification", "process_complete", "async_delegation_complete" -> rows.silentActivityAfter(index)
+                    else -> IntRange.EMPTY
+                }
                 // Without the task list compaction may fold into the last prompt (or a bot's message), which is for the agent.
                 val displayText = TranscriptRows.promptText(row).trim()
                 val noise = TranscriptRows.isNoise(displayText, row.displayKind, row.displayMetadata)
@@ -799,7 +844,10 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 }
                 val reasoning = row.reasoningText
                 val commentary = row.commentary
+                val quiet = index in silentActivity
                 val previous = (messages.lastOrNull() as? ChatMessage.Assistant)?.takeUnless { before ->
+                    // The internal prompt may itself be hidden. Keep its tools off the preceding reply.
+                    if ((quiet && index == silentActivity.first) || before.silentBackground != quiet) return@takeUnless true
                     val at = row.timestamp
                     val ended = before.timestamp
                     turnStartedAt != null && at != null && ended != null && at >= turnStartedAt && ended < turnStartedAt
@@ -836,6 +884,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 } else if (text.isNotEmpty() || (reasoning.isNotEmpty() && !silent) || commentary.isNotEmpty() || tools.isNotEmpty()) {
                     messages += ChatMessage.Assistant(
                         key,
+                        silentBackground = quiet,
                         text = text,
                         reasoning = reasoning,
                         reactionRowId = reactionRow,
@@ -843,7 +892,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         userReaction = row.userReaction.takeIf { reactionRow != null },
                         commentary = commentary,
                         tools = tools,
-                        repliedTo = replyingTo,
+                        repliedTo = replyingTo.takeUnless { quiet },
                         timestamp = row.timestamp,
                         // Still reads as stopped once the transcript replaces the live copy.
                         outcome = TurnOutcome.Interrupted.takeIf { row.stopped },

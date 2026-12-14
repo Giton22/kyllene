@@ -70,6 +70,9 @@ interface ChatActions {
     /** Closes the suggested next message. */
     fun dismissSuggestedReply() {}
 
+    /** Already loaded bytes for the first frame of a gallery returning to the screen. */
+    fun cachedMedia(source: String): ByteArray? = null
+
     /** The bytes behind a picture or file in the chat, or null when it can't be had. */
     suspend fun loadMedia(source: String): ByteArray?
 
