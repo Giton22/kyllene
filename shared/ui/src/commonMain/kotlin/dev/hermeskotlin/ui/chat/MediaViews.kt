@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -109,6 +110,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 
+internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
+
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
 
 /** Opens the full-screen viewer for a picture. */
@@ -154,7 +157,9 @@ internal fun ReplyMediaList(
                 file != null && files != null -> InlineWidget(item, file, files, messageKey)
                 item.isImage && item.source in gallerySources -> {
                     if (showGallery && reveal != null && item.source == gallery.first().source) {
-                        Box(reveal) { imageState.content(gallery) }
+                        Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                            imageState.content(gallery)
+                        }
                     }
                 }
                 item.isImage -> ReplyImage(
@@ -197,18 +202,22 @@ internal fun ReplyImage(
     val ratio = if (stablePreview) galleryRatio ?: pictureRatio else null
     val gallerySize = ratio?.let { aspect ->
         val showStatus = consentHost != null || (selected?.loading == false && shown?.painter == null)
-        // Reserve room for a portrait even when the first picture is a panorama.
+        // Budget the whole gallery, keeping a usable picture even in a short landscape window.
+        val viewport = LocalGalleryViewport.current
+        val controls = MinTouchTarget + 1.dp + if (thumbnails == null) 0.dp else GalleryThumbnailHeight + 12.dp
+        val limit = if (viewport > 0.dp) viewport * 0.6f - controls else 480.dp
         Modifier.heightIn(min = 160.dp, max = 480.dp).layout { measurable, constraints ->
-            val height = constraints.constrainHeight((constraints.maxWidth / aspect).roundToInt())
+            val height = constraints.constrainHeight(minOf((constraints.maxWidth / aspect).roundToInt(), limit.roundToPx()))
             val frame = measurable.measure(
                 constraints.copy(minHeight = height, maxHeight = if (showStatus) constraints.maxHeight else height),
             )
             layout(frame.width, frame.height) { frame.placeRelative(0, 0) }
         }
     } ?: Modifier
+    val previewWidth = Modifier.widthIn(max = if (stablePreview) 560.dp else 420.dp).fillMaxWidth()
     if (consentHost != null && ratio == null) {
-        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            WebImageConsent(consentHost, onAllowWebImage, Modifier.gallerySwipe(viewerGallery))
+        Column(previewWidth, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            WebImageConsent(consentHost, onAllowWebImage, Modifier.fillMaxWidth().gallerySwipe(viewerGallery))
             thumbnails?.invoke()
         }
         return
@@ -221,7 +230,7 @@ internal fun ReplyImage(
     val hovered by hover.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
     Column(
-        Modifier.widthIn(max = 420.dp).fillMaxWidth()
+        previewWidth
             .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface])
             .then(if (isDesktop) Modifier.hoverable(hover).onFocusChanged { focused = it.hasFocus }.focusGroup() else Modifier),
     ) {

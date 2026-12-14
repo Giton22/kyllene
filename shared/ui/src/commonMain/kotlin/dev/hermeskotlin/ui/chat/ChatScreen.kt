@@ -160,7 +160,10 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -1299,7 +1302,11 @@ internal fun ChatView(
                         )
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
+                        // Keep the preview size steady as the keyboard takes space below the composer.
+                        val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars).getBottom(density)
+                        val viewport = with(density) { (paneHeight + keyboard).toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalGalleryViewport provides viewport,
                             LocalMediaLoader provides actions::loadMedia,
                             LocalCachedMedia provides actions::cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
