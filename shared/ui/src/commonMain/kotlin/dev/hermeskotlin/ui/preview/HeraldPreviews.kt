@@ -168,6 +168,7 @@ import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
 import dev.hermeskotlin.ui.chat.BotReplyThreadPane
+import dev.hermeskotlin.ui.chat.BotThreadList
 import dev.hermeskotlin.ui.chat.ModelSheet
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.core.voice.LiveAudioOutput
@@ -183,6 +184,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
     BotReplyThread("A reply thread in Bot Chat"),
+    BotThreads("Threads in Bot Chat"),
     ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
@@ -303,7 +305,7 @@ fun HeraldPreview(
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
-                PreviewScene.BotReplyThread -> {
+                PreviewScene.BotReplyThread, PreviewScene.BotThreads -> {
                     val state = remember {
                         ChatState(
                             messages = listOf(
@@ -314,7 +316,8 @@ fun HeraldPreview(
                             replyThreads = BotReplyThreads.fromMetadata(null).withTurn(root = 1, user = 2, answer = 3),
                         )
                     }
-                    BotReplyThreadPane(state, 1, remember { TextFieldState() }, connected = true,
+                    if (scene == PreviewScene.BotThreads) BotThreadList(state, onOpen = {}, onClose = {}, onOlder = {})
+                    else BotReplyThreadPane(state, 1, remember { TextFieldState() }, connected = true,
                         actions = remember { PreviewChatActions() }, onClose = {}, onSend = { _, _ -> }, onRetrySync = {})
                 }
                 PreviewScene.ImageGallery -> SampleChat(

@@ -640,4 +640,6 @@
     <string name="chat_reply_thread">线程</string>
     <string name="chat_reply_thread_sync_failed">消息已发送。请重新同步线程。</string>
     <string name="chat_reply_thread_link_unconfirmed">无法确认消息是否已关联到讨论串。请在机器人聊天中查看回复。</string>
+    <string name="chat_threads_empty">暂无话题。回复一条消息即可开始。</string>
+    <string name="chat_threads_older">加载更早的话题</string>
 </resources>

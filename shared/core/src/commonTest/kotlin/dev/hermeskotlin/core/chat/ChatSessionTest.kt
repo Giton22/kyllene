@@ -5564,6 +5564,10 @@ class ChatSessionTest {
         assertNotNull(chat.state.value.replyThreads)
         val sending = backgroundScope.async { chat.submit("Keyboard question", replyThreadRoot = 2) }
         val prompt = transport.awaitSent { it.isCall("prompt.submit") }
+        val wire = assertNotNull(prompt.param("text"))
+        assertTrue(wire.contains("Thread ID: 2"))
+        assertTrue(wire.contains("Hi! What next?"))
+        assertEquals("Keyboard question", TranscriptRows.promptText(SessionMessage(role = "user", content = JsonPrimitive(wire))))
         assertEquals(null, prompt.param("submission_id"))
         transport.push(event("message.start", "rt1"))
         transport.push(event("message.complete", "rt1",
@@ -5813,6 +5817,9 @@ class ChatSessionTest {
         val submission = assertNotNull(prompt.param("submission_id"))
         assertEquals("stored-1", prompt.param("session_id"))
         assertEquals("Keyboard question", prompt.param("text"))
+        val context = assertNotNull(prompt.param("api_text"))
+        assertTrue(context.contains("Thread ID: 2"))
+        assertTrue(context.endsWith("Keyboard question"))
         assertEquals(null, prompt.param("reply_to_message_id"))
         val waiting = chat.state.value
         val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()

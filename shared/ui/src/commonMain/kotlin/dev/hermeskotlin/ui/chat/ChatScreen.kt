@@ -513,6 +513,11 @@ fun ChatScreen(
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
     val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
     var replyThread by rememberSaveable(conversationKey.toString()) { mutableStateOf<Long?>(null) }
+    var threadList by rememberSaveable(conversationKey.toString()) { mutableStateOf(false) }
+    val closeThreads = {
+        replyThread = null
+        threadList = false
+    }
     val threadDrafts = rememberSaveable(
         conversationKey,
         saver = listSaver(
@@ -548,7 +553,11 @@ fun ChatScreen(
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
         checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
-    val threadRoot = replyThread.takeIf { ownsTranscript && target.bot != null && state.replyThreads != null }
+    val canThread = ownsTranscript && target.bot != null && state.replyThreads != null
+    val threadRoot = replyThread.takeIf { canThread }
+    LaunchedEffect(target, threadRoot, connected) {
+        if (threadRoot != null && connected && state.olderMessages) viewModel.loadThreadRoot(target, threadRoot)
+    }
     val latest = state.messages.lastOrNull { it is ChatMessage.User || it is ChatMessage.Assistant }
     val latestThread = latest?.replyThreadRoot(state.replyThreads)
     val editing = viewModel.editing.collectAsStateWithLifecycle().value
@@ -556,7 +565,13 @@ fun ChatScreen(
     val voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value
     val dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value
     var notice by remember { mutableStateOf<String?>(null) }
-    val threadPane = threadRoot?.let { root ->
+    val threadPane: (@Composable () -> Unit)? = if (threadList && canThread && threadRoot == null) {
+        { BotThreadList(state, onOpen = { replyThread = it }, onClose = closeThreads, onOlder = viewModel::loadOlder) }
+    } else threadRoot?.let { root ->
+        val unread = state.replyThreads?.unreadAnswer(root)?.takeIf { answer ->
+            state.messages.any { it is ChatMessage.Assistant && it.replyThreadRowId() == answer }
+        }
+        val readChat = root == latestThread && readPosition != null
         val draft = threadDrafts.getOrPut(root) { TextFieldState() }
         val content: @Composable () -> Unit = {
             CompositionLocalProvider(
@@ -567,13 +582,17 @@ fun ChatScreen(
                 LocalNotice provides { notice = it },
             ) {
                 BotReplyThreadPane(
-                    state, root, draft, connected, viewModel, onClose = { replyThread = null },
+                    state, root, draft, connected, viewModel, onClose = closeThreads,
+                    onBack = if (threadList) ({ replyThread = null }) else null,
                     onSend = { text, result -> viewModel.sendReplyInThread(target, root, text, result) },
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
                     editing = editing, readAloud = readAloud,
                     canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
-                    onReadLatest = if (root == latestThread && readPosition != null && screenShown && connected && state.historyRead && !state.running) {
-                        { viewModel.readLatest(target, state) }
+                    onReadLatest = if ((readChat || unread != null) && screenShown && connected && state.historyRead && !state.running) {
+                        {
+                            if (readChat) viewModel.readLatest(target, state)
+                            if (unread != null) viewModel.markThreadRead(target, root, unread)
+                        }
                     } else null,
                     loadSubagentTranscript = { id, cursor ->
                         if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
@@ -779,7 +798,7 @@ fun ChatScreen(
         actions = viewModel,
         onOpenSubagentTranscript = {
             if (docked) previewing = null
-            replyThread = null
+            closeThreads()
         },
         loadSubagentTranscript = { id, cursor ->
             if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
@@ -820,10 +839,16 @@ fun ChatScreen(
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
         keysEnabled = keysEnabled && !dialogOpen && (isDesktop || threadPane == null),
-        onCloseReplyThread = if (threadPane != null) ({ replyThread = null }) else null,
-        onOpenReplyThread = if (ownsTranscript && target.bot != null && state.replyThreads != null) {
+        onCloseReplyThread = if (threadPane != null) ({ if (threadList && threadRoot != null) replyThread = null else closeThreads() }) else null,
+        onOpenThreadList = if (canThread) ({
+            if (docked) previewing = null
+            replyThread = null
+            threadList = true
+        }) else null,
+        onOpenReplyThread = if (canThread) {
             { id ->
                 if (docked) previewing = null
+                threadList = false
                 replyThread = state.replyThreads?.rootOf(id) ?: id
             }
         } else null,
@@ -831,7 +856,7 @@ fun ChatScreen(
         imagePaste = imagePaste,
         onOpenToolDetails = {
             if (docked) previewing = null
-            replyThread = null
+            closeThreads()
         },
         onDetailRailWidthChange = { width -> detailWidthStore?.update { it.copy(detailRailWidth = width) } },
         threadOverlay = threadPane?.takeUnless { isDesktop },
@@ -937,6 +962,7 @@ internal fun ChatView(
     state: ChatState,
     onOpenReplyThread: ((Long) -> Unit)? = null,
     onCloseReplyThread: (() -> Unit)? = null,
+    onOpenThreadList: (() -> Unit)? = null,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
     agentScreenChat: String? = state.storedSessionId,
@@ -1221,6 +1247,12 @@ internal fun ChatView(
                 status = if (!isDesktop && linkStatus != null) null else chatStatus(state, connected, connectionLabel, place),
                 onOpenSidebar = onOpenSidebar,
                 onNewChat = onNewChat,
+                onOpenThreadList = onOpenThreadList,
+                unreadThreads = onOpenThreadList != null && remember(state.messages, state.replyThreads) {
+                    state.messages.any { row ->
+                        row.replyThreadRoot(state.replyThreads)?.let { state.replyThreads?.unreadAnswer(it) } != null
+                    }
+                },
                 onOpenMenu = onOpenMenu,
                 sessionsBadge = sessionsBadge,
                 onNextChat = onNextChat,
@@ -2047,6 +2079,8 @@ internal fun TopBar(
     sessionsBadge: SessionsBadge = SessionsBadge(),
     /** A long press on Sessions: the next chat needing the user. */
     onNextChat: (() -> Unit)? = null,
+    onOpenThreadList: (() -> Unit)? = null,
+    unreadThreads: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 8.dp),
@@ -2086,6 +2120,10 @@ internal fun TopBar(
             if (trailing != null) {
                 trailing()
             } else {
+                if (onOpenThreadList != null) Box {
+                    BarButton(Lucide.MessageSquare, stringResource(Res.string.sessions_section_threads), onOpenThreadList)
+                    if (unreadThreads) ThreadDot(Modifier.align(Alignment.TopEnd).padding(3.dp))
+                }
                 BarButton(Lucide.SquarePen, stringResource(Res.string.chat_new_chat), onClick = { onNewChat?.invoke() }, enabled = onNewChat != null, keys = "Ctrl+N")
                 // A plain holder: only the click reads it. The desktop's menu hangs from the button.
                 val menuButton = remember { arrayOfNulls<Rect>(1) }

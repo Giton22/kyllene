@@ -11,7 +11,20 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
 /** One Bot Chat's display links, using the durable row IDs returned by its gateway. */
-class BotReplyThreads private constructor(private val threads: Map<Long, Map<Long, Long?>>) {
+class BotReplyThreads private constructor(
+    private val threads: Map<Long, Map<Long, Long?>>,
+    internal val reads: JsonObject,
+) {
+    private fun readThrough(root: Long) = (reads[root.toString()] as? JsonPrimitive)?.longOrNull ?: 0L
+
+    fun unreadAnswer(root: Long): Long? =
+        threads[root]?.values?.filterNotNull()?.maxOrNull()?.takeIf { it > readThrough(root) }
+
+    internal fun withRead(root: Long, answer: Long): BotReplyThreads {
+        if (answer <= readThrough(root) || answer !in threads[root].orEmpty().values) return this
+        return BotReplyThreads(threads, JsonObject(reads + (root.toString() to JsonPrimitive(answer))))
+    }
+
     fun membersOf(root: Long): List<Long> =
         threads[root].orEmpty().flatMap { (user, answer) -> listOfNotNull(user, answer) }
 
@@ -32,7 +45,7 @@ class BotReplyThreads private constructor(private val threads: Map<Long, Map<Lon
         val turns = threads[root].orEmpty()
         val storedAnswer = answer ?: turns[user]
         if (turns.containsKey(user) && turns[user] == storedAnswer) return this
-        return BotReplyThreads(threads + (root to (turns + (user to storedAnswer))))
+        return BotReplyThreads(threads + (root to (turns + (user to storedAnswer))), reads)
     }
 
     fun toMetadata(): JsonObject = JsonObject(threads.mapKeys { (root, _) -> root.toString() }.mapValues { (_, turns) ->
@@ -42,7 +55,7 @@ class BotReplyThreads private constructor(private val threads: Map<Long, Map<Lon
     })
 
     companion object {
-        fun fromMetadata(value: JsonElement?): BotReplyThreads {
+        fun fromMetadata(value: JsonElement?, reads: JsonElement? = null): BotReplyThreads {
             val threads = (value as? JsonObject).orEmpty().mapNotNull { (key, value) ->
                 val root = key.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
                 val turns = (value as? JsonObject) ?: return@mapNotNull null
@@ -53,7 +66,7 @@ class BotReplyThreads private constructor(private val threads: Map<Long, Map<Lon
                     user to answer
                 }.toMap()
             }.toMap()
-            return BotReplyThreads(threads)
+            return BotReplyThreads(threads, reads as? JsonObject ?: JsonObject(emptyMap()))
         }
     }
 }
@@ -120,7 +133,9 @@ fun ChatState.runningReplyThread(): Pair<String, Long>? {
     if (!running) return null
     val reply = messages.lastOrNull { it is ChatMessage.Assistant && it.streaming } as? ChatMessage.Assistant
     val root = reply?.replyThreadRoot ?: return null
-    return (reply.key to root).takeIf { messages.any { it.hasReplyThreadRow(root) } }
+    return (reply.key to root).takeIf {
+        messages.any { it.hasReplyThreadRow(root) } || (olderMessages && replyThreads?.hasRoot(root) == true)
+    }
 }
 
 /** Adds a provisional thread to the open reply, leaving earlier replies untouched. */
@@ -141,8 +156,9 @@ fun ChatState.replyThreadMessages(root: Long?, runningTimelineKey: String? = nul
         }
     }
     return messages.filter { message ->
-        message is ChatMessage.User && message.queued ||
-            message.key == runningTimelineKey || message.replyThreadRoot(replyThreads) !in loaded
+        val owner = message.replyThreadRoot(replyThreads)
+        message is ChatMessage.User && message.queued || message.key == runningTimelineKey || owner == null ||
+            (owner !in loaded && (!olderMessages || replyThreads?.hasRoot(owner) != true))
     }
 }
 

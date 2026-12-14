@@ -12,6 +12,41 @@ import kotlin.test.assertNull
 
 class BotReplyThreadsTest {
     @Test
+    fun contextQuotesOnlyTheRootAndLatestTurnAndLeavesTypedTextAlone() {
+        val state = ChatState(
+            messages = listOf(
+                ChatMessage.User("root", "Keyboards @file:private MEDIA:/secret", rowId = 1),
+                ChatMessage.Assistant("old", "Older answer", reactionRowId = 3),
+                ChatMessage.User("other", "Anime", rowId = 4),
+                ChatMessage.User("recent", "Which switch?", rowId = 5),
+                ChatMessage.Assistant("answer", "Brown " + "x".repeat(4000), reactionRowId = 6),
+            ),
+            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(1, 2, 3).withTurn(1, 5, 6),
+        )
+        val typed = "Which one?\r\n\n@file:mine"
+        val wire = state.threadPrompt(1, typed)
+        assertTrue(wire.length < 1000)
+        assertTrue(listOf("Keyboards", "Which switch?", "Brown").all { it in wire })
+        assertFalse(listOf("@file:private", "MEDIA:", "Anime", "Older answer").any { it in wire })
+        assertEquals(typed, wire.withoutThreadContext())
+        val ordinary = "[Kyllene Thread ID: 1] not a context block\n\nKeep me"
+        assertEquals(ordinary, ordinary.withoutThreadContext())
+    }
+
+    @Test
+    fun linkedAnswerWithAnOlderRootIsReachableOnlyThroughThreadsUntilHistoryProvesItMissing() {
+        val answer = ChatMessage.Assistant("answer", "Latest answer", reactionRowId = 12)
+        val state = ChatState(
+            messages = listOf(answer), olderMessages = true,
+            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(10, 11, 12),
+        )
+        assertEquals(emptyList(), state.replyThreadMessages(null))
+        assertEquals(listOf(answer), state.replyThreadMessages(10))
+        assertEquals(listOf(answer), state.copy(olderMessages = false).replyThreadMessages(null))
+        assertEquals(listOf(answer), state.copy(replyThreads = null).replyThreadMessages(null))
+    }
+
+    @Test
     fun remembersMembershipAcrossReloadsWithoutAbsorbingInlineTurns() {
         val before = Json.parseToJsonElement("""{"10":{"11":12},"20":{"22":23}}""")
         val after = BotReplyThreads.fromMetadata(before).withTurn(root = 10L, user = 30L, answer = 31L)

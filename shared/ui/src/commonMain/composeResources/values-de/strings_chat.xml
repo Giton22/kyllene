@@ -659,4 +659,6 @@
     <string name="chat_reply_thread">Thread</string>
     <string name="chat_reply_thread_sync_failed">Die Nachricht wurde gesendet. Synchronisiere den Thread erneut.</string>
     <string name="chat_reply_thread_link_unconfirmed">Die Thread-Verknüpfung konnte nicht bestätigt werden. Die Antwort findest du im Bot-Chat.</string>
+    <string name="chat_threads_empty">Noch keine Threads. Antworte auf eine Nachricht, um einen zu starten.</string>
+    <string name="chat_threads_older">Ältere Threads laden</string>
 </resources>

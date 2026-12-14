@@ -5,12 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,10 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Lucide
@@ -58,12 +54,10 @@ import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import dev.hermeskotlin.designsystem.heading
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
-import dev.hermeskotlin.ui.DialogStatusBarAppearance
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.enterSends
-import dev.hermeskotlin.ui.fullScreenDialogProperties
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.launch
@@ -89,6 +83,7 @@ internal fun BotReplyThreadPane(
     onSend: (String, (SendOutcome) -> Unit) -> Unit,
     onRetrySync: suspend () -> Unit,
     docked: Boolean = isDesktop,
+    onBack: (() -> Unit)? = null,
     editing: String? = null,
     readAloud: ReadAloudState = ReadAloudState(),
     canReadAloud: Boolean = false,
@@ -155,7 +150,7 @@ internal fun BotReplyThreadPane(
             Modifier.fillMaxSize().background(backgroundColor).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ThreadHeader(stringResource(Res.string.chat_reply_thread), docked, onClose)
+            ThreadHeader(stringResource(Res.string.chat_reply_thread), docked, onClose, onBack)
             Box(Modifier.weight(1f)) {
                 CompositionLocalProvider(
                     LocalOpenToolDetails provides { reply, tool -> detail = ThreadDetail.Tools(reply, tool) },
@@ -174,7 +169,8 @@ internal fun BotReplyThreadPane(
                             bottomInset = 0.dp, controlsInset = 0.dp, controlHaze = null,
                             fold = remember { ComposerFold() }, actions = threadActions, connected = connected,
                             canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
-                            replaceable = state.replaceableAdmissions - state.replacingAdmissions, onReadLatest = onReadLatest,
+                            replaceable = state.replaceableAdmissions - state.replacingAdmissions,
+                            onReadLatest = if (LocalWindowInfo.current.isWindowFocused) onReadLatest else null,
                             reading = readAloud.key, readingPaused = readAloud.paused, canReadAloud = canReadAloud,
                             showLiveTools = !docked, canReact = connected && state.replyReactionsSupported,
                         )
@@ -215,7 +211,7 @@ internal fun BotReplyThreadPane(
             }
         }
     }
-    val content = @Composable {
+    val content: @Composable () -> Unit = {
         val selected = detail
         val reply = when (selected) {
             is ThreadDetail.Tools -> selected.reply
@@ -268,21 +264,14 @@ internal fun BotReplyThreadPane(
             }
         },
     ) {
-        if (docked) {
-            content()
-        } else {
-            Dialog(onDismissRequest = { if (detail != null) closeDetail() else onClose() }, properties = fullScreenDialogProperties()) {
-                DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
-                Box(Modifier.fillMaxSize().background(backgroundColor).windowInsetsPadding(WindowInsets.safeDrawing)) { content() }
-            }
-        }
+        ThreadSurface(docked, { if (detail != null) closeDetail() else (onBack ?: onClose)() }, content)
     }
 }
 
 @Composable
-private fun ThreadHeader(title: String, docked: Boolean, onClose: () -> Unit) {
+internal fun ThreadHeader(title: String, docked: Boolean, onClose: () -> Unit, onBack: (() -> Unit)? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onClose)
+        if (!docked || onBack != null) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onBack ?: onClose)
         Text(title, Modifier.weight(1f), style = Theme[typography][heading])
         if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onClose)
     }

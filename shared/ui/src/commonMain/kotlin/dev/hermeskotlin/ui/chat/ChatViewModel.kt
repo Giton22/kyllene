@@ -1437,6 +1437,17 @@ class ChatViewModel(
         if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
     }
 
+    internal suspend fun loadThreadRoot(owner: ChatTarget, root: Long) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.loadAllHistory(untilThread = root)
+    }
+
+    internal fun markThreadRead(owner: ChatTarget, root: Long, answer: Long) {
+        val chat = session.value ?: return
+        if (target?.sameChatAs(owner) == true && owner.bot != null) {
+            viewModelScope.launch { chat.markThreadRead(root, answer) }
+        }
+    }
+
     internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, onResult: (SendOutcome) -> Unit) {
         val chat = session.value
         if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {

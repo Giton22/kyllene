@@ -175,6 +175,20 @@ class ChatSession(
         }
     }
 
+    suspend fun markThreadRead(root: Long, answer: Long) {
+        replyThreadsLock.withLock {
+            if (_state.value.replyThreads?.unreadAnswer(root) != answer) return
+            try {
+                val saved = replyThreadsApi.markRead(gateway, replyThreadProfile, root, answer)
+                _state.update { it.copy(replyThreads = withUnsavedThreadTurns(saved)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Leave the dot in place. A future visit can retry without losing the links.
+            }
+        }
+    }
+
     private fun withUnsavedThreadTurns(saved: BotReplyThreads): BotReplyThreads =
         unsavedThreadTurns.value.values.fold(saved) { links, turn -> links.withTurn(turn.root, turn.user, turn.answer) }
 
@@ -662,6 +676,7 @@ class ChatSession(
         val visible = trimmed.ifEmpty {
             if (attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()) IMAGE_ONLY_PROMPT else ""
         }
+        val threadText = replyThreadRoot?.let { _state.value.threadPrompt(it, visible) }
         val copiesBefore = when {
             hidden -> rows.hiddenPromptCount(visible) + _state.value.messages.count { message ->
                 // The latest accepted reaction can still be ahead of the saved history.
@@ -755,7 +770,9 @@ class ChatSession(
                     put("session_id", runtimeId)
                     submissionId?.let { put("submission_id", it) }
                     // Like Desktop: the file references first, then what was typed.
-                    put("text", (refs + visible).filter { it.isNotEmpty() }.joinToString("\n\n"))
+                    fun prompt(body: String) = (refs + body).filter { it.isNotEmpty() }.joinToString("\n\n")
+                    put("text", prompt(if (standaloneThread) threadText ?: visible else visible))
+                    if (threadText != null && client.sessionAuthority) put("api_text", prompt(threadText))
                     if (hidden) put("display_kind", "hidden")
                     if (client.sessionAuthority && stagedImages.isNotEmpty()) {
                         putJsonArray("attachments") {
@@ -4050,10 +4067,10 @@ class ChatSession(
     }
 
     /**
-     * Loads every older page, for what needs the whole transcript (counting rows to branch at). False when a page
+     * Loads older pages through a thread root, or the whole transcript for branching. False when a page
      * couldn't be read.
      */
-    suspend fun loadAllHistory(): Boolean {
+    suspend fun loadAllHistory(untilThread: Long? = null): Boolean {
         // A saved copy says nothing of the rows before it; the gateway's transcript is needed first.
         if (_state.value.savedCopyAt != null) loadHistory()
         if (_state.value.savedCopyAt != null) {
@@ -4061,6 +4078,7 @@ class ChatSession(
             return false
         }
         repeat(MAX_HISTORY_PAGES) {
+            if (untilThread != null && _state.value.messages.any { it.hasReplyThreadRow(untilThread) }) return true
             if (!_state.value.olderMessages) return true
             if (!loadOlderPage(HISTORY_PAGE_MAX)) return false
         }

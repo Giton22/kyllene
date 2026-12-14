@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -53,6 +55,49 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class BotReplyThreadPresentationTest {
+    @Test
+    fun coveredThreadWaitsForWindowFocusBeforeReportingTheLatestReply() = runComposeUiTest {
+        var focused by mutableStateOf(false)
+        var read = false
+        setContent {
+            DesktopChat {
+                val window = LocalWindowInfo.current
+                val info = remember(window) {
+                    object : WindowInfo by window {
+                        override val isWindowFocused get() = focused
+                    }
+                }
+                CompositionLocalProvider(LocalWindowInfo provides info) {
+                    BotReplyThreadPane(state, 1L, remember { TextFieldState() }, true, remember { PreviewChatActions() },
+                        onClose = {}, onSend = { _, _ -> }, onRetrySync = {}, docked = true, onReadLatest = { read = true })
+                }
+            }
+        }
+        onNodeWithText("The newest threaded answer.").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(false, read)
+            focused = true
+        }
+        waitUntil { read }
+    }
+
+    @Test
+    fun threadListOpensTheOriginalDiscussionAndShowsAnEmptyState() = runComposeUiTest {
+        var opened by mutableStateOf<Long?>(null)
+        var shown by mutableStateOf(state)
+        setContent {
+            DesktopChat {
+                BotThreadList(shown, onOpen = { opened = it }, onClose = {}, onOlder = {})
+            }
+        }
+        onNodeWithText("The newest threaded answer.").performClick()
+        runOnIdle {
+            assertEquals(1L, opened)
+            shown = state.copy(messages = emptyList(), replyThreads = BotReplyThreads.fromMetadata(null))
+        }
+        onNodeWithText("No threads yet. Reply to a message to start one.").assertIsDisplayed()
+    }
+
     @Test
     fun onlyTheNewestReplyInTheFullTranscriptShowsActionsWithoutHover() = runComposeUiTest {
         setContent {

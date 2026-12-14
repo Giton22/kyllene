@@ -659,4 +659,6 @@
     <string name="chat_reply_thread">Szál</string>
     <string name="chat_reply_thread_sync_failed">Az üzenet elküldve. Szinkronizáld újra a szálat.</string>
     <string name="chat_reply_thread_link_unconfirmed">A szálhoz kapcsolás nem volt megerősíthető. A választ a bot csevegésében keresd.</string>
+    <string name="chat_threads_empty">Még nincsenek szálak. Válaszolj egy üzenetre új szál indításához.</string>
+    <string name="chat_threads_older">Régebbi szálak betöltése</string>
 </resources>
