@@ -139,11 +139,13 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
             val showOffsets = visible.any { offsets[it] != null }
             visible.forEachIndexed { index, position ->
                 val tool = tools[position]
+                val hasPrevious = visible.getOrNull(index - 1) == position - 1
+                val hasNext = visible.getOrNull(index + 1) == position + 1
                 key(tool.id) {
                     if (inlineDetails) {
-                        InlineTranscriptToolRow(tool, messageKey, offsets[position], showOffsets, index > 0, index < visible.lastIndex)
+                        InlineTranscriptToolRow(tool, messageKey, offsets[position], showOffsets, hasPrevious, hasNext)
                     } else {
-                        ToolTimelineRow(tool, offsets[position], showOffsets, index > 0, index < visible.lastIndex) {
+                        ToolTimelineRow(tool, offsets[position], showOffsets, hasPrevious, hasNext) {
                             if (openToolDetails != null) openToolDetails(messageKey, tool.id)
                             else selectedToolId = tool.id
                         }
