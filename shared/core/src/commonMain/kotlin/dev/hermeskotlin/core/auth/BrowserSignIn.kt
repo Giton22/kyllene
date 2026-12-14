@@ -108,7 +108,7 @@ class BrowserSignIn(
                 fields.forEach { (key, value) -> put(key, value) }
             }
             val result = client.request("mcp.servers.oauth.$action", params, 45_000) as JsonObject
-            check(result.boolean("ok") == true)
+            if (action == "start") check(result.boolean("ok") == true)
             return result
         }
         try {
@@ -138,13 +138,14 @@ class BrowserSignIn(
                             query = listener.awaitCallback()
                         }
                         if ("error" in query || query["code"].isNullOrBlank()) return@withTimeoutOrNull McpSignInResult.Failed
-                        call("callback", query.filterKeys { it == "state" || it == "code" || it == "iss" })
-                        var status = call("poll").string("status")
-                        while (status == "pending") {
+                        val reply = call("callback", query.filterKeys { it == "state" || it == "code" || it == "iss" })
+                        if (reply.boolean("ok") != true) return@withTimeoutOrNull McpSignInResult.Failed
+                        var poll = call("poll")
+                        while (poll.boolean("ok") == true && poll.string("status") == "pending") {
                             delay(1_000)
-                            status = call("poll").string("status")
+                            poll = call("poll")
                         }
-                        approved = status == "approved"
+                        approved = poll.boolean("ok") == true && poll.string("status") == "approved"
                         if (approved) McpSignInResult.Approved else McpSignInResult.Failed
                     } ?: McpSignInResult.TimedOut
                 } finally {

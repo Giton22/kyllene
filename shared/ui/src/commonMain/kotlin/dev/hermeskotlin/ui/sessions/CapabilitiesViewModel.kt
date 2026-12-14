@@ -3,10 +3,9 @@ package dev.hermeskotlin.ui.sessions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.hermeskotlin.core.auth.BrowserSignIn
 import dev.hermeskotlin.core.auth.McpSignInResult
 import dev.hermeskotlin.core.connection.ConnectionState
-import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.capabilities.CapabilitiesApi
 import dev.hermeskotlin.core.capabilities.McpServer
 import dev.hermeskotlin.core.capabilities.McpTestResult
@@ -113,15 +112,19 @@ class CapabilitiesViewModel(private val api: CapabilitiesApi) : ViewModel(), Cap
 
     private var login: Job? = null
 
-    fun signIn(server: McpServer, connection: GatewayConnection, browser: BrowserSignIn, open: (String) -> Unit) {
+    fun signIn(
+        server: McpServer,
+        connection: StateFlow<ConnectionState>,
+        start: suspend (JsonRpcClient, String?) -> McpSignInResult,
+    ) {
         if (_state.value.servers.items.orEmpty().none { it === server }) return
         if (_state.value.signingIn != null) {
             if (_state.value.signingIn == server.name) login?.cancel()
             return
         }
-        val socket = connection.state.value as? ConnectionState.Connected
+        val socket = connection.value as? ConnectionState.Connected
         if (socket == null || socket.gateway != gateway?.gatewayUrl) {
-            _state.update { it.copy(message = said(Res.string.chat_mcp_desktop)) }
+            _state.update { it.copy(message = said(Res.string.inbox_not_connected)) }
             return
         }
         val owner = binding
@@ -129,11 +132,11 @@ class CapabilitiesViewModel(private val api: CapabilitiesApi) : ViewModel(), Cap
         login = viewModelScope.launch(owner) {
             val job = coroutineContext.job
             val monitor = launch {
-                connection.state.first { it !== socket }
+                connection.first { it !== socket }
                 job.cancel()
             }
             try {
-                val result = browser.signInMcp(socket.client, profile, server.name, open)
+                val result = start(socket.client, profile)
                 ensureActive()
                 val message = when (result) {
                     McpSignInResult.Restricted -> Res.string.signin_battery_restricted

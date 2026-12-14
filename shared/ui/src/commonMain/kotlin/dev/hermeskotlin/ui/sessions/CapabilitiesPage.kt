@@ -169,7 +169,9 @@ internal fun CapabilitiesPage(
     val actions = remember(viewModel, gateway, profile, handler, connection, browser) {
         object : CapabilitiesActions by viewModel {
             override fun signIn(server: McpServer) {
-                viewModel.signIn(server, connection, browser, handler::openUri)
+                viewModel.signIn(server, connection.state) { client, owner ->
+                    browser.signInMcp(client, owner, server.name, handler::openUri)
+                }
             }
             override fun openHub() { hubOpen = true }
             override fun uninstallSkill(skill: Skill) { uninstalling = skill }

@@ -187,6 +187,12 @@ class BrowserSignInTest {
         assertEquals(listOf("hold", "release"), events)
         assertEquals(1, gw.sent("mcp.servers.oauth.callback").size)
         assertTrue(gw.sent("mcp.servers.oauth.cancel").isEmpty())
+        gw.answer = { call ->
+            if (call.method.endsWith(".start")) {
+                """{"ok":true,"session_id":"flow","auth_url":"https://example.org/login?state=current&redirect_uri=$redirect"}"""
+            } else """{"ok":false}"""
+        }
+        assertEquals(McpSignInResult.Failed, browser.signInMcp(client, "work", "docs") { listener.opened = Url(it) })
     }
 
     @Test
