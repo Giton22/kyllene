@@ -29,6 +29,8 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import dev.hermeskotlin.desktop.touchPixels
+import dev.hermeskotlin.desktop.windowsTouch
 import org.cef.CefClient
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefRendering
@@ -165,6 +167,11 @@ internal class OffscreenBrowser(
  */
 private const val WHEEL_NOTCH = 120
 
+internal fun MouseWheelEvent.browserWheelDelta(windows: Boolean = windowsTouch): Int {
+    if (windows) touchPixels()?.let { return it.roundToInt() }
+    return (preciseWheelRotation * WHEEL_NOTCH).roundToInt()
+}
+
 /**
  * Whether a key the page was given goes on to the app too: Escape (closing what's open) and the app's own shortcuts,
  * Ctrl or Cmd with anything but the keys text editing in the page needs. Without this, a clicked page would keep the
@@ -219,7 +226,7 @@ internal fun BrowserSurface(page: OffscreenBrowser, modifier: Modifier = Modifie
                                     // JCEF hands Chromium the event's units to scroll as its delta, which Chromium
                                     // reads as Windows' wheel units: 120 a notch, not AWT's 3 lines. A touchpad's
                                     // part notches keep their size.
-                                    val delta = (awt.preciseWheelRotation * WHEEL_NOTCH).roundToInt()
+                                    val delta = awt.browserWheelDelta()
                                     if (delta != 0) page.browser.sendMouseWheelEvent(
                                         MouseWheelEvent(source, awt.id, awt.`when`, awt.modifiersEx, x, y, awt.xOnScreen, awt.yOnScreen,
                                             0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, delta, delta.toDouble()),

@@ -20,12 +20,21 @@ import java.awt.event.InputEvent.BUTTON1_DOWN_MASK
 import java.awt.event.MouseWheelEvent
 import java.awt.event.MouseWheelListener
 
+internal val windowsTouch = System.getProperty("os.name").orEmpty().startsWith("Windows")
 private const val TOUCH_UPDATE = 3
+
+// Windows JBR sends touch as wheel events. Updates are already in logical pixels, including
+// Shift for the horizontal axis. Begin and end carry a dummy rotation even for a tap.
+internal fun MouseWheelEvent.touchPixels(): Double? = when (scrollType) {
+    2, 4 -> 0.0 // TOUCH_BEGIN, TOUCH_END
+    TOUCH_UPDATE -> preciseWheelRotation
+    else -> null
+}
 
 @Composable
 internal fun desktopScrolling(window: ComposeWindow): ProvidedValue<*> {
     val platform = LocalScrollConfig.current
-    if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) return LocalScrollConfig provides platform
+    if (!windowsTouch) return LocalScrollConfig provides platform
     DisposableEffect(window) {
         val listener = MouseWheelListener { event ->
             event.touchWithoutButton()?.let { event.component.dispatchEvent(it) }
@@ -41,18 +50,12 @@ internal fun desktopScrolling(window: ComposeWindow): ProvidedValue<*> {
 }
 
 internal class WindowsTouchScroll(private val platform: ScrollConfig, private val scale: Float) : ScrollConfig by platform {
-    // Windows JBR sends touch as wheel events. Updates are already in logical pixels, including
-    // Shift for the horizontal axis. Begin and end carry a dummy rotation even for a tap.
     override fun Density.calculateMouseWheelScroll(event: PointerEvent, bounds: IntSize): Offset {
         val wheel = event.awtEventOrNull as? MouseWheelEvent
-        return when (wheel?.scrollType) {
-            2, 4 -> Offset.Zero // TOUCH_BEGIN, TOUCH_END
-            TOUCH_UPDATE -> {
-                val distance = -wheel.preciseWheelRotation.toFloat() * scale
-                if (wheel.isShiftDown) Offset(distance, 0f) else Offset(0f, distance)
-            }
-            else -> platform.scroll(this, event, bounds)
-        }
+        val pixels = wheel?.touchPixels() ?: return platform.scroll(this, event, bounds)
+        if (pixels == 0.0) return Offset.Zero
+        val distance = -pixels.toFloat() * scale
+        return if (wheel.isShiftDown) Offset(distance, 0f) else Offset(0f, distance)
     }
 
     override fun isPreciseWheelScroll(event: PointerEvent): Boolean =

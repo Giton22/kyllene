@@ -10,6 +10,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import dev.hermeskotlin.desktop.web.browserWheelDelta
 import java.awt.Canvas
 import java.awt.event.InputEvent
 import java.awt.event.MouseWheelEvent
@@ -23,11 +24,14 @@ class WindowsTouchScrollTest {
     }
     private val config = WindowsTouchScroll(platform, 1.5f)
 
-    private fun wheel(type: Int, rotation: Double, shift: Boolean = false): Offset {
-        val wheel = MouseWheelEvent(
+    private fun input(type: Int, rotation: Double, shift: Boolean = false) =
+        MouseWheelEvent(
             Canvas(), MouseWheelEvent.MOUSE_WHEEL, 0L, if (shift) InputEvent.SHIFT_DOWN_MASK else 0,
             0, 0, 0, 0, 0, false, type, 1, rotation.toInt(), rotation,
         )
+
+    private fun wheel(type: Int, rotation: Double, shift: Boolean = false): Offset {
+        val wheel = input(type, rotation, shift)
         val event = PointerEvent(
             emptyList(), PointerButtons(0), PointerKeyboardModifiers(0), PointerEventType.Scroll, wheel, null,
         )
@@ -63,5 +67,14 @@ class WindowsTouchScrollTest {
         assertEquals(-2.0, update.preciseWheelRotation)
         assertEquals(3, update.scrollType)
         assertNull(update.touchWithoutButton())
+    }
+
+    @Test fun embeddedPagesGetTouchPixelsAndWheelNotches() {
+        assertEquals(0, input(2, 1.0).browserWheelDelta(windows = true))
+        assertEquals(-8, input(3, -8.0).browserWheelDelta(windows = true))
+        assertEquals(0, input(4, 1.0).browserWheelDelta(windows = true))
+        assertEquals(120, input(3, 1.0).browserWheelDelta(windows = false))
+        assertEquals(120, input(MouseWheelEvent.WHEEL_UNIT_SCROLL, 1.0).browserWheelDelta(windows = true))
+        assertEquals(-30, input(MouseWheelEvent.WHEEL_UNIT_SCROLL, -0.25).browserWheelDelta(windows = true))
     }
 }
