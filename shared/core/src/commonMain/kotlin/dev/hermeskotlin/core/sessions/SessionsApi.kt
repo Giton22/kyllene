@@ -109,13 +109,15 @@ class SessionsApi(private val client: HttpClient) {
         profile: String? = null,
         offset: Int = 0,
         inlineImages: Boolean = true,
+        /** Rows a compression archived too, as a transcript shows them; false for only what the model still holds. */
+        includeCompacted: Boolean = true,
     ): ApiResult<SessionMessagesPage> = apiCall {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/messages")) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit)
             if (offset > 0) parameter("offset", offset)
             parameter("order", "latest")
-            parameter("include_compacted", true)
+            parameter("include_compacted", includeCompacted)
             if (!inlineImages) parameter("inline_images", false)
         }
     }.map { it.body<SessionMessagesPage>() }
