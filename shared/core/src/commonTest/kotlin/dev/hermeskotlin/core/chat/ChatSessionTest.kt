@@ -5616,15 +5616,25 @@ class ChatSessionTest {
     }
 
     @Test
-    fun aStandaloneThreadRetainsAnAnonymousFailureWhenIdle() = runTest {
+    fun aStandaloneThreadRetainsAnAnonymousFailureWhenIdle() = checkAnonymousFailure(idleUpdate = false)
+
+    @Test
+    fun aStandaloneThreadSettlesOnIdleUpdateWhenTheProbeDoesNotAnswer() = checkAnonymousFailure(idleUpdate = true)
+
+    private fun checkAnonymousFailure(idleUpdate: Boolean) = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "prompt.submit" to """{"status":"streaming","user_row_id":12}""",
-            "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}""",
+            "session.active_list" to if (idleUpdate) SILENT else """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}""",
         ))
         chat.submit("My threaded question", replyThreadRoot = 2)
         transport.push(event("message.start", "rt1"))
         transport.push(event("message.complete", "rt1", """{"status":"error","error":"Turn failed"}"""))
-        testScheduler.advanceTimeBy(4000)
+        testScheduler.runCurrent()
+        if (idleUpdate) {
+            assertTrue(chat.state.value.running)
+            transport.push(event("session.info", "rt1", """{"running":false}"""))
+            testScheduler.runCurrent()
+        }
         assertFalse(chat.state.value.running)
         assertTrue(chat.state.value.messages.any { it is ChatMessage.Assistant && it.error == "Turn failed" })
     }
