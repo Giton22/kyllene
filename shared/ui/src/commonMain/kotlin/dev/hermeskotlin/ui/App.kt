@@ -551,6 +551,8 @@ private fun Home(
     val chatsProfile by app.chatsProfile.collectAsStateWithLifecycle()
     val bots: BotsViewModel = koinViewModel()
     val rooms: RoomsViewModel = koinViewModel()
+    /** The bot whose model `/model @member` in a room is picking, or null. */
+    var roomModelBot by remember { mutableStateOf<Bot?>(null) }
 
     // The hosted room filling the content area; null shows the chat. The view model owns it, so a
     // gateway switch (which closes the room) brings the chat back on its own.
@@ -955,7 +957,11 @@ private fun Home(
                     onOpenSidebar = { scope.launch { sidebar.toggle() } },
                     onBack = rooms::close,
                     onOpenFile = openRoomFile,
-                    keysEnabled = !settingsOpen && pluginUrl == null && editing == null,
+                    onPickModel = { member ->
+                        val profile = member.profile ?: member.memberId
+                        roster.all.firstOrNull { it.name == profile }?.let { roomModelBot = it } ?: rooms.noBotFor(member)
+                    },
+                    keysEnabled = !settingsOpen && pluginUrl == null && editing == null && roomModelBot == null,
                 )
                 desktopRoom != null -> DesktopRoomScreen(
                     room = desktopRoom,
@@ -1204,6 +1210,28 @@ private fun Home(
                 }
             }
         }
+    }
+
+    roomModelBot?.let { picked ->
+        val modelPicker by bots.modelPicker.collectAsStateWithLifecycle()
+        val bot = roster.all.firstOrNull { it.name == picked.name } ?: picked
+        ModelSheet(
+            visible = true,
+            onDismiss = { roomModelBot = null },
+            state = ChatState(model = bot.model, provider = bot.provider),
+            picker = modelPicker,
+            onRefresh = { bots.loadModels(bot) },
+            onSelectModel = { model -> bots.setModel(bot, model) { roomModelBot = null } },
+            onSelectEffort = {},
+            onFast = {},
+            modelOnly = true,
+            note = stringResource(Res.string.app_bot_model_note, bot.label),
+        )
+        ModelConfirmDialog(
+            modelPicker.confirm,
+            onConfirm = { model -> bots.setModel(bot, model, confirmed = true) { roomModelBot = null } },
+            onDismiss = bots::dismissModelConfirm,
+        )
     }
 
     if (settingsOpen) {
