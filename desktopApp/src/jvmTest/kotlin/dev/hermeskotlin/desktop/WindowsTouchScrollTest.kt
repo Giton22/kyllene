@@ -71,7 +71,9 @@ class WindowsTouchScrollTest {
 
     @Test fun embeddedPagesGetTouchPixelsAndWheelNotches() {
         assertEquals(0, input(2, 1.0).browserWheelDelta(windows = true))
-        assertEquals(-8, input(3, -8.0).browserWheelDelta(windows = true))
+        assertEquals(-10, input(3, -8.0).browserWheelDelta(windows = true))
+        assertEquals(3, input(3, 2.0).browserWheelDelta(windows = true))
+        assertEquals(12, input(3, 10.0).browserWheelDelta(windows = true))
         assertEquals(0, input(4, 1.0).browserWheelDelta(windows = true))
         assertEquals(120, input(3, 1.0).browserWheelDelta(windows = false))
         assertEquals(120, input(MouseWheelEvent.WHEEL_UNIT_SCROLL, 1.0).browserWheelDelta(windows = true))
