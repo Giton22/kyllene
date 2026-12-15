@@ -570,7 +570,7 @@ fun ChatScreen(
         { BotThreadList(state, onOpen = { replyThread = it }, onClose = closeThreads, onOlder = viewModel::loadOlder) }
     } else threadRoot?.let { root ->
         val unread = state.replyThreads?.unreadAnswer(root)?.takeIf { answer ->
-            state.messages.any { it is ChatMessage.Assistant && it.hasReplyThreadRow(answer) }
+            state.messages.any { it is ChatMessage.Assistant && it.hasReplyThreadRow(answer, state.replyThreads) }
         }
         val readChat = root == latestThread && readPosition != null && !state.running
         val draft = threadDrafts.getOrPut(root) { TextFieldState() }

@@ -705,7 +705,7 @@ class WatchRelay(
             }
             val answerRow = latest.replyThreads.answerOf(root, user)
             val reply = answerRow?.let { id ->
-                latest.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.hasReplyThreadRow(id) }
+                latest.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.hasReplyThreadRow(id, latest.replyThreads) }
             }
             return tell(last.copy(
                 phase = ReplyPhase.Done, text = clipForWatch(reply?.text.orEmpty()),

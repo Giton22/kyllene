@@ -19,8 +19,11 @@ class BotReplyThreadsApi(private val connection: GatewayConnection) {
     suspend fun read(gateway: GatewayUrl, profile: String): BotReplyThreads? =
         client(gateway).read(profile)?.threads
 
-    suspend fun link(gateway: GatewayUrl, profile: String, root: Long, user: Long, answer: Long?): BotReplyThreads =
-        update(gateway, profile, KEY) { it.withTurn(root, user, answer) }
+    suspend fun link(
+        gateway: GatewayUrl, profile: String, root: Long, user: Long, answer: Long?,
+        identities: Map<Long, String> = emptyMap(),
+    ): BotReplyThreads =
+        update(gateway, profile, KEY) { it.withTurn(root, user, answer).withIdentities(identities) }
 
     suspend fun markRead(gateway: GatewayUrl, profile: String, root: Long, answer: Long): BotReplyThreads =
         update(gateway, profile, READS) { it.withRead(root, answer) }
@@ -34,7 +37,7 @@ class BotReplyThreadsApi(private val connection: GatewayConnection) {
             val updated = change(stored.threads)
             if (updated === stored.threads) return updated
             val metadata = if (key == READS) updated.reads else updated.toMetadata()
-            // Hermes uses Python's json.dumps with a space after each colon and comma. The index contains only ASCII row IDs.
+            // Hermes uses Python's json.dumps with a space after each colon and comma. The index contains only ASCII identifiers.
             val compact = buildJsonObject { put(key, metadata) }.toString()
             if (compact.length + compact.count { it == ':' || it == ',' } > HERMES_UI_META_LIMIT) {
                 throw BotReplyThreadsAtCapacity(stored.threads)

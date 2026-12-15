@@ -9,7 +9,7 @@ private const val QUOTES = "] Continue this discussion. Unthreaded messages belo
 
 internal fun ChatState.threadPrompt(root: Long, text: String): String {
     val thread = replyThreadMessages(root)
-    val original = thread.firstOrNull { it.hasReplyThreadRow(root) }
+    val original = thread.firstOrNull { it.hasReplyThreadRow(root, replyThreads) }
     val recent = thread.filter { it !== original && it.replyThreadRowId() != null }.takeLast(2)
     val quotes = (listOfNotNull(original) + recent).mapNotNull { message ->
         val line = when (message) {

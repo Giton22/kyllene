@@ -25,6 +25,7 @@ import dev.hermeskotlin.core.slash.SlashResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -129,11 +130,15 @@ class ChatSession(
     private val replyThreadsApi = BotReplyThreadsApi(connection)
     private val replyThreadProfile get() = profile ?: "default"
     private val replyThreadsLock = Mutex()
+    // The parent can move during compaction before the first reply has a receipt.
+    private val threadRootUids = MutableStateFlow<Map<Long, String>>(emptyMap())
     private val pendingThreadRoots = MutableStateFlow<Map<String, Long>>(emptyMap())
     // Standalone start events have no row ID. Protect the turn from steering while waiting for its receipt.
     private val standaloneThreadRoots = MutableStateFlow<Map<Long, Long>>(emptyMap())
     private val standaloneEarlyReceipts = MutableStateFlow<List<GatewayEvent>?>(null)
     private var standaloneTurnStarts = 0L // guarded by streamMutex
+    private var standalonePromptUid: Deferred<String?>? = null
+    private var movedReceipt: GatewayEvent? = null // guarded by streamMutex
     private var anonymousCompletion: GatewayEvent? = null // guarded by streamMutex
     private var standaloneSettlementCheck: Job? = null // guarded by streamMutex
     val replyThreadRunning: Boolean get() = _state.value.hasRunningReplyThread() ||
@@ -192,12 +197,31 @@ class ChatSession(
     }
 
     private fun withUnsavedThreadTurns(saved: BotReplyThreads): BotReplyThreads =
-        unsavedThreadTurns.value.values.fold(saved) { links, turn -> links.withTurn(turn.root, turn.user, turn.answer) }
+        unsavedThreadTurns.value.values.fold(saved.withHistory(rows)) { links, turn -> links.withTurn(turn.root, turn.user, turn.answer) }
+
+    // Completion receipts carry row numbers only. Read the committed UIDs without replacing the live view.
+    private suspend fun threadHistoryFor(row: Long): List<SessionMessage> {
+        val loaded = rows
+        if (loaded.any { it.id == row }) return loaded
+        val id = _state.value.storedSessionId ?: return loaded
+        val page = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile, inlineImages = false)
+        return loaded + (page as? ApiResult.Success)?.value?.messages.orEmpty()
+    }
 
     private suspend fun saveReplyThreadTurns() {
         for (turn in unsavedThreadTurns.value.values) {
             val (saved, capacityReached) = try {
-                replyThreadsApi.link(gateway, replyThreadProfile, turn.root, turn.user, turn.answer) to false
+                val history = threadHistoryFor(turn.answer ?: turn.user)
+                val identities = buildMap {
+                    threadRootUids.value[turn.root]?.let { put(turn.root, it) }
+                    for (row in history) {
+                        val rowId = row.id ?: continue
+                        if (rowId == turn.root || rowId == turn.user || rowId == turn.answer) {
+                            row.messageUid?.let { put(rowId, it) }
+                        }
+                    }
+                }
+                replyThreadsApi.link(gateway, replyThreadProfile, turn.root, turn.user, turn.answer, identities) to false
             } catch (e: BotReplyThreadsAtCapacity) {
                 e.existing to true
             }
@@ -206,6 +230,7 @@ class ChatSession(
             }[turn.submission]
             if (savedEntry != turn) continue
             replyThreadJournal?.change(gateway, replyThreadProfile, _state.value.storedSessionId, turn.submission, root = null)
+            threadRootUids.update { it - turn.root }
             pendingThreadRoots.update { it - turn.submission }
             _state.update { state ->
                 state.copy(
@@ -221,7 +246,7 @@ class ChatSession(
                                 (message.agentReactionRowId == turn.user || message.submissionId == turn.submission)
                             ) message.copy(replyThreadRoot = null) else message
                             is ChatMessage.Assistant -> if (message.replyThreadRoot != null &&
-                                turn.answer?.let(message::hasReplyThreadRow) == true
+                                turn.answer != null && message.hasReplyThreadRow(turn.answer, state.replyThreads)
                             ) message.copy(replyThreadRoot = null) else message
                             else -> message
                         }
@@ -246,19 +271,27 @@ class ChatSession(
     private fun GatewayEvent.standaloneReceiptRow(): Long? =
         ((payload as? JsonObject)?.get("persisted_turn") as? JsonObject).long("user_row_id")
 
-    /** An anonymous or mismatched receipt cannot settle our prompt. Check whether the attached turn is still active. */
+    /** After compaction only a matching UID can prove a changed receipt belongs to the acknowledged prompt. */
     private fun checkStandaloneSettlement(row: Long?, reload: Boolean, idle: Boolean = false) {
         val client = connectedClient() ?: return
         val runtime = liveRuntimeId(client) ?: return
         val started = standaloneTurnStarts
+        val candidate = movedReceipt
+        val acknowledged = standalonePromptUid
         standaloneSettlementCheck?.cancel()
         standaloneSettlementCheck = scope.launch {
             if (!idle && !legacyRuntimeIdle(client, runtime) { connectedClient() === client }) return@launch
+            val moved = candidate?.standaloneReceiptRow()
+            val verified = if (row != null && moved != null) {
+                val uid = acknowledged?.await()
+                !uid.isNullOrBlank() && threadHistoryFor(moved).any { it.id == moved && it.messageUid == uid }
+            } else false
             val shouldReload = streamMutex.withLock {
                 if (liveRuntimeId(client) != runtime || connectedClient() !== client ||
                     started != standaloneTurnStarts || (row != null && row !in standaloneThreadRoots.value)
                 ) return@withLock false
-                if (row != null) standaloneThreadRoots.update { it - row }
+                val linked = verified && candidate != null && settleStandaloneReplyThread(candidate, row)
+                if (row != null && !linked) standaloneThreadRoots.update { it - row }
                 clearTurnTiming()
                 val end = anonymousCompletion
                 anonymousCompletion = null
@@ -267,7 +300,7 @@ class ChatSession(
                     it.withLiveReplyThread(null).reduce(completion, nowSeconds())
                         .copy(inputRequests = emptyList())
                 }
-                if (row != null) showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
+                if (row != null && !linked) showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
                 // An anonymous error or interruption may have no saved row to reload.
                 end == null
             }
@@ -275,11 +308,12 @@ class ChatSession(
         }
     }
 
-    private fun settleStandaloneReplyThread(event: GatewayEvent): Boolean {
+    private fun settleStandaloneReplyThread(event: GatewayEvent, acknowledged: Long? = null): Boolean {
         val receipt = (event.payload as? JsonObject)?.get("persisted_turn") as? JsonObject
-        val row = receipt.long("user_row_id")
-        val root = row?.let { standaloneThreadRoots.value[it] } ?: return false
-        standaloneThreadRoots.update { it - row }
+        val row = receipt.long("user_row_id") ?: return false
+        val original = acknowledged ?: row
+        val root = standaloneThreadRoots.value[original] ?: return false
+        standaloneThreadRoots.update { it - original }
         val userRows = receipt?.get("user_row_ids") as? JsonArray
         val answer = receipt.long("final_assistant_row_id")?.takeIf { it > 0 && it != row && it != root }
         val onlyThisPrompt = if (userRows == null) {
@@ -688,7 +722,10 @@ class ChatSession(
         val visible = trimmed.ifEmpty {
             if (attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()) IMAGE_ONLY_PROMPT else ""
         }
-        val threadText = replyThreadRoot?.let { _state.value.threadPrompt(it, visible) }
+        val threadText = replyThreadRoot?.let { root ->
+            rows.firstOrNull { it.id == root }?.messageUid?.let { uid -> threadRootUids.update { it + (root to uid) } }
+            _state.value.threadPrompt(root, visible)
+        }
         val copiesBefore = when {
             hidden && !_state.value.historyRead -> null
             hidden -> rows.hiddenPromptCount(visible) + _state.value.messages.count { message ->
@@ -864,6 +901,10 @@ class ChatSession(
                         val previous = standaloneThreadRoots.getAndUpdate { mapOf(standaloneRow to replyThreadRoot) }
                         previous.keys.filter { it != standaloneRow }.forEach { showStandaloneThreadInline(standaloneReplyThreadKey(it), it) }
                         onThreadSubmission(standaloneKey)
+                        movedReceipt = null
+                        standalonePromptUid = if (early != null) null else scope.async {
+                            threadHistoryFor(standaloneRow).firstOrNull { it.id == standaloneRow }?.messageUid
+                        }
                         if (early != null) settleStandaloneReplyThread(early)
                         else if (buffered.isNotEmpty()) checkStandaloneSettlement(standaloneRow, reload = false)
                     } else if (status != "queued" || standaloneStartsBeforeSubmit != standaloneTurnStarts ||
@@ -3732,6 +3773,7 @@ class ChatSession(
         }
         if (event.type == "message.start") {
             standaloneTurnStarts++
+            movedReceipt = null
             anonymousCompletion = null
             standaloneSettlementCheck?.cancel()
             standaloneSettlementCheck = null
@@ -3740,6 +3782,7 @@ class ChatSession(
         if (standaloneRow != null) {
             if (event.type == "message.complete" && event.standaloneReceiptRow() != standaloneRow) {
                 val payload = event.payload as? JsonObject
+                movedReceipt = event.takeIf { it.standaloneReceiptRow() != null }
                 // A successful answer can be verified from history. Failures and warnings may never be stored.
                 if (event.standaloneReceiptRow() == null && (payload.string("status") in setOf("interrupted", "error") ||
                     payload.string("warning") != null || payload.string("error") != null || payload.string("failure_reason") != null)
@@ -4121,7 +4164,7 @@ class ChatSession(
             return false
         }
         repeat(MAX_HISTORY_PAGES) {
-            if (untilThread != null && _state.value.messages.any { it.hasReplyThreadRow(untilThread) }) return true
+            if (untilThread != null && _state.value.messages.any { it.hasReplyThreadRow(untilThread, _state.value.replyThreads) }) return true
             if (!_state.value.olderMessages) return true
             if (!loadOlderPage(HISTORY_PAGE_MAX)) return false
         }
@@ -4160,6 +4203,7 @@ class ChatSession(
                             .withToolTimings(state.messages.observedToolTimings())
                             .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
                             .withSavedStepsFolded(),
+                        replyThreads = state.replyThreads?.withHistory(rows),
                         olderMessages = full,
                     )
                 }
@@ -4271,6 +4315,7 @@ class ChatSession(
         }
         state.copy(
             messages = messages,
+            replyThreads = state.replyThreads?.withHistory(rows),
             turnStartedAtMillis = refinedStart,
             turnStartSource = refinedSource,
             historyLoaded = true,

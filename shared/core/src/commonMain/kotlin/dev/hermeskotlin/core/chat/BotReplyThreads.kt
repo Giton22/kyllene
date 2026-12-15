@@ -10,10 +10,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 
-/** One Bot Chat's display links, using the durable row IDs returned by its gateway. */
+/** One Bot Chat's display links, keyed by the first row IDs even when Hermes rewrites the transcript. */
 class BotReplyThreads private constructor(
     private val threads: Map<Long, Map<Long, Long?>>,
     internal val reads: JsonObject,
+    private val uids: Map<Long, String> = emptyMap(),
+    private val aliases: Map<Long, Long> = emptyMap(),
 ) {
     private fun readThrough(root: Long) = (reads[root.toString()] as? JsonPrimitive)?.longOrNull ?: 0L
 
@@ -22,11 +24,11 @@ class BotReplyThreads private constructor(
 
     internal fun withRead(root: Long, answer: Long): BotReplyThreads {
         if (answer <= readThrough(root) || answer !in threads[root].orEmpty().values) return this
-        return BotReplyThreads(threads, JsonObject(reads + (root.toString() to JsonPrimitive(answer))))
+        return BotReplyThreads(threads, JsonObject(reads + (root.toString() to JsonPrimitive(answer))), uids, aliases)
     }
 
     fun membersOf(root: Long): List<Long> =
-        threads[root].orEmpty().flatMap { (user, answer) -> listOfNotNull(user, answer) }
+        threads[threadId(root)].orEmpty().flatMap { (user, answer) -> listOfNotNull(user, answer) }
 
     private val rootsByMember = buildMap {
         threads.forEach { (root, turns) ->
@@ -37,24 +39,52 @@ class BotReplyThreads private constructor(
         }
     }
 
-    fun rootOf(member: Long): Long? = rootsByMember[member]
+    // Compaction replaces SQLite rows. Only thread lookups use the old address, never edits or reactions.
+    internal fun threadId(row: Long): Long = aliases[row] ?: row
+
+    internal fun withHistory(rows: List<SessionMessage>): BotReplyThreads {
+        if (uids.isEmpty()) return this
+        val byUid = uids.entries.associate { (id, uid) -> uid to id }
+        val current = buildMap {
+            for (row in rows) {
+                val id = row.id ?: continue
+                val original = byUid[row.messageUid] ?: continue
+                if (original != id) put(id, original)
+            }
+        }
+        return if (current == aliases) this else BotReplyThreads(threads, reads, uids, current)
+    }
+
+    internal fun withIdentities(identities: Map<Long, String>): BotReplyThreads {
+        val added = identities.filter { (id, uid) -> id !in uids && UID.matches(uid) }
+        return if (added.isEmpty()) this else BotReplyThreads(threads, reads, uids + added, aliases)
+    }
+
+    fun rootOf(member: Long): Long? = rootsByMember[threadId(member)]
     internal fun hasRoot(root: Long): Boolean = threads[root]?.isNotEmpty() == true
-    internal fun answerOf(root: Long, user: Long): Long? = threads[root]?.get(user)
+    internal fun answerOf(root: Long, user: Long): Long? = threads[root]?.get(threadId(user))
 
     fun withTurn(root: Long, user: Long, answer: Long?): BotReplyThreads {
         val turns = threads[root].orEmpty()
         val storedAnswer = answer ?: turns[user]
         if (turns.containsKey(user) && turns[user] == storedAnswer) return this
-        return BotReplyThreads(threads + (root to (turns + (user to storedAnswer))), reads)
+        return BotReplyThreads(threads + (root to (turns + (user to storedAnswer))), reads, uids, aliases)
     }
 
-    fun toMetadata(): JsonObject = JsonObject(threads.mapKeys { (root, _) -> root.toString() }.mapValues { (_, turns) ->
-        JsonObject(turns.mapKeys { (user, _) -> user.toString() }.mapValues { (_, answer) ->
-            answer?.let(::JsonPrimitive) ?: JsonNull
-        })
-    })
+    fun toMetadata(): JsonObject {
+        val links = threads.mapKeys { (root, _) -> root.toString() }.mapValues { (_, turns) ->
+            JsonObject(turns.mapKeys { (user, _) -> user.toString() }.mapValues { (_, answer) ->
+                answer?.let(::JsonPrimitive) ?: JsonNull
+            })
+        }
+        if (uids.isEmpty()) return JsonObject(links)
+        val identities = JsonObject(uids.mapKeys { it.key.toString() }.mapValues { JsonPrimitive(it.value) })
+        return JsonObject(links + ("uids" to identities))
+    }
 
     companion object {
+        private val UID = Regex("[a-zA-Z0-9_-]{1,128}")
+
         fun fromMetadata(value: JsonElement?, reads: JsonElement? = null): BotReplyThreads {
             val threads = (value as? JsonObject).orEmpty().mapNotNull { (key, value) ->
                 val root = key.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
@@ -66,7 +96,12 @@ class BotReplyThreads private constructor(
                     user to answer
                 }.toMap()
             }.toMap()
-            return BotReplyThreads(threads, reads as? JsonObject ?: JsonObject(emptyMap()))
+            val uids = ((value as? JsonObject)?.get("uids") as? JsonObject).orEmpty().mapNotNull { (key, value) ->
+                val id = key.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                val uid = (value as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf(UID::matches) ?: return@mapNotNull null
+                id to uid
+            }.toMap()
+            return BotReplyThreads(threads, reads as? JsonObject ?: JsonObject(emptyMap()), uids)
         }
     }
 }
@@ -98,12 +133,15 @@ private fun ChatMessage.otherReplyThreadRows(): List<Long> =
 
 fun ChatMessage.replyThreadRowId(links: BotReplyThreads?): Long? {
     val row = replyThreadRowId()
-    if (links == null || row?.let(links::hasRoot) == true) return row
-    return otherReplyThreadRows().firstOrNull(links::hasRoot) ?: row
+    if (links == null) return row
+    val original = row?.let(links::threadId)
+    if (original != null && links.hasRoot(original)) return original
+    return otherReplyThreadRows().firstNotNullOfOrNull { links.threadId(it).takeIf(links::hasRoot) } ?: original
 }
 
-fun ChatMessage.hasReplyThreadRow(row: Long): Boolean =
-    row == replyThreadRowId() || row in otherReplyThreadRows()
+fun ChatMessage.hasReplyThreadRow(row: Long, links: BotReplyThreads?): Boolean =
+    replyThreadRowId()?.let { (links?.threadId(it) ?: it) == row } == true ||
+        otherReplyThreadRows().any { (links?.threadId(it) ?: it) == row }
 
 private fun ChatMessage.localThreadRoot(): Long? = when (this) {
     is ChatMessage.User -> replyThreadRoot
@@ -138,7 +176,7 @@ fun ChatState.runningReplyThread(): Pair<String, Long>? {
     val reply = messages.lastOrNull { it is ChatMessage.Assistant && it.streaming } as? ChatMessage.Assistant
     val root = reply?.replyThreadRoot ?: return null
     return (reply.key to root).takeIf {
-        messages.any { it.hasReplyThreadRow(root) } || (olderMessages && replyThreads?.hasRoot(root) == true)
+        messages.any { it.hasReplyThreadRow(root, replyThreads) } || (olderMessages && replyThreads?.hasRoot(root) == true)
     }
 }
 
@@ -152,11 +190,11 @@ internal fun ChatState.withLiveReplyThread(root: Long?): ChatState {
 
 /** Projects the normal transcript into either the main chat or a thread. */
 fun ChatState.replyThreadMessages(root: Long?, runningTimelineKey: String? = null): List<ChatMessage> {
-    if (root != null) return messages.filter { it.hasReplyThreadRow(root) || it.replyThreadRoot(replyThreads) == root }
+    if (root != null) return messages.filter { it.hasReplyThreadRow(root, replyThreads) || it.replyThreadRoot(replyThreads) == root }
     val loaded = buildSet {
         messages.forEach { message ->
-            message.replyThreadRowId()?.let(::add)
-            addAll(message.otherReplyThreadRows())
+            message.replyThreadRowId(replyThreads)?.let(::add)
+            message.otherReplyThreadRows().forEach { add(replyThreads?.threadId(it) ?: it) }
         }
     }
     return messages.filter { message ->
@@ -169,10 +207,10 @@ fun ChatState.replyThreadMessages(root: Long?, runningTimelineKey: String? = nul
 /** Counts replies with synced row IDs even when history has only loaded the root's page. */
 fun ChatState.replyThreadCount(root: Long): Int {
     val synced = replyThreads?.membersOf(root).orEmpty()
-    if (messages.any { it.hasReplyThreadRow(root) } && historyRead) {
+    if (messages.any { it.hasReplyThreadRow(root, replyThreads) } && historyRead) {
         return messages.count { it.replyThreadRoot(replyThreads) == root }
     }
-    return synced.size + messages.count { it.localThreadRoot() == root && it.replyThreadRowId() !in synced }
+    return synced.size + messages.count { it.localThreadRoot() == root && it.replyThreadRowId(replyThreads) !in synced }
 }
 
 internal fun SessionMessage.threadSubmissionId(): String? =

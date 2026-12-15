@@ -19,6 +19,98 @@ import kotlin.time.Duration.Companion.seconds
 
 class BotReplyThreadStorageTest {
     @Test
+    fun twoClientsKeepTheSameThreadAfterCompactionRenumbersEveryRow() = runTest {
+        for (authority in listOf(false, true)) {
+            val runtime = if (authority) "bot-chat" else "rt1"
+            var links = "{}"
+            var reads = "{}"
+            var parent = 2
+            var offset = 0
+            var admitted = false
+            var complete = false
+            suspend fun open(): Pair<ChatSession, FakeGateway> {
+                val gateway = FakeGateway(backgroundScope, reconnects = false)
+                gateway.ready = { if (authority) AUTHORITY_READY else FakeGateway.QUIET_READY }
+                gateway.http = {
+                    val question = if (authority) "Question" else
+                        """[Kyllene Thread ID: 2] Continue this discussion. Unthreaded messages belong to the main chat. Quoted context only: []\n\nQuestion"""
+                    val rows = buildList {
+                        add("""{"id":$parent,"role":"assistant","content":"Parent","message_uid":"parent"}""")
+                        if (admitted) {
+                            val prompt = if (parent == 2) 10 else offset + 11
+                            add("""{"id":$prompt,"role":"user","content":"$question","message_uid":"prompt"}""")
+                        }
+                        if (complete) {
+                            add("""{"id":${offset + 12},"role":"assistant","content":"Answer","message_uid":"answer"}""")
+                            add("""{"id":${offset + 13},"role":"user","content":"Question","message_uid":"another"}""")
+                        }
+                    }
+                    json("""{"session_id":"bot-chat","messages":[${rows.joinToString()}]}""")
+                }
+                gateway.answer = { call ->
+                    when (call.method) {
+                        "session.resume" -> """{"session_id":"$runtime","running":false,"execution_generation":2}"""
+                        "session.active_list" -> """{"sessions":[{"id":"rt1","status":"idle"}]}"""
+                        "prompt.submit" -> {
+                            admitted = true
+                            if (authority) """{"status":"queued","admission_id":"a1"}"""
+                            else """{"status":"streaming","user_row_id":10}"""
+                        }
+                        "profiles.list" -> roster(links).replace(""""ui_meta":{""", """"ui_meta":{"herald-bot-thread-reads":$reads,""")
+                        "profiles.configure" -> {
+                            val meta = call.params["ui_meta"]!!.jsonObject
+                            meta["herald-bot-reply-threads"]?.let { links = it.toString() }
+                            meta["herald-bot-thread-reads"]?.let { reads = it.toString() }
+                            """{"applied":{"ui_meta":true}}"""
+                        }
+                        else -> "{}"
+                    }
+                }
+                val chat = ChatSession(FakeGateway.URL, "bot-chat", "Bot Chat", gateway.start(), SessionsApi(gateway.client), backgroundScope)
+                chat.start()
+                withTimeout(2.seconds) { chat.state.first { it.runtimeSessionId == runtime && it.historyLoaded } }
+                chat.refreshReplyThreads()
+                return chat to gateway
+            }
+            val (sender, gateway) = open()
+            assertEquals(SendOutcome.Sent, sender.submit("Question", replyThreadRoot = 2))
+            val submission = gateway.sent("prompt.submit").single().param("submission_id")
+            val owner = if (authority) ""","submission_id":"$submission"""" else ""
+            testScheduler.runCurrent()
+            // The parent and acknowledged prompt are rewritten while the first turn is still awaiting its receipt.
+            parent = 52
+            sender.retry()
+            testScheduler.runCurrent()
+            assertTrue(sender.state.value.messages.any { it.replyThreadRowId() == 52L })
+            complete = true
+            gateway.socket.push(event("message.start", runtime))
+            gateway.socket.push(event("message.complete", runtime,
+                """{"text":"Answer","status":"complete","persisted_turn":{"user_row_id":11,"user_row_ids":[11],"final_assistant_row_id":12$owner}}"""))
+            testScheduler.runCurrent()
+            assertEquals(12L, sender.state.value.replyThreads?.unreadAnswer(2))
+            parent = 102
+            offset = 100
+            val (reader, _) = open()
+            val state = reader.state.value
+            assertEquals(3, state.replyThreadMessages(2).size)
+            assertEquals("Question", (state.replyThreadMessages(2)[1] as ChatMessage.User).text)
+            assertEquals(listOf(102L, 113L), state.replyThreadMessages(null).map { it.replyThreadRowId() })
+            assertEquals(2L, state.messages.first().replyThreadRowId(state.replyThreads))
+            assertEquals(2, state.replyThreadCount(2))
+            assertTrue(state.threadPrompt(2, "Continue").contains("Parent"))
+            reader.markThreadRead(2, 12)
+            sender.refreshReplyThreads()
+            assertEquals(null, sender.state.value.replyThreads?.unreadAnswer(2))
+            parent = 202
+            offset = 200
+            reader.retry()
+            testScheduler.runCurrent()
+            assertEquals(listOf(202L, 211L, 212L), reader.state.value.replyThreadMessages(2).map { it.replyThreadRowId() })
+            assertEquals(3, open().first.state.value.replyThreadMessages(2).size)
+        }
+    }
+
+    @Test
     fun periodicMetadataPollsLeaveHistoryAloneAndExplicitRecoveryCanStillLinkALostAck() = runTest {
         val gateway = FakeGateway(backgroundScope, reconnects = false)
         gateway.ready = { AUTHORITY_READY }

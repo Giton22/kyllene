@@ -84,6 +84,7 @@ class WatchTranscriptReader(
                     ApiResult.RateLimited -> return@withTimeoutOrNull failed(HistoryFailure.RateLimited)
                     else -> return@withTimeoutOrNull failed(HistoryFailure.ReadFailed)
                 }
+                replyThreads = replyThreads?.withHistory(page.messages)
                 val prompts = mutableSetOf<String>()
                 val legacyPrompts = mutableSetOf<String>()
                 val promptsByUid = mutableMapOf<String, MutableSet<String>>()
@@ -149,7 +150,7 @@ class WatchTranscriptReader(
                     val threadRow = row.id?.takeIf { replyThreads != null }
                     HistoryMessage(
                         "${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}", row.role, clipForWatch(text),
-                        replyThreadRow = threadRow,
+                        replyThreadRow = threadRow?.let { replyThreads?.threadId(it) },
                         replyThreadRoot = threadRow?.let { replyThreads?.rootOf(it) ?: steered[it] },
                         replyThreadCount = threadRow?.let { replyThreads?.membersOf(it)?.size } ?: 0,
                     )

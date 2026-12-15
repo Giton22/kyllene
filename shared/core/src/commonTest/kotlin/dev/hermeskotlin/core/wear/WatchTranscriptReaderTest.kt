@@ -125,16 +125,16 @@ class WatchTranscriptReaderTest {
     fun botHistoryCarriesThreadMembershipFromTheOwningProfile() = runTest {
         val s = setup(sessionAuthority = true)
         s.gateway.answer = { call -> when (call.method) {
-            "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot"},"ui_meta_revisions":{"herald-bot-reply-threads":2},"ui_meta":{"herald-bot-reply-threads":{"2":{"4":7}}}}]}"""
+            "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot"},"ui_meta_revisions":{"herald-bot-reply-threads":2},"ui_meta":{"herald-bot-reply-threads":{"2":{"4":7},"uids":{"2":"root","4":"question","7":"answer"}}}}]}"""
             else -> "{}"
         } }
         s.gateway.http = { json("""{"session_id":"bot","messages":[
-            {"id":2,"role":"assistant","content":"Root"},
+            {"id":102,"message_uid":"root","role":"assistant","content":"Root"},
             {"id":3,"role":"user","content":"Inline"},
-            {"id":4,"role":"user","content":"Thread question"},
+            {"id":104,"message_uid":"question","role":"user","content":"Thread question"},
             {"id":5,"role":"assistant","content":"Checking"},
             {"id":6,"role":"user","display_kind":"steer","content":"Keep it short"},
-            {"id":7,"role":"assistant","content":"Thread answer"}
+            {"id":107,"message_uid":"answer","role":"assistant","content":"Thread answer"}
         ]}""") }
 
         val page = s.reader.read(request("helper"))
