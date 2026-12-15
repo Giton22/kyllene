@@ -169,6 +169,8 @@ sealed interface ChatMessage {
         val steerInTurn: Boolean = false,
         /** Last known prompt row when this queued prompt started, before its own row was available. */
         val queuedAfter: Long? = null,
+        /** Keep the original main-chat context across edits and retries of this queued prompt. */
+        internal val queuedMainContext: String? = null,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }

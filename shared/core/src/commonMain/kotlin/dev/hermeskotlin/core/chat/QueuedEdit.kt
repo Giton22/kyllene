@@ -105,7 +105,8 @@ internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
         val row = item as? JsonObject ?: return@mapNotNull null
         val id = row.replaceableId() ?: return@mapNotNull null
         val input = row.string("input_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        val text = row.string("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val wire = row.string("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val text = wire.withoutThreadContext()
         if (id in admissions || input in submissions || row.string("display_kind") == "hidden" ||
             row.boolean("automation") == true || row.boolean("steering") == true
         ) return@mapNotNull null
@@ -116,6 +117,7 @@ internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
         ChatMessage.User(
             key, shown, queued = true, attachments = files, sentText = text.takeIf { files.isEmpty() },
             submissionId = input, admissionId = id,
+            queuedMainContext = wire.removeSuffix(text).takeIf { it.isNotEmpty() },
         )
     }
     return copy(messages = kept + restored)

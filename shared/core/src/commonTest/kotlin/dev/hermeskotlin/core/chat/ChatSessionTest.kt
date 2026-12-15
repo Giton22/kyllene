@@ -5947,6 +5947,45 @@ class ChatSessionTest {
     }
 
     @Test
+    fun queuedMainChatKeepsItsOwnContextAndDisplaysOnlyTheTypedText() = runTest {
+        for (authority in listOf(false, true)) {
+            history = threeTurns
+            val calls = mapOf(
+                "profiles.list" to """{"profiles":[{"name":"default","ui_meta_revisions":{},"ui_meta":{"herald-bot-reply-threads":{"2":{"5":6}}}}]}""",
+                "prompt.replace_queued" to """{"admission_id":"a2","status":"queued"}""",
+                "prompt.submit" to """{"admission_id":"a1","status":"queued"}""",
+            )
+            val (chat, transport) = if (authority) authorityChat(backgroundScope, calls) { it.rewound() }
+                else resumedChat(backgroundScope, calls)
+            chat.refreshReplyThreads()
+            assertEquals(SendOutcome.Sent, chat.submit("ok", queue = true))
+            val prompt = transport.sent.value.single { it.isCall("prompt.submit") }
+            val wire = assertNotNull(prompt.param("text"))
+            assertTrue(wire.startsWith("[Kyllene Main Chat]"))
+            assertTrue("two" in wire && "Second" in wire)
+            assertFalse("three" in wire || "Third" in wire)
+            assertEquals("ok", wire.withoutThreadContext())
+            assertNull(prompt.param("api_text"))
+            val bubble = chat.state.value.messages.filterIsInstance<ChatMessage.User>().last()
+            assertEquals("ok", bubble.text)
+            assertNull(bubble.replyThreadRoot)
+            assertTrue(bubble.queued)
+            if (authority) {
+                val pending = """[{"status":"queued","admission_id":"a1","input_id":"sub","controls":["replace"],"text":${JsonPrimitive(wire)}}]"""
+                val restored = ChatState().restoreQueued(HermesJson.parseToJsonElement(pending))
+                assertEquals("ok", (restored.messages.single() as ChatMessage.User).text)
+                transport.push(authorityEvent("session.info", "a1", """{"stored_session_id":"stored-1","pending":$pending}"""))
+                testScheduler.runCurrent()
+                assertTrue(chat.state.value.canEditQueued(bubble.key))
+                assertEquals(QueuedEditOutcome.Replaced, chat.replaceQueued(bubble.key, "yes"))
+                val edit = transport.sent.value.single { it.isCall("prompt.replace_queued") }
+                assertEquals(wire.removeSuffix("ok") + "yes", edit.param("text"))
+                assertEquals("yes", chat.state.value.messages.filterIsInstance<ChatMessage.User>().last().text)
+            }
+        }
+    }
+
+    @Test
     fun aBotThreadSendUsesTheSamePromptRpcAndLinksOnlyItsCommittedTurn() = runTest {
         history = threeTurns
         val (chat, transport) = authorityChat(

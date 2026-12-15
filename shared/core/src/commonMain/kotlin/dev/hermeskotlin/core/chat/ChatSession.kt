@@ -722,10 +722,12 @@ class ChatSession(
         val visible = trimmed.ifEmpty {
             if (attachments.any { it.kind == AttachmentKind.Image } || resentImages.isNotEmpty()) IMAGE_ONLY_PROMPT else ""
         }
-        val threadText = replyThreadRoot?.let { root ->
+        val context = replyThreadRoot?.let { root ->
             rows.firstOrNull { it.id == root }?.messageUid?.let { uid -> threadRootUids.update { it + (root to uid) } }
-            _state.value.threadPrompt(root, visible)
-        }
+            _state.value.threadPrompt(root, "")
+        } ?: if (!hidden && display == null && voiceLive == null && visible.isNotEmpty() && !visible.startsWith("/")) {
+            _state.value.mainChatPrompt("")
+        } else null
         val copiesBefore = when {
             hidden && !_state.value.historyRead -> null
             hidden -> rows.hiddenPromptCount(visible) + _state.value.messages.count { message ->
@@ -819,10 +821,12 @@ class ChatSession(
                 buildJsonObject {
                     put("session_id", runtimeId)
                     submissionId?.let { put("submission_id", it) }
-                    // Like Desktop: the file references first, then what was typed.
-                    fun prompt(body: String) = (refs + body).filter { it.isNotEmpty() }.joinToString("\n\n")
-                    put("text", prompt(if (standaloneThread) threadText ?: visible else visible))
-                    if (threadText != null && client.sessionAuthority) put("api_text", prompt(threadText))
+                    // Keep the context ahead of file references so standalone history can remove it first.
+                    val body = (refs + visible).filter { it.isNotEmpty() }.joinToString("\n\n")
+                    // Hermes only offers Edit and Steer for plain queued text, excluding api_text.
+                    val separate = client.sessionAuthority && (!queued || replyThreadRoot != null)
+                    put("text", if (separate || context == null) body else context + body)
+                    if (separate && context != null) put("api_text", context + body)
                     if (hidden) put("display_kind", "hidden")
                     if (client.sessionAuthority && stagedImages.isNotEmpty()) {
                         putJsonArray("attachments") {
@@ -877,6 +881,7 @@ class ChatSession(
                         it.copy(
                             pending = false, queued = held, rowId = rowId ?: it.rowId, sentText = sentText, admissionId = admissionId,
                             submissionId = standaloneKey ?: it.submissionId,
+                            queuedMainContext = context.takeIf { held && replyThreadRoot == null },
                             queuedAfter = if (started && queued) state.lastPromptRow() else it.queuedAfter,
                         )
                     }
@@ -2886,7 +2891,7 @@ class ChatSession(
                     put("session_id", runtimeId)
                     put("admission_id", admission)
                     put("submission_id", submission)
-                    put("text", trimmed)
+                    put("text", prompt.queuedMainContext.orEmpty() + trimmed)
                 },
             ) as? JsonObject
         } catch (e: CancellationException) {

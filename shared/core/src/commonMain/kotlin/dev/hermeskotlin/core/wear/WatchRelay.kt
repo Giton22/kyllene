@@ -712,6 +712,7 @@ class WatchRelay(
                 error = "The message was sent. Sync the thread again.".takeIf { session.state.value.replyThreadSyncNeeded } ?: reply?.error,
             ))
         }
+        if (botProfile != null) session.refreshReplyThreads()
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
 

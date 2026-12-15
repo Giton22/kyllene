@@ -61,6 +61,7 @@ class BotReplyThreads private constructor(
     }
 
     fun rootOf(member: Long): Long? = rootsByMember[threadId(member)]
+    internal val hasThreads: Boolean get() = threads.isNotEmpty()
     internal fun hasRoot(root: Long): Boolean = threads[root]?.isNotEmpty() == true
     internal fun answerOf(root: Long, user: Long): Long? = threads[root]?.get(threadId(user))
 

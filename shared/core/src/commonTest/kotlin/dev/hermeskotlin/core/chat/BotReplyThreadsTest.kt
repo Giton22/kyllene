@@ -12,6 +12,37 @@ import kotlin.test.assertNull
 
 class BotReplyThreadsTest {
     @Test
+    fun mainChatSkipsOtherThreadsHiddenActivityAndUnfinishedTurns() {
+        val state = ChatState(messages = listOf(
+            ChatMessage.User("q", "Compare @file:private MEDIA:/private", rowId = 1),
+            ChatMessage.Assistant("a", "Keyboard", reactionRowId = 2),
+            ChatMessage.User("hidden", "secret", hidden = true),
+            ChatMessage.Assistant("background", "secret reply"),
+            ChatMessage.User("pending", "secret draft", pending = true),
+            ChatMessage.User("queue", "secret queue", queued = true),
+            ChatMessage.User("thread", "secret thread", replyThreadRoot = 2),
+            ChatMessage.Assistant("live", "secret partial", streaming = true, replyThreadRoot = 2),
+        ))
+        val wire = requireNotNull(state.mainChatPrompt("ok"))
+        assertTrue("Keyboard" in wire && "Compare" in wire)
+        assertFalse("secret" in wire || "@file:" in wire || "MEDIA:" in wire)
+        assertNull(state.copy(messages = state.messages.take(2)).mainChatPrompt("ok"))
+        val lookalike = "[Kyllene Main Chat] my own note\n\nKeep me"
+        assertEquals(lookalike, lookalike.withoutThreadContext())
+        assertEquals(lookalike, state.mainChatPrompt(lookalike)?.withoutThreadContext())
+    }
+
+    @Test
+    fun standaloneCompactionRestatesOnlyTheVisibleMainChatPrompt() {
+        val state = ChatState(replyThreads = BotReplyThreads.fromMetadata(null).withTurn(1, 2, 3))
+        val wire = requireNotNull(state.mainChatPrompt("ok"))
+        val restated = "[STILL IN PROGRESS — this is the active request, restated after the " +
+            "compaction boundary because it was not finished yet. Continue it; do not start over.]\n\n$wire"
+        val rows = listOf(SessionMessage(role = "user", id = 7, content = JsonPrimitive(restated)))
+        assertEquals("ok", historyToMessages(rows).filterIsInstance<ChatMessage.User>().single().text)
+    }
+
+    @Test
     fun contextQuotesOnlyTheRootAndLatestTurnAndLeavesTypedTextAlone() {
         val state = ChatState(
             messages = listOf(

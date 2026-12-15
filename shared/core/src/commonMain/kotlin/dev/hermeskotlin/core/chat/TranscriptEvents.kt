@@ -111,7 +111,7 @@ object TranscriptRows {
 
     fun restatedRequest(row: String): String? {
         if (row.substringBefore('\n').trimEnd('\r') != INFLIGHT_REQUEST_HEADER) return null
-        return row.substringAfter('\n', "").trim().takeIf { it.isNotEmpty() }
+        return row.substringAfter('\n', "").trim().withoutThreadContext().takeIf { it.isNotEmpty() }
     }
 
     internal fun carriesRestatedRequest(text: String): Boolean {
