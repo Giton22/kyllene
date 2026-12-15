@@ -2715,6 +2715,7 @@ internal fun Messages(
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
                 val threadRow = message.replyThreadRowId(replyThreads)?.takeIf { onOpenReplyThread != null }
+                val threadCount = threadRow?.let(replyThreadCount) ?: 0
                 val openThread: (() -> Unit)? = threadRow?.let { row -> { onOpenReplyThread?.invoke(row) } }
                 // During insertion the gap opens with the row. Keep the list's normal spacing
                 // for scrolling, so a large wheel movement keeps the same item boundaries.
@@ -2778,6 +2779,7 @@ internal fun Messages(
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
                             onOpenReplyThread = openThread,
+                            threadCount = threadCount,
                         )
                         is ChatMessage.Assistant -> if (runningThreadReplyKey == message.key) {
                             if (LocalAppSettings.current.showToolActivity) {
@@ -2788,6 +2790,7 @@ internal fun Messages(
                                 AssistantReply(
                                     message,
                                     onOpenReplyThread = openThread,
+                                    threadCount = threadCount,
                                     onBranch = ask(MessageChange.Branch, message.key),
                                     onRegenerate = chat.regenerateTarget(message.key)?.let { prompt ->
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
@@ -2819,18 +2822,6 @@ internal fun Messages(
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
-                    }
-                    if (threadRow != null && openThread != null) {
-                        val count = replyThreadCount(threadRow)
-                        if (count > 0) {
-                            Button(
-                                stringResource(Res.string.chat_view_reply_thread, count),
-                                onClick = openThread,
-                                variant = ButtonVariant.Secondary,
-                                leadingIcon = Lucide.MessageSquare,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
                     }
                     for (card in cardsByMessage[message.key].orEmpty()) {
                         key(card.cardId) {
@@ -3245,6 +3236,7 @@ internal fun UserBubble(
     /** It's in the composer being edited. */
     editing: Boolean,
     onOpenReplyThread: (() -> Unit)? = null,
+    threadCount: Int = 0,
 ) {
     if (message.hidden) {
         message.check?.let {
@@ -3278,7 +3270,8 @@ internal fun UserBubble(
             val commentLabel = stringResource(Res.string.chat_select_comment)
             val plainEditLabel = stringResource(Res.string.chat_edit)
             val branchLabel = stringResource(Res.string.chat_branch_here)
-            val threadLabel = stringResource(Res.string.chat_reply_in_thread)
+            val threadLabel = if (threadCount > 0) stringResource(Res.string.chat_view_thread_button, threadCount)
+                else stringResource(Res.string.chat_reply_in_thread)
             val menuItems = {
                 listOfNotNull(
                     onOpenReplyThread?.let { RowMenuItem(threadLabel, Lucide.MessageSquare, run = it) },
@@ -3710,6 +3703,7 @@ internal fun AssistantReply(
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
     onOpenReplyThread: (() -> Unit)? = null,
+    threadCount: Int = 0,
     showLiveTools: Boolean = true,
     galleryAtEnd: Boolean = last,
     previews: MutableMap<String, ReplyPreviews>? = null,
@@ -3753,8 +3747,10 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
-    val threadAction = stringResource(Res.string.chat_reply_in_thread).let { label ->
-        onOpenReplyThread?.let { RowMenuItem(label, Lucide.MessageSquare, run = it) }
+    val threadAction = onOpenReplyThread?.let {
+        val label = if (threadCount > 0) stringResource(Res.string.chat_view_reply_thread, threadCount)
+            else stringResource(Res.string.chat_reply_in_thread)
+        RowMenuItem(label, Lucide.MessageSquare, run = it)
     }
     if (canMenu) {
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }) {
@@ -3869,7 +3865,8 @@ internal fun AssistantReply(
             val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "reply actions")
             // Faded out, it takes no taps either: a touchscreen never hovers to show it first.
             val hidden = if (shown) Modifier else Modifier.clearAndSetSemantics {}.ignoringPresses()
-            val threadLabel = stringResource(Res.string.chat_reply_button)
+            val threadLabel = if (threadCount > 0) stringResource(Res.string.chat_view_thread_button, threadCount)
+                else stringResource(Res.string.chat_reply_button)
             val moreLabel = stringResource(Res.string.chat_reply_more)
             val usageText = usage?.let { replyUsage(it.input, it.output) }
             val usageStyle = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily)
@@ -3923,7 +3920,7 @@ internal fun AssistantReply(
                         if (labelled) CopyButton(copyText, visibleLabel = copyLabel)
                         else CopyButton(copyText, modifier = Modifier.size(iconSize), label = copyLabel)
                     }
-                    if (threadAction != null) Box(hidden.alpha(alpha)) {
+                    if (threadAction != null) Box(if (threadCount > 0) Modifier else hidden.alpha(alpha)) {
                         if (labelled) {
                             Button(
                                 text = threadLabel,

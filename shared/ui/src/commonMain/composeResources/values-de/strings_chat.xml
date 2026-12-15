@@ -655,6 +655,7 @@
     <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
     <string name="chat_usage_subscription_account">Konto %1$s</string>
     <string name="chat_reply_in_thread">Im Thread antworten</string>
+    <string name="chat_view_thread_button">Ansehen (%1$d)</string>
     <string name="chat_view_reply_thread">Thread öffnen (%1$d)</string>
     <string name="chat_reply_thread">Thread</string>
     <string name="chat_reply_thread_sync_failed">Die Nachricht wurde gesendet. Synchronisiere den Thread erneut.</string>

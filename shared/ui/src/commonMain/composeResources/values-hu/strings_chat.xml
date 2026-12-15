@@ -655,6 +655,7 @@
     <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
     <string name="chat_usage_subscription_account">%1$s. fiók</string>
     <string name="chat_reply_in_thread">Válasz a szálban</string>
+    <string name="chat_view_thread_button">Megnyitás (%1$d)</string>
     <string name="chat_view_reply_thread">Szál megnyitása (%1$d)</string>
     <string name="chat_reply_thread">Szál</string>
     <string name="chat_reply_thread_sync_failed">Az üzenet elküldve. Szinkronizáld újra a szálat.</string>

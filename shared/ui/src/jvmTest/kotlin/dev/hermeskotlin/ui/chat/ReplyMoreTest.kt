@@ -63,6 +63,7 @@ class ReplyMoreTest {
     fun replyInThreadIsBetweenCopyAndMoreOnDesktopAndMobile() = runComposeUiTest {
         val desktop = mutableStateOf(true)
         val compact = mutableStateOf(false)
+        val count = mutableStateOf(0)
         val language = mutableStateOf<String?>(null)
         var opened = 0
         setContent {
@@ -75,6 +76,7 @@ class ReplyMoreTest {
                                 message = ChatMessage.Assistant("reply", text = "Ready to review."),
                                 onBranch = {}, onRegenerate = null, last = true,
                                 onOpenReplyThread = { opened++ },
+                                threadCount = count.value,
                             )
                         }
                     }
@@ -107,6 +109,9 @@ class ReplyMoreTest {
         runOnIdle { language.value = "de" }
         val german = onNodeWithContentDescription("Im Thread antworten").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(german.right - german.left > 48.dp)
+        runOnIdle { count.value = 12 }
+        onNodeWithContentDescription("Thread öffnen (12)").assertIsDisplayed().performClick()
+        runOnIdle { assertEquals(2, opened) }
     }
 
     @Test

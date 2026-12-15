@@ -688,6 +688,7 @@
     <string name="chat_usage_subscription_cached">Subscription usage</string>
     <string name="chat_usage_subscription_account">Account %1$s</string>
     <string name="chat_reply_in_thread">Reply in thread</string>
+    <string name="chat_view_thread_button">View (%1$d)</string>
     <string name="chat_view_reply_thread">View thread (%1$d)</string>
     <string name="chat_reply_thread">Thread</string>
     <string name="chat_reply_thread_sync_failed">The message was sent. Sync the thread again.</string>

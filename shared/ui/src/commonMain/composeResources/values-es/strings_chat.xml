@@ -655,6 +655,7 @@
     <string name="chat_usage_subscription_cached">Uso de la suscripción</string>
     <string name="chat_usage_subscription_account">Cuenta %1$s</string>
     <string name="chat_reply_in_thread">Responder en el hilo</string>
+    <string name="chat_view_thread_button">Ver (%1$d)</string>
     <string name="chat_view_reply_thread">Ver hilo (%1$d)</string>
     <string name="chat_reply_thread">Hilo</string>
     <string name="chat_reply_thread_sync_failed">El mensaje se envió. Vuelve a sincronizar el hilo.</string>

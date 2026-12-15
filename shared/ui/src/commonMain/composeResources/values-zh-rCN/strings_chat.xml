@@ -636,6 +636,7 @@
     <string name="chat_usage_subscription_cached">订阅用量</string>
     <string name="chat_usage_subscription_account">账户 %1$s</string>
     <string name="chat_reply_in_thread">在线程中回复</string>
+    <string name="chat_view_thread_button">查看（%1$d）</string>
     <string name="chat_view_reply_thread">查看线程（%1$d）</string>
     <string name="chat_reply_thread">线程</string>
     <string name="chat_reply_thread_sync_failed">消息已发送。请重新同步线程。</string>

@@ -27,7 +27,9 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
@@ -238,13 +240,27 @@ class BotReplyThreadPresentationTest {
     }
 
     @Test
+    fun aThreadReplacesReplyOnTheParentWithoutASecondButton() = runComposeUiTest {
+        var opened: Long? = null
+        var shown by mutableStateOf(state.copy(replyThreads = BotReplyThreads.fromMetadata(null)))
+        setContent {
+            DesktopChat { Conversation(shown, remember { PreviewChatActions() }, onOpenReplyThread = { opened = it }, rail = null) }
+        }
+        runOnIdle { shown = shown.copy(replyThreads = shown.replyThreads!!.withTurn(2, 5, 6)) }
+        onNodeWithText("View thread", substring = true).assertDoesNotExist()
+        onNode(hasContentDescription("View thread (2)")).performClick()
+        runOnIdle { assertEquals(2L, opened) }
+    }
+
+    @Test
     fun onlyMainChatShowsTheLiveToolTimelineAndTheThreadKeepsTheTurn() = runComposeUiTest {
         val tool = ToolActivity("turn-tool", "terminal", detail = "Checking the fixture keyboard", running = true)
         val live = ChatMessage.Assistant(
             "live-turn", text = "The new thread reply.", commentary = listOf("Thread progress note."),
             tools = listOf(tool), streaming = true, replyThreadRoot = 1,
         )
-        var shown by mutableStateOf(state.copy(running = true, messages = state.messages + live))
+        val parent = ChatMessage.User("row-1", "Thread parent", rowId = 1)
+        var shown by mutableStateOf(state.copy(running = true, messages = listOf(parent) + state.messages.drop(1) + live))
         var openedRoot by mutableStateOf<Long?>(null)
         var interrupts = 0
         val actions = object : ChatActions by PreviewChatActions() {
@@ -266,7 +282,8 @@ class BotReplyThreadPresentationTest {
         onNodeWithText("The new thread reply.").assertDoesNotExist()
         onNodeWithText("Thread progress note.").assertDoesNotExist()
         onNodeWithText("Running in thread").assertDoesNotExist()
-        onNodeWithText("View thread", substring = true).performClick()
+        onNodeWithText("Thread parent").performMouseInput { rightClick(center) }
+        onNodeWithText("View (5)").performClick()
         runOnIdle { assertEquals(1L, openedRoot) }
         onNode(liveTool and !inThread).assertExists()
         onNode(liveTool and inThread).assertDoesNotExist()
