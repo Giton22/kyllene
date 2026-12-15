@@ -3931,6 +3931,14 @@ internal fun AssistantReply(
                                 leadingIcon = threadAction.icon,
                                 accessibleLabel = threadAction.label,
                             )
+                        } else if (threadCount > 0) {
+                            Box(
+                                Modifier.size(iconSize).semantics { contentDescription = threadAction.label }
+                                    .clickable(role = Role.Button, onClick = threadAction.run),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(threadCount.toString(), style = Theme[typography][caption], color = Theme[colors][textSecondary])
+                            }
                         } else ReplyAction(threadAction.icon, threadAction.label, threadAction.run, Modifier.size(iconSize))
                     }
                     if (reaction != null) ReplyReactionBadge(reaction)

@@ -112,6 +112,9 @@ class ReplyMoreTest {
         runOnIdle { count.value = 12 }
         onNodeWithContentDescription("Thread öffnen (12)").assertIsDisplayed().performClick()
         runOnIdle { assertEquals(2, opened) }
+        runOnIdle { compact.value = true }
+        onNodeWithText("12").assertIsDisplayed()
+        onNodeWithContentDescription("Mehr").assertIsDisplayed()
     }
 
     @Test
