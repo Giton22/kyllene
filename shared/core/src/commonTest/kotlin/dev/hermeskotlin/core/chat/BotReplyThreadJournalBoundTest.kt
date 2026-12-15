@@ -12,24 +12,25 @@ class BotReplyThreadJournalBoundTest {
         val storage = InMemoryKeyValueStore()
         val journal = BotReplyThreadJournal(storage)
         val gateway = FakeGateway.URL
-        (1..66).forEach { attempt -> journal.change(gateway, "default", "attempt-$attempt", root = attempt.toLong()) }
-        journal.change(gateway, "other", "attempt-1", root = 9L)
+        (1..66).forEach { attempt -> journal.change(gateway, "default", "bot:chat", "attempt-$attempt", root = attempt.toLong()) }
+        journal.change(gateway, "other", "bot-chat", "attempt-1", root = 9L)
 
         val reopened = BotReplyThreadJournal(storage)
-        assertEquals((3..66).map { "attempt-$it" }, reopened.pending(gateway, "default").keys.toList())
-        assertEquals(mapOf("attempt-1" to 9L), reopened.pending(gateway, "other"))
-        reopened.change(gateway, "default", "attempt-66", root = null)
-        assertEquals((3..65).map { "attempt-$it" }, reopened.pending(gateway, "default").keys.toList())
+        assertEquals(emptyMap(), reopened.pending(gateway, "default", "bot"))
+        assertEquals((3..66).map { "attempt-$it" }, reopened.pending(gateway, "default", "bot:chat").keys.toList())
+        assertEquals(mapOf("attempt-1" to 9L), reopened.pending(gateway, "other", "bot-chat"))
+        reopened.change(gateway, "default", "bot:chat", "attempt-66", root = null)
+        assertEquals((3..65).map { "attempt-$it" }, reopened.pending(gateway, "default", "bot:chat").keys.toList())
     }
 
     @Test
     fun aLargePreexistingJournalUsesTheSameBoundOnRead() = runTest {
         val storage = InMemoryKeyValueStore()
         val gateway = FakeGateway.URL
-        val pending = (1..66).joinToString(",") { """"attempt-$it":$it""" }
+        val pending = (1..66).joinToString(",") { """"bot:chat:attempt-$it":$it""" }
         storage.put("bot.reply-threads.v1.$gateway#default", "{$pending}")
 
         assertEquals((3..66).map { "attempt-$it" },
-            BotReplyThreadJournal(storage).pending(gateway, "default").keys.toList())
+            BotReplyThreadJournal(storage).pending(gateway, "default", "bot:chat").keys.toList())
     }
 }

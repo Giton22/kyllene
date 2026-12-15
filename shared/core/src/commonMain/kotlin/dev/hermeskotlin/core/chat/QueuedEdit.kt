@@ -36,7 +36,8 @@ fun ChatState.canEditQueued(key: String): Boolean {
     val prompt = messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return false
     val admission = prompt.admissionId ?: return false
     // What it shows must be what went out: a prompt with files, or one shown as something else, isn't plain text.
-    return prompt.queued && !prompt.pending && prompt.check == null && prompt.sentText != null &&
+    // replace_queued cannot carry the thread context in api_text.
+    return prompt.replyThreadRoot == null && prompt.queued && !prompt.pending && prompt.check == null && prompt.sentText != null &&
         prompt.sentText == prompt.text && admission in replaceableAdmissions && admission !in replacingAdmissions
 }
 

@@ -9,6 +9,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.rpc.FakeGateway
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.event
@@ -4934,6 +4935,7 @@ class ChatSessionTest {
     private suspend fun authorityChat(
         scope: CoroutineScope,
         results: Map<String, String> = emptyMap(),
+        journal: BotReplyThreadJournal? = null,
         mutate: (FakeGateway.Call) -> String?,
     ): Pair<ChatSession, FakeTransport> {
         val (connection, transport) = setup(
@@ -4943,7 +4945,7 @@ class ChatSessionTest {
         )
         val canned = gateway.answer
         gateway.answer = { call -> if (call.method == "session.mutate") mutate(call) else canned(call) }
-        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), scope)
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), scope, replyThreadJournal = journal)
         chat.start()
         chat.state.first { it.runtimeSessionId == "stored-1" && it.historyLoaded }
         return chat to transport
@@ -5614,6 +5616,55 @@ class ChatSessionTest {
     }
 
     @Test
+    fun aStandaloneThreadRetainsAnAnonymousFailureWhenIdle() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":12}""",
+            "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}""",
+        ))
+        chat.submit("My threaded question", replyThreadRoot = 2)
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1", """{"status":"error","error":"Turn failed"}"""))
+        testScheduler.advanceTimeBy(4000)
+        assertFalse(chat.state.value.running)
+        assertTrue(chat.state.value.messages.any { it is ChatMessage.Assistant && it.error == "Turn failed" })
+    }
+
+    @Test
+    fun discardingAnUnconfirmedThreadSendRetiresItsJournalEntry() = runTest {
+        val journal = BotReplyThreadJournal(InMemoryKeyValueStore())
+        val (chat, _) = authorityChat(backgroundScope, mapOf("prompt.submit" to SILENT), journal) { it.rewound() }
+        chat.submit("Follow up", replyThreadRoot = 2)
+        val bubble = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.check == SendCheck.Unknown }
+        assertEquals(1, journal.pending(url, "default", "stored-1").size)
+        assertEquals("Follow up", chat.takeBack(bubble.key))
+        testScheduler.runCurrent()
+        assertTrue(journal.pending(url, "default", "stored-1").isEmpty())
+    }
+
+    @Test
+    fun aReactionWithoutAnInitialHistoryReadKeepsUnknownDelivery() = runTest {
+        historyFails = true
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"👍"}]}""",
+            "prompt.submit" to SILENT,
+        ))
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.complete", "rt1",
+            """{"status":"complete","text":"Live","persisted_turn":{"final_assistant_row_id":2}}"""))
+        testScheduler.runCurrent()
+        val answer = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().single()
+        assertFalse(chat.state.value.historyRead)
+        historyFails = false
+        chat.react(answer.key, ReplyReaction.Acknowledge) { true }
+        val prompt = transport.sent.value.single { it.isCall("prompt.submit") }.param("text")
+        val unknown = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.hidden }
+        assertEquals(SendCheck.Unknown, unknown.check)
+        history = history.removeSuffix("]}") + """,{"id":3,"role":"user","display_kind":"hidden","content":${JsonPrimitive(prompt)}}]}"""
+        chat.checkDelivery(unknown.key)
+        assertTrue(chat.state.value.messages.any { it.key == unknown.key && it is ChatMessage.User && it.check == SendCheck.Unknown })
+    }
+
+    @Test
     fun aStandaloneThreadIgnoresAnUnrelatedCompletionAfterAcknowledgmentWhileTheGatewayIsBusy() = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "prompt.submit" to """{"status":"streaming","user_row_id":12}""",
@@ -5910,6 +5961,7 @@ class ChatSessionTest {
         val queued = waiting.replyThreadMessages(2).filterIsInstance<ChatMessage.User>().single()
         assertTrue(queued.queued)
         assertTrue(queued in waiting.replyThreadMessages(null))
+        assertFalse(waiting.copy(replaceableAdmissions = setOf("a1")).canEditQueued(queued.key))
         assertEquals(null, waiting.unconfirmedThreadNoticeKey)
         transport.push(authorityEvent("message.start", "a1"))
         val running = chat.state.first { it.runningReplyThread()?.second == 2L }

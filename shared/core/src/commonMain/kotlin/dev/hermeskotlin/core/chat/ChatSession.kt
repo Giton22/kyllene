@@ -24,6 +24,7 @@ import dev.hermeskotlin.core.slash.SlashCommand
 import dev.hermeskotlin.core.slash.SlashResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -133,6 +134,7 @@ class ChatSession(
     private val standaloneThreadRoots = MutableStateFlow<Map<Long, Long>>(emptyMap())
     private val standaloneEarlyReceipts = MutableStateFlow<List<GatewayEvent>?>(null)
     private var standaloneTurnStarts = 0L // guarded by streamMutex
+    private var anonymousCompletion: GatewayEvent? = null // guarded by streamMutex
     private var standaloneSettlementCheck: Job? = null // guarded by streamMutex
     val replyThreadRunning: Boolean get() = _state.value.hasRunningReplyThread() ||
         (_state.value.running && (standaloneEarlyReceipts.value != null || _state.value.messages.any {
@@ -147,7 +149,7 @@ class ChatSession(
         // Ordinary metadata polls must leave the transcript and its loaded pages alone.
         if (retry) {
             replyThreadsLock.withLock {
-                val pending = replyThreadJournal?.pending(gateway, replyThreadProfile).orEmpty()
+                val pending = replyThreadJournal?.pending(gateway, replyThreadProfile, _state.value.storedSessionId).orEmpty()
                 pendingThreadRoots.update { pending + it }
             }
             if (pendingThreadRoots.value.keys.any { it !in unsavedThreadTurns.value } && !_state.value.running) {
@@ -203,7 +205,7 @@ class ChatSession(
                 if (it[turn.submission] == turn) it - turn.submission else it
             }[turn.submission]
             if (savedEntry != turn) continue
-            replyThreadJournal?.change(gateway, replyThreadProfile, turn.submission, root = null)
+            replyThreadJournal?.change(gateway, replyThreadProfile, _state.value.storedSessionId, turn.submission, root = null)
             pendingThreadRoots.update { it - turn.submission }
             _state.update { state ->
                 state.copy(
@@ -245,27 +247,31 @@ class ChatSession(
         ((payload as? JsonObject)?.get("persisted_turn") as? JsonObject).long("user_row_id")
 
     /** An anonymous or mismatched receipt cannot settle our prompt. Check whether the attached turn is still active. */
-    private fun checkStandaloneSettlement(row: Long?, reload: Boolean) {
+    private fun checkStandaloneSettlement(row: Long?, reload: Boolean, idle: Boolean = false) {
         val client = connectedClient() ?: return
         val runtime = liveRuntimeId(client) ?: return
         val started = standaloneTurnStarts
         standaloneSettlementCheck?.cancel()
         standaloneSettlementCheck = scope.launch {
-            if (!legacyRuntimeIdle(client, runtime) { connectedClient() === client }) return@launch
-            val ended = streamMutex.withLock {
+            if (!idle && !legacyRuntimeIdle(client, runtime) { connectedClient() === client }) return@launch
+            val shouldReload = streamMutex.withLock {
                 if (liveRuntimeId(client) != runtime || connectedClient() !== client ||
                     started != standaloneTurnStarts || (row != null && row !in standaloneThreadRoots.value)
                 ) return@withLock false
                 if (row != null) standaloneThreadRoots.update { it - row }
                 clearTurnTiming()
+                val end = anonymousCompletion
+                anonymousCompletion = null
                 _state.update {
-                    it.withLiveReplyThread(null).reduce(GatewayEvent("message.complete", null, runtime, null), nowSeconds())
+                    val completion = end ?: GatewayEvent("message.complete", null, runtime, null)
+                    it.withLiveReplyThread(null).reduce(completion, nowSeconds())
                         .copy(inputRequests = emptyList())
                 }
                 if (row != null) showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
-                true
+                // An anonymous error or interruption may have no saved row to reload.
+                end == null
             }
-            if (ended && reload) loadHistory()
+            if (shouldReload && reload) loadHistory()
         }
     }
 
@@ -684,6 +690,7 @@ class ChatSession(
         }
         val threadText = replyThreadRoot?.let { _state.value.threadPrompt(it, visible) }
         val copiesBefore = when {
+            hidden && !_state.value.historyRead -> null
             hidden -> rows.hiddenPromptCount(visible) + _state.value.messages.count { message ->
                 // The latest accepted reaction can still be ahead of the saved history.
                 message is ChatMessage.User && message.hidden && message.text == visible &&
@@ -762,7 +769,7 @@ class ChatSession(
             if (submissionId != null) {
                 if (replyThreadRoot != null) {
                     threadSubmission = submissionId
-                    replyThreadJournal?.change(gateway, replyThreadProfile, submissionId, replyThreadRoot)
+                    replyThreadJournal?.change(gateway, replyThreadProfile, _state.value.storedSessionId, submissionId, replyThreadRoot)
                     pendingThreadRoots.update { it + (submissionId to replyThreadRoot) }
                     onThreadSubmission(submissionId)
                 }
@@ -894,7 +901,7 @@ class ChatSession(
             }
             threadSubmission?.let { id ->
                 pendingThreadRoots.update { it - id }
-                replyThreadJournal?.change(gateway, replyThreadProfile, id, root = null)
+                replyThreadJournal?.change(gateway, replyThreadProfile, _state.value.storedSessionId, id, root = null)
             }
             detach(uploadClient, uploadRuntimeId, queuedImages)
             val refused = SessionRefusal.of(e)
@@ -1000,7 +1007,7 @@ class ChatSession(
             messages.take(index).count { m -> m is ChatMessage.User && !m.pending && m.check == null && !m.hidden }
         }
         val prompt = unsettled[key]
-        val arrived = findInTranscript(
+        val arrived = if (bubble.hidden && prompt?.copiesBefore == null) null else findInTranscript(
             bubble.text, key, before,
             submission = bubble.submissionId.takeIf { bubble.replyThreadRoot != null },
             hiddenCopiesBefore = prompt?.takeIf { it.hidden }?.copiesBefore,
@@ -1050,6 +1057,19 @@ class ChatSession(
         if (!allowHidden && message.hidden) return null
         if (message.check != SendCheck.Unknown && message.check != SendCheck.NotReceived) return null
         removeUnsettledBubble(key)
+        val submission = message.submissionId
+        if (submission != null && submission in pendingThreadRoots.value) {
+            val session = _state.value.storedSessionId
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                // Switching chats immediately after dismissal must not restore the discarded link.
+                withContext(NonCancellable) {
+                    replyThreadsLock.withLock {
+                        pendingThreadRoots.update { it - submission }
+                        replyThreadJournal?.change(gateway, replyThreadProfile, session, submission, root = null)
+                    }
+                }
+            }
+        }
         return message.text
     }
 
@@ -1306,7 +1326,7 @@ class ChatSession(
         visible: String, key: String, before: Int?, submission: String? = null, hiddenCopiesBefore: Int? = null,
     ): Boolean? {
         _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(pending = false, check = SendCheck.Checking) }) }
-        if (before == null && submission == null && hiddenCopiesBefore == null) return null
+        if (before == null && submission == null) return null
         val id = _state.value.storedSessionId ?: return null
         var read = false
         repeat(DELIVERY_LOOKS) { look ->
@@ -3712,18 +3732,25 @@ class ChatSession(
         }
         if (event.type == "message.start") {
             standaloneTurnStarts++
+            anonymousCompletion = null
             standaloneSettlementCheck?.cancel()
+            standaloneSettlementCheck = null
         }
         val standaloneRow = standaloneThreadRoots.value.keys.singleOrNull()
         if (standaloneRow != null) {
             if (event.type == "message.complete" && event.standaloneReceiptRow() != standaloneRow) {
+                val payload = event.payload as? JsonObject
+                // A successful answer can be verified from history. Failures and warnings may never be stored.
+                if (event.standaloneReceiptRow() == null && (payload.string("status") in setOf("interrupted", "error") ||
+                    payload.string("warning") != null || payload.string("error") != null || payload.string("failure_reason") != null)
+                ) anonymousCompletion = event
                 checkStandaloneSettlement(standaloneRow, reload = true)
                 return
             }
             // A slow gateway may still be busy when the first check runs. Its settled update arrives after release.
             if (standaloneSettlementCheck != null && event.type == "session.info" &&
                 (event.payload as? JsonObject).boolean("running") == false
-            ) checkStandaloneSettlement(standaloneRow, reload = true)
+            ) checkStandaloneSettlement(standaloneRow, reload = true, idle = true)
         }
         // A queued prompt cancelled before it ran (an edit replaced it) ends no turn: the one running keeps its reply.
         if (event.type == "message.complete" && event.isQueuedSettlement(_state.value.startedAdmissions)) {
@@ -4218,7 +4245,7 @@ class ChatSession(
                 val copies = if (prompt?.hidden == true) rows.hiddenPromptCount(message.text) else {
                     storedPrompts.count { it.contains(message.text) }
                 }
-                if (prompt?.keepRejected == true) copies > prompt.copiesBefore
+                if (prompt?.keepRejected == true) prompt.copiesBefore != null && copies > prompt.copiesBefore
                 else copies > 0
             }
         }

@@ -12,14 +12,20 @@ import kotlinx.serialization.builtins.serializer
 class BotReplyThreadJournal(private val store: KeyValueStore) {
     private val mutex = Mutex()
 
-    suspend fun pending(gateway: GatewayUrl, profile: String): Map<String, Long> =
-        mutex.withLock { read(key(gateway, profile)).keepRecent() }
+    suspend fun pending(gateway: GatewayUrl, profile: String, session: String?): Map<String, Long> =
+        mutex.withLock {
+            // Submission IDs are UUIDs. A session ID can itself contain a colon.
+            read(key(gateway, profile)).keepRecent()
+                .filterKeys { it.substringBeforeLast(':', "") == session }
+                .mapKeys { it.key.substringAfterLast(':') }
+        }
 
-    suspend fun change(gateway: GatewayUrl, profile: String, submission: String, root: Long?) {
+    suspend fun change(gateway: GatewayUrl, profile: String, session: String?, submission: String, root: Long?) {
         val key = key(gateway, profile)
         mutex.withLock {
             val before = read(key)
-            val after = (if (root == null) before - submission else before + (submission to root)).keepRecent()
+            val id = "$session:$submission"
+            val after = (if (root == null) before - id else before + (id to root)).keepRecent()
             if (before != after) {
                 if (after.isEmpty()) store.remove(key) else store.put(key, HermesJson.encodeToString(serializer, after))
             }

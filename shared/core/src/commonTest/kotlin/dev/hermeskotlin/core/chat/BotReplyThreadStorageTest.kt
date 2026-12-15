@@ -44,7 +44,7 @@ class BotReplyThreadStorageTest {
         }
         val connection = gateway.start()
         val journal = BotReplyThreadJournal(InMemoryKeyValueStore())
-        journal.change(FakeGateway.URL, "default", "lost-ack", root = 2L)
+        journal.change(FakeGateway.URL, "default", "bot-chat", "lost-ack", root = 2L)
         val chat = ChatSession(FakeGateway.URL, "bot-chat", "Bot Chat", connection, SessionsApi(gateway.client),
             backgroundScope, replyThreadJournal = journal)
         chat.start()
@@ -57,7 +57,7 @@ class BotReplyThreadStorageTest {
 
         assertEquals(pollsBefore + 3, gateway.sent("profiles.list").size)
         assertEquals(readsAfterOpening, reads, "metadata polls must not reload the newest transcript page")
-        assertEquals(mapOf("lost-ack" to 2L), journal.pending(FakeGateway.URL, "default"))
+        assertEquals(mapOf("lost-ack" to 2L), journal.pending(FakeGateway.URL, "default", "bot-chat"))
 
         savedRows += """,{"id":3,"role":"user","content":"Question","display_metadata":{"submission_id":"lost-ack"}},""" +
             """{"id":4,"role":"assistant","content":"Answer"}"""
@@ -66,7 +66,7 @@ class BotReplyThreadStorageTest {
             chat.state.first { it.replyThreads?.membersOf(2L) == listOf(3L, 4L) }
         }
         testScheduler.runCurrent()
-        assertTrue(journal.pending(FakeGateway.URL, "default").isEmpty())
+        assertTrue(journal.pending(FakeGateway.URL, "default", "bot-chat").isEmpty())
         assertEquals(1, gateway.sent("profiles.configure").size)
         assertTrue(gateway.sent("prompt.submit").isEmpty())
     }
@@ -143,7 +143,7 @@ class BotReplyThreadStorageTest {
                 (it as? ChatMessage.User)?.text == "New question" || (it as? ChatMessage.Assistant)?.text == "New answer"
             })
             assertEquals(987L, settled.replyThreads?.answerOf(10L, 3L))
-            assertTrue(journal.pending(FakeGateway.URL, "default").isEmpty())
+            assertTrue(journal.pending(FakeGateway.URL, "default", "bot-chat").isEmpty())
             assertTrue(gateway.sent("profiles.configure").isEmpty())
             chat.refreshReplyThreads(retry = true)
             assertEquals(1, gateway.sent("prompt.submit").size)
