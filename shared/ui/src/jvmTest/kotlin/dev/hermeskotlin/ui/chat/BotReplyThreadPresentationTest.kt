@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -13,6 +14,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -28,11 +30,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.rightClick
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.SHOW_UI_TOOL
@@ -169,6 +174,20 @@ class BotReplyThreadPresentationTest {
         }
         onNode(steer).assertDoesNotExist()
         onNode(hasContentDescription("Sends it once the reply ends")).assertIsDisplayed()
+    }
+
+    @Test
+    fun threadListEllipsizesLongPreviewsInOneLine() = runComposeUiTest {
+        val preview = "A long reply with details about the keyboard, its layout, and the switches we tried."
+        val last = (state.messages.last() as ChatMessage.Assistant).copy(text = preview, timestamp = 1.0)
+        val shown = state.copy(messages = state.messages.dropLast(1) + last)
+        setContent {
+            DesktopChat { Box(Modifier.width(360.dp)) { BotThreadList(shown, {}, {}, {}) } }
+        }
+        val layout = mutableListOf<TextLayoutResult>()
+        onNodeWithText(preview, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        assertEquals(1, layout.single().lineCount)
+        assertTrue(layout.single().isLineEllipsized(0))
     }
 
     @Test

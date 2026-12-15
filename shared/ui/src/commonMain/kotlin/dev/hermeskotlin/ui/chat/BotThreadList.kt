@@ -72,9 +72,9 @@ internal fun BotThreadList(state: ChatState, onOpen: (Long) -> Unit, onClose: ()
     }
     val originals = remember(state.messages, links) { state.messages.associateBy { it.replyThreadRowId(links) } }
     ThreadSurface(isDesktop, onClose) {
-        Column(Modifier.fillMaxSize().background(Theme[colors][background]).padding(12.dp)) {
+        Column(Modifier.fillMaxSize().background(Theme[colors][background]).padding(horizontal = 20.dp, vertical = 16.dp)) {
             ThreadHeader(stringResource(Res.string.sessions_section_threads), isDesktop, onClose)
-            LazyColumn(Modifier.fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp)) {
                 if (latest.isEmpty() && !state.loadingOlder && !state.olderMessages) item {
                     Text(stringResource(Res.string.chat_threads_empty), Modifier.padding(vertical = 16.dp))
                 }
@@ -85,12 +85,12 @@ internal fun BotThreadList(state: ChatState, onOpen: (Long) -> Unit, onClose: ()
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (links?.unreadAnswer(root) != null) ThreadDot()
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(originals[root].preview().ifEmpty { stringResource(Res.string.chat_reply_thread) },
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val preview = last.preview()
                             if (preview.isNotBlank()) Text(preview, style = Theme[typography][bodySmall],
-                                color = Theme[colors][textSecondary], maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                color = Theme[colors][textSecondary], maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(stringResource(Res.string.chat_view_reply_thread, state.replyThreadCount(root)),
                                 style = Theme[typography][bodySmall])
                         }
@@ -99,7 +99,8 @@ internal fun BotThreadList(state: ChatState, onOpen: (Long) -> Unit, onClose: ()
                             is ChatMessage.Assistant -> last.timestamp
                             else -> null
                         }
-                        Text(relativeTime(time), style = Theme[typography][bodySmall])
+                        Text(relativeTime(time), Modifier.padding(start = 8.dp), style = Theme[typography][bodySmall],
+                            color = Theme[colors][textSecondary], maxLines = 1)
                     }
                 }
                 if (state.olderMessages) item {
