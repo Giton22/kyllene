@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.rooms
 
+import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.chat.extractReplyMedia
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -158,6 +160,12 @@ sealed interface RoomLine {
         /** When it was written, in epoch seconds; null when the log didn't say. */
         val createdAt: Double? = null,
         val attachments: List<RoomAttachment> = emptyList(),
+        /**
+         * A bot's [text] without the pictures and files in it, which are [media]: the gateway logs its reply
+         * as text only, so a picture is a `MEDIA:` path or a Markdown image there. [text] is kept for Copy.
+         */
+        val body: String = text,
+        val media: List<ReplyMedia> = emptyList(),
     ) : RoomLine
 
     /** A line the gateway wrote: a failure, a stop, a rename. The screen puts [note] into words. */
@@ -217,6 +225,7 @@ fun roomLine(event: RoomEvent, members: List<RoomMember>): RoomLine? {
         "message.member" -> event.messageText?.takeIf { it.isNotBlank() }?.let { text ->
             val memberId = event.payload.payloadText("member_id")
             val row = members.firstOrNull { it.memberId == memberId }
+            val (body, media) = extractReplyMedia(text)
             RoomLine.Message(
                 event.seq,
                 fromUser = false,
@@ -225,6 +234,8 @@ fun roomLine(event: RoomEvent, members: List<RoomMember>): RoomLine? {
                 eventId = event.eventId,
                 profile = row?.profile ?: memberId,
                 createdAt = createdAt,
+                body = body,
+                media = media,
             )
         }
         "turn.failed" -> RoomLine.System(

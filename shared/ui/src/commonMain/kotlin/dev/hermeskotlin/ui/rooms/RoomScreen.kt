@@ -44,6 +44,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import dev.hermeskotlin.ui.chat.ComposerKey
@@ -109,6 +112,14 @@ import dev.hermeskotlin.ui.chat.rememberAttachmentPicker
 import dev.hermeskotlin.ui.chat.AttachSheet
 import dev.hermeskotlin.ui.chat.ComposerTray
 import dev.hermeskotlin.ui.chat.SentAttachments
+import dev.hermeskotlin.ui.chat.ImageViewer
+import dev.hermeskotlin.ui.chat.LocalGalleryViewport
+import dev.hermeskotlin.ui.chat.LocalMediaLoader
+import dev.hermeskotlin.ui.chat.LocalNotice
+import dev.hermeskotlin.ui.chat.LocalOpenImage
+import dev.hermeskotlin.ui.chat.ReplyImageGalleryState
+import dev.hermeskotlin.ui.chat.ReplyMediaList
+import dev.hermeskotlin.ui.chat.ViewerImage
 import dev.hermeskotlin.ui.LocalFocusHeld
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutHandler
@@ -202,7 +213,23 @@ interface RoomActions {
     fun renameRoom(room: Room, name: String)
     fun deleteRoom(room: Room)
     fun dismissRoomNotice()
+
+    /** A picture or file a bot's line delivered, read through that bot's [profile]; null when it can't be had. */
+    suspend fun loadMedia(profile: String?, source: String): ByteArray? = null
 }
+
+/**
+ * What a bot's line needs to show the pictures and files it delivered: [load] reads one through the speaking
+ * bot's profile, [open] shows a picture in the viewer read the same way, [notify] says how a Save or Share went.
+ */
+internal class RoomMedia(
+    val load: suspend (profile: String?, source: String) -> ByteArray?,
+    val open: (profile: String?, image: ViewerImage) -> Unit,
+    val notify: (String) -> Unit,
+)
+
+/** The open room's [RoomMedia]; null where lines carry none (a Desktop room's copy). */
+internal val LocalRoomMedia = staticCompositionLocalOf<RoomMedia?> { null }
 
 /** An open room's layout, apart from the view model, so previews can draw it from sample data. */
 @Composable
@@ -217,6 +244,13 @@ internal fun RoomView(
 ) {
     var ask by remember { mutableStateOf<RoomAsk?>(null) }
     RoomAskDialogs(ask, onDismiss = { ask = null }, onRename = viewModel::renameRoom, onDelete = viewModel::deleteRoom)
+    // A bot's picture open in the viewer, with the bot it is read through; another room's never carries over.
+    var viewing by remember(room.room.roomId) { mutableStateOf<Pair<String?, ViewerImage>?>(null) }
+    // How a Save or Share of a bot's file went, said as the room's own notices are.
+    var said by remember(room.room.roomId) { mutableStateOf<String?>(null) }
+    val media = remember(viewModel) { RoomMedia(load = viewModel::loadMedia, open = { profile, image -> viewing = profile to image }, notify = { said = it }) }
+    var transcriptHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
     Box(
         Modifier
             .fillMaxSize()
@@ -257,10 +291,16 @@ internal fun RoomView(
                     BarButton(Lucide.X, stringResource(Res.string.rooms_close), onClick = onBack)
                 },
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { transcriptHeight = it.height }) {
                 // One transcript per room: another room's place and first jump don't carry over to this one.
                 key(room.room.roomId) {
-                    Transcript(room, faces, onLoadEarlier = viewModel::loadEarlier, onOpenFile = onOpenFile)
+                    CompositionLocalProvider(
+                        LocalRoomMedia provides media,
+                        // A bot's pictures fit the transcript, as a chat's do, also in a short landscape window.
+                        LocalGalleryViewport provides with(density) { transcriptHeight.toDp() },
+                    ) {
+                        Transcript(room, faces, onLoadEarlier = viewModel::loadEarlier, onOpenFile = onOpenFile)
+                    }
                 }
             }
             // A failed read in full, above whatever waits on the user; the loop keeps trying.
@@ -289,6 +329,13 @@ internal fun RoomView(
         }
         room.notice?.let { message ->
             MessageBanner(message.text(), onDismiss = viewModel::dismissRoomNotice, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
+        } ?: said?.let { message ->
+            MessageBanner(message, onDismiss = { said = null }, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
+        }
+    }
+    viewing?.let { (profile, image) ->
+        CompositionLocalProvider(LocalMediaLoader provides { source -> viewModel.loadMedia(profile, source) }) {
+            ImageViewer(image, onDismiss = { viewing = null })
         }
     }
 }
@@ -451,8 +498,9 @@ internal fun MemberLine(line: RoomLine.Message, continued: Boolean, faces: BotFa
                     MessageTimeLabel(line.createdAt)
                 }
             }
-            // Copy sits beside the bubble, at its foot, so a bot's run of lines stays packed.
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+            // Copy sits beside the bubble, at its foot, so a bot's run of lines stays packed. A line of only
+            // pictures or files has no bubble.
+            if (line.body.isNotBlank()) Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
                 Box(
                     Modifier
                         .weight(1f, fill = false)
@@ -463,14 +511,31 @@ internal fun MemberLine(line: RoomLine.Message, continued: Boolean, faces: BotFa
                 ) {
                     SelectionContainer {
                         CompositionLocalProvider(LocalFileLinks provides fileLinks) {
-                            MarkdownText(remember(line.text) { linkFileUris(line.text) })
+                            MarkdownText(remember(line.body) { linkFileUris(line.body) })
                         }
                     }
                 }
                 // Copy keeps the message as the bot wrote it, not with its paths turned into links.
                 if (copyable(line.text)) CopyButton(line.text, label = copyLabel(name).text())
             }
+            if (line.media.isNotEmpty()) MemberMedia(line)
         }
+    }
+}
+
+/**
+ * The pictures and files a bot's line delivered, under what it said, as a chat's reply shows them: pictures
+ * in a gallery, other files as chips. Each is read through the speaking bot's profile, as its file links are.
+ */
+@Composable
+private fun MemberMedia(line: RoomLine.Message) {
+    val media = LocalRoomMedia.current ?: return
+    val profile = line.profile
+    val load = remember<suspend (String) -> ByteArray?>(media, profile) { { source -> media.load(profile, source) } }
+    val open = remember(media, profile) { { image: ViewerImage -> media.open(profile, image) } }
+    val imageState = remember(line.eventId) { ReplyImageGalleryState() }
+    CompositionLocalProvider(LocalMediaLoader provides load, LocalOpenImage provides open, LocalNotice provides media.notify) {
+        ReplyMediaList(line.media, imageState = imageState, messageKey = line.eventId)
     }
 }
 
