@@ -32,6 +32,8 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.AgentScreen
+import dev.hermeskotlin.core.chat.SHOW_UI_TOOL
 import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
@@ -74,6 +76,32 @@ class BotReplyThreadPresentationTest {
             shown = shown.copy(replyThreads = state.replyThreads!!.withTurn(1, 7, 8))
         }
         runOnIdle { assertTrue(8L in seen) }
+    }
+
+    private val screen = AgentScreen(listOf("""{"createSurface":{"surfaceId":"pick"}}"""), setOf("pick"), wait = true)
+    private val choice = ToolActivity("choose", SHOW_UI_TOOL, agentScreen = screen)
+
+    @Test
+    fun movingACardToAnotherThreadInvalidatesItsOldTap() {
+        val answer = ChatMessage.Assistant("pick", "Choose", tools = listOf(choice), replyThreadRoot = 1)
+        val before = state.copy(messages = state.messages + answer)
+        val after = state.copy(messages = state.messages + answer.copy(replyThreadRoot = 2))
+        assertTrue(before.cardAnswerBoundary() != after.cardAnswerBoundary())
+    }
+
+    @Test
+    fun threadReceivesTheSameInteractiveScreenAsTheTranscript() = runComposeUiTest {
+        val answer = ChatMessage.Assistant("pick", "Choose", tools = listOf(choice), replyThreadRoot = 1)
+        val shown = state.copy(storedSessionId = "bot", messages = state.messages + answer)
+        setContent {
+            DesktopChat {
+                Conversation(shown, remember { PreviewChatActions() }, onCloseReplyThread = {}, rail = {
+                    assertEquals("bot", LocalAgentScreenChat.current)
+                    assertEquals(screen, LocalScreenViews.current.byCall["choose"]?.screen)
+                })
+            }
+        }
+        waitForIdle()
     }
 
     @Test

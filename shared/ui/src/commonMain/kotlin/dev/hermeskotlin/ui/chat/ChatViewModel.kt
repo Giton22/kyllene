@@ -1510,13 +1510,16 @@ class ChatViewModel(
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
         fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
         val state = chat.state.value
-        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+        val boundary = state.cardAnswerBoundary()
+        if (!ownsChat() || boundary != from.cardAnswerBoundary()) {
             return onResult(SendOutcome.NotSent)
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false, replyThreadRoot = boundary.thread)
+                else chat.submitCardAnswer(text, replyThreadRoot = boundary.thread)
+            onResult(outcome)
         }
     }
 

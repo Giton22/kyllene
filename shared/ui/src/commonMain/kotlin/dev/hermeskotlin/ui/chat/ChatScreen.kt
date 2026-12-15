@@ -1088,8 +1088,27 @@ internal fun ChatView(
             }
         }
     }
+    val screenProviders = arrayOf(
+        LocalAgentScreenChat provides agentScreenChat,
+        LocalScreenViews provides LocalAgentScreens.current.let { screens ->
+            // Worked out again when a tool call changes, not on every token of a reply.
+            val calls = ScreenViews.calls(state.messages)
+            // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
+            val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
+            val count = state.messages.size
+            remember(calls, movedOn, count, screens, agentScreenChat) {
+                val views = if (isDesktop) {
+                    screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
+                } else {
+                    screenViews(calls, took = { screens.took(agentScreenChat, it) })
+                }
+                ScreenViews.of(state.messages, views)
+            }
+        },
+        LocalAgentScreenSend provides onCardAnswer,
+    )
     if (threadOverlay != null) {
-        CompositionLocalProvider(LocalCommentHost provides threadComments, content = threadOverlay)
+        CompositionLocalProvider(*screenProviders, LocalCommentHost provides threadComments, content = threadOverlay)
     }
     var selectedDelegationReply by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
     var selectedSubagentKey by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
@@ -1207,7 +1226,7 @@ internal fun ChatView(
             ) {
                 if (desktopRail != null) {
                     if (onCloseReplyThread != null) {
-                        CompositionLocalProvider(LocalCommentHost provides threadComments, content = desktopRail)
+                        CompositionLocalProvider(*screenProviders, LocalCommentHost provides threadComments, content = desktopRail)
                     } else desktopRail()
                 }
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
@@ -1471,23 +1490,7 @@ internal fun ChatView(
                                 selectedDelegationReply = reply
                                 selectedSubagentKey = selected
                             },
-                            LocalAgentScreenChat provides agentScreenChat,
-                            LocalScreenViews provides LocalAgentScreens.current.let { screens ->
-                                // Worked out again when a tool call changes, not on every token of a reply.
-                                val calls = ScreenViews.calls(state.messages)
-                                // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
-                                val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
-                                val count = state.messages.size
-                                remember(calls, movedOn, count, screens, agentScreenChat) {
-                                    val views = if (isDesktop) {
-                                        screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
-                                    } else {
-                                        screenViews(calls, took = { screens.took(agentScreenChat, it) })
-                                    }
-                                    ScreenViews.of(state.messages, views)
-                                }
-                            },
-                            LocalAgentScreenSend provides onCardAnswer,
+                            *screenProviders,
                             LocalCommentHost provides commentHost,
                             LocalOpenToolDetails provides { replyKey, toolId ->
                                 closeSubagents()

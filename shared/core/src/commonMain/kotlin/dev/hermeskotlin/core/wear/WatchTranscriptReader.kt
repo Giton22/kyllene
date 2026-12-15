@@ -6,7 +6,10 @@ import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.BotReplyThreadsApi
 import dev.hermeskotlin.core.chat.ShownAttachment
 import dev.hermeskotlin.core.chat.TranscriptRows
+import dev.hermeskotlin.core.chat.historyToMessages
 import dev.hermeskotlin.core.chat.isHiddenReactionPrompt
+import dev.hermeskotlin.core.chat.replyThreadRoot
+import dev.hermeskotlin.core.chat.replyThreadRowId
 import dev.hermeskotlin.core.chat.parseDelegationReport
 import dev.hermeskotlin.core.chat.skillInvocationText
 import dev.hermeskotlin.core.chat.splitAttachmentRefs
@@ -85,6 +88,10 @@ class WatchTranscriptReader(
                 val legacyPrompts = mutableSetOf<String>()
                 val promptsByUid = mutableMapOf<String, MutableSet<String>>()
                 val legacyIds = mutableMapOf<String, Int>()
+                // The phone already associates stored steers and their preceding steps with the prompt.
+                val steered = if (replyThreads != null && page.messages.any { it.displayKind == "steer" }) {
+                    historyToMessages(page.messages).associate { it.replyThreadRowId() to it.replyThreadRoot(replyThreads) }
+                } else emptyMap()
                 val rows = page.messages.mapIndexedNotNull { index, row ->
                     if (row.isHidden || row.isHiddenReactionPrompt() || row.displayKind == "failed_turn" ||
                         (row.role != "user" && row.role != "assistant")) {
@@ -143,7 +150,7 @@ class WatchTranscriptReader(
                     HistoryMessage(
                         "${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}", row.role, clipForWatch(text),
                         replyThreadRow = threadRow,
-                        replyThreadRoot = threadRow?.let { replyThreads?.rootOf(it) },
+                        replyThreadRoot = threadRow?.let { replyThreads?.rootOf(it) ?: steered[it] },
                         replyThreadCount = threadRow?.let { replyThreads?.membersOf(it)?.size } ?: 0,
                     )
                 }

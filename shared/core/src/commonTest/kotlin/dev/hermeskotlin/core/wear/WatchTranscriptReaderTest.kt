@@ -125,19 +125,21 @@ class WatchTranscriptReaderTest {
     fun botHistoryCarriesThreadMembershipFromTheOwningProfile() = runTest {
         val s = setup(sessionAuthority = true)
         s.gateway.answer = { call -> when (call.method) {
-            "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot"},"ui_meta_revisions":{"herald-bot-reply-threads":2},"ui_meta":{"herald-bot-reply-threads":{"2":{"4":5}}}}]}"""
+            "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot"},"ui_meta_revisions":{"herald-bot-reply-threads":2},"ui_meta":{"herald-bot-reply-threads":{"2":{"4":7}}}}]}"""
             else -> "{}"
         } }
         s.gateway.http = { json("""{"session_id":"bot","messages":[
             {"id":2,"role":"assistant","content":"Root"},
             {"id":3,"role":"user","content":"Inline"},
             {"id":4,"role":"user","content":"Thread question"},
-            {"id":5,"role":"assistant","content":"Thread answer"}
+            {"id":5,"role":"assistant","content":"Checking"},
+            {"id":6,"role":"user","display_kind":"steer","content":"Keep it short"},
+            {"id":7,"role":"assistant","content":"Thread answer"}
         ]}""") }
 
         val page = s.reader.read(request("helper"))
-        assertEquals(listOf(null, null, 2L, 2L), page.messages.map { it.replyThreadRoot })
-        assertEquals(listOf(2L, 3L, 4L, 5L), page.messages.map { it.replyThreadRow })
+        assertEquals(listOf(null, null, 2L, 2L, 2L, 2L), page.messages.map { it.replyThreadRoot })
+        assertEquals(listOf(2L, 3L, 4L, 5L, 6L, 7L), page.messages.map { it.replyThreadRow })
         assertEquals(2, page.messages.first().replyThreadCount)
     }
 

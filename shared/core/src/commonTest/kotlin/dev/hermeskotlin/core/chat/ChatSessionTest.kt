@@ -5773,7 +5773,27 @@ class ChatSessionTest {
     }
 
     @Test
-    fun aStandaloneThreadWithAnAnonymousEarlyCompletionReturnsInlineAndDoesNotStayBusy() = runTest {
+    fun watchThreadLoadsItsOriginalPromptBeyondTheFirstPage() = runTest {
+        val page = (3..62).joinToString(",") { """{"id":$it,"role":"user","content":"Message $it"}""" }
+        history = """{"session_id":"stored-1","messages":[$page]}"""
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "prompt.submit" to """{"status":"streaming","user_row_id":63}""",
+        ))
+        history = """{"session_id":"stored-1","messages":[{"id":2,"role":"user","content":"Earlier question"}]}"""
+        chat.submitWatchReplyInThread("Follow up", 2)
+        val prompt = transport.sent.value.single { it.isCall("prompt.submit") }
+        assertTrue(prompt.param("text").orEmpty().contains("Earlier question"))
+    }
+
+    @Test
+    fun aStandaloneThreadWithAnAnonymousEarlyCompletionReturnsInlineAndDoesNotStayBusy() =
+        anonymousEarlyCompletion("""{"status":"streaming","user_row_id":3}""")
+
+    @Test
+    fun anAnonymousEarlyCompletionStaysIdleWithoutAnAcknowledgedRow() =
+        anonymousEarlyCompletion("""{"status":"streaming","turn_isolation":true}""")
+
+    private fun anonymousEarlyCompletion(ack: String) = runTest {
         val (chat, transport) = resumedChat(backgroundScope, mapOf(
             "prompt.submit" to SILENT,
             "session.active_list" to """{"sessions":[{"id":"rt1","session_key":"stored-1","status":"idle"}]}""",
@@ -5785,7 +5805,7 @@ class ChatSessionTest {
         transport.push(event("message.start", "rt1"))
         transport.push(event("message.complete", "rt1", """{"text":"Keyboard answer","status":"complete"}"""))
         chat.state.first { state -> state.messages.any { it.textOf() == "Keyboard answer" } && !state.running }
-        transport.push("""{"jsonrpc":"2.0","id":${prompt["id"]},"result":{"status":"streaming","user_row_id":3}}""")
+        transport.push("""{"jsonrpc":"2.0","id":${prompt["id"]},"result":$ack}""")
         assertEquals(SendOutcome.Sent, sending.await())
         chat.state.first { !it.running && it.unconfirmedThreadNoticeKey != null }
         assertEquals(false, chat.state.value.running)

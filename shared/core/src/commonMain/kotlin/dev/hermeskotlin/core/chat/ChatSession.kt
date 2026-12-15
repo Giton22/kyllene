@@ -245,7 +245,7 @@ class ChatSession(
         ((payload as? JsonObject)?.get("persisted_turn") as? JsonObject).long("user_row_id")
 
     /** An anonymous or mismatched receipt cannot settle our prompt. Check whether the attached turn is still active. */
-    private fun checkStandaloneSettlement(row: Long, reload: Boolean) {
+    private fun checkStandaloneSettlement(row: Long?, reload: Boolean) {
         val client = connectedClient() ?: return
         val runtime = liveRuntimeId(client) ?: return
         val started = standaloneTurnStarts
@@ -254,15 +254,15 @@ class ChatSession(
             if (!legacyRuntimeIdle(client, runtime) { connectedClient() === client }) return@launch
             val ended = streamMutex.withLock {
                 if (liveRuntimeId(client) != runtime || connectedClient() !== client ||
-                    started != standaloneTurnStarts || row !in standaloneThreadRoots.value
+                    started != standaloneTurnStarts || (row != null && row !in standaloneThreadRoots.value)
                 ) return@withLock false
-                standaloneThreadRoots.update { it - row }
+                if (row != null) standaloneThreadRoots.update { it - row }
                 clearTurnTiming()
                 _state.update {
                     it.withLiveReplyThread(null).reduce(GatewayEvent("message.complete", null, runtime, null), nowSeconds())
                         .copy(inputRequests = emptyList())
                 }
-                showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
+                if (row != null) showStandaloneThreadInline(standaloneReplyThreadKey(row), row)
                 true
             }
             if (ended && reload) loadHistory()
@@ -555,6 +555,7 @@ class ChatSession(
     ): SendOutcome = submitPrompt(text, attachments, display, queue, voiceLive, resent = emptyList(), replyThreadRoot = replyThreadRoot)
 
     internal suspend fun submitWatchReplyInThread(text: String, root: Long): Pair<SendOutcome, String?> {
+        if (_state.value.olderMessages) loadAllHistory(untilThread = root)
         var submission: String? = null
         val outcome = submitPrompt(
             text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(),
@@ -564,8 +565,9 @@ class ChatSession(
     }
 
     /** A card answer has no composer draft to restore on an idle send's refusal. */
-    suspend fun submitCardAnswer(text: String): SendOutcome =
-        submitPrompt(text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(), keepRejected = true)
+    suspend fun submitCardAnswer(text: String, replyThreadRoot: Long? = null): SendOutcome =
+        submitPrompt(text, emptyList(), display = null, queue = false, voiceLive = null, resent = emptyList(),
+            keepRejected = true, replyThreadRoot = replyThreadRoot)
 
     /**
      * Sets or clears the user's reaction on the stored reply [replyKey], by its row: the newest row can change
@@ -861,6 +863,9 @@ class ChatSession(
                         connectedClient() !== client
                     ) {
                         showStandaloneThreadInline(key)
+                        if (status == "streaming" && buffered.isNotEmpty() && connectedClient() === client) {
+                            checkStandaloneSettlement(null, reload = false)
+                        }
                     }
                     // A legacy queued acknowledgment has no row. Keep the local thread association while
                     // it waits. A start that raced the acknowledgment makes even that position ambiguous.

@@ -35,6 +35,10 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import dev.hermeskotlin.wearlink.HistoryFailure
+import dev.hermeskotlin.wearlink.HistoryMessage
+
+// A reply can be visible inline while its root is on an older page.
+internal val HistoryMessage.threadActionRow: Long? get() = replyThreadRow.takeIf { replyThreadRoot == null }
 
 /** Gateway-backed reading with the watch's existing local voice for optional read-aloud. */
 @Composable
@@ -60,6 +64,12 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
         onDispose { link.showReplyThread(null) }
     }
     LaunchedEffect(turn?.running, turn?.askId) {
+        // The saved draft and pending ID can outlive the in-memory turn after process death.
+        if (pendingAsk != null && pendingAsk != link.turn.value?.askId) {
+            pendingAsk = null
+            pendingRoot = null
+            return@LaunchedEffect
+        }
         val completed = turn?.takeIf { !it.running && it.askId == pendingAsk } ?: return@LaunchedEffect
         val done = completed.update.phase == dev.hermeskotlin.wearlink.ReplyPhase.Done
         if (thread == pendingRoot) {
@@ -80,7 +90,7 @@ internal fun WatchHistoryScreen(link: WatchLink, store: WatchStore, speech: Spee
             parts.mapIndexed { index, text ->
                 HistoryPiece("${message.id}:$index", message.role, text,
                     message.text.takeIf { message.role == "assistant" && index == parts.lastIndex },
-                    message.replyThreadRow.takeIf { index == parts.lastIndex }, message.replyThreadCount)
+                    message.threadActionRow.takeIf { index == parts.lastIndex }, message.replyThreadCount)
             }
         }
     }

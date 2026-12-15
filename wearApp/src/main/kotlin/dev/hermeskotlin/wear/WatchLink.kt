@@ -323,7 +323,7 @@ class WatchLink(
         val page = history.value ?: return null
         val chat = store.chat.value
         if (page.request.scope != chat.scope || page.request.botProfile != chat.botProfile || chat.botProfile == null) return null
-        if (page.messages.none { it.replyThreadRow == root }) return null
+        if (page.messages.none { it.threadActionRow == root }) return null
         ask(text, replyThreadRoot = root, threadChatId = page.chatId ?: return null)
         return _turn.value?.askId
     }
