@@ -72,6 +72,41 @@ class RoomsTest {
     }
 
     @Test
+    fun aBotsPicturesAndFilesComeOutOfItsTextAsTheyDoInAChat() {
+        // The gateway logs a bot's reply as text only: a picture is a MEDIA: path or a Markdown image in it.
+        val text = "Here's the chart:\n\n![chart](/opt/data/out/chart.png)\n\nMEDIA:/opt/data/out/report.pdf\nMEDIA:/opt/data/out/photo.jpg"
+        val member = event(1, "message.member", buildJsonObject { put("text", text); put("member_id", "ops") })
+        val line = roomLines(listOf(member), members).single() as RoomLine.Message
+        assertEquals("Here's the chart:", line.body)
+        assertEquals(
+            listOf("/opt/data/out/chart.png" to true, "/opt/data/out/report.pdf" to false, "/opt/data/out/photo.jpg" to true),
+            line.media.map { it.source to it.isImage },
+        )
+        // Copy keeps what the bot wrote; the profile reads the files.
+        assertEquals(text, line.text)
+        assertEquals("ops", line.profile)
+    }
+
+    @Test
+    fun aBotLineOfOnlyAPictureStillDrawsAndAPathInCodeStaysText() {
+        val only = event(1, "message.member", buildJsonObject { put("text", "MEDIA:/opt/data/out/cat.webp"); put("member_id", "scribe") })
+        val code = event(2, "message.member", buildJsonObject { put("text", "Write `MEDIA:/tmp/x.png` to send one"); put("member_id", "scribe") })
+        val (picture, sample) = roomLines(listOf(only, code), members).map { it as RoomLine.Message }
+        assertEquals("", picture.body)
+        assertEquals("cat.webp", picture.media.single().name)
+        assertEquals("Write `MEDIA:/tmp/x.png` to send one", sample.body)
+        assertTrue(sample.media.isEmpty())
+    }
+
+    @Test
+    fun theUsersOwnLineIsNotSearchedForMedia() {
+        val user = event(1, "message.user", buildJsonObject { put("text", "see MEDIA:/opt/data/a.png") }, RoomActor("user", "phone"))
+        val line = roomLines(listOf(user), members).single() as RoomLine.Message
+        assertEquals("see MEDIA:/opt/data/a.png", line.body)
+        assertTrue(line.media.isEmpty())
+    }
+
+    @Test
     fun aMemberWithNoDisplayNameFallsBackToItsProfile() {
         val member = event(1, "message.member", buildJsonObject { put("text", "hi"); put("member_id", "scribe") })
         val line = roomLines(listOf(member), members).single() as RoomLine.Message
