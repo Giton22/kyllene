@@ -31,6 +31,8 @@ data class ToolActivity(
     val delegationIds: List<String> = emptyList(),
     /** For `image_generate`: the picture it made. */
     val generatedImage: GeneratedImage? = null,
+    /** Opaque handle only. The gateway registry identifies the plugin that owns this tool. */
+    val pluginResult: PluginResultRef? = null,
     /** For `phone_show_ui`: the screen the agent drew in the chat. */
     val agentScreen: AgentScreen? = null,
     /** Client receipt time for an observed live start. */

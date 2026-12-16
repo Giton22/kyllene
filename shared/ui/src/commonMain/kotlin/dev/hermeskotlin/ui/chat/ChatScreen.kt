@@ -654,6 +654,7 @@ fun ChatScreen(
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
+        LocalResultSession provides cardChat?.takeIf { screenShown },
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -3492,6 +3493,24 @@ internal fun replyReveal(
 }
 
 @Composable
+private fun PluginResultView(session: ChatSession, tool: ToolActivity) {
+    var dismissed by rememberSaveable { mutableStateOf(false) }
+    if (dismissed || tool.risk != null || tool.failed || tool.earlier) return
+    val updates = remember(session, tool) { session.pluginResults(tool) }
+    val result by updates.collectAsStateWithLifecycle(initialValue = null)
+    val snapshot = result ?: return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { dismissed = true })
+        }
+        // Literal text cannot open a widget or ask the gateway for a file.
+        if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media)
+    }
+}
+
+@Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
     onBranch: (() -> Unit)?,
@@ -3589,6 +3608,13 @@ internal fun AssistantReply(
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
             else Tools(listedTools, message.key, silent = message.silentBackground)
+        }
+        LocalResultSession.current?.let { session ->
+            message.tools.forEach { tool ->
+                tool.pluginResult?.let { ref ->
+                    key(session, tool.id, ref) { PluginResultView(session, tool) }
+                }
+            }
         }
         if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
@@ -5059,6 +5085,8 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
         )
     }
 }
+
+private val LocalResultSession = staticCompositionLocalOf<ChatSession?> { null }
 
 /** Where the composer's model pill is in the window, for the desktop's model picker to open over. */
 private val LocalModelPillBounds = staticCompositionLocalOf<MutableState<Rect?>?> { null }

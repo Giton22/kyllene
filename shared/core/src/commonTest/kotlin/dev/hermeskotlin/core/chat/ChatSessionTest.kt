@@ -53,6 +53,147 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatSessionTest {
+    @Test
+    fun pluginResultReopensFromStoredToolOnlyWithRegisteredOwnership() = runTest {
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"assistant","content":"","tool_calls":[{"id":"c","function":{"name":"tool_call","arguments":"{\"calls\":[{\"name\":\"paint\",\"arguments\":{}}]}"}}]},
+            {"id":2,"role":"tool","tool_call_id":"c","content":"{\"kyllene_result_v1\":\"job\"}"},
+            {"id":3,"role":"assistant","content":"Finished"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        val tool = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().single().tools.single()
+        assertEquals(PluginResultRef("paint", "job"), tool.pluginResult)
+        val seen = mutableListOf<PluginResult>()
+        fun observe() = backgroundScope.launch { chat.pluginResults(tool).collect { seen.add(it) } }
+        val unsupported = observe()
+        testScheduler.runCurrent()
+        unsupported.cancel()
+        assertFalse(transport.sent.value.any { it.isCall("plugins.manage") })
+        var registered = "other"
+        val canned = gateway.answer
+        gateway.answer = { call ->
+            when (call.method) {
+                "runtime.describe" -> """{"capabilities":["plugin-rpc-v1"]}"""
+                "plugins.manage" -> """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["$registered"]}]}"""
+                "plugin.studio.chat_result.v1" -> """{"id":"job","revision":4,"text":"Finished","final":true}"""
+                else -> canned(call)
+            }
+        }
+        val unowned = observe()
+        testScheduler.runCurrent()
+        unowned.cancel()
+        assertTrue(seen.isEmpty())
+        registered = "paint"
+        observe()
+        testScheduler.runCurrent()
+        assertEquals("Finished", seen.single().text)
+        assertEquals(1, transport.sent.value.count { it.isCall("plugin.studio.chat_result.v1") })
+        assertFalse(transport.sent.value.any { it.isCall("prompt.submit") })
+    }
+
+    @Test
+    fun pluginResultRejectsUnknownOrUnsafeContentWithoutLosingOrdinaryText() {
+        fun snapshot(fields: String) =
+            HermesJson.parseToJsonElement("""{"id":"job","revision":1,$fields}""").jsonObject.snapshot("studio", "job")
+        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v2":"job"}""")))
+        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v1":"../../other"}""")))
+        assertNull(snapshot(""""files":[{"name":"path","url":"https://example.org"},{"name":"bad.png","base64":"???"}]"""))
+        val literal = """MEDIA:/private ::preview{file="demo.html"}"""
+        val result = assertNotNull(snapshot(""""text":${JsonPrimitive(literal)},"files":[{"name":"movie.mp4","base64":"YQ=="},{"name":"recording.wav","base64":"Yg=="}]"""))
+        assertEquals(literal, result.text)
+        assertTrue(result.media.all { !it.isImage && !it.preview && !it.onGateway })
+        assertEquals(listOf("movie.mp4", "recording.wav"), result.media.map { it.name })
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pluginResultUpdatesAfterToolCompletionOnlyFromItsOwner() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+            method to """{"id":"job","revision":1,"text":"Rendering"}""",
+        )) { null }
+        transport.push(authorityEvent("tool.start", "a", """{"tool_id":"c","name":"paint"}"""))
+        transport.push(authorityEvent("tool.complete", "a", """{"tool_id":"c","result":{"kyllene_result_v1":"job"}}"""))
+        transport.push(authorityEvent("message.complete", "a", """{"text":"Done"}"""))
+        testScheduler.runCurrent()
+        val reply = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last()
+        val tool = reply.tools.single()
+        val seen = mutableListOf<PluginResult>()
+        backgroundScope.launch { chat.pluginResults(tool).collect { seen.add(it) } }
+        testScheduler.runCurrent()
+        assertEquals("Rendering", seen.single().text)
+        assertEquals("stored-1", transport.sent.value.single { it.isCall(method) }.param("session_id"))
+        val canned = gateway.answer
+        var failRead = true
+        gateway.answer = { call ->
+            if (call.method != method) canned(call) else if (failRead) call.error(4001, "plugin_rpc_failed") else
+                """{"id":"job","revision":3,"final":true,"files":[{"name":"a.png","base64":"YQ=="},{"name":"../bad","base64":"Yg=="},{"name":"b.png","base64":"Yw=="},{"name":"report.pdf","base64":"ZA=="}]}"""
+        }
+        fun hint(owner: String = "studio", session: String = "stored-1", revision: Int = 2) {
+            transport.push(authorityEvent("plugin.$owner.chat_result.v1", "a", """{"id":"job","revision":$revision}""").replace("stored-1", session))
+        }
+        hint("other")
+        hint(session = "another")
+        hint(revision = 1)
+        testScheduler.advanceTimeBy(300)
+        assertEquals(1, transport.sent.value.count { it.isCall(method) })
+        hint()
+        testScheduler.advanceTimeBy(50)
+        assertEquals("Rendering", seen.single().text)
+        failRead = false
+        hint(revision = 3)
+        hint(revision = 1) // Replay arrives while the read is throttled.
+        testScheduler.advanceTimeBy(300)
+        assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        hint(revision = 4)
+        testScheduler.advanceTimeBy(300)
+        assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        assertEquals(listOf("a.png", "b.png", "report.pdf"), seen.last().media.map { it.name })
+        assertEquals(listOf(true, true, false), seen.last().media.map { it.isImage })
+        assertEquals(3, transport.sent.value.count { it.isCall(method) })
+        assertEquals("Done", reply.text)
+        assertFalse(chat.state.value.running)
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pluginResultKeepsNewestHintDuringInitialAndSubsequentReads() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+        )) { null }
+        val reads = mutableListOf<FakeGateway.Call>()
+        val canned = gateway.answer
+        gateway.answer = { call -> if (call.method == method) { reads.add(call); null } else canned(call) }
+        transport.push(authorityEvent("tool.start", "a", """{"tool_id":"c","name":"paint"}"""))
+        transport.push(authorityEvent("tool.complete", "a", """{"tool_id":"c","result":{"kyllene_result_v1":"job"}}"""))
+        testScheduler.runCurrent()
+        val tool = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last().tools.single()
+        val seen = mutableListOf<Long>()
+        backgroundScope.launch { chat.pluginResults(tool).collect { seen.add(it.revision) } }
+        testScheduler.runCurrent()
+        fun hint(revision: Int) {
+            transport.push(authorityEvent(method, "a", """{"id":"job","revision":$revision}"""))
+        }
+        fun answer(revision: Int) {
+            transport.push(reads.last().reply("""{"id":"job","revision":$revision,"text":"Ready"}"""))
+            testScheduler.advanceTimeBy(300)
+        }
+        assertEquals(1, reads.size)
+        hint(3)
+        hint(1)
+        answer(1)
+        assertEquals(2, reads.size)
+        hint(5)
+        hint(3)
+        answer(3)
+        assertEquals(3, reads.size)
+        answer(5)
+        assertEquals(listOf(1L, 3L, 5L), seen)
+        assertEquals(3, reads.size)
+    }
 
     private val url = FakeGateway.URL
 

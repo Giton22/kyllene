@@ -274,6 +274,9 @@ class ChatSession(
     /** The [turnStart] the loaded rows were last laid out with, so they're laid out again once it's known. */
     @kotlin.concurrent.Volatile private var rowsLaidOutFor: Double? = null
 
+    /** Collected while the owning tool result is on screen. */
+    fun pluginResults(tool: ToolActivity) = followPluginResult(tool, connection.state)
+
     fun start() {
         if (jobs.isNotEmpty()) return
         jobs = listOf(
