@@ -2,6 +2,14 @@ package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.PluginResultRef
+import dev.hermeskotlin.core.chat.historyToMessages
+import dev.hermeskotlin.core.chat.reduce
+import dev.hermeskotlin.core.rpc.GatewayEvent
+import dev.hermeskotlin.core.sessions.SessionMessage
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TurnOutcome
@@ -10,6 +18,38 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class BlankRepliesTest {
+
+    @Test
+    fun completedPluginResultSurvivesHiddenToolActivity() {
+        val marker = """{"kyllene_result_v1":"job"}"""
+        fun event(type: String, body: String) = GatewayEvent(type, Json.parseToJsonElement(body), "s", null)
+        val started = ChatState().reduce(event("message.start", "{}"))
+            .reduce(event("tool.start", """{"tool_id":"c","name":"paint"}"""))
+        val live = started.reduce(event("tool.complete", """{"tool_id":"c","result":$marker}"""))
+        val finished = live.reduce(event("message.complete", """{"text":"","status":"complete"}"""))
+        val history = historyToMessages(listOf(
+            SessionMessage(role = "assistant", toolCalls = Json.parseToJsonElement(
+                """[{"id":"c","function":{"name":"paint","arguments":"{}"}}]""")),
+            SessionMessage(role = "tool", toolCallId = "c", content = JsonPrimitive(marker)),
+        ))
+        val phases = listOf(live.messages, finished.messages, history)
+        for (rows in phases) {
+            val tool = (rows.single() as ChatMessage.Assistant).tools.single()
+            assertEquals(true, tool.completed)
+            assertEquals(PluginResultRef("paint", "job"), tool.pluginResult)
+            assertEquals(rows, rows.withoutBlankReplies(false, true))
+        }
+        assertEquals(listOf(true, false, false), phases.map { (it.single() as ChatMessage.Assistant).streaming })
+        val ordinary = started.reduce(event("tool.complete", """{"tool_id":"c","result":"ok"}"""))
+            .reduce(event("message.complete", """{"text":"Ready"}""")).messages
+        assertEquals(ordinary, ordinary.withoutBlankReplies(false, false))
+        val reply = finished.messages.single() as ChatMessage.Assistant
+        val tool = reply.tools.single()
+        for (excluded in listOf(tool.copy(earlier = true), tool.copy(failed = true), tool.copy(completed = false))) {
+            assertEquals(emptyList(), listOf(reply.copy(tools = listOf(excluded))).withoutBlankReplies(false, false))
+        }
+        assertEquals(listOf(1, 1, 1), phases.map { it.withoutBlankReplies(false, false, showUsage = false).size })
+    }
 
     private val thought = ChatMessage.Assistant("a1", reasoning = "The user is done.")
     private val messages = listOf(

@@ -3514,9 +3514,12 @@ internal fun replyReveal(
     }
 }
 
+private val ToolActivity.eligiblePluginResult: PluginResultRef?
+    get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
+
 @Composable
 private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
-    if (ref in session.dismissed || !tool.completed || tool.risk != null || tool.failed || tool.earlier) return
+    if (ref in session.dismissed) return
     val row = remember { Any() }
     DisposableEffect(session, ref) {
         session.attach(ref, tool, row)
@@ -3638,7 +3641,7 @@ internal fun AssistantReply(
         }
         LocalResultSession.current?.let { session ->
             message.tools.forEach { tool ->
-                tool.pluginResult?.let { ref ->
+                tool.eligiblePluginResult?.let { ref ->
                     key(session, tool.id, ref) { PluginResultView(session, tool, ref) }
                 }
             }
@@ -3874,7 +3877,8 @@ internal fun List<ChatMessage>.withoutBlankReplies(
             (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
             (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
             it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
-                tool.agentScreen != null || tool.generatedImage != null || tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
+                tool.agentScreen != null || tool.generatedImage != null || tool.eligiblePluginResult != null ||
+                    tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
             }) return@filterNot true
         !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted

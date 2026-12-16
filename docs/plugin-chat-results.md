@@ -55,8 +55,10 @@ including a terminal error with a plain-text explanation. Keep useful files
 in that snapshot. A newer matching snapshot with `"final":true` and no
 usable content clears progress and leaves only the ordinary tool output.
 Empty nonfinal updates are ignored. Avoid repeating files in the reply.
-Dismissing a result hides it locally and leaves the job running. Reopening
-reads the current snapshot independently of event replay.
+Results can appear even when tool activity is hidden and the assistant
+has no reply text. Dismissing a result hides it in the current view and
+leaves the job running. It can reappear after you navigate away and back.
+Reopening reads the current snapshot independently of event replay.
 
 Text is literal (up to 8,192 characters). Supply up to 16 files in order,
 with at most 4 MiB of standard Base64 in total. Names start with an ASCII
