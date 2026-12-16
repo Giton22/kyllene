@@ -30,6 +30,7 @@ import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
@@ -201,6 +202,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -645,6 +647,8 @@ fun ChatScreen(
     // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
     val drawnState by rememberUpdatedState(state)
     val cardChat = transcript.session?.takeIf { ownsTranscript }
+    // A stop removes collectors and history can replace row keys. Dismissals belong to this open chat.
+    val results = remember(cardChat, target.nonce) { cardChat?.let(::ResultSession) }
     val onCardAnswer = remember(viewModel, cardChat) {
         cardChat?.let { chat ->
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
@@ -654,7 +658,7 @@ fun ChatScreen(
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
-        LocalResultSession provides cardChat?.takeIf { screenShown },
+        LocalResultSession provides results?.takeIf { screenShown },
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -3493,16 +3497,15 @@ internal fun replyReveal(
 }
 
 @Composable
-private fun PluginResultView(session: ChatSession, tool: ToolActivity) {
-    var dismissed by rememberSaveable { mutableStateOf(false) }
-    if (dismissed || tool.risk != null || tool.failed || tool.earlier) return
-    val updates = remember(session, tool) { session.pluginResults(tool) }
+private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
+    if (ref in session.dismissed || tool.risk != null || tool.failed || tool.earlier) return
+    val updates = remember(session, tool) { session.chat.pluginResults(tool) }
     val result by updates.collectAsStateWithLifecycle(initialValue = null)
     val snapshot = result ?: return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
-            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { dismissed = true })
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { session.dismissed.add(ref) })
         }
         // Literal text cannot open a widget or ask the gateway for a file.
         if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
@@ -3612,7 +3615,7 @@ internal fun AssistantReply(
         LocalResultSession.current?.let { session ->
             message.tools.forEach { tool ->
                 tool.pluginResult?.let { ref ->
-                    key(session, tool.id, ref) { PluginResultView(session, tool) }
+                    key(session, tool.id, ref) { PluginResultView(session, tool, ref) }
                 }
             }
         }
@@ -5086,7 +5089,11 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
     }
 }
 
-private val LocalResultSession = staticCompositionLocalOf<ChatSession?> { null }
+private class ResultSession(val chat: ChatSession) {
+    val dismissed = mutableStateSetOf<PluginResultRef>()
+}
+
+private val LocalResultSession = staticCompositionLocalOf<ResultSession?> { null }
 
 /** Where the composer's model pill is in the window, for the desktop's model picker to open over. */
 private val LocalModelPillBounds = staticCompositionLocalOf<MutableState<Rect?>?> { null }

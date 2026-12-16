@@ -91,6 +91,19 @@ class ChatSessionTest {
     }
 
     @Test
+    fun pluginResultKeepsDifferentNamesForIdenticalBytesInOrder() {
+        val snapshot = HermesJson.parseToJsonElement("""{"id":"job","revision":1,"files":[
+            {"name":"primary.txt","base64":"SGk="},
+            {"name":"secondary.txt","base64":"SGk="},
+            {"name":"primary.txt","base64":"SGk="},
+            {"name":"status.txt","base64":"T0s="}
+        ]}""").jsonObject.snapshot("studio", "job")
+        val files = assertNotNull(snapshot).media
+        assertEquals(listOf("primary.txt", "secondary.txt", "status.txt"), files.map { it.name })
+        assertEquals(listOf("SGk=", "SGk=", "T0s="), files.map { it.source.substringAfter("base64,") })
+    }
+
+    @Test
     fun pluginResultRejectsUnknownOrUnsafeContentWithoutLosingOrdinaryText() {
         fun snapshot(fields: String) =
             HermesJson.parseToJsonElement("""{"id":"job","revision":1,$fields}""").jsonObject.snapshot("studio", "job")

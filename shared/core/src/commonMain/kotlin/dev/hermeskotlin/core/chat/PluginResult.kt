@@ -59,7 +59,8 @@ internal fun JsonObject.snapshot(owner: String, id: String): PluginResult? {
         if (runCatching { Base64.decode(data) }.isFailure) return@mapNotNull null
         remaining -= data.length
         val image = GatewayFileKind.of(name) == GatewayFileKind.Image
-        ReplyMedia("data:application/octet-stream;base64,$data", name, image)
+        // The native list keys by source. Retain distinct save names even when the bytes match.
+        ReplyMedia("data:application/octet-stream;name=$name;base64,$data", name, image)
     }.distinctBy { it.source }
     if (text.isBlank() && media.isEmpty()) return null
     return PluginResult(owner, revision, text, media, this["final"] == JsonPrimitive(true))
