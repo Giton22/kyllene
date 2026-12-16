@@ -234,7 +234,11 @@ sealed interface Attachment {
 
     data object Attaching : Attachment
 
-    data class Attached(val runtimeSessionId: String) : Attachment
+    data class Attached(
+        val runtimeSessionId: String,
+        /** Physical row whose authenticated resume confirmed a different canonical conversation. */
+        internal val resumedFrom: String? = null,
+    ) : Attachment
 
     data class Failed(val message: String) : Attachment
 }

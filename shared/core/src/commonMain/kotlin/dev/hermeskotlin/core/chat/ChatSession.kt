@@ -23,7 +23,9 @@ import dev.hermeskotlin.core.sessions.putStartInstruction
 import dev.hermeskotlin.core.slash.SlashCommand
 import dev.hermeskotlin.core.slash.SlashResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -275,7 +277,8 @@ class ChatSession(
     @kotlin.concurrent.Volatile private var rowsLaidOutFor: Double? = null
 
     /** Collected while the owning tool result is on screen. */
-    fun pluginResults(tool: ToolActivity) = followPluginResult(tool, connection.state)
+    fun pluginResults(tool: ToolActivity, parsing: CoroutineDispatcher = Dispatchers.Default) =
+        followPluginResult(tool, connection.state, parsing)
 
     fun start() {
         if (jobs.isNotEmpty()) return
@@ -4144,7 +4147,10 @@ class ChatSession(
             }
             val (nextTurnStart, nextSource) = resolveResumedTurnStart(state, running, resumable, nextMessages)
             state.copy(
-                attachment = Attachment.Attached(runtimeId),
+                // Only the authority's reply to this exact row can establish a rotation mapping.
+                attachment = Attachment.Attached(runtimeId, stored.takeIf {
+                    client.sessionAuthority && it != runtimeId && result.string("stored_session_id") == runtimeId
+                }),
                 running = running,
                 turnStartedAtMillis = nextTurnStart,
                 turnStartSource = nextSource,

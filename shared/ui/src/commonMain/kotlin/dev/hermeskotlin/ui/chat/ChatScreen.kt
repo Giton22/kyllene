@@ -30,6 +30,7 @@ import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginResult
 import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
@@ -201,6 +202,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
@@ -357,6 +360,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Paperclip
@@ -430,7 +435,9 @@ import dev.hermeskotlin.ui.components.uses24HourClock
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.SessionsBadge
@@ -647,8 +654,19 @@ fun ChatScreen(
     // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
     val drawnState by rememberUpdatedState(state)
     val cardChat = transcript.session?.takeIf { ownsTranscript }
-    // A stop removes collectors and history can replace row keys. Dismissals belong to this open chat.
-    val results = remember(cardChat, target.nonce) { cardChat?.let(::ResultSession) }
+    // Dismissals survive a stop. Observations and media belong only to the visible attachment.
+    val dismissed = remember(cardChat, target.nonce) { mutableStateSetOf<PluginResultRef>() }
+    val link = connection as? ConnectionState.Connected
+    val ownerVersion by viewModel.chatOwnerVersion.collectAsStateWithLifecycle()
+    val results = if (screenShown && cardChat != null && cardChat === gatewayScreenOwner &&
+        cardChat.ownerVersion == ownerVersion && link?.gateway == cardChat.gateway && state.attachment is Attachment.Attached
+    ) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        key(cardChat, target.nonce, link.client, state.attachment, state.storedSessionId, lifecycle) {
+            val scope = rememberCoroutineScope()
+            remember { ResultSession(cardChat, scope, lifecycle, dismissed) }
+        }
+    } else null
     val onCardAnswer = remember(viewModel, cardChat) {
         cardChat?.let { chat ->
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
@@ -658,7 +676,7 @@ fun ChatScreen(
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
-        LocalResultSession provides results?.takeIf { screenShown },
+        LocalResultSession provides results,
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -3498,10 +3516,16 @@ internal fun replyReveal(
 
 @Composable
 private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
-    if (ref in session.dismissed || tool.risk != null || tool.failed || tool.earlier) return
-    val updates = remember(session, tool) { session.chat.pluginResults(tool) }
-    val result by updates.collectAsStateWithLifecycle(initialValue = null)
-    val snapshot = result ?: return
+    if (ref in session.dismissed || !tool.completed || tool.risk != null || tool.failed || tool.earlier) return
+    val row = remember { Any() }
+    DisposableEffect(session, ref) {
+        session.attach(ref, tool, row)
+        onDispose { session.detach(ref, row) }
+    }
+    val entry = session.visible[ref] ?: return
+    if (entry.rows.isNotEmpty() && entry.rows.first() !== row) return
+    val snapshot = entry.snapshot ?: return
+    if (snapshot.text.isBlank() && snapshot.media.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
@@ -3509,7 +3533,7 @@ private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: Pl
         }
         // Literal text cannot open a widget or ask the gateway for a file.
         if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
-        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media)
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media, imageState = entry.gallery)
     }
 }
 
@@ -5089,8 +5113,42 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
     }
 }
 
-private class ResultSession(val chat: ChatSession) {
-    val dismissed = mutableStateSetOf<PluginResultRef>()
+private class ResultSession(
+    private val chat: ChatSession,
+    private val scope: CoroutineScope,
+    private val lifecycle: Lifecycle,
+    val dismissed: MutableSet<PluginResultRef>,
+) {
+    inner class Entry(tool: ToolActivity) {
+        val rows = mutableStateListOf<Any>()
+        val gallery = ReplyImageGalleryState()
+        var snapshot by mutableStateOf<PluginResult?>(null)
+        val observation = scope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chat.pluginResults(tool).collect { snapshot = it }
+            }
+        }
+    }
+
+    val visible = mutableStateMapOf<PluginResultRef, Entry>()
+
+    fun attach(ref: PluginResultRef, tool: ToolActivity, row: Any) {
+        visible.getOrPut(ref) { Entry(tool) }.rows.add(row)
+    }
+
+    fun detach(ref: PluginResultRef, row: Any) {
+        val entry = visible[ref] ?: return
+        entry.rows.remove(row)
+        if (entry.rows.isNotEmpty()) return
+        // A history replacement can dispose the live row before attaching its successor.
+        scope.launch {
+            yield()
+            if (entry.rows.isEmpty() && visible[ref] === entry) {
+                visible.remove(ref)
+                entry.observation.cancel()
+            }
+        }
+    }
 }
 
 private val LocalResultSession = staticCompositionLocalOf<ResultSession?> { null }

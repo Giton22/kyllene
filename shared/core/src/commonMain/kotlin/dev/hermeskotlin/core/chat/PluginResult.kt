@@ -6,7 +6,9 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.RpcTimeoutException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
@@ -62,8 +64,9 @@ internal fun JsonObject.snapshot(owner: String, id: String): PluginResult? {
         // The native list keys by source. Retain distinct save names even when the bytes match.
         ReplyMedia("data:application/octet-stream;name=$name;base64,$data", name, image)
     }.distinctBy { it.source }
-    if (text.isBlank() && media.isEmpty()) return null
-    return PluginResult(owner, revision, text, media, this["final"] == JsonPrimitive(true))
+    val final = this["final"] == JsonPrimitive(true)
+    if (!final && text.isBlank() && media.isEmpty()) return null
+    return PluginResult(owner, revision, text, media, final)
 }
 
 private suspend fun JsonRpcClient.ownerOf(tool: String, profile: String?): String? {
@@ -82,23 +85,33 @@ private suspend fun JsonRpcClient.ownerOf(tool: String, profile: String?): Strin
     return row.string("name")?.takeIf { it == row.string("key") && pluginName.matches(it) }
 }
 
+private fun ChatSession.resultTarget(chat: ChatState, link: ConnectionState): Pair<JsonRpcClient, String>? {
+    val client = (link as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client ?: return null
+    if (!client.sessionAuthority || !isAttachedTo(client)) return null
+    val attached = chat.attachment as? Attachment.Attached ?: return null
+    val stored = chat.storedSessionId ?: return null
+    val session = attached.runtimeSessionId
+    if (session.isBlank() || (session != stored && attached.resumedFrom != stored)) return null
+    return client to session
+}
+
 internal fun ChatSession.followPluginResult(
     tool: ToolActivity,
     connection: StateFlow<ConnectionState>,
+    parsing: CoroutineDispatcher,
 ): Flow<PluginResult> = channelFlow {
     val (name, id) = tool.pluginResult ?: return@channelFlow
     if (!tool.completed || tool.failed || tool.earlier || tool.risk != null) return@channelFlow
-    var latest: PluginResult? = null
-    combine(state, connection) { chat, link ->
-        val client = (link as? ConnectionState.Connected)?.takeIf { it.gateway == gateway }?.client
-        val session = chat.runtimeSessionId
-        if (client?.sessionAuthority == true && isAttachedTo(client) && session != null && session == chat.storedSessionId) client to session else null
-    }.distinctUntilChanged().collectLatest { target ->
-        val (client, session) = target ?: return@collectLatest
-        if (latest?.final == true) return@collectLatest
+    // A new attachment gets a new screen observer, never the previous client's retained result.
+    val target = resultTarget(state.value, connection.value) ?: return@channelFlow
+    val (client, session) = target
+    fun current() = resultTarget(state.value, connection.value) == target
+    combine(state, connection, ::resultTarget).distinctUntilChanged().collectLatest { active ->
+        if (active != target || !current()) return@collectLatest
+        var latest: PluginResult? = null
         try {
             val owner = client.ownerOf(name, profile) ?: return@collectLatest
-            if (latest?.owner?.let { it != owner } == true) return@collectLatest
+            if (!current()) return@collectLatest
             val method = "plugin.$owner.chat_result.v1"
             val params = buildJsonObject {
                 put("session_id", session)
@@ -120,18 +133,18 @@ internal fun ChatSession.followPluginResult(
                     }
                 }
             }.conflate().takeWhile { hint ->
+                if (!current()) return@takeWhile false
                 if (hint > (latest?.revision ?: 0)) {
                     // One failed read must not silence later updates. Only a new hint initiates another read.
                     val result = try {
-                        (client.request(method, params) as? JsonObject)?.snapshot(owner, id)
+                        val reply = client.request(method, params) as? JsonObject
+                        withContext(parsing) { reply?.snapshot(owner, id) }
                     } catch (_: RpcException) {
                         null
                     } catch (_: RpcTimeoutException) {
                         null
                     }
-                    if (result != null && result.revision > (latest?.revision ?: 0) &&
-                        isAttachedTo(client) && state.value.runtimeSessionId == session && (connection.value as? ConnectionState.Connected)?.client === client
-                    ) {
+                    if (result != null && result.revision > (latest?.revision ?: 0) && current()) {
                         latest = result
                         send(result)
                     }

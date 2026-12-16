@@ -26,11 +26,13 @@ def register(ctx):
         with lock:
             return results.get((session_id, params.get("id")))
 
-    def paint(args, *, session_id=None, **kwargs):
-        if not session_id:
+    def paint(args, *, session_id=None, conversation_id=None, **kwargs):
+        # The physical session can rotate on compression. Hermes supplies the direct chat key.
+        conversation = conversation_id or session_id
+        if not conversation:
             return json.dumps({"error": "This example needs a chat session."})
         job = secrets.token_hex(12)
-        key = session_id, job
+        key = conversation, job
         blue = swatch("lake.png", (45, 112, 180))
         with lock:
             if len(results) >= 32:
@@ -42,7 +44,7 @@ def register(ctx):
             with lock:
                 results[key] = {"id": job, "revision": 2, "text": "Lake and sun",
                                 "files": [blue, gold], "final": True}
-            ctx.emit_to_session(session_id, "chat_result.v1", {"id": job, "revision": 2})
+            ctx.emit_to_session(conversation, "chat_result.v1", {"id": job, "revision": 2})
 
         timer = threading.Timer(12, finish)
         timer.daemon = True
