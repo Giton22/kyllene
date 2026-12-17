@@ -512,6 +512,8 @@ fun ChatScreen(
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
     val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
     var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
+    // Restore only the tapped path on rotation. A different chat must never inherit a running page.
+    var htmlPath by key(conversationKey, target.nonce) { rememberSaveable { mutableStateOf<String?>(null) } }
     var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
     // Ctrl+J puts away and brings back; a picture still opens in the picture viewer.
@@ -525,7 +527,7 @@ fun ChatScreen(
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || viewing != null || htmlPath != null || (previewing != null && !docked)
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
@@ -751,6 +753,7 @@ fun ChatScreen(
         onOpenPets = { petsOpen = true },
         onOpenControl = viewModel::openControl,
         onViewImage = { viewing = it },
+        onOpenHtml = if (isDesktop || !ownsTranscript) null else { path -> htmlPath = path },
         // The same file again, after Ctrl+J put the rail away, still has to bring it back.
         onOpenFile = { previewing = it; railShown = true },
         onNotice = { notice = it },
@@ -830,6 +833,19 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
+    htmlPath?.takeIf { ownsTranscript }?.let { path ->
+        key(conversationKey, target.nonce, path) {
+            WindowDialog(onDismissRequest = { htmlPath = null }, properties = fullScreenDialogProperties()) {
+                FileViewerPage(
+                    file = GatewayFile(path),
+                    onDismiss = { htmlPath = null },
+                    load = { viewModel.previewFile(it, target) },
+                    download = { viewModel.htmlDownload(it, target, preview = false) },
+                    htmlPreview = { viewModel.htmlDownload(it, target, preview = true) },
+                )
+            }
+        }
+    }
     viewing?.let { image ->
         CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
             ImageViewer(image, onDismiss = { viewing = null })
@@ -928,6 +944,7 @@ internal fun ChatView(
     onViewImage: (ViewerImage) -> Unit,
     /** A tapped link to a file on the gateway. */
     onOpenFile: (GatewayFile) -> Unit = {},
+    onOpenHtml: ((String) -> Unit)? = null,
     onNotice: (String) -> Unit,
     /** The chat background from Settings, drawn behind the conversation (and frosted under the composer). */
     wallpaper: ImageBitmap? = null,
@@ -1349,6 +1366,7 @@ internal fun ChatView(
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
+                            LocalOpenHtml provides onOpenHtml,
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                             LocalNotice provides onNotice,
                             LocalSubagents provides SubagentContext(

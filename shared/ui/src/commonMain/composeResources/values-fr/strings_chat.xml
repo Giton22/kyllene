@@ -72,6 +72,7 @@
     <string name="chat_file_missing">Il n’est pas sur le Gateway, ou il a été déplacé depuis la réponse.</string>
     <string name="chat_file_private">Le Gateway garde privés les fichiers comme celui-ci.</string>
     <string name="chat_file_refused">Le Gateway refuse de le partager : %1$s.</string>
+    <string name="chat_html_limit">Ce fichier dépasse la limite de 2 Mio pour l’aperçu HTML. Vous pouvez quand même l’enregistrer ou le partager.</string>
     <string name="chat_file_too_large_preview">Il est trop volumineux pour l’aperçu du Gateway. Enregistrer le récupère quand même.</string>
     <string name="chat_file_too_large_whole">Il est trop volumineux pour que le Gateway le transmette.</string>
     <string name="chat_file_sign_in">Reconnectez-vous pour ouvrir des fichiers.</string>

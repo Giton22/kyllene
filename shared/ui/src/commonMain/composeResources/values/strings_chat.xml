@@ -80,6 +80,7 @@
     <string name="chat_file_missing">It isn’t on the gateway, or it has moved since the reply was written.</string>
     <string name="chat_file_private">The gateway keeps files like this one private.</string>
     <string name="chat_file_refused">The gateway won’t share it: %1$s.</string>
+    <string name="chat_html_limit">This file is over the 2 MiB HTML preview limit. You can still save or share it.</string>
     <string name="chat_file_too_large_preview">It’s too large for the gateway to preview. Save still gets it.</string>
     <string name="chat_file_too_large_whole">It’s too large for the gateway to hand over.</string>
     <string name="chat_file_sign_in">Sign in again to open files.</string>
