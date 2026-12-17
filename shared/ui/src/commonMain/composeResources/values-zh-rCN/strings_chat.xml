@@ -113,6 +113,7 @@
     <string name="chat_comment_remove">移除评论 %1$d</string>
     <string name="chat_select_comment">评论</string>
     <string name="chat_select_explain">解释</string>
+    <string name="chat_select_web_search">网页搜索</string>
     <string name="chat_select_ask_aside">另行提问</string>
 
     <string name="chat_find_placeholder">在此对话中查找</string>
