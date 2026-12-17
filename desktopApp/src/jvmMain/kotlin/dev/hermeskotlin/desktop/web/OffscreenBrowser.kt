@@ -29,6 +29,8 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import dev.hermeskotlin.desktop.touchPixels
+import dev.hermeskotlin.desktop.windowsTouch
 import org.cef.CefClient
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefRendering
@@ -48,6 +50,8 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.sign
 import kotlin.math.roundToInt
 
 /**
@@ -165,6 +169,16 @@ internal class OffscreenBrowser(
  */
 private const val WHEEL_NOTCH = 120
 
+internal fun MouseWheelEvent.browserWheelDelta(windows: Boolean = windowsTouch): Int {
+    // Windows Chromium scrolls 100 logical pixels per 120 wheel units and truncates each
+    // update. Round away from zero so small touch movements survive in both directions.
+    if (windows) touchPixels()?.let { pixels ->
+        return (pixels.sign * ceil(abs(pixels) * WHEEL_NOTCH / 100.0)).toInt()
+    }
+    // A mouse or touchpad reports whole or fractional notches. JCEF forwards units directly.
+    return (preciseWheelRotation * WHEEL_NOTCH).roundToInt()
+}
+
 /**
  * Whether a key the page was given goes on to the app too: Escape (closing what's open) and the app's own shortcuts,
  * Ctrl or Cmd with anything but the keys text editing in the page needs. Without this, a clicked page would keep the
@@ -216,10 +230,7 @@ internal fun BrowserSurface(page: OffscreenBrowser, modifier: Modifier = Modifie
                             is MouseWheelEvent -> {
                                 val sideways = awt.isShiftDown || abs(change.scrollDelta.x) > abs(change.scrollDelta.y)
                                 if (sideways || wheel(awt.preciseWheelRotation > 0)) {
-                                    // JCEF hands Chromium the event's units to scroll as its delta, which Chromium
-                                    // reads as Windows' wheel units: 120 a notch, not AWT's 3 lines. A touchpad's
-                                    // part notches keep their size.
-                                    val delta = (awt.preciseWheelRotation * WHEEL_NOTCH).roundToInt()
+                                    val delta = awt.browserWheelDelta()
                                     if (delta != 0) page.browser.sendMouseWheelEvent(
                                         MouseWheelEvent(source, awt.id, awt.`when`, awt.modifiersEx, x, y, awt.xOnScreen, awt.yOnScreen,
                                             0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, delta, delta.toDouble()),
