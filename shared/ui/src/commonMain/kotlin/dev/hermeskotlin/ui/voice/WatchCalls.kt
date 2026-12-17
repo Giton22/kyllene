@@ -223,7 +223,7 @@ class WatchCalls(
                     }
                     if (agent?.isPending == false) error(getString(Res.string.watch_call_lost))
                     when (val result = audio.startVoiceLive(chat.gateway, offer, conversation.history(), chat.profile)) {
-                        is ApiResult.Success -> result.value.ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
+                        is ApiResult.Success -> conversation.accept(result.value).ifBlank { error(getString(Res.string.voice_error_live_no_answer)) }
                         else -> error(liveFailure(result))
                     }
                 }

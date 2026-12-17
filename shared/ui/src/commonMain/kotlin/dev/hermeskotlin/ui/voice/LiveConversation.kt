@@ -7,7 +7,9 @@ import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.VoiceLiveTurn
+import dev.hermeskotlin.core.voice.LiveAnswer
 import dev.hermeskotlin.core.voice.LiveCall
+import dev.hermeskotlin.core.voice.framelessEvents
 import dev.hermeskotlin.core.voice.LiveCommands
 import dev.hermeskotlin.core.voice.LiveEvent
 import dev.hermeskotlin.core.voice.LiveFragment
@@ -57,6 +59,14 @@ internal class LiveConversation(
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
 ) {
+    private var frameless = false
+
+    /** Select the wire format before the WebRTC peer can open its event channel. */
+    fun accept(answer: LiveAnswer): String {
+        frameless = answer.frameless
+        return answer.sdp
+    }
+
     private val transcript = ArrayList<LiveFragment>()
     private var eventSeq = 0
     private var delegation: Job? = null
@@ -264,7 +274,7 @@ internal class LiveConversation(
 
     fun setMuted(muted: Boolean) {
         call.setMuted(muted)
-        call.send(LiveCommands.mute(nextId(if (muted) "mute" else "unmute"), muted))
+        send(LiveCommands.mute(nextId(if (muted) "mute" else "unmute"), muted))
     }
 
     /** Shows [fragment] as captions: the speaker's words so far, or theirs anew once the other one spoke. */
@@ -526,13 +536,15 @@ internal class LiveConversation(
 
     /** Hands [markdown] to the voice as it should sound; false when none of it is speakable. */
     private fun speak(delegationId: String?, markdown: String): Boolean {
-        val chunks = commentaryChunks(speakableText(markdown))
+        val text = speakableText(markdown)
+        // Frameless chunks by UTF-8 bytes. Splitting by UTF-16 first can tear a surrogate pair.
+        val chunks = if (frameless) listOf(text).filter { it.isNotBlank() } else commentaryChunks(text)
         for (chunk in chunks) send(LiveCommands.commentary(nextId("say"), delegationId, chunk))
         return chunks.isNotEmpty()
     }
 
     private fun send(event: String) {
-        call.send(event)
+        if (frameless) framelessEvents(event).forEach { call.send(it) } else call.send(event)
     }
 
     private fun nextId(prefix: String) = "${prefix}_${++eventSeq}"

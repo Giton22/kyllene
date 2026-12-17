@@ -14,8 +14,8 @@ import kotlinx.serialization.json.put
 /*
  * GPT-Live, Desktop's live voice mode (`voice.voice_chat_mode: gpt-live`): one OpenAI voice model listens
  * and talks at once over WebRTC and has no tools of its own. When the person asks for real work it sends
- * `session.delegation.created`; that becomes an ordinary Hermes turn in the open chat, and the reply goes
- * back as `session.commentary.append`, which the voice says in its own words. Hermes keeps its model,
+ * a delegation; that becomes an ordinary Hermes turn in the open chat, and the reply goes back as
+ * speakable context. ChatGPT sign-in and the API key have different wire formats. Hermes keeps its model,
  * tools, memory and approvals. The gateway makes the session with the OpenAI key, so the key stays there.
  *
  * Desktop: apps/desktop/src/lib/voice-live.ts. Vendor contract: https://developers.openai.com/api/docs/guides/live-delegation
@@ -52,6 +52,20 @@ fun parseLiveEvent(raw: String): LiveEvent? {
     fun JsonObject.number(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
     return when (val type = event.text("type")) {
         "session.started" -> LiveEvent.Started
+        "input_transcript.added", "output_transcript.added" -> {
+            val item = event["item"] as? JsonObject ?: return null
+            val text = (item["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            LiveEvent.Transcript(LiveFragment(
+                if (type == "input_transcript.added") LiveFragment.Speaker.User else LiveFragment.Speaker.Assistant,
+                text, event.number("start_ms")?.toLong() ?: 0, event.number("end_ms")?.toLong() ?: 0,
+            ))
+        }
+        "delegation.created" -> {
+            val item = event["item"] as? JsonObject ?: return null
+            if (item.text("type") != "delegation" || item.text("target") != "client") return null
+            val id = item["id"] as? JsonPrimitive ?: return null
+            if (id.isString && id.content.isNotBlank()) LiveEvent.Delegation(id.content) else null
+        }
         "session.input_transcript.delta", "session.output_transcript.delta" -> LiveEvent.Transcript(
             LiveFragment(
                 if (type == "session.input_transcript.delta") LiveFragment.Speaker.User else LiveFragment.Speaker.Assistant,
