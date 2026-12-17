@@ -12,6 +12,29 @@ import kotlin.test.assertNull
 
 class BotReplyThreadsTest {
     @Test
+    fun longExchangesKeepSmallReadableCuesAndTheOriginalQuestionEnding() {
+        val long = "Topic" + "x".repeat(25) + "😀" + "middle".repeat(500) + "😀" + "y".repeat(23) + "approve?"
+        val state = ChatState(
+            messages = listOf(
+                ChatMessage.User("one", long, rowId = 1),
+                ChatMessage.Assistant("two", long, reactionRowId = 2),
+                ChatMessage.User("three", long, rowId = 3),
+                ChatMessage.Assistant("four", long, reactionRowId = 4),
+            ),
+            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(2, 3, 4),
+        )
+        val main = requireNotNull(state.mainChatPrompt("yes"))
+        val thread = state.threadPrompt(2, "yes")
+        assertTrue(main.length < 240 && thread.length < 310)
+        for (wire in listOf(main, thread)) {
+            assertTrue("Topic" in wire && "approve?" in wire && "middle" !in wire)
+            assertEquals(wire, wire.encodeToByteArray().decodeToString())
+            assertEquals("yes", wire.withoutThreadContext())
+            assertNull((wire.take(90) + "...").visiblePromptSnippet())
+        }
+    }
+
+    @Test
     fun mainChatSkipsOtherThreadsHiddenActivityAndUnfinishedTurns() {
         val state = ChatState(messages = listOf(
             ChatMessage.User("q", "Compare @file:private MEDIA:/private", rowId = 1),

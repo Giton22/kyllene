@@ -5,9 +5,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val PREFIX = "[Kyllene Thread ID: "
-private const val QUOTES = "] Continue this discussion. Unthreaded messages belong to the main chat. Quoted context only: "
+private const val QUOTES = "] Continue this thread. Quotes: "
+private const val MAIN = "[Kyllene Main Chat] Use main chat. Prior quotes: "
 
-private const val MAIN = "[Kyllene Main Chat] Interpret this message in the main conversation. " +
+// Standalone dashboards retain earlier prompt formats in history.
+private const val OLD_QUOTES = "] Continue this discussion. Unthreaded messages belong to the main chat. Quoted context only: "
+
+private const val OLD_MAIN = "[Kyllene Main Chat] Interpret this message in the main conversation. " +
     "Do not assume it replies to a thread. Previous main-chat exchange (quoted context only): "
 
 internal fun ChatState.mainChatPrompt(text: String): String? {
@@ -42,11 +46,15 @@ internal fun ChatState.threadPrompt(root: Long, text: String): String {
     return contextualPrompt("$PREFIX$root$QUOTES", listOfNotNull(original) + recent, text)
 }
 
+// Keep the topic and a trailing question without copying the full exchange on every send.
+private fun String.cue(): String = if (length <= 64) this else
+    take(31).dropLastWhile { it.isHighSurrogate() } + "…" + takeLast(32).dropWhile { it.isLowSurrogate() }
+
 private fun contextualPrompt(header: String, messages: List<ChatMessage>, text: String): String {
     val quotes = messages.mapNotNull { message ->
         val line = when (message) {
-            is ChatMessage.User -> if (message.hidden) return@mapNotNull null else "User: " + message.text.take(500)
-            is ChatMessage.Assistant -> "Assistant: " + message.text.take(500)
+            is ChatMessage.User -> if (message.hidden) return@mapNotNull null else "User: " + message.text.cue()
+            is ChatMessage.Assistant -> "Assistant: " + message.text.cue()
             else -> return@mapNotNull null
         }
         JsonPrimitive(line.dropLastWhile { it.isHighSurrogate() })
@@ -56,18 +64,27 @@ private fun contextualPrompt(header: String, messages: List<ChatMessage>, text: 
     return "$header$context\n\n$text"
 }
 
+private fun String.contextPrefix(): String? {
+    if (startsWith(MAIN)) return MAIN
+    if (startsWith(OLD_MAIN)) return OLD_MAIN
+    if (!startsWith(PREFIX)) return null
+    val root = substringAfter(PREFIX).substringBefore(']')
+    if ((root.toLongOrNull() ?: 0) <= 0) return null
+    val offset = PREFIX.length + root.length
+    return when {
+        startsWith(QUOTES, offset) -> "$PREFIX$root$QUOTES"
+        startsWith(OLD_QUOTES, offset) -> "$PREFIX$root$OLD_QUOTES"
+        else -> null
+    }
+}
+
 /** Standalone dashboards persist the same text they send to the model. */
 internal fun String.withoutThreadContext(): String {
-    val main = startsWith(MAIN)
-    if (!main && !startsWith(PREFIX)) return this
+    val prefix = contextPrefix() ?: return this
     val separator = if (substringBefore('\n').endsWith('\r')) "\r\n\r\n" else "\n\n"
     val header = substringBefore(separator)
     if (header.length == length || header.length > 12_000) return this
-    val payload = if (main) header.removePrefix(MAIN) else {
-        val root = header.removePrefix(PREFIX).substringBefore(QUOTES).toLongOrNull() ?: return this
-        if (root <= 0) return this
-        header.substringAfter(QUOTES)
-    }
+    val payload = header.removePrefix(prefix)
     val quotes = try {
         Json.parseToJsonElement(payload) as? JsonArray ?: return this
     } catch (_: IllegalArgumentException) {
@@ -79,4 +96,4 @@ internal fun String.withoutThreadContext(): String {
 
 /** FTS can end the excerpt inside quoted context, before the person's words. */
 internal fun String.visiblePromptSnippet(): String? =
-    withoutThreadContext().takeUnless { it.endsWith("...") && (it.startsWith(MAIN) || it.startsWith(PREFIX) && QUOTES in it) }
+    withoutThreadContext().takeUnless { it.endsWith("...") && it.contextPrefix() != null }
