@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.chat.userReactionEmoji
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -80,6 +81,8 @@ data class SessionTotals(
     val model: String? = null,
     /** Also returned by this stored-row endpoint: the shared read watermark, not a message cursor. */
     @SerialName("last_read_at") val lastReadAt: Double? = null,
+    /** A native conversation with an explicit null watermark can start tracking on its first read. */
+    @Transient val canStartReadTracking: Boolean = false,
 ) {
     /** The billed amount when there is one, else the estimate. */
     val costUsd: Double? get() = actualCostUsd?.takeIf { it > 0 } ?: estimatedCostUsd
