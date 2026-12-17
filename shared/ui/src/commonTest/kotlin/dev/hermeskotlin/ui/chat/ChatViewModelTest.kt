@@ -1102,6 +1102,42 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun readingToTheEndStartsSharedTrackingOnlyForNativeChats() = runTest(dispatcher) {
+        for ((detail, expected) in listOf(
+            """{"source":"desktop","last_read_at":null}""" to true,
+            """{"source":" CLI ","last_read_at":null}""" to true,
+            """{"source":"desktop"}""" to false,
+            """{"source":"desktop","last_read_at":-1}""" to false,
+            """{"last_read_at":null}""" to false,
+            """{"source":"unknown","last_read_at":null}""" to false,
+            """{"source":"discord","last_read_at":null}""" to false,
+            """{"source":"telegram","last_read_at":null}""" to false,
+            """{"source":"custom-bridge","last_read_at":null}""" to false,
+            """{"source":"cron","last_read_at":null}""" to false,
+            """{"source":"oneshot","last_read_at":null}""" to false,
+            """{"source":"discord","last_read_at":0}""" to true,
+            """{"source":"telegram","last_read_at":1200}""" to true,
+        )) {
+            val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, detail, writes)
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val loaded = assertNotNull(host.session.value).state.value
+            vm.readLatest(target, loaded.copy(messages = loaded.messages.dropLast(1)))
+            runCurrent()
+            assertTrue(writes.isEmpty(), detail)
+            repeat(2) { vm.readLatest(target, loaded) }
+            runCurrent()
+            assertEquals(if (expected) listOf("/api/sessions/s1") else emptyList(), writes, detail)
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"), detail)
+        }
+    }
+
+    @Test
     fun aGatewayWithoutReadTrackingIsNotWrittenTo() = runTest(dispatcher) {
         val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
         val writes = mutableListOf<String>()

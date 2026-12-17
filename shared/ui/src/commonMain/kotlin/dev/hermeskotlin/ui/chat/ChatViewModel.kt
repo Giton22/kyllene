@@ -323,7 +323,7 @@ class ChatViewModel(
     private var readPositionJob: Job? = null
     private var readTail: Triple<String, String, Double>? = null
 
-    /** The open chat's gateway may keep a read watermark for it (`last_read_at` set, zero included), so reading it is sent there. */
+    /** Whether reaching the latest message should also mark the chat read on the gateway. */
     private var readTracked = false
 
     /** The open chat's position has been read for this opening, so [readTracked] is known. */
@@ -349,8 +349,8 @@ class ChatViewModel(
             } else null
             val shared = answer?.value?.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
             if (target != owner) return@launch
-            // Only a clear answer without one (an untracked chat) is left alone; an unknown one is sent.
-            readTracked = answer == null || shared != null
+            // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
+            readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
             _readPosition.value = ChatReadPosition(owner, shared?.takeIf { it > 0 } ?: fallback)
         }
@@ -374,8 +374,7 @@ class ChatViewModel(
             seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
             val stillAtIt = session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail
             if (target == owner && readTail == tail && shown.value && stillAtIt) holdCaughtUp(caughtUp)
-            // The protocol only supports read-now, not an arbitrary timestamp or partial-read cursor. A gateway that
-            // keeps no watermark for the chat has nothing to clear.
+            // The protocol only supports read-now, not an arbitrary timestamp or partial-read cursor.
             if (tracked && target == owner && shown.value) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile)
         }
     }

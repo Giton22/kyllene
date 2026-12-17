@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.sessions
 
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.network.apiCall
 import dev.hermeskotlin.core.network.map
 import io.ktor.client.HttpClient
@@ -17,6 +18,10 @@ import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -136,7 +141,15 @@ class SessionsApi(private val client: HttpClient) {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}")) {
             profile?.let { parameter("profile", it) }
         }
-    }.map { it.body<SessionTotals>() }
+    }.map {
+        val row = it.body<JsonObject>()
+        val totals = HermesJson.decodeFromJsonElement<SessionTotals>(row)
+        // Older gateways omit the field. Only an explicit null means tracking can start here.
+        val source = (row["source"] as? JsonPrimitive)?.content?.trim()?.lowercase()
+        if (row["last_read_at"] == JsonNull && source in LOCAL_SOURCES && source !in MACHINE_SOURCES) {
+            totals.copy(canStartReadTracking = true)
+        } else totals
+    }
 
     /** Sets a title; an empty [title] clears it. Titles are unique per profile, so a clash is a 400 with a message. */
     suspend fun rename(url: GatewayUrl, sessionId: String, title: String, profile: String? = null): ApiResult<Unit> =
