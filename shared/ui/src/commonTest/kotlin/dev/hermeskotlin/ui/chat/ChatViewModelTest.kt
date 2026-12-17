@@ -1068,14 +1068,20 @@ class ChatViewModelTest {
     }
 
     /** A chat with a prompt at 1100 and a reply at 1300; the detail route answers [detail], PATCHes go to [writes]. */
-    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>, pending: () -> CompletableDeferred<Unit>? = { null }) =
-        viewModel(seenStore = seen, readState = { request ->
+    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>,
+        snapshot: CompletableDeferred<Unit>? = null, pending: () -> CompletableDeferred<Unit>? = { null }) =
+        viewModel(seenStore = seen, answer = {
+            if (it == "session.resume") """{"session_id":"s1","running":false}""" else null
+        }, readState = { request ->
             when {
                 request.url.encodedPath.endsWith("/messages") -> respond(
                     """{"session_id":"s1","messages":[{"id":1,"role":"user","content":"Hello","timestamp":1100},{"id":2,"role":"assistant","content":"Reply","timestamp":1300}]}""",
                     HttpStatusCode.OK, json,
                 )
-                request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath.endsWith("/mutation-snapshot") -> {
+                    snapshot?.await()
+                    respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                }
                 request.method == HttpMethod.Patch -> {
                     writes += request.url.encodedPath
                     respond("{}", HttpStatusCode.OK, json)
@@ -1134,6 +1140,38 @@ class ChatViewModelTest {
             runCurrent()
             assertEquals(if (expected) listOf("/api/sessions/s1") else emptyList(), writes, detail)
             assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"), detail)
+        }
+    }
+
+    @Test
+    fun aNewTurnWhileSavingTheReadIsNotMarkedRead() = runTest(dispatcher) {
+        for (delaySnapshot in listOf(true, false)) {
+            val release = CompletableDeferred<Unit>()
+            val backing = InMemoryKeyValueStore()
+            val seen = SeenStore(object : KeyValueStore by backing {
+                override suspend fun put(key: String, value: String) {
+                    if (!delaySnapshot) release.await()
+                    backing.put(key, value)
+                }
+            }) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, """{"source":"desktop","last_read_at":null}""", writes,
+                snapshot = release.takeIf { delaySnapshot })
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val chat = assertNotNull(host.session.value)
+            vm.readLatest(target, chat.state.value)
+            runCurrent()
+            socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            runCurrent()
+            assertTrue(chat.state.value.running)
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"))
+            assertTrue(writes.isEmpty(), "delaySnapshot=$delaySnapshot, writes=$writes")
         }
     }
 

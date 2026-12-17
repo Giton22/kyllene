@@ -162,8 +162,9 @@ class SessionsApi(private val client: HttpClient) {
         patch(url, sessionId, SessionPatch(archived = archived, profile = profile))
 
     /** Sets the gateway's read state (`last_read_at`), which every client shares; the chat's lineage follows. */
-    suspend fun setUnread(url: GatewayUrl, sessionId: String, unread: Boolean, profile: String? = null): ApiResult<Unit> =
-        patch(url, sessionId, SessionPatch(unread = unread, profile = profile))
+    suspend fun setUnread(url: GatewayUrl, sessionId: String, unread: Boolean, profile: String? = null,
+        stillCurrent: () -> Boolean = { true },
+    ): ApiResult<Unit> = patch(url, sessionId, SessionPatch(unread = unread, profile = profile), stillCurrent)
 
     /**
      * Changes several of a chat's fields in one call; null leaves a field as it is. The gateway sets the title
@@ -192,8 +193,8 @@ class SessionsApi(private val client: HttpClient) {
         }
 
     // A new title isn't sent again over a race: it could overwrite one another device just gave the chat.
-    private suspend fun patch(url: GatewayUrl, sessionId: String, body: SessionPatch): ApiResult<Unit> =
-        mutate(url, sessionId, body.profile, gone = ApiResult.Failed(404, GONE_MESSAGE), retry = body.title == null) { identity ->
+    private suspend fun patch(url: GatewayUrl, sessionId: String, body: SessionPatch, stillCurrent: () -> Boolean = { true }): ApiResult<Unit> =
+        mutate(url, sessionId, body.profile, gone = ApiResult.Failed(404, GONE_MESSAGE), retry = body.title == null, stillCurrent = stillCurrent) { identity ->
             client.patch(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}")) {
                 contentType(ContentType.Application.Json)
                 setBody(
@@ -219,6 +220,7 @@ class SessionsApi(private val client: HttpClient) {
         profile: String?,
         gone: ApiResult<Unit>,
         retry: Boolean = true,
+        stillCurrent: () -> Boolean = { true },
         send: suspend (MutationIdentity?) -> HttpResponse,
     ): ApiResult<Unit> {
         var result: ApiResult<Unit> = gone
@@ -242,6 +244,8 @@ class SessionsApi(private val client: HttpClient) {
                     else -> return read.map { }
                 }
             }
+            // The visible chat can advance while the snapshot (including a retry) is in flight.
+            if (!stillCurrent()) return ApiResult.Success(Unit)
             result = apiCall { send(identity) }.map { }
             if (identity == null || !result.lostRace()) return result.inWords()
         }

@@ -372,10 +372,12 @@ class ChatViewModel(
         val tracked = readTracked
         viewModelScope.launch {
             seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
-            val stillAtIt = session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail
-            if (target == owner && readTail == tail && shown.value && stillAtIt) holdCaughtUp(caughtUp)
-            // The protocol only supports read-now, not an arbitrary timestamp or partial-read cursor.
-            if (tracked && target == owner && shown.value) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile)
+            // Read-now would clear a newer turn too. Check again after local storage and the gateway snapshot.
+            fun stillAtEnd() = target == owner && readTail == tail && shown.value &&
+                session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail
+            if (!stillAtEnd()) return@launch
+            holdCaughtUp(caughtUp)
+            if (tracked) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
         }
     }
 
