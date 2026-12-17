@@ -145,8 +145,12 @@ class SessionsApi(private val client: HttpClient) {
         val row = it.body<JsonObject>()
         val totals = HermesJson.decodeFromJsonElement<SessionTotals>(row)
         // Older gateways omit the field. Only an explicit null means tracking can start here.
-        val source = (row["source"] as? JsonPrimitive)?.content?.trim()?.lowercase()
-        if (row["last_read_at"] == JsonNull && source in LOCAL_SOURCES && source !in MACHINE_SOURCES) {
+        // Resuming a bridge can change source to desktop while created_source retains its origin.
+        fun native(field: String): Boolean {
+            val source = (row[field] as? JsonPrimitive)?.content?.trim()?.lowercase()
+            return source in LOCAL_SOURCES && source !in MACHINE_SOURCES
+        }
+        if (row["last_read_at"] == JsonNull && native("source") && ("created_source" !in row || native("created_source"))) {
             totals.copy(canStartReadTracking = true)
         } else totals
     }
