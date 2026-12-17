@@ -150,7 +150,8 @@ class SessionsApi(private val client: HttpClient) {
             val source = (row[field] as? JsonPrimitive)?.content?.trim()?.lowercase()
             return source in LOCAL_SOURCES && source !in MACHINE_SOURCES
         }
-        if (row["last_read_at"] == JsonNull && native("source") && ("created_source" !in row || native("created_source"))) {
+        val origin = row["created_source"]
+        if (row["last_read_at"] == JsonNull && native("source") && (origin == null || origin == JsonNull || native("created_source"))) {
             totals.copy(canStartReadTracking = true)
         } else totals
     }
@@ -248,7 +249,7 @@ class SessionsApi(private val client: HttpClient) {
                     else -> return read.map { }
                 }
             }
-            // The visible chat can advance while the snapshot (including a retry) is in flight.
+            // An obsolete automatic read is a successful no-op, including after a retry snapshot.
             if (!stillCurrent()) return ApiResult.Success(Unit)
             result = apiCall { send(identity) }.map { }
             if (identity == null || !result.lostRace()) return result.inWords()

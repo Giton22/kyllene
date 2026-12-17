@@ -1148,7 +1148,7 @@ class ChatViewModelTest {
 
     @Test
     fun aPendingReadSurvivesAShareButStopsForNewTurnsOrBackgrounding() = runTest(dispatcher) {
-        for (event in listOf("share", "background", "turn")) for (delaySnapshot in listOf(true, false)) {
+        for (event in listOf("share", "background", "turn", "disconnect")) for (delaySnapshot in listOf(true, false)) {
             val release = CompletableDeferred<Unit>()
             val backing = InMemoryKeyValueStore()
             val seen = SeenStore(object : KeyValueStore by backing {
@@ -1170,6 +1170,7 @@ class ChatViewModelTest {
             runCurrent()
             when (event) {
                 "share" -> vm.open(target.copy(draft = ComposeDraft(text = "shared")))
+                "disconnect" -> connection.stop()
                 "background" -> vm.onScreen(false)
                 "turn" -> socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
             }

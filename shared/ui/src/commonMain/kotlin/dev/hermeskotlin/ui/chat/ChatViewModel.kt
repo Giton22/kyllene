@@ -358,7 +358,8 @@ class ChatViewModel(
 
     /** Called only once the initial placement has finished and the latest messages are visible. */
     fun readLatest(owner: ChatTarget, rendered: ChatState) {
-        if (target != owner || !shown.value || connectionState.value !is ConnectionState.Connected) return
+        val connected = connectionState.value
+        if (target != owner || !shown.value || connected !is ConnectionState.Connected) return
         if (!readResolved || _readPosition.value?.target != owner) return
         val state = session.value?.state?.value ?: return
         val id = rendered.storedSessionId?.takeIf { it == state.storedSessionId } ?: return
@@ -376,7 +377,8 @@ class ChatViewModel(
             fun stillAtEnd(): Boolean {
                 // A share joins the same opening. Reopening the chat replaces this marker.
                 if (readTail !== tail) return false
-                if (shown.value && session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail) return true
+                if (shown.value && connectionState.value === connected &&
+                    session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail) return true
                 readTail = null
                 return false
             }

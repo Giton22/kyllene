@@ -222,6 +222,29 @@ class SessionsApiTest {
     }
 
     @Test
+    fun aNativeFirstReadNeedsAnExplicitNullWatermarkButNotACreationSource() = runTest {
+        for ((row, expected) in listOf(
+            """{"source":"desktop","created_source":null,"last_read_at":null}""" to true,
+            """{"source":"desktop","last_read_at":null}""" to true,
+            """{"source":"desktop","created_source":null}""" to false,
+            """{"source":"desktop","created_source":"discord","last_read_at":null}""" to false,
+        )) {
+            val result = api { respond(row, HttpStatusCode.OK, json) }.totals(url, "s1")
+            assertEquals(expected, assertIs<ApiResult.Success<SessionTotals>>(result).value.canStartReadTracking, row)
+        }
+    }
+
+    @Test
+    fun aStaleReadSkipsTheWriteEvenOnRetry() = runTest {
+        for (allowed in 0..1) {
+            var writes = 0
+            val api = writesApi { writes++; respond("""{"detail":"revision_conflict"}""", HttpStatusCode.Conflict, json) }
+            api.setUnread(url, "s1", unread = false) { writes < allowed }
+            assertEquals(allowed, writes)
+        }
+    }
+
+    @Test
     fun theGatewaysReadStateIsReadAndWritten() = runTest {
         var body: String? = null
         val api = writesApi { request ->
