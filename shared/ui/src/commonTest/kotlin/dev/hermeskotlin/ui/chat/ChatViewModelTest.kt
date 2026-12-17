@@ -1144,8 +1144,8 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aNewTurnWhileSavingTheReadIsNotMarkedRead() = runTest(dispatcher) {
-        for (delaySnapshot in listOf(true, false)) {
+    fun aPendingReadChecksForNewTurnsAndResumesAfterBackgrounding() = runTest(dispatcher) {
+        for (background in listOf(true, false)) for (delaySnapshot in listOf(true, false)) {
             val release = CompletableDeferred<Unit>()
             val backing = InMemoryKeyValueStore()
             val seen = SeenStore(object : KeyValueStore by backing {
@@ -1165,13 +1165,19 @@ class ChatViewModelTest {
             val chat = assertNotNull(host.session.value)
             vm.readLatest(target, chat.state.value)
             runCurrent()
-            socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            if (background) vm.onScreen(false) else socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
             runCurrent()
-            assertTrue(chat.state.value.running)
+            assertEquals(!background, chat.state.value.running)
             release.complete(Unit)
             runCurrent()
             assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"))
             assertTrue(writes.isEmpty(), "delaySnapshot=$delaySnapshot, writes=$writes")
+            if (background) {
+                vm.onScreen(true)
+                repeat(2) { vm.readLatest(target, chat.state.value) }
+                runCurrent()
+                assertEquals(listOf("/api/sessions/s1"), writes, "delaySnapshot=$delaySnapshot")
+            }
         }
     }
 

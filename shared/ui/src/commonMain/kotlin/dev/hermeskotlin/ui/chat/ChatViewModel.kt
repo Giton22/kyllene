@@ -373,8 +373,13 @@ class ChatViewModel(
         viewModelScope.launch {
             seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
             // Read-now would clear a newer turn too. Check again after local storage and the gateway snapshot.
-            fun stillAtEnd() = target == owner && readTail == tail && shown.value &&
-                session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail
+            fun stillAtEnd(): Boolean {
+                // Only this pending read may release its marker, even if the same chat was reopened.
+                if (target != owner || readTail !== tail) return false
+                if (shown.value && session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail) return true
+                readTail = null
+                return false
+            }
             if (!stillAtEnd()) return@launch
             holdCaughtUp(caughtUp)
             if (tracked) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
