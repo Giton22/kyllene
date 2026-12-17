@@ -1144,8 +1144,8 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun aPendingReadChecksForNewTurnsAndResumesAfterBackgrounding() = runTest(dispatcher) {
-        for (background in listOf(true, false)) for (delaySnapshot in listOf(true, false)) {
+    fun aPendingReadSurvivesAShareButStopsForNewTurnsOrBackgrounding() = runTest(dispatcher) {
+        for (event in listOf("share", "background", "turn")) for (delaySnapshot in listOf(true, false)) {
             val release = CompletableDeferred<Unit>()
             val backing = InMemoryKeyValueStore()
             val seen = SeenStore(object : KeyValueStore by backing {
@@ -1165,14 +1165,18 @@ class ChatViewModelTest {
             val chat = assertNotNull(host.session.value)
             vm.readLatest(target, chat.state.value)
             runCurrent()
-            if (background) vm.onScreen(false) else socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            when (event) {
+                "share" -> vm.open(target.copy(draft = ComposeDraft(text = "shared")))
+                "background" -> vm.onScreen(false)
+                "turn" -> socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            }
             runCurrent()
-            assertEquals(!background, chat.state.value.running)
+            assertEquals(event == "turn", chat.state.value.running)
             release.complete(Unit)
             runCurrent()
             assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"))
-            assertTrue(writes.isEmpty(), "delaySnapshot=$delaySnapshot, writes=$writes")
-            if (background) {
+            assertEquals(if (event == "share") listOf("/api/sessions/s1") else emptyList(), writes, "$event, delaySnapshot=$delaySnapshot")
+            if (event == "background") {
                 vm.onScreen(true)
                 repeat(2) { vm.readLatest(target, chat.state.value) }
                 runCurrent()
