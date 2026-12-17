@@ -18,7 +18,14 @@ data class HistoryRequest(
 )
 
 @Serializable
-data class HistoryMessage(val id: String, val role: String, val text: String)
+data class HistoryMessage(
+    val id: String,
+    val role: String,
+    val text: String,
+    val replyThreadRow: Long? = null,
+    val replyThreadRoot: Long? = null,
+    val replyThreadCount: Int = 0,
+)
 
 /** The watch localizes these failures. Older watches can still display the fallback text. */
 enum class HistoryFailure(val fallback: String) {
@@ -61,13 +68,14 @@ class HistoryPager {
     var loading: Boolean = false
         private set
     private var pending: HistoryRequest? = null
+    var openThread: Long? = null
 
     fun begin(request: HistoryRequest) {
         pending = request
         loading = true
         val previous = page?.request
         if (previous == null || request.scope != previous.scope ||
-            request.browserScope != previous.browserScope || request.chatId != previous.chatId || request.botProfile != previous.botProfile) {
+            request.browserScope != previous.browserScope || (request.botProfile == null && request.chatId != previous.chatId) || request.botProfile != previous.botProfile) {
             page = HistoryPage(request)
         }
     }
@@ -79,7 +87,14 @@ class HistoryPager {
         page = when {
             previous == null -> response
             response.error != null -> previous.copy(error = response.error, failureCode = response.failureCode)
-            response.request.offset == 0 -> response
+            response.request.offset == 0 -> {
+                val root = openThread
+                if (root == null || response.chatId != previous.chatId) response else {
+                    val retained = previous.messages.filter { it.replyThreadRow == root || it.replyThreadRoot == root }
+                    val freshIds = response.messages.mapTo(HashSet()) { it.id }
+                    response.copy(messages = retained.filterNot { it.id in freshIds } + response.messages)
+                }
+            }
             response.chatId != previous.chatId -> HistoryPage(response.request, HistoryFailure.TranscriptChanged)
             else -> response.copy(messages = (response.messages + previous.messages).distinctBy { it.id })
         }
@@ -89,7 +104,7 @@ class HistoryPager {
     /** A reply or incoming call can adopt a different stored conversation without opening the picker. */
     fun select(scope: WatchScope?, chatId: String?, botProfile: String?): Boolean {
         val previous = pending ?: page?.request ?: return false
-        if (previous.scope == scope && previous.chatId == chatId && previous.botProfile == botProfile) return false
+        if (previous.scope == scope && (botProfile != null || previous.chatId == chatId) && previous.botProfile == botProfile) return false
         reset()
         return true
     }
@@ -102,5 +117,6 @@ class HistoryPager {
     fun reset() {
         cancelPending()
         page = null
+        openThread = null
     }
 }
