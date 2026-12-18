@@ -120,6 +120,9 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                         ),
                         delegationIds = if (it.name != DELEGATE_TOOL) it.delegationIds else delegationIds(payload?.get("result") ?: payload?.get("result_text")),
                         generatedImage = if (it.name != IMAGE_GENERATE_TOOL) null else GeneratedImage.from(payload?.get("result")),
+                        pluginResult = pluginResultId(payload?.get("result") ?: payload?.get("result_text"))?.let { id ->
+                            PluginResultRef(it.name, id)
+                        },
                         agentScreen = it.agentScreen ?: AgentScreen.from(it.name, payload?.get("args")),
                     )
                 })
@@ -824,6 +827,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                         tasks = if (call.name == DELEGATE_TOOL) delegatedTasks(call.arguments, result) else emptyList(),
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,
+                        pluginResult = pluginResultId(result)?.let { PluginResultRef(storedToolName(call.name, call.arguments), it) },
                         agentScreen = AgentScreen.from(call.name, call.arguments),
                         earlier = earlier,
                     )
