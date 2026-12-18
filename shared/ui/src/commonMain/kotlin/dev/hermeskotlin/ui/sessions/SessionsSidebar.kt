@@ -3767,7 +3767,8 @@ internal fun ChatFiltersSheet(
     onPinsFirst: (Boolean) -> Unit,
     onReset: () -> Unit,
 ) {
-    ActionSheet(visible = visible, onDismiss = onDismiss) {
+    // A centred dialog on the desktop and a sheet on a phone; ActionSheet's desktop menu is too narrow for the chips and switches.
+    BottomSheet(visible = visible, onDismiss = onDismiss) {
         SheetHeader(stringResource(Res.string.sessions_filter_sort))
         Column(Modifier.weight(1f, fill = false).verticalScrollWithBar().padding(horizontal = 18.dp)) {
             FilterGroup(stringResource(Res.string.sessions_sort_by)) {
