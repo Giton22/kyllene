@@ -1233,8 +1233,9 @@ class VoiceController(
             }
             return
         }
-        // The microphone would hear it.
+        // The microphone would hear it, and another screen's or window's reading too (the assistant called up over it).
         stopReading()
+        Readings.current?.takeIf { it !== this }?.stopReading()
         _dictation.value = DictationState(recording = true)
         val device = deviceDictation?.takeIf { engine == DictationEngine.Device && it.available() }
         dictating = device

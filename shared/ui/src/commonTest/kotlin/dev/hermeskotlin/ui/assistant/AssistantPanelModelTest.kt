@@ -24,6 +24,8 @@ import io.ktor.http.Url
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -101,6 +103,29 @@ class AssistantPanelModelTest {
         model.begin(expectText = false, expectScreenshot = false)
 
         assertEquals(first, model.session.value)
+        model.close()
+    }
+
+    /** Dictation is over, the turn hasn't started: the question waits on the screenshot and is still on its way. */
+    @Test
+    fun aQuestionWaitingOnTheScreenshotIsOnItsWay() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val model = model()
+        model.session.first { it != null }
+        model.phase.first { it == AssistantPhase.Ready }
+        model.begin(expectText = false, expectScreenshot = true)
+        model.setIncludeScreen(true)
+        model.composer.setTextAndPlaceCursorAtEnd("What's this?")
+
+        model.send()
+        runCurrent()
+        assertEquals(1, model.sending.value)
+        advanceTimeBy(1_000)
+        assertEquals(1, model.sending.value, "still waiting on the screenshot")
+        // The screenshot never comes: the question goes without it (here it can't: no socket) and is on its way no longer.
+        advanceTimeBy(2_000)
+        model.sending.first { it == 0 }
         model.close()
     }
 
