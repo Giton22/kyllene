@@ -33,6 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import io.ktor.client.request.header
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import kotlin.test.assertNull
 
 class GatewayFailureTest {
@@ -136,5 +137,17 @@ class GatewayFailureTest {
         // A 403 from Hermes itself says no more than its status.
         val hermes = call(MockEngine { respond("""{"detail":"Invalid host header"}""", HttpStatusCode.Forbidden, headersOf(HttpHeaders.ContentType, "application/json")) })
         assertNull(assertIs<ApiResult.Failed>(hermes).failure)
+    }
+
+    @Test
+    fun pangolinRedirectWithTokenSaysPangolinAccessBlocked() = runTest {
+        val redirect = headersOf(HttpHeaders.Location, "https://pangolin.example.com/auth")
+        val engine = MockEngine { respond("", HttpStatusCode.Found, redirect) }
+        val without = assertIs<ApiResult.Failed>(call(engine))
+        assertNull(without.failure)
+        val with = apiCall {
+            createHttpClient(engine).get("https://home.example.ts.net/api/status") { header(PANGOLIN_ACCESS_TOKEN_ID, "p-id") }
+        }
+        assertEquals(GatewayFailure.PangolinAccessBlocked(302), assertIs<ApiResult.Failed>(with).failure)
     }
 }

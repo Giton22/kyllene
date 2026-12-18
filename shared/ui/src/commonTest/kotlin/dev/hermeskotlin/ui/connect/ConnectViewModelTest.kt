@@ -8,6 +8,9 @@ import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.gateway.ProbeResult
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
@@ -170,6 +173,63 @@ class ConnectViewModelTest {
         vm.testConnection()
         awaitResult(vm)
         assertEquals("id.access", seen.single().headers[CF_ACCESS_CLIENT_ID])
+    }
+
+    @Test
+    fun pangolinAccessTokenIsSavedForTheHostAndSentWithTheProbe() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.pangolinAccessTokenId.setTextAndPlaceCursorAtEnd(" p-id ")
+        vm.pangolinAccessTokenSecret.setTextAndPlaceCursorAtEnd("p-secret")
+        vm.testConnection()
+        awaitResult(vm)
+        assertEquals(PangolinAccessToken("p-id", "p-secret"), access.getPangolin("hermes.example.com"))
+        assertEquals("p-id", seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
+        assertEquals("p-secret", seen.single().headers[PANGOLIN_ACCESS_TOKEN])
+        assertTrue(vm.pangolinSaved.value)
+        assertEquals("", vm.pangolinAccessTokenSecret.text.toString(), "the secret doesn't linger on screen")
+    }
+
+    @Test
+    fun aSavedPangolinTokenShowsForItsAddressAndCanBeForgotten() = runTest(dispatcher) {
+        access.setPangolin("hermes.example.com", PangolinAccessToken("p-id", "p-secret"))
+        val vm = viewModel()
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.onUrlEdited()
+        assertTrue(vm.pangolinSaved.value)
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://other.example.com")
+        vm.onUrlEdited()
+        assertFalse(vm.pangolinSaved.value)
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.onUrlEdited()
+        vm.forgetPangolinAccessToken()
+        assertFalse(vm.pangolinSaved.value)
+        assertNull(access.getPangolin("hermes.example.com"))
+    }
+
+    @Test
+    fun halfAPangolinTokenIsAnErrorWithoutProbing() = runTest(dispatcher) {
+        val vm = viewModel()
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.pangolinAccessTokenId.setTextAndPlaceCursorAtEnd("p-id")
+        vm.testConnection()
+        assertNotNull(vm.state.value.pangolinError)
+        assertNull(access.getPangolin("hermes.example.com"))
+        assertEquals(emptyList(), seen)
+    }
+
+    @Test
+    fun blankPangolinFieldsKeepTheSavedToken() = runTest(dispatcher) {
+        access.setPangolin("hermes.example.com", PangolinAccessToken("p-id", "p-secret"))
+        val vm = viewModel()
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.testConnection()
+        awaitResult(vm)
+        assertEquals("p-id", seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
+        assertEquals("p-secret", seen.single().headers[PANGOLIN_ACCESS_TOKEN])
     }
 
     @Test

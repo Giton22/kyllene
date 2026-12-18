@@ -46,6 +46,7 @@ class OfflineBannerTest {
         assertEquals(words(Res.string.app_failure_no_chat_route, host), failureWords(GatewayFailure.NoWebSocketRoute, host))
         assertEquals(words(Res.string.app_failure_forbidden, host), failureWords(GatewayFailure.Forbidden, host))
         assertEquals(words(Res.string.check_access_blocked, "403"), failureWords(GatewayFailure.AccessBlocked(403, tokenSent = false), host))
+        assertEquals(words(Res.string.check_pangolin_token_refused, "302"), failureWords(GatewayFailure.PangolinAccessBlocked(302), host))
         assertEquals(words(Res.string.app_failure_ticket_rejected, host), failureWords(GatewayFailure.TicketRejected, host))
         assertEquals(words(Res.string.app_failure_session_expired, host), failureWords(GatewayFailure.SessionExpired, host))
         assertEquals(words(Res.string.app_failure_no_response, host), failureWords(GatewayFailure.NoResponse, host))
@@ -73,6 +74,7 @@ class OfflineBannerTest {
         assertEquals(CheckNote.Kind.FixExactAddress, hint(GatewayFailure.Forbidden))
         assertEquals(CheckNote.Kind.FixAddAccessToken, hint(GatewayFailure.AccessBlocked(403, tokenSent = false)))
         assertEquals(CheckNote.Kind.FixCheckAccessToken, hint(GatewayFailure.AccessBlocked(403, tokenSent = true)))
+        assertEquals(CheckNote.Kind.FixCheckPangolinToken, hint(GatewayFailure.PangolinAccessBlocked(302)))
         assertEquals(CheckNote.Kind.FixAccessTokenOrProxy, hint(GatewayFailure.LoginRedirect))
         assertEquals(CheckNote.Kind.FixSignInAgain, hint(GatewayFailure.TicketRejected))
         // No network at all, the gateway's own error, or nothing more known: nothing to try but waiting.

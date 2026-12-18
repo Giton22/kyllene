@@ -73,6 +73,9 @@ sealed interface GatewayFailure {
      */
     data class AccessBlocked(val status: Int, val tokenSent: Boolean) : GatewayFailure
 
+    /** Pangolin stopped a request carrying a resource access token (answering [status]) before it reached Hermes. */
+    data class PangolinAccessBlocked(val status: Int) : GatewayFailure
+
     /** Turned away: a 403, or the dashboard's Host/Origin guard (4403). */
     data object Forbidden : GatewayFailure
 

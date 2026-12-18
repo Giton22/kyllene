@@ -15,14 +15,22 @@ import kotlinx.serialization.builtins.serializer
 @Serializable
 data class AccessToken(val clientId: String, val clientSecret: String)
 
+/** A Pangolin resource access token: lets the app through Pangolin without a browser login. */
+@Serializable
+data class PangolinAccessToken(
+    val pangolinAccessTokenId: String,
+    val pangolinAccessTokenSecret: String,
+)
+
 /**
- * The service tokens for gateways behind Cloudflare Access, by host, kept in the encrypted [KeyValueStore].
- * Access protects a hostname, so a token goes with every request to that host and to no other.
+ * The service tokens for gateways behind Cloudflare Access or Pangolin, by host, kept in the encrypted
+ * [KeyValueStore]. Access proxies protect a hostname, so a token goes with every request to that host and to no other.
  */
 class AccessTokens(private val store: KeyValueStore) {
 
     private val mutex = Mutex()
     private var cache: Map<String, AccessToken>? = null
+    private var pangolinCache: Map<String, PangolinAccessToken>? = null
 
     suspend fun get(host: String): AccessToken? = mutex.withLock { load()[accessHostKey(host)] }
 
@@ -31,10 +39,18 @@ class AccessTokens(private val store: KeyValueStore) {
         if (token == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to token)
     }
 
+    suspend fun getPangolin(host: String): PangolinAccessToken? = mutex.withLock { loadPangolin()[accessHostKey(host)] }
+
+    /** A null [token] forgets the host's Pangolin access token. */
+    suspend fun setPangolin(host: String, token: PangolinAccessToken?) = editPangolin { tokens ->
+        if (token == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to token)
+    }
+
     /** Forgets the tokens of every host not in [hosts], e.g. one tested but never signed in to. */
     suspend fun retainOnly(hosts: Collection<String>) {
         val keep = hosts.mapTo(HashSet(), ::accessHostKey)
         edit { tokens -> tokens.filterKeys { it in keep } }
+        editPangolin { tokens -> tokens.filterKeys { it in keep } }
     }
 
     private suspend fun edit(transform: (Map<String, AccessToken>) -> Map<String, AccessToken>) = mutex.withLock {
@@ -49,9 +65,23 @@ class AccessTokens(private val store: KeyValueStore) {
         ?: (store.get(KEY)?.let { runCatching { HermesJson.decodeFromString(SERIALIZER, it) }.getOrNull() } ?: emptyMap())
             .also { cache = it }
 
+    private suspend fun editPangolin(transform: (Map<String, PangolinAccessToken>) -> Map<String, PangolinAccessToken>) = mutex.withLock {
+        val tokens = loadPangolin()
+        val next = transform(tokens)
+        if (next == tokens) return@withLock
+        if (next.isEmpty()) store.remove(PANGOLIN_KEY) else store.put(PANGOLIN_KEY, HermesJson.encodeToString(PANGOLIN_SERIALIZER, next))
+        pangolinCache = next
+    }
+
+    private suspend fun loadPangolin(): Map<String, PangolinAccessToken> = pangolinCache
+        ?: (store.get(PANGOLIN_KEY)?.let { runCatching { HermesJson.decodeFromString(PANGOLIN_SERIALIZER, it) }.getOrNull() } ?: emptyMap())
+            .also { pangolinCache = it }
+
     private companion object {
         const val KEY = "cf_access_tokens.v1"
+        const val PANGOLIN_KEY = "pangolin_access_tokens.v1"
         val SERIALIZER = MapSerializer(String.serializer(), AccessToken.serializer())
+        val PANGOLIN_SERIALIZER = MapSerializer(String.serializer(), PangolinAccessToken.serializer())
     }
 }
 
@@ -59,20 +89,30 @@ class AccessTokens(private val store: KeyValueStore) {
 fun accessHostKey(host: String): String = host.lowercase().trim('[', ']').trimEnd('.')
 
 /**
- * Sends the host's Access service token on every gateway request, the `/api/ws` upgrade included. Only over
- * https/wss: Cloudflare Access is always TLS, and the secret must never cross a network in plain text.
+ * Sends the host's Cloudflare Access service token and/or Pangolin resource access token on every gateway
+ * request, the `/api/ws` upgrade included. Only over https/wss: access proxies are always TLS, and the secret
+ * must never cross a network in plain text.
  */
 fun cloudflareAccess(tokens: AccessTokens) = createClientPlugin("CloudflareAccess") {
     onRequest { request, _ ->
         if (!request.url.protocol.isSecure()) return@onRequest
-        val token = tokens.get(request.url.host) ?: return@onRequest
-        request.headers[CF_ACCESS_CLIENT_ID] = token.clientId
-        request.headers[CF_ACCESS_CLIENT_SECRET] = token.clientSecret
+        tokens.get(request.url.host)?.let { token ->
+            request.headers[CF_ACCESS_CLIENT_ID] = token.clientId
+            request.headers[CF_ACCESS_CLIENT_SECRET] = token.clientSecret
+        }
+        tokens.getPangolin(request.url.host)
+            ?.takeIf { it.pangolinAccessTokenId.isNotBlank() && it.pangolinAccessTokenSecret.isNotBlank() }
+            ?.let { token ->
+                request.headers[PANGOLIN_ACCESS_TOKEN_ID] = token.pangolinAccessTokenId
+                request.headers[PANGOLIN_ACCESS_TOKEN] = token.pangolinAccessTokenSecret
+            }
     }
 }
 
 const val CF_ACCESS_CLIENT_ID = "CF-Access-Client-Id"
 const val CF_ACCESS_CLIENT_SECRET = "CF-Access-Client-Secret"
+const val PANGOLIN_ACCESS_TOKEN_ID = "P-Access-Token-Id"
+const val PANGOLIN_ACCESS_TOKEN = "P-Access-Token"
 
 /** A redirect to the Cloudflare Access login page: Access stopped the request before it reached Hermes. */
 fun isAccessLoginRedirect(status: Int, location: String?): Boolean {
@@ -84,3 +124,10 @@ fun isAccessLoginRedirect(status: Int, location: String?): Boolean {
 /** Cloudflare itself answering 403 with its own page (not JSON from Hermes): Access turned the request down. */
 fun isCloudflareRefusal(status: Int, server: String?, isJson: Boolean): Boolean =
     status == 403 && !isJson && server.equals("cloudflare", ignoreCase = true)
+
+/**
+ * Pangolin rejecting a request that carried a resource access token: Pangolin answers 401 or redirects (302)
+ * to its login page before the request reaches Hermes.
+ */
+fun isPangolinRefusal(status: Int, pangolinTokenSent: Boolean): Boolean =
+    pangolinTokenSent && (status == 401 || status == 302)
