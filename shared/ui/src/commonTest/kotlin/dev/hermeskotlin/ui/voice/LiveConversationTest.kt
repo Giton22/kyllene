@@ -271,8 +271,7 @@ class LiveConversationTest {
         voice.stopChat()
     }
 
-    @Test
-    fun chatGptCallUsesFramelessControlsAndHandsTheResultBackToTheSameItem() = runTest {
+    private suspend fun TestScope.framelessCall(): Queued {
         val client = http("gpt-live", mutableListOf(), frameless = true)
         val socket = Socket()
         val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> socket }, backgroundScope)
@@ -284,6 +283,68 @@ class LiveConversationTest {
         val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope) { call }
         voice.startChat(session, gateway, "work")
         voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        return Queued(socket, session, call, voice)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFramelessHandoffWaitsForTheRestOfTheRequestAcrossAnAcknowledgement() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        call.receive("""{"type":"input_transcript.added","item":{"text":"Consulta el tiempo"}}""")
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        advanceTimeBy(800)
+        call.receive("""{"type":"output_transcript.added","item":{"text":"Vale"}}""")
+        call.receive("""{"type":"input_transcript.added","item":{"text":" en Madrid"}}""")
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(socket.submits.value.isEmpty())
+        val submit = socket.submits.first { it.isNotEmpty() }.single()["params"]!!.jsonObject
+        assertEquals("Consulta el tiempo en Madrid", submit["text"]!!.jsonPrimitive.content)
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFramelessHandoffBeforeAnyWordsNeverReplaysThePreviousRequest() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        fun handoff(id: String) = call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"$id"}}""")
+        handoff("d1")
+        advanceTimeBy(400)
+        assertTrue(socket.submits.value.isEmpty())
+        call.receive("""{"type":"input_transcript.added","item":{"text":"My agenda"}}""")
+        val first = socket.submits.first { it.isNotEmpty() }.single()["params"]!!.jsonObject
+        assertEquals("My agenda", first["text"]!!.jsonPrimitive.content)
+        socket.event("message.start")
+        socket.event("message.complete", """{"text":"No meetings.","status":"complete"}""")
+        call.sent.first { frames -> frames.any { it["channel"]?.jsonPrimitive?.content == "speakable" } }
+        call.receive("""{"type":"output_transcript.added","item":{"text":"No meetings."}}""")
+        handoff("d2")
+        advanceTimeBy(400)
+        assertEquals(1, socket.submits.value.size)
+        call.receive("""{"type":"input_transcript.added","item":{"text":"The weather"}}""")
+        val second = socket.submits.first { it.size == 2 }.last()["params"]!!.jsonObject
+        assertEquals("The weather", second["text"]!!.jsonPrimitive.content)
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFramelessHandoffWithoutUserWordsAsksForARepeatInsteadOfSubmitting() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        call.receive("""{"type":"output_transcript.added","item":{"text":"Okay"}}""")
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        advanceTimeBy(8_500)
+        runCurrent()
+        assertTrue(socket.submits.value.isEmpty())
+        val response = call.sent.value.single { it["channel"]?.jsonPrimitive?.content == "speakable" }
+        assertEquals("d1", response["delegation_item_id"]!!.jsonPrimitive.content)
+        assertTrue("repeat" in response["content"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+        voice.stopChat()
+    }
+
+    @Test
+    fun chatGptCallUsesFramelessControlsAndHandsTheResultBackToTheSameItem() = runTest {
+        val (socket, _, call, voice) = framelessCall()
         voice.toggleMute()
         voice.toggleMute()
         assertEquals(listOf("input_audio.pause", "input_audio.resume"), call.sent.value.map { it["type"]!!.jsonPrimitive.content })
