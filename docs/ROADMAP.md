@@ -324,6 +324,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Foreground service that keeps the WS alive during long runs (a turn that ends as the service starts no longer stops it before it is in the foreground, which crashed the app)
 - [x] A quiet ongoing notification keeps the connection alive. On Android 16 and later an optional Live Update for Notifications anywhere users follows running chats on the connected gateway, hands off when one finishes, and surfaces requests that need you.
 - [x] Local notifications: approval waiting, run finished; tapping one opens its chat
+- [x] Chat list filters and sorting, as Desktop has them: filter and sort sheet (sort by latest activity, oldest activity, newest chats, title A-Z or most messages; show All, Needs you, Running, Unread, Pinned or Drafts; source and model picks; pins first and hide scheduled switches; Reset), from the header on phones and the desktop, with the pinned chats and date buckets kept for the gateway's own order
 - [x] Session list filters Running and Needs you, with text labels for a waiting approval or question (tracked across chats this phone has opened), "Running" and "New reply" (read state kept per gateway and profile); a running chat shows under Running only, not Needs attention, and becomes a "New reply" once its turn ends unread
 - [x] Answer from the notification: approve/deny, clarify answers, inline reply to a finished turn (each asks for an unlock first)
 - [x] Notification toggles in Settings; permission asked on the first turn
