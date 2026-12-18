@@ -1068,14 +1068,20 @@ class ChatViewModelTest {
     }
 
     /** A chat with a prompt at 1100 and a reply at 1300; the detail route answers [detail], PATCHes go to [writes]. */
-    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>, pending: () -> CompletableDeferred<Unit>? = { null }) =
-        viewModel(seenStore = seen, readState = { request ->
+    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>,
+        snapshot: CompletableDeferred<Unit>? = null, pending: () -> CompletableDeferred<Unit>? = { null }) =
+        viewModel(seenStore = seen, answer = {
+            if (it == "session.resume") """{"session_id":"s1","running":false}""" else null
+        }, readState = { request ->
             when {
                 request.url.encodedPath.endsWith("/messages") -> respond(
                     """{"session_id":"s1","messages":[{"id":1,"role":"user","content":"Hello","timestamp":1100},{"id":2,"role":"assistant","content":"Reply","timestamp":1300}]}""",
                     HttpStatusCode.OK, json,
                 )
-                request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath.endsWith("/mutation-snapshot") -> {
+                    snapshot?.await()
+                    respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                }
                 request.method == HttpMethod.Patch -> {
                     writes += request.url.encodedPath
                     respond("{}", HttpStatusCode.OK, json)
@@ -1099,6 +1105,88 @@ class ChatViewModelTest {
         runCurrent()
 
         assertNull(assertNotNull(vm.readPosition.value).readUpTo)
+    }
+
+    @Test
+    fun readingToTheEndStartsSharedTrackingOnlyForNativeChats() = runTest(dispatcher) {
+        for ((detail, expected) in listOf(
+            """{"source":"desktop","last_read_at":null}""" to true,
+            """{"source":" CLI ","last_read_at":null}""" to true,
+            """{"source":"desktop","created_source":"custom-bridge","last_read_at":null}""" to false,
+            """{"source":"desktop","created_source":"api","last_read_at":null}""" to false,
+            """{"source":"desktop","created_source":" CLI ","last_read_at":null}""" to true,
+            """{"source":"desktop"}""" to false,
+            """{"source":"desktop","last_read_at":-1}""" to false,
+            """{"last_read_at":null}""" to false,
+            """{"source":"unknown","last_read_at":null}""" to false,
+            """{"source":"discord","created_source":"desktop","last_read_at":null}""" to false,
+            """{"source":"telegram","last_read_at":null}""" to false,
+            """{"source":"custom-bridge","last_read_at":null}""" to false,
+            """{"source":"cron","last_read_at":null}""" to false,
+            """{"source":"oneshot","last_read_at":null}""" to false,
+            """{"source":"discord","last_read_at":0}""" to true,
+            """{"source":"telegram","last_read_at":1200}""" to true,
+        )) {
+            val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, detail, writes)
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val loaded = assertNotNull(host.session.value).state.value
+            vm.readLatest(target, loaded.copy(messages = loaded.messages.dropLast(1)))
+            runCurrent()
+            assertTrue(writes.isEmpty(), detail)
+            repeat(2) { vm.readLatest(target, loaded) }
+            runCurrent()
+            assertEquals(if (expected) listOf("/api/sessions/s1") else emptyList(), writes, detail)
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"), detail)
+        }
+    }
+
+    @Test
+    fun aPendingReadSurvivesAShareButStopsForNewTurnsOrBackgrounding() = runTest(dispatcher) {
+        for (event in listOf("share", "background", "turn", "disconnect")) for (delaySnapshot in listOf(true, false)) {
+            val release = CompletableDeferred<Unit>()
+            val backing = InMemoryKeyValueStore()
+            val seen = SeenStore(object : KeyValueStore by backing {
+                override suspend fun put(key: String, value: String) {
+                    if (!delaySnapshot) release.await()
+                    backing.put(key, value)
+                }
+            }) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, """{"source":"desktop","last_read_at":null}""", writes,
+                snapshot = release.takeIf { delaySnapshot })
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val chat = assertNotNull(host.session.value)
+            vm.readLatest(target, chat.state.value)
+            runCurrent()
+            when (event) {
+                "share" -> vm.open(target.copy(draft = ComposeDraft(text = "shared")))
+                "disconnect" -> connection.stop()
+                "background" -> vm.onScreen(false)
+                "turn" -> socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            }
+            runCurrent()
+            assertEquals(event == "turn", chat.state.value.running)
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"))
+            assertEquals(if (event == "share") listOf("/api/sessions/s1") else emptyList(), writes, "$event, delaySnapshot=$delaySnapshot")
+            if (event == "background") {
+                vm.onScreen(true)
+                repeat(2) { vm.readLatest(target, chat.state.value) }
+                runCurrent()
+                assertEquals(listOf("/api/sessions/s1"), writes, "delaySnapshot=$delaySnapshot")
+            }
+        }
     }
 
     @Test
@@ -1460,6 +1548,22 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals("first\n\nlater", vm.composer.text.toString())
         assertEquals(listOf("one"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
+    fun cachedGalleryPicturesStayWithTheirGatewayAndProfile() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, "same-id", "Chat", profile = "work")
+        val source = "data:image/png;base64,AQID"
+        vm.open(first)
+        val bytes = assertNotNull(vm.loadMedia(source))
+        assertSame(bytes, vm.cachedMedia(source))
+        vm.open(first.copy(profile = "home"))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first.copy(gateway = SavedGateway("https://other.example")))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first)
+        assertSame(bytes, vm.cachedMedia(source))
     }
 
     @Test

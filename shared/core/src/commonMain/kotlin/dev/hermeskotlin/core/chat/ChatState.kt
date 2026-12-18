@@ -162,6 +162,8 @@ sealed interface ChatMessage {
         /** An accepted steer can only be replaced by a later stored row. */
         val steerAfter: Long? = null,
         val steerInTurn: Boolean = false,
+        /** Last known prompt row when this queued prompt started, before its own row was available. */
+        val queuedAfter: Long? = null,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
@@ -189,6 +191,8 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        /** Stored tool activity closed by an explicit silence marker on a gateway background delivery. */
+        val silentBackground: Boolean = false,
     ) : ChatMessage
 
     /**
