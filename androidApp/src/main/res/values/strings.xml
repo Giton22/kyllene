@@ -215,4 +215,10 @@
     <string name="notification_live_waiting">Needs you</string>
     <string name="notification_live_open">Open</string>
     <string name="notification_live_review">Review in chat</string>
+
+    <!-- The home screen widget, as the widget picker describes it -->
+    <string name="widget_description">New chat, Dictate and Call Hermes, and your gateways to switch to</string>
+    <!-- %1$s: the gateway's name, as the widget's buttons read it out -->
+    <string name="widget_gateway_in_use">%1$s, in use</string>
+    <string name="widget_gateway_switch">Switch to %1$s</string>
 </resources>

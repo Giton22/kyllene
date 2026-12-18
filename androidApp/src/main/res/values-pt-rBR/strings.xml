@@ -181,4 +181,9 @@
     <string name="notification_live_waiting">Precisa de você</string>
     <string name="notification_live_open">Abrir</string>
     <string name="notification_live_review">Revisar na conversa</string>
+
+    <!-- The home screen widget -->
+    <string name="widget_description">Nova conversa, Ditar e Ligar para Hermes, e seus Gateways para trocar</string>
+    <string name="widget_gateway_in_use">%1$s, em uso</string>
+    <string name="widget_gateway_switch">Mudar para %1$s</string>
 </resources>
