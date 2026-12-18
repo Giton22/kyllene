@@ -169,6 +169,8 @@ class JsonRpcClient(
      * which leaves it to a Desktop window and, once every client declined, ends the agent's wait at once.
      */
     private val answers: (String) -> Boolean = { true },
+    /** Who this app says it is on `client.capabilities` and `session.create`; see [ClientLabel]. */
+    val clientLabel: ClientLabel = ClientLabel(),
 ) {
     private val sendMutex = Mutex()
 
@@ -380,7 +382,10 @@ class JsonRpcClient(
             val readyPayload = payload as? JsonObject ?: JsonObject(emptyMap())
             scope.launch {
                 runCatching {
-                    val reply = request("client.capabilities", buildJsonObject { put("server_requests", true) }) as? JsonObject
+                    val reply = request("client.capabilities", buildJsonObject {
+                        put("server_requests", true)
+                        put("client", clientLabel.toJson())
+                    }) as? JsonObject
                     declinesNotShown = reply?.get("declines_not_shown")?.jsonPrimitive?.booleanOrNull == true
                 }
             }
