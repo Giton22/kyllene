@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.media.MediaApi
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.rooms.Room
 import dev.hermeskotlin.core.rooms.RoomLine
@@ -21,6 +22,8 @@ import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.MockRequestHandler
+import io.ktor.client.request.HttpRequestData
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -53,6 +56,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -110,7 +114,15 @@ class RoomsViewModelTest {
     /** What the user has seen in each room; shared by a test's view models, as the app's single store is. */
     private val seenStore = RoomSeenStore(InMemoryKeyValueStore())
 
-    private suspend fun viewModel(socket: RoomsGateway): RoomsViewModel {
+    /** The gateway's file routes, for bots' pictures: answers nothing unless a test says otherwise. */
+    private fun mediaApi(files: MockRequestHandler = { respond("", HttpStatusCode.NotFound) }): MediaApi {
+        val config = MockEngineConfig()
+        config.dispatcher = dispatcher
+        config.addHandler(files)
+        return MediaApi(createHttpClient(MockEngine(config), PersistentCookiesStorage(InMemoryKeyValueStore())))
+    }
+
+    private suspend fun viewModel(socket: RoomsGateway, media: MediaApi = mediaApi()): RoomsViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json) }
@@ -119,7 +131,7 @@ class RoomsViewModelTest {
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, CoroutineScope(dispatcher))
         connection.start(gateway.gatewayUrl)
         connection.state.first { it is ConnectionState.Connected }
-        return RoomsViewModel(RoomsApi(connection), connection, seenStore)
+        return RoomsViewModel(RoomsApi(connection), connection, seenStore, media)
     }
 
     /** The answers of a quiet room: empty state and log, whatever [roomId] is asked about. */
@@ -1194,5 +1206,43 @@ class RoomsViewModelTest {
         assertEquals(2, ids.size)
         assertEquals(ids[0], ids[1])
         assertEquals(ids[0], made?.roomId)
+    }
+
+    @Test
+    fun aBotsPictureIsReadThroughThatBotsProfileOnTheBoundGateway() = runTest(dispatcher) {
+        val asked = mutableListOf<HttpRequestData>()
+        val png = byteArrayOf(1, 2, 3)
+        val media = mediaApi { request ->
+            asked += request
+            respond(png, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png"))
+        }
+        val vm = viewModel(RoomsGateway(CoroutineScope(dispatcher)) { m, p -> attachmentReply(m, p) ?: "{}" }, media)
+        // No gateway bound yet: nothing to read it from.
+        assertNull(vm.loadMedia("ops", "/opt/data/out/chart.png"))
+        vm.bind(gateway.gatewayUrl)
+
+        assertTrue(png.contentEquals(vm.loadMedia("ops", "file:///opt/data/out/chart.png")))
+        val first = asked.single()
+        assertEquals("/api/fs/download", first.url.encodedPath)
+        assertEquals("/opt/data/out/chart.png", first.url.parameters["path"])
+        assertEquals("ops", first.url.parameters["profile"])
+
+        // Kept for the gallery and the viewer; another bot's same path is its own file.
+        vm.loadMedia("ops", "file:///opt/data/out/chart.png")
+        assertEquals(1, asked.size)
+        vm.loadMedia("scribe", "file:///opt/data/out/chart.png")
+        assertEquals(listOf("ops", "scribe"), asked.map { it.url.parameters["profile"] })
+
+        // A line with no bot to read it through asks for nothing.
+        assertNull(vm.loadMedia(null, "/opt/data/out/other.png"))
+        assertNull(vm.loadMedia(" ", "/opt/data/out/other.png"))
+        assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun aBotsPictureTheGatewayCantServeIsNull() = runTest(dispatcher) {
+        val vm = viewModel(RoomsGateway(CoroutineScope(dispatcher)) { m, p -> attachmentReply(m, p) ?: "{}" })
+        vm.bind(gateway.gatewayUrl)
+        assertNull(vm.loadMedia("ops", "/opt/data/out/missing.png"))
     }
 }
