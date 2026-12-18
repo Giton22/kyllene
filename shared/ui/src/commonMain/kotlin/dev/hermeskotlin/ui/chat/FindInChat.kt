@@ -35,6 +35,8 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.UnstyledTextField
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.caption
@@ -50,6 +52,45 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * A request to open Find in chat from outside the chat: its options menu (no [query]: the bar opens as it was) or a
+ * search of the chat list (the search's words, for the chat [sessionId] once it's the one open). Each request is new:
+ * the same words asked again open the bar again.
+ */
+class FindRequest(val sessionId: String? = null, val query: String? = null)
+
+/** Whether [request] opens the bar now: one not [taken] yet, for the chat open ([openId]) or for whichever is. */
+internal fun takesFindRequest(request: FindRequest?, taken: FindRequest?, openId: String?): Boolean =
+    request != null && request !== taken && (request.sessionId == null || request.sessionId == openId)
+
+/**
+ * Whether [request] still waits once [askedFor] is the chat asked for: a result's request is dropped when another chat,
+ * or a new one (no id), is asked for in its place. The options menu's is for whichever chat is open.
+ */
+internal fun keepsFindRequest(request: FindRequest?, askedFor: String?): Boolean =
+    request?.sessionId == null || request.sessionId == askedFor
+
+/**
+ * A chat the list's search found by what was said in it ([results] for [searchedFor]) opens with Find on those words;
+ * null otherwise. Not one found by its id or title (no [SessionSummary.role]), or in a tool's output or a system note,
+ * which Find doesn't look through: it would have nothing to show.
+ */
+internal fun searchFindRequest(searchedFor: String?, results: List<SessionSummary>?, sessionId: String): FindRequest? =
+    searchedFor?.trim()?.takeIf { words -> words.isNotEmpty() && results.orEmpty().any { it.id == sessionId && it.role in FINDABLE_ROLES } }
+        ?.let { FindRequest(sessionId, it) }
+
+/** The roles of the search hits whose words Find can show: what the person and the agent said. */
+private val FINDABLE_ROLES = setOf("user", "assistant")
+
+/** Whether Find loads the whole chat for [query]: not for one character, which would match nearly every message. */
+internal fun findLoadsWholeChat(query: String): Boolean = query.trim().length >= FIND_LOAD_MIN
+
+/** The fewest characters Find loads the whole chat for, as the chat list's search asks. */
+private const val FIND_LOAD_MIN = 2
+
+/** Whether Find needs older pages loaded first: not on a saved copy, which can't say what came before it. */
+internal fun wantsWholeChat(state: ChatState): Boolean = state.olderMessages && state.savedCopyAt == null
+
 /** The words of [message] that Find in chat looks through; none for what isn't said (tool rows, events). */
 internal fun findableText(message: ChatMessage): String = when (message) {
     is ChatMessage.User -> message.text
@@ -59,11 +100,18 @@ internal fun findableText(message: ChatMessage): String = when (message) {
     is ChatMessage.Event -> ""
 }
 
-/** The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. */
-internal fun findMatches(messages: List<ChatMessage>, query: String): List<Int> {
+/**
+ * The indexes of the [messages] that hold [query], ignoring case, oldest first; none for a blank query. With [everyWord]
+ * (the bar opened on a search result's words), when no message holds the words together, the ones that hold every word
+ * of it, as the chat list's search finds them.
+ */
+internal fun findMatches(messages: List<ChatMessage>, query: String, everyWord: Boolean = false): List<Int> {
     val needle = query.trim()
     if (needle.isEmpty()) return emptyList()
-    return messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
+    val together = messages.indices.filter { findableText(messages[it]).contains(needle, ignoreCase = true) }
+    val words = needle.split(WHITESPACE).filter { it.isNotEmpty() }
+    if (!everyWord || together.isNotEmpty() || words.size < 2) return together
+    return messages.indices.filter { i -> findableText(messages[i]).let { text -> words.all { text.contains(it, ignoreCase = true) } } }
 }
 
 /** Keeps [currentKey] when it is still in [matches], else falls back to the newest remaining match. */
@@ -71,6 +119,8 @@ internal fun resolveFoundMatch(matches: List<String>, currentKey: String?): Pair
     val index = matches.indexOf(currentKey)
     return if (index >= 0) currentKey to index else matches.lastOrNull() to matches.lastIndex
 }
+
+private val WHITESPACE = Regex("\\s+")
 
 /**
  * Hermes Desktop's Ctrl+F: a field over the conversation, "3 of 12", and the way between matches. Enter goes to
@@ -86,9 +136,11 @@ internal fun FindBar(
     onStep: (older: Boolean) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Takes the keyboard as it opens; a search result's bar doesn't, so the match isn't hidden under it. */
+    focusOnOpen: Boolean = true,
 ) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(Unit) { if (focusOnOpen) focus.requestFocus() }
     Row(
         modifier
             .fillMaxWidth()
