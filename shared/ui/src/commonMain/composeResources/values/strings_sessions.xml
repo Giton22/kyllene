@@ -545,4 +545,22 @@
     <string name="sessions_hub_subscription_usage_detail">Provider quotas and reset windows</string>
     <string name="sessions_subscription_empty">No quota windows available</string>
     <string name="sessions_subscription_empty_detail">Only providers with valid quota windows are listed.</string>
+    <string name="sessions_filter_sort">Filter and sort</string>
+    <string name="sessions_sort_by">Sort by</string>
+    <string name="sessions_sort_recent">Latest activity</string>
+    <string name="sessions_sort_oldest">Oldest activity</string>
+    <string name="sessions_sort_created">Newest chats</string>
+    <string name="sessions_sort_title">Title A-Z</string>
+    <string name="sessions_sort_messages">Most messages</string>
+    <string name="sessions_filter_unread">Unread</string>
+    <string name="sessions_filter_pinned">Pinned</string>
+    <string name="sessions_filter_drafts">Drafts</string>
+    <string name="sessions_filter_show">Show</string>
+    <string name="sessions_filter_source">Source</string>
+    <string name="sessions_filter_any_source">Any source</string>
+    <string name="sessions_filter_model">Model</string>
+    <string name="sessions_filter_any_model">Any model</string>
+    <string name="sessions_filter_pins_first">Pins first</string>
+    <string name="sessions_filter_hide_scheduled">Hide scheduled</string>
+    <string name="sessions_filter_reset">Reset</string>
 </resources>

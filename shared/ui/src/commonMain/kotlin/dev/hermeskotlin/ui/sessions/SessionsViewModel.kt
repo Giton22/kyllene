@@ -28,6 +28,7 @@ import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
+import dev.hermeskotlin.core.sessions.CRON_SOURCE
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.threads.ChatThread
@@ -100,6 +101,16 @@ data class SessionsUiState(
     val project: Project? = null,
     /** [project]'s chats; null while they load (or with no project picked). */
     val projectSessions: List<SessionSummary>? = null,
+    /** How the chats are ordered. */
+    val sort: ChatSort = ChatSort.Recent,
+    /** The chats narrowed to one source, or to any when null. */
+    val source: String? = null,
+    /** The chats narrowed to one model, or to any when null. */
+    val model: String? = null,
+    /** Leaves out the scheduled jobs' runs. */
+    val hideScheduled: Boolean = false,
+    /** The pinned chats sit first; off, they stay where the order puts them. */
+    val pinsFirst: Boolean = true,
 ) {
     /** The recent list as it shows: [project]'s chats, or every loaded chat. */
     val listed: List<SessionSummary> get() = if (project != null) projectSessions.orEmpty() else sessions
@@ -144,6 +155,9 @@ enum class AttentionFilter(val label: StringResource) {
     All(Res.string.sessions_filter_all),
     Running(Res.string.sessions_status_running),
     NeedsAttention(Res.string.sessions_filter_needs_you),
+    Unread(Res.string.sessions_filter_unread),
+    Pinned(Res.string.sessions_filter_pinned),
+    Drafts(Res.string.sessions_filter_drafts),
 }
 
 /**
@@ -243,6 +257,25 @@ class SessionsViewModel(
 
     fun setAttentionFilter(filter: AttentionFilter) {
         _attentionFilter.value = filter
+    }
+
+    fun setSort(sort: ChatSort) = _state.update { it.copy(sort = sort) }
+
+    fun setSource(source: String?) = _state.update { it.copy(source = source) }
+
+    fun setModel(model: String?) = _state.update { it.copy(model = model) }
+
+    /** Leaves out the scheduled jobs' runs; a source filter on cron goes with it, so the list can't end up empty. */
+    fun setHideScheduled(hide: Boolean) = _state.update {
+        it.copy(hideScheduled = hide, source = if (hide && it.source == CRON_SOURCE) null else it.source)
+    }
+
+    fun setPinsFirst(pins: Boolean) = _state.update { it.copy(pinsFirst = pins) }
+
+    /** Back to the gateway's own order and every chat, as a fresh list shows. */
+    fun resetListFilters() {
+        _attentionFilter.value = AttentionFilter.All
+        _state.update { it.copy(sort = ChatSort.Recent, source = null, model = null, hideScheduled = false, pinsFirst = true) }
     }
 
     private val _user = MutableStateFlow<AuthUser?>(null)
@@ -349,7 +382,8 @@ class SessionsViewModel(
         this.profile = profile
         bound.value = gateway.gatewayUrl to profile
         threadsRepo.bind(gateway.gatewayUrl, profile)
-        _state.value = SessionsUiState()
+        // The order picked stays across a gateway or profile; the source and model filters were of the old list.
+        _state.value = SessionsUiState(sort = _state.value.sort, pinsFirst = _state.value.pinsFirst)
         savedShownAt = null
         // The last list's projects mean nothing here; ask afresh.
         projectsJob?.cancel()

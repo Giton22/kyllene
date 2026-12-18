@@ -530,4 +530,22 @@
     <string name="sessions_hub_subscription_usage_detail">Szolgáltatói keretek és visszaállítási időszakok</string>
     <string name="sessions_subscription_empty">Nincs elérhető keretidőszak</string>
     <string name="sessions_subscription_empty_detail">Csak az érvényes keretidőszakkal rendelkező szolgáltatók jelennek meg.</string>
+    <string name="sessions_filter_sort">Szűrés és rendezés</string>
+    <string name="sessions_sort_by">Rendezés</string>
+    <string name="sessions_sort_recent">Legutóbbi aktivitás</string>
+    <string name="sessions_sort_oldest">Legrégebbi aktivitás</string>
+    <string name="sessions_sort_created">Legújabb csevegések</string>
+    <string name="sessions_sort_title">Cím A-Z</string>
+    <string name="sessions_sort_messages">Legtöbb üzenet</string>
+    <string name="sessions_filter_unread">Olvasatlan</string>
+    <string name="sessions_filter_pinned">Kitűzött</string>
+    <string name="sessions_filter_drafts">Piszkozatok</string>
+    <string name="sessions_filter_show">Megjelenítés</string>
+    <string name="sessions_filter_source">Forrás</string>
+    <string name="sessions_filter_any_source">Bármely forrás</string>
+    <string name="sessions_filter_model">Modell</string>
+    <string name="sessions_filter_any_model">Bármely modell</string>
+    <string name="sessions_filter_pins_first">Kitűzöttek elöl</string>
+    <string name="sessions_filter_hide_scheduled">Ütemezettek elrejtése</string>
+    <string name="sessions_filter_reset">Visszaállítás</string>
 </resources>
