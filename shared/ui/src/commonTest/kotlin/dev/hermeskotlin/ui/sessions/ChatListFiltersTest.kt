@@ -103,7 +103,7 @@ class ChatListFiltersTest {
         val rows = listOf(telegram, cli, otherModel)
 
         assertEquals(listOf("t", "o"), rows.filter { it.matchesList(ChatListScope(source = "telegram")) }.map { it.id })
-        assertEquals(listOf("o", "c"), rows.filter { it.matchesList(ChatListScope(model = "model-b")) }.map { it.id })
+        assertEquals(listOf("c", "o"), rows.filter { it.matchesList(ChatListScope(model = "model-b")) }.map { it.id })
         assertEquals(listOf("o"), rows.filter { it.matchesList(ChatListScope(source = "telegram", model = "model-b")) }.map { it.id })
         assertTrue(rows.all { it.matchesList(ChatListScope()) })
         assertFalse(ChatListScope().active)
