@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.composables.icons.lucide.AlarmClock
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
@@ -67,8 +68,10 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.*
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.MarkdownText
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
@@ -88,7 +91,10 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 
 /** Completed tools read like the other disclosures in the reply. The list itself is a flat timeline. */
 @Composable
-internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false) {
+internal fun Tools(
+    tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false,
+    routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
+) {
     var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
@@ -111,11 +117,21 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-                icons.forEach { ToolKindIcon(it) }
+            val name = routine?.name
+            if (name != null) {
+                UnstyledIcon(Lucide.AlarmClock, null, Modifier.size(16.dp), tint = Theme[colors][textMuted])
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                    icons.forEach { ToolKindIcon(it) }
+                }
             }
             Text(
-                pluralStringResource(if (silent) Res.plurals.chat_silent_tools else Res.plurals.chat_tools_ran, tools.size, tools.size),
+                when {
+                    name != null -> pluralStringResource(Res.plurals.chat_silent_routine_tools, tools.size, name, tools.size)
+                    silent -> pluralStringResource(Res.plurals.chat_silent_tools, tools.size, tools.size)
+                    else -> pluralStringResource(Res.plurals.chat_tools_ran, tools.size, tools.size)
+                },
+                modifier = Modifier.weight(1f, fill = false),
                 style = Theme[typography][caption],
                 color = Theme[colors][textSecondary],
             )
@@ -130,17 +146,24 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
             )
         }
         if (expanded) {
+            routine?.body?.takeIf { it.isNotBlank() }?.let { MarkdownText(it) }
+            if (!reasoning.isNullOrBlank()) Reasoning(reasoning, streaming = false)
             val limit = if (inlineDetails) tools.size else INLINE_TOOL_LIMIT
-            val visibleCalls = tools.takeLast(limit)
-            // Keep each visible call's offset relative to the first call in the turn.
-            val offsets = remember(tools, limit) { toolTimelineOffsets(tools).takeLast(limit) }
-            val showOffsets = offsets.any { it != null }
-            visibleCalls.forEachIndexed { index, tool ->
+            // Keep early failures in a silent summary, with offsets measured from the first call.
+            val visible = remember(tools, limit, silent) {
+                tools.indices.filter { it >= tools.size - limit || (silent && tools[it].failed) }
+            }
+            val offsets = remember(tools) { toolTimelineOffsets(tools) }
+            val showOffsets = visible.any { offsets[it] != null }
+            visible.forEachIndexed { index, position ->
+                val tool = tools[position]
+                val hasPrevious = visible.getOrNull(index - 1) == position - 1
+                val hasNext = visible.getOrNull(index + 1) == position + 1
                 key(tool.id) {
                     if (inlineDetails) {
-                        InlineTranscriptToolRow(tool, messageKey, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex)
+                        InlineTranscriptToolRow(tool, messageKey, offsets[position], showOffsets, hasPrevious, hasNext)
                     } else {
-                        ToolTimelineRow(tool, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex) {
+                        ToolTimelineRow(tool, offsets[position], showOffsets, hasPrevious, hasNext) {
                             if (openToolDetails != null) openToolDetails(messageKey, tool.id)
                             else selectedToolId = tool.id
                         }

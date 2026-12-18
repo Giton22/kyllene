@@ -193,6 +193,8 @@ sealed interface ChatMessage {
         val commentary: List<String> = emptyList(),
         /** Stored tool activity closed by an explicit silence marker on a gateway background delivery. */
         val silentBackground: Boolean = false,
+        // The delivery stays in history even when the timeline shows it together with its tools.
+        val silentRoutine: ChatMessage.Event? = null,
     ) : ChatMessage
 
     /**
