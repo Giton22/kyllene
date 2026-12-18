@@ -1656,7 +1656,7 @@ class SessionsViewModelTest {
         )
         vm.bind(gateway)
         vm.setVisible(true)
-        advanceUntilIdle()
+        runCurrent()
 
         val listed = vm.otherGateways.value
         assertEquals(listOf("Other"), listed.map { it.gateway.name })
@@ -1673,7 +1673,7 @@ class SessionsViewModelTest {
         val vm = viewModel(gateways = repo)
         vm.bind(gateway)
         vm.setVisible(true)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(emptyList(), vm.otherGateways.value)
         vm.setVisible(false)
     }
