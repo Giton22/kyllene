@@ -59,6 +59,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import androidx.compose.runtime.snapshots.Snapshot
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -1689,6 +1690,7 @@ class SessionsViewModelTest {
         )
         vm.bind(gateway)
         vm.query.edit { append("release") }
+        Snapshot.sendApplyNotifications()
         advanceTimeBy(400)
         runCurrent()
 
@@ -1698,6 +1700,7 @@ class SessionsViewModelTest {
 
         // Whatever the case typed.
         vm.query.edit { replace(0, length, "RELEASE") }
+        Snapshot.sendApplyNotifications()
         advanceTimeBy(400)
         runCurrent()
         assertEquals(listOf("c", "a"), vm.state.value.searchResults?.map { it.id })
@@ -1737,6 +1740,7 @@ class SessionsViewModelTest {
         vm.setVisible(true)
         runCurrent()
         vm.query.edit { append("design") }
+        Snapshot.sendApplyNotifications()
         advanceTimeBy(400)
         runCurrent()
 
