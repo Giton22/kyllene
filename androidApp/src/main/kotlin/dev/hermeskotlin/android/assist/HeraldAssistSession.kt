@@ -30,14 +30,18 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.hermeskotlin.android.HeraldActivity
+import dev.hermeskotlin.android.HermesApplication
 import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.ChatNotifications
+import dev.hermeskotlin.android.notify.PhoneCallActivity
+import dev.hermeskotlin.android.notify.VoiceCallKeeper
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.ui.assistant.AssistantPanel
 import dev.hermeskotlin.ui.assistant.AssistantPanelModel
+import dev.hermeskotlin.ui.voice.isVoiceChatActiveOrStarting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,6 +72,9 @@ class HeraldAssistSession(context: Context) :
     private val work = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var model: AssistantPanelModel
     private val microphone = mutableStateOf(false)
+
+    /** Entry action resolved for the current invocation; disables the panel window in direct-voice mode. */
+    private var currentAction: AssistantEntryAction = AssistantEntryAction.ShowPanel
 
     /** This call-up's screenshot at full size, to cut circled parts from. */
     @Volatile private var screenshot: Bitmap? = null
@@ -115,33 +122,62 @@ class HeraldAssistSession(context: Context) :
         }
     }
 
+    /**
+     * Resolves the entry mode synchronously before Android draws the assistant window, disabling the
+     * session UI when handing off directly to a voice conversation or revealing an active call.
+     */
+    override fun onPrepareShow(args: Bundle?, showFlags: Int) {
+        super.onPrepareShow(args, showFlags)
+        currentAction = resolveAction(args)
+        setUiEnabled(currentAction == AssistantEntryAction.ShowPanel)
+    }
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        // Read on every show: it may have just been allowed, which is why the panel came back.
-        microphone.value = microphoneAllowed()
-        if (args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true) {
-            model.resume()
-        } else {
-            screenshot = null
-            model.begin(
-                expectText = showFlags and SHOW_WITH_ASSIST != 0,
-                expectScreenshot = showFlags and SHOW_WITH_SCREENSHOT != 0,
-            )
+        val action = resolveAction(args)
+        currentAction = action
+        when (action) {
+            AssistantEntryAction.ShowPanel -> {
+                // Read on every show: it may have just been allowed, which is why the panel came back.
+                microphone.value = microphoneAllowed()
+                if (args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true) {
+                    model.resume()
+                } else {
+                    screenshot = null
+                    model.begin(
+                        expectText = showFlags and SHOW_WITH_ASSIST != 0,
+                        expectScreenshot = showFlags and SHOW_WITH_SCREENSHOT != 0,
+                    )
+                }
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+                get<AppVisibility>().assistantShown(true)
+            }
+            AssistantEntryAction.RevealActiveCall -> {
+                revealActiveCall()
+                finish()
+            }
+            AssistantEntryAction.StartFreshVoiceChat -> {
+                launchFreshVoiceChat()
+                finish()
+            }
         }
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        get<AppVisibility>().assistantShown(true)
     }
 
     override fun onHide() {
         super.onHide()
         get<AppVisibility>().assistantShown(false)
-        model.voice.cancelDictation()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        if (currentAction == AssistantEntryAction.ShowPanel) {
+            model.voice.cancelDictation()
+            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
+        }
     }
 
     // The one-structure form: Android calls it for the app in front on every version Herald runs on.
     @Deprecated("Superseded by onHandleAssist(AssistState) on API 29, which calls this for the app in front")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
+        if (currentAction != AssistantEntryAction.ShowPanel) return
         // Taken now, on arrival: by the time the walk is done the user may have called the assistant up again.
         val callUp = model.callUp
         if (structure == null) {
@@ -156,6 +192,7 @@ class HeraldAssistSession(context: Context) :
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
+        if (currentAction != AssistantEntryAction.ShowPanel) return
         this.screenshot = screenshot
         val callUp = model.callUp
         if (screenshot == null) {
@@ -180,6 +217,43 @@ class HeraldAssistSession(context: Context) :
         work.cancel()
         store.clear()
         super.onDestroy()
+    }
+
+    /** Resolves the entry action synchronously using in-memory settings or the cold-start SharedPreferences mirror. */
+    private fun resolveAction(args: Bundle?): AssistantEntryAction {
+        val mode = get<SettingsStore>().settings.value?.assistantLaunch
+            ?: parseAssistantLaunch(context.getSharedPreferences(PREF_WINDOW_NAME, Context.MODE_PRIVATE).getString(KEY_ASSISTANT_LAUNCH, null))
+        val activeCall = get<VoiceCallKeeper>().holding || isVoiceChatActiveOrStarting() || PhoneCallActivity.isActive
+        return decideAssistantEntry(
+            isResume = args?.getBoolean(HeraldAssistService.EXTRA_RESUME) == true,
+            mode = mode,
+            activeVoiceCall = activeCall,
+        )
+    }
+
+    /** Brings an already-active voice call forward without creating a new chat or restarting audio. */
+    private fun revealActiveCall() {
+        val target = if (PhoneCallActivity.isActive) PhoneCallActivity::class.java else HeraldActivity::class.java
+        val intent = Intent(context, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        startActivityFromAssist(intent)
+    }
+
+    /** Hands off to [HeraldActivity] to open a fresh chat in the active profile and start voice automatically. */
+    private fun launchFreshVoiceChat() {
+        (context.applicationContext as? HermesApplication)?.pendingAssistantFreshVoice = true
+        val intent = Intent(context, HeraldActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(HeraldActivity.EXTRA_ASSISTANT_FRESH_VOICE, true)
+        startActivityFromAssist(intent)
+    }
+
+    /**
+     * Prefer [Context.startActivity] (same path as [openInHerald] and notifications) so the
+     * `singleTask` [HeraldActivity] reliably receives `onNewIntent` with extras even when originally
+     * launched via its `MainActivity` launcher alias; fall back to [startAssistantActivity] if restricted.
+     */
+    private fun startActivityFromAssist(intent: Intent) {
+        runCatching { context.startActivity(intent) }.onFailure { startAssistantActivity(intent) }
     }
 
     private fun microphoneAllowed() =

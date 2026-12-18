@@ -126,6 +126,11 @@
     <string name="settings_suggestions_install_row">在网关上安装 Next Prompt</string>
     <string name="settings_dictation">听写</string>
     <string name="settings_dictation_detail">输入框中的麦克风，用说话代替打字。关闭后，模型名称有更多空间。</string>
+    <string name="settings_assistant_launch">数字助手</string>
+    <string name="settings_assistant_launch_panel">在当前应用上方打开助手面板，可附带屏幕内容。</string>
+    <string name="settings_assistant_launch_voice">立即开始新的语音对话，或回到正在进行的语音对话。</string>
+    <string name="settings_assistant_mode_panel">面板</string>
+    <string name="settings_assistant_mode_voice">语音对话</string>
     <string name="settings_dictate_with">听写方式</string>
     <string name="settings_dictate_device">手机的语音识别边听边写。手机没有语音识别时改用网关。</string>
     <string name="settings_dictate_gateway">在你说完后，由网关上该配置的语音转文字处理。</string>

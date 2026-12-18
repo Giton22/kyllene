@@ -48,6 +48,9 @@ enum class DraftStart {
     /** A voice conversation (`hermes://voice-chat`). */
     VoiceChat,
 
+    /** A fresh voice conversation started from the Android assistant, ignoring saved call targets. */
+    FreshVoiceChat,
+
     /** The text goes out as the first prompt once the chat is connected (the desktop's quick entry). */
     Send,
 
@@ -80,6 +83,11 @@ class ChatLinks {
     /** Opens a new chat that starts with [draft]. */
     fun newChat(draft: ComposeDraft = ComposeDraft()) {
         _pending.value = ChatLink(storedSessionId = null, title = null, draft = draft)
+    }
+
+    /** Opens a fresh chat in the active gateway and profile and starts a voice conversation immediately. */
+    fun startFreshVoiceChat() {
+        _pending.value = ChatLink(storedSessionId = null, title = null, draft = ComposeDraft(start = DraftStart.FreshVoiceChat))
     }
 
     /** Opens [bot]'s permanent chat with [draft] (shared from another app) added to its composer. */
