@@ -14,7 +14,11 @@ import dev.hermeskotlin.core.sessions.CaughtUp
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.rpc.RpcTransport
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.profiles.ProfileStore
+import io.ktor.http.Cookie
+import io.ktor.http.Url
 import dev.hermeskotlin.core.media.MediaApi
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.profiles.ProfilesApi
@@ -50,6 +54,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -111,6 +116,9 @@ class SessionsViewModelTest {
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
         beforeList: suspend () -> Unit = {},
         accountName: suspend (String) -> String = { "Me" },
+        /** The saved gateways, when another one is signed in beside the bound gateway. */
+        gateways: GatewayRepository? = null,
+        profileStore: ProfileStore? = null,
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -168,6 +176,8 @@ class SessionsViewModelTest {
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
             cache,
             MediaApi(client),
+            gateways = gateways,
+            profileStore = profileStore,
         )
     }
 
@@ -1614,5 +1624,57 @@ class SessionsViewModelTest {
         assertEquals(null, RowStatus().readMark(open = "open" in chatsBeingRead("open", emptySet())))
         assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
         assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
+    }
+
+    @Test
+    fun theOtherSignedInGatewaysChatsAreListedBesideTheBoundOnes() = runTest(dispatcher) {
+        val other = SavedGateway("https://other.example.ts.net", name = "Other")
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(other)
+        repo.save(gateway)
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        cookies.addCookie(Url(other.url + "/api"), Cookie(name = "hermes_session_at", value = "x", domain = "other.example.ts.net", path = "/"))
+        val client = createHttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = this@SessionsViewModelTest.dispatcher
+            addHandler { request ->
+                when {
+                    request.url.host == "other.example.ts.net" && request.url.encodedPath == "/api/sessions" ->
+                        respond("""{"sessions":[{"id":"c","title":"Other chat","last_active":1100.0}],"total":1}""", HttpStatusCode.OK, json)
+                    else -> respond("""{"sessions":[{"id":"a","title":"Alpha","last_active":1200.0}],"total":1}""", HttpStatusCode.OK, json)
+                }
+            }
+        }), cookies)
+        val auth = AuthApi(client, cookies)
+        val connection = GatewayConnection(auth, { _, _ -> error("no socket") }, CoroutineScope(dispatcher))
+        val scope = CoroutineScope(dispatcher)
+        val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
+        val vm = SessionsViewModel(
+            SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
+            attention, SeenStore(InMemoryKeyValueStore()) { 0.0 }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
+            gateways = repo,
+        )
+        vm.bind(gateway)
+        vm.setVisible(true)
+        advanceUntilIdle()
+
+        val listed = vm.otherGateways.value
+        assertEquals(listOf("Other"), listed.map { it.gateway.name })
+        assertEquals(listOf("Other chat"), listed.single().sessions.map { it.displayTitle })
+        vm.setVisible(false)
+    }
+
+    @Test
+    fun aGatewayNotSignedInIsNotListed() = runTest(dispatcher) {
+        val other = SavedGateway("https://other.example.ts.net")
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(other)
+        repo.save(gateway)
+        val vm = viewModel(gateways = repo)
+        vm.bind(gateway)
+        vm.setVisible(true)
+        advanceUntilIdle()
+        assertEquals(emptyList(), vm.otherGateways.value)
+        vm.setVisible(false)
     }
 }
