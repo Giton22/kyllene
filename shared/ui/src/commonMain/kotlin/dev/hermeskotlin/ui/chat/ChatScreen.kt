@@ -30,6 +30,8 @@ import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginResult
+import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
@@ -200,7 +202,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -355,6 +360,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Paperclip
@@ -428,7 +435,9 @@ import dev.hermeskotlin.ui.components.uses24HourClock
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.SessionsBadge
@@ -645,6 +654,19 @@ fun ChatScreen(
     // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
     val drawnState by rememberUpdatedState(state)
     val cardChat = transcript.session?.takeIf { ownsTranscript }
+    // Dismissals survive a stop. Observations and media belong only to the visible attachment.
+    val dismissed = remember(cardChat, target.nonce) { mutableStateSetOf<PluginResultRef>() }
+    val link = connection as? ConnectionState.Connected
+    val ownerVersion by viewModel.chatOwnerVersion.collectAsStateWithLifecycle()
+    val results = if (screenShown && cardChat != null && cardChat === gatewayScreenOwner &&
+        cardChat.ownerVersion == ownerVersion && link?.gateway == cardChat.gateway && state.attachment is Attachment.Attached
+    ) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        key(cardChat, target.nonce, link.client, state.attachment, state.storedSessionId, lifecycle) {
+            val scope = rememberCoroutineScope()
+            remember { ResultSession(cardChat, scope, lifecycle, dismissed) }
+        }
+    } else null
     val onCardAnswer = remember(viewModel, cardChat) {
         cardChat?.let { chat ->
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
@@ -654,6 +676,7 @@ fun ChatScreen(
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
+        LocalResultSession provides results,
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -1014,10 +1037,13 @@ internal fun ChatView(
     LaunchedEffect(rail != null, inspectedTools != null) {
         if (rail != null || inspectedTools == null) toolSelection = null
     }
-    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null
+    var transcriptPreview by remember(conversationKey) { mutableStateOf<TranscriptPreview?>(null) }
+    val preview = transcriptPreview
+    val previewInRail = isDesktop && rail == null && preview != null
+    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null && preview == null
     val inspectorInRail = isDesktop && rail == null && subagentInspector != null
     val desktopRail = if (inspectorInRail) subagentInspector else rail
-    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null)
+    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null || previewInRail)
     val savedRailWidth = LocalAppSettings.current.detailRailWidth
     var preferredRailWidth by remember(savedRailWidth) { mutableStateOf(savedRailWidth?.dp) }
     var draggedRailWidth by remember(desktopDetailsOpen) { mutableStateOf<Dp?>(null) }
@@ -1026,8 +1052,11 @@ internal fun ChatView(
     val railWidth = if (desktopDetailsOpen) {
         (draggedRailWidth ?: preferredRailWidth ?: defaultRailWidth).coerceIn(railLimits)
     } else 0.dp
-    val fullTranscriptOpen = !isDesktop && subagentInspector != null
-    if (fullTranscriptOpen) {
+    val fullTranscriptOpen = !isDesktop && (subagentInspector != null || preview != null)
+    if (!isDesktop && preview != null) key(preview) {
+        TranscriptPreviewViewer(preview, docked = false, onOpenFile = onOpenFile) { transcriptPreview = null }
+    }
+    if (!isDesktop && subagentInspector != null) {
         WindowDialog(onDismissRequest = ::closeSubagents, properties = fullScreenDialogProperties()) {
             val backgroundColor = Theme[colors][background]
             DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
@@ -1074,12 +1103,15 @@ internal fun ChatView(
             if (state.historyLoaded && state.messages.none { it.key == key }) actions.stopReading()
         }
         // The rail takes the right of the screen; the conversation centres in what's left.
-        if (desktopRail != null || showToolDetails) {
+        if (desktopRail != null || showToolDetails || previewInRail) {
             Box(
                 Modifier.align(Alignment.TopEnd).width(railWidth).fillMaxHeight()
                     .background(Theme[colors][background]).border(1.dp, Theme[colors][stroke]),
             ) {
                 if (desktopRail != null) desktopRail()
+                else if (previewInRail && preview != null) key(preview) {
+                    TranscriptPreviewViewer(preview, docked = true, onOpenFile = onOpenFile) { transcriptPreview = null }
+                }
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
                     CompositionLocalProvider(LocalCommentHost provides commentHost) {
                         ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = isDesktop) {
@@ -1324,6 +1356,7 @@ internal fun ChatView(
                                 onStop = (actions::stopSubagent).takeIf { connected && state.runtimeSessionId != null },
                             ) { reply, selected ->
                                 toolSelection = null
+                                transcriptPreview = null
                                 onOpenSubagentTranscript()
                                 selectedDelegationReply = reply
                                 selectedSubagentKey = selected
@@ -1348,8 +1381,15 @@ internal fun ChatView(
                             LocalCommentHost provides commentHost,
                             LocalOpenToolDetails provides { replyKey, toolId ->
                                 closeSubagents()
+                                transcriptPreview = null
                                 onOpenToolDetails()
                                 toolSelection = replyKey to toolId
+                            },
+                            LocalOpenTranscriptPreview provides { selected ->
+                                closeSubagents()
+                                toolSelection = null
+                                onOpenToolDetails()
+                                transcriptPreview = selected
                             },
                         ) {
                             key(conversationKey) {
@@ -2527,6 +2567,7 @@ private fun Messages(
             openingReplies = reveals.keys
         }
         val gap = if (isDesktop) 16.dp else 20.dp
+        val inlineBudget = transcriptInlineBudget(maxHeight - controlsInset)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
@@ -2606,7 +2647,7 @@ private fun Messages(
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
                         )
-                        is ChatMessage.Assistant -> {
+                        is ChatMessage.Assistant -> CompositionLocalProvider(LocalTranscriptInlineBudget provides inlineBudget) {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,
@@ -2636,7 +2677,9 @@ private fun Messages(
                             val to = message.repliedTo
                             if (to != null && !message.streaming) RepliedToFold(to, message.text, reply) else reply()
                         }
-                        is ChatMessage.Event -> TranscriptEventRow(message.event)
+                        is ChatMessage.Event -> CompositionLocalProvider(LocalTranscriptInlineBudget provides inlineBudget) {
+                            TranscriptEventRow(message.event)
+                        }
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
@@ -3491,6 +3534,32 @@ internal fun replyReveal(
     }
 }
 
+private val ToolActivity.eligiblePluginResult: PluginResultRef?
+    get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
+
+@Composable
+private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
+    if (ref in session.dismissed) return
+    val row = remember { Any() }
+    DisposableEffect(session, ref) {
+        session.attach(ref, tool, row)
+        onDispose { session.detach(ref, row) }
+    }
+    val entry = session.visible[ref] ?: return
+    if (entry.rows.isNotEmpty() && entry.rows.first() !== row) return
+    val snapshot = entry.snapshot ?: return
+    if (snapshot.text.isBlank() && snapshot.media.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { session.dismissed.add(ref) })
+        }
+        // Literal text cannot open a widget or ask the gateway for a file.
+        if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media, imageState = entry.gallery)
+    }
+}
+
 @Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
@@ -3581,7 +3650,7 @@ internal fun AssistantReply(
     ) {
         if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        if (showReasoning) Reasoning(message.reasoning, message.streaming, message.key)
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
@@ -3589,6 +3658,13 @@ internal fun AssistantReply(
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
             else Tools(listedTools, message.key, silent = message.silentBackground)
+        }
+        LocalResultSession.current?.let { session ->
+            message.tools.forEach { tool ->
+                tool.eligiblePluginResult?.let { ref ->
+                    key(session, tool.id, ref) { PluginResultView(session, tool, ref) }
+                }
+            }
         }
         if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
@@ -3821,7 +3897,8 @@ internal fun List<ChatMessage>.withoutBlankReplies(
             (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
             (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
             it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
-                tool.agentScreen != null || tool.generatedImage != null || tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
+                tool.agentScreen != null || tool.generatedImage != null || tool.eligiblePluginResult != null ||
+                    tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
             }) return@filterNot true
         !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
             it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
@@ -4216,7 +4293,8 @@ internal fun Disclosure(
     label: String,
     expanded: Boolean,
     onToggle: () -> Unit,
-    content: @Composable () -> Unit,
+    opensPreview: Boolean = false,
+    content: (@Composable () -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -4227,13 +4305,21 @@ internal fun Disclosure(
             icon()
             Text(label, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary], maxLines = 1, overflow = TextOverflow.Ellipsis)
             UnstyledIcon(
-                if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
-                contentDescription = stringResource(if (expanded) Res.string.chat_collapse else Res.string.chat_expand),
+                when {
+                    opensPreview -> Lucide.FileText
+                    expanded -> Lucide.ChevronDown
+                    else -> Lucide.ChevronRight
+                },
+                contentDescription = stringResource(when {
+                    opensPreview -> Res.string.chat_show_details
+                    expanded -> Res.string.chat_collapse
+                    else -> Res.string.chat_expand
+                }),
                 tint = Theme[colors][textTertiary],
                 modifier = Modifier.size(14.dp),
             )
         }
-        if (expanded) {
+        if (expanded && content != null) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -4247,13 +4333,11 @@ internal fun Disclosure(
 
 /** The reply's reasoning, folded; live progress is the dock's to show. Opened, it stays open when the activity is made again. */
 @Composable
-internal fun Reasoning(text: String, streaming: Boolean) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    Disclosure(
+internal fun Reasoning(text: String, streaming: Boolean, messageKey: String? = null) {
+    AdaptiveTranscriptDisclosure(
         icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_usage_reasoning),
-        expanded = expanded,
-        onToggle = { expanded = !expanded },
+        disclosureKey = messageKey,
     ) {
         PlatformCommentableSelection(onAction = null) {
             MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
@@ -5059,6 +5143,46 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
         )
     }
 }
+
+private class ResultSession(
+    private val chat: ChatSession,
+    private val scope: CoroutineScope,
+    private val lifecycle: Lifecycle,
+    val dismissed: MutableSet<PluginResultRef>,
+) {
+    inner class Entry(tool: ToolActivity) {
+        val rows = mutableStateListOf<Any>()
+        val gallery = ReplyImageGalleryState()
+        var snapshot by mutableStateOf<PluginResult?>(null)
+        val observation = scope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chat.pluginResults(tool).collect { snapshot = it }
+            }
+        }
+    }
+
+    val visible = mutableStateMapOf<PluginResultRef, Entry>()
+
+    fun attach(ref: PluginResultRef, tool: ToolActivity, row: Any) {
+        visible.getOrPut(ref) { Entry(tool) }.rows.add(row)
+    }
+
+    fun detach(ref: PluginResultRef, row: Any) {
+        val entry = visible[ref] ?: return
+        entry.rows.remove(row)
+        if (entry.rows.isNotEmpty()) return
+        // A history replacement can dispose the live row before attaching its successor.
+        scope.launch {
+            yield()
+            if (entry.rows.isEmpty() && visible[ref] === entry) {
+                visible.remove(ref)
+                entry.observation.cancel()
+            }
+        }
+    }
+}
+
+private val LocalResultSession = staticCompositionLocalOf<ResultSession?> { null }
 
 /** Where the composer's model pill is in the window, for the desktop's model picker to open over. */
 private val LocalModelPillBounds = staticCompositionLocalOf<MutableState<Rect?>?> { null }
