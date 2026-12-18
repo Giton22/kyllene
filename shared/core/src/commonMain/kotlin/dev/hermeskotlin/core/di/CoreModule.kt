@@ -34,8 +34,10 @@ import dev.hermeskotlin.core.config.ConfigApi
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ConnectionCheck
+import dev.hermeskotlin.core.gateway.GatewayEndpoints
 import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayProbe
+import dev.hermeskotlin.core.gateway.LocalNetwork
 import dev.hermeskotlin.core.gateway.ClientCertAliases
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.mtlsEngine
@@ -134,6 +136,7 @@ val coreModule = module {
             openSocket = { url, ticket -> client.openGatewaySocket(url, ticket) },
             scope = get(),
             network = get(),
+            endpoints = GatewayEndpoints(get<LocalNetwork>()),
         )
     }
     single { ToolRiskStore(get()) }

@@ -198,7 +198,7 @@ class AssistantPanelModel(
         gateway = saved
         profile = profiles.get(saved.gatewayUrl)
         // Already running when Kyllene is open; otherwise the panel brings the socket up while the user speaks.
-        connection.start(saved.gatewayUrl)
+        connection.start(saved)
         newChat()
         _phase.value = AssistantPhase.Ready
         readSpeaker(saved, profile)

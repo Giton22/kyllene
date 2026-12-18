@@ -2,7 +2,10 @@ package dev.hermeskotlin.core.connection
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.gateway.GatewayEndpoints
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.LocalNetwork
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.GatewayFailure
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.rpc.FakeTransport
@@ -321,6 +324,63 @@ class GatewayConnectionTest {
         val second = connection.state.first { it is ConnectionState.Reconnecting && it.attempt >= 2 }
 
         assertEquals(2, opens)
+        connection.stop()
+    }
+
+    @Test
+    fun aGatewayReachedAtItsOwnNetworkAddressKeepsThePublicOneAsItsIdentity() = runTest {
+        val public = GatewayUrl.parse("https://fields.example.ts.net")
+        val local = GatewayUrl.parse("http://hermes.lan")
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val engine = MockEngine { respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json) }
+        val transport = FakeTransport()
+        val sockets = mutableListOf<GatewayUrl>()
+        val connection = GatewayConnection(
+            AuthApi(createHttpClient(engine, cookies), cookies),
+            { gateway, _ -> sockets += gateway; transport },
+            backgroundScope,
+            clock = { testScheduler.currentTime },
+            endpoints = GatewayEndpoints(LocalNetwork { true }),
+        )
+        connection.start(SavedGateway(url = public.value, localUrl = local.value))
+        transport.push(FakeTransport.READY)
+
+        val connected = assertIs<ConnectionState.Connected>(connection.state.first { it is ConnectionState.Connected })
+        // The socket is at the local address; the chats, profiles and session are the public address's.
+        assertEquals(local, connected.reachedAt)
+        assertEquals(public, connected.gateway)
+        assertEquals(listOf(local), sockets)
+        connection.stop()
+    }
+
+    @Test
+    fun aLocalAddressThatNeverAnswersIsLeftForThePublicOne() = runTest {
+        val public = GatewayUrl.parse("https://fields.example.ts.net")
+        val local = GatewayUrl.parse("http://hermes.lan")
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val engine = MockEngine { respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json) }
+        val transport = FakeTransport()
+        val sockets = mutableListOf<GatewayUrl>()
+        val connection = GatewayConnection(
+            AuthApi(createHttpClient(engine, cookies), cookies),
+            { gateway, _ ->
+                sockets += gateway
+                // Nothing at the LAN address: the socket itself times out there, while the ticket is fine.
+                if (gateway == local) throw ConnectTimeoutException("Connect timeout has expired [url=${gateway.value}]")
+                transport
+            },
+            backgroundScope,
+            clock = { testScheduler.currentTime },
+            endpoints = GatewayEndpoints(LocalNetwork { true }),
+        )
+        connection.start(SavedGateway(url = public.value, localUrl = local.value))
+        transport.push(FakeTransport.READY)
+
+        val connected = assertIs<ConnectionState.Connected>(connection.state.first { it is ConnectionState.Connected })
+        assertEquals(public, connected.reachedAt, "the local address was left after the window passed")
+        assertEquals(public, connected.gateway)
+        assertEquals(local, sockets.first(), "it was tried first")
+        assertEquals(public, sockets.last(), "and the public one took over")
         connection.stop()
     }
 }
