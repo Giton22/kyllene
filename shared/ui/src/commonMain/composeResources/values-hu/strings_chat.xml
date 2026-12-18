@@ -7,6 +7,16 @@
     <string name="chat_dismiss">Elvetés</string>
     <string name="chat_save">Mentés</string>
     <string name="chat_save_named">%1$s mentése</string>
+    <string name="chat_open_named">%1$s megnyitása</string>
+    <string name="chat_open_failed">Ezen a telefonon egyetlen alkalmazás sem tudja megnyitni: %1$s</string>
+    <string name="chat_file_preview_subtitle">Ebből a csevegésből</string>
+    <string name="chat_saved_channel">Mentett fájlok</string>
+    <string name="chat_saved_channel_description">Értesítések a telefonra mentett fájlokról és képekről</string>
+    <string name="chat_saved_complete">Mentve · Koppintson a megnyitáshoz</string>
+    <string name="chat_saved_open">Megnyitás</string>
+    <string name="chat_saved_on_this_phone">Ezen a telefonon</string>
+    <string name="chat_saved_unreadable">A mentett fájl nem olvasható. Lehet, hogy áthelyezték vagy törölték.</string>
+    <string name="chat_saved_too_large">A mentett fájl túl nagy ahhoz, hogy itt megnyíljon. Próbálja másik alkalmazással.</string>
     <string name="chat_share">Megosztás</string>
     <string name="chat_share_named">Megosztás: %1$s</string>
     <string name="chat_open_in_app">Megnyitás alkalmazásban</string>
@@ -28,6 +38,7 @@
     <string name="chat_kind_json">JSON</string>
     <string name="chat_kind_table">Táblázat</string>
     <string name="chat_kind_code">Kód</string>
+    <string name="chat_kind_html">HTML</string>
     <string name="chat_kind_text">Szöveg</string>
     <string name="chat_kind_picture">Kép</string>
     <string name="chat_kind_pdf">PDF</string>
@@ -40,7 +51,6 @@
     </plurals>
     <string name="chat_pdf_page_of">%1$d. oldal / %2$d</string>
     <string name="chat_file_source">Forrás</string>
-    <string name="chat_file_formatted">Formázott</string>
     <string name="chat_file_preview">Előnézet</string>
     <string name="chat_file_wrap">Sortörés</string>
     <string name="chat_file_no_wrap">Nincs sortörés</string>

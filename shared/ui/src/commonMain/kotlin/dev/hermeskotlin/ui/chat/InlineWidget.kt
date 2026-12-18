@@ -117,6 +117,17 @@ internal fun InlineWidget(item: ReplyMedia, file: GatewayFile, files: WidgetFile
     key(files.identity, files.cache, previewKey) { WidgetFrame(item, file, files, previewKey) }
 }
 
+/** The app's colours and type as a page can read them: the widget's document and an HTML file both do. */
+@Composable
+internal fun rememberWidgetTheme(): WidgetTheme {
+    fun css(color: Color) = cssColor(color.toArgb())
+    return WidgetTheme(
+        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
+        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
+        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
+    )
+}
+
 @Composable
 private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles, previewKey: WidgetPreviewKey) {
     var attempt by remember { mutableIntStateOf(0) }
@@ -133,12 +144,7 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
             }
         }
     }
-    fun css(color: Color) = cssColor(color.toArgb())
-    val theme = WidgetTheme(
-        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
-        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
-        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
-    )
+    val theme = rememberWidgetTheme()
     InlineFilePreviewFrame(item, maxWidth = READING_WIDTH, download = { downloadWidget(files, file) }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth

@@ -141,4 +141,11 @@ class GatewayFileTest {
         assertEquals(GatewayFileKind.Other, GatewayFileKind.of("report.pdf.zip"))
         assertTrue(GatewayFileKind.Pdf.previewable)
     }
+
+    @Test
+    fun htmlFilesArePages() {
+        assertEquals(GatewayFileKind.Html, GatewayFileKind.of("page.html"))
+        assertEquals(GatewayFileKind.Html, GatewayFileKind.of("index.HTM"))
+        assertTrue(GatewayFileKind.Html.previewable)
+    }
 }

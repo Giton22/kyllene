@@ -7,6 +7,16 @@
     <string name="chat_dismiss">Descartar</string>
     <string name="chat_save">Guardar</string>
     <string name="chat_save_named">Guardar %1$s</string>
+    <string name="chat_open_named">Abrir %1$s</string>
+    <string name="chat_open_failed">Ninguna aplicación de este teléfono puede abrir %1$s</string>
+    <string name="chat_file_preview_subtitle">De este chat</string>
+    <string name="chat_saved_channel">Archivos guardados</string>
+    <string name="chat_saved_channel_description">Avisos de archivos e imágenes guardados en este teléfono</string>
+    <string name="chat_saved_complete">Guardado · Toca para abrir</string>
+    <string name="chat_saved_open">Abrir</string>
+    <string name="chat_saved_on_this_phone">En este teléfono</string>
+    <string name="chat_saved_unreadable">No se pudo leer este archivo guardado. Puede que se haya movido o eliminado.</string>
+    <string name="chat_saved_too_large">Este archivo guardado es demasiado grande para abrirlo aquí. Prueba con otra aplicación.</string>
     <string name="chat_share">Compartir</string>
     <string name="chat_share_named">Compartir: %1$s</string>
     <string name="chat_open_in_app">Abrir en una app</string>
@@ -28,6 +38,7 @@
     <string name="chat_kind_json">JSON</string>
     <string name="chat_kind_table">Tabla</string>
     <string name="chat_kind_code">Código</string>
+    <string name="chat_kind_html">HTML</string>
     <string name="chat_kind_text">Texto</string>
     <string name="chat_kind_picture">Imagen</string>
     <string name="chat_kind_pdf">PDF</string>
@@ -40,7 +51,6 @@
     </plurals>
     <string name="chat_pdf_page_of">Página %1$d de %2$d</string>
     <string name="chat_file_source">Fuente</string>
-    <string name="chat_file_formatted">Con formato</string>
     <string name="chat_file_preview">Vista previa</string>
     <string name="chat_file_wrap">Ajustar líneas</string>
     <string name="chat_file_no_wrap">No ajustar líneas</string>

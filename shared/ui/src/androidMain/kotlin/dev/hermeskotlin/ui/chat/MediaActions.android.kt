@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 import java.io.File
+import java.security.MessageDigest
 
 @Composable
 actual fun rememberMediaActions(): MediaActions {
@@ -55,8 +57,16 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
             resolver.delete(uri, null, null)
             false
         }
-        if (saved) getString(Res.string.android_saved_to, folder) else getString(Res.string.android_save_failed, name)
+        if (!saved) return@withContext getString(Res.string.android_save_failed, name)
+        // Remembered by name, so the card in a later chat knows this file is here already.
+        SavedFiles.remember(context, name, uri)
+        // After the file is published, and never a reason for it to fail: a blocked notification still leaves
+        // the file on the phone.
+        runCatching { notifySavedFile(context, uri, name, mime) }
+        getString(Res.string.android_saved_to, folder)
     }
+
+    override suspend fun onPhone(name: String): Boolean = SavedFiles.onPhone(context, name)
 
     override fun share(bytes: ByteArray, name: String) {
         // A fresh folder per share keeps the original file name, which the receiving app shows.
@@ -70,7 +80,39 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    override suspend fun open(bytes: ByteArray, name: String): String? = withContext(Dispatchers.IO) {
+        // A copy the receiving app can read, keyed by the bytes so the same file is written once.
+        val dir = File(context.cacheDir, "$OPEN_DIR/${bytes.size}-${contentKey(bytes)}").apply { mkdirs() }
+        val file = File(dir, name.replace('/', '_'))
+        if (!file.exists()) file.writeBytes(bytes)
+        openFile(context, file, name)
+    }
+
     private companion object {
         const val SHARE_DIR = "shared"
+        const val OPEN_DIR = "opened"
     }
 }
+
+/**
+ * [file] opened by another app: a chooser over `ACTION_VIEW` with a read grant, or the words for "nothing can
+ * open this" when no app takes the type (a chooser over nothing reads as a broken button). [uriFor] is the
+ * FileProvider hand-off, given so a host test needs no app manifest.
+ */
+internal suspend fun openFile(
+    context: Context,
+    file: File,
+    name: String,
+    uriFor: (File) -> Uri = { FileProvider.getUriForFile(context, "${context.packageName}.attachments", it) },
+): String? {
+    val view = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uriFor(file), mimeTypeOf(name))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    if (view.resolveActivity(context.packageManager) == null) return getString(Res.string.chat_open_failed, name)
+    context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
+}
+
+/** Distinguishes two files that share a name and a size. */
+private fun contentKey(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }
