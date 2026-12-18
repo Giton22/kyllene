@@ -659,12 +659,13 @@ fun SessionsSidebar(
     // use, so none is offered here; a tap opens the chat on its own gateway.
     val rowActions: (SessionSummary) -> Unit = { if (it.id !in others) actionTarget = it }
     // With another gateway signed in, every row names where its chat is: "gateway · profile", as Desktop's do.
+    val ownLabel = gateway.savedLabel()
+    val ownProfile = roster?.profiles?.firstOrNull { it.name == profile }?.label ?: profile ?: roster?.launch ?: "default"
+    val ownOrigin = "$ownLabel · $ownProfile"
     val originOf: (SessionSummary) -> String? = origin@{ s ->
         if (otherGateways.isEmpty()) return@origin null
         val away = others[s.id]
-        if (away != null) return@origin "${away.gateway.label} · ${away.profile ?: "default"}"
-        val profileName = roster?.profiles?.firstOrNull { it.name == profile }?.label ?: profile ?: roster?.launch ?: "default"
-        "${gateway.savedLabel()} · $profileName"
+        if (away != null) "${away.gateway.label} · ${away.profile ?: "default"}" else ownOrigin
     }
     // A click with keys held, on the desktop: pin, archive, or the chat in a window of its own.
     val windowInfo = LocalWindowInfo.current
