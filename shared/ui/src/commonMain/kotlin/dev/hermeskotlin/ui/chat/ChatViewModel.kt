@@ -23,6 +23,7 @@ import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.ControlAction
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SessionControl
 import dev.hermeskotlin.core.chat.TodoList
@@ -1659,6 +1660,11 @@ class ChatViewModel(
     override fun stopSubagent(subagentId: String) {
         val chat = session.value ?: return
         viewModelScope.launch { chat.stopSubagent(subagentId) }
+    }
+
+    override fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>) {
+        val chat = session.value ?: return
+        viewModelScope.launch { chat.answerConnection(request, name, allow, values) }
     }
 
     override fun answer(request: InputRequest, result: JsonObject) {

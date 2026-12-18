@@ -2970,6 +2970,89 @@ class ChatSession(
         }
     }
 
+    private fun openConnectionCard(payload: JsonObject?): ConnectionRequest? {
+        val card = ConnectionRequest.parse(payload) ?: return null
+        val offset = (connection.state.value as? ConnectionState.Connected)?.clockOffsetMillis ?: 0
+        return card.copy(deadlineMillis = card.deadlineMillis + offset).takeIf { it.deadlineMillis > nowMillis() }
+    }
+
+    private fun GatewayEvent.connectionSnapshot(): ConnectionRequest? {
+        val data = payload as? JsonObject ?: return null
+        val owner = data["owner"] as? JsonObject
+        if (owner != null && (owner.string("type") != "session" || owner.string("session_id") != sessionId)) return null
+        return openConnectionCard(data)
+    }
+
+    private fun expireConnection(request: ConnectionRequest) {
+        if (request.installs.isEmpty()) return
+        scope.launch {
+            delay(request.deadlineMillis - nowMillis())
+            _state.update { state ->
+                val current = state.connectionRequest
+                if (current?.id == request.id && current.deadlineMillis == request.deadlineMillis) {
+                    state.copy(connectionRequest = null)
+                } else state
+            }
+        }
+    }
+
+    /** A null name is the explicit operation-wide Continue action. */
+    suspend fun answerConnection(
+        request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String> = emptyMap(),
+    ): Boolean {
+        val client = connectedClient() ?: return false
+        val runtime = liveRuntimeId(client) ?: return false
+        if (request.sending != null || request.deadlineMillis <= nowMillis()) return false
+        if (name == null) {
+            if (allow || !request.canContinue || values.isNotEmpty()) return false
+        } else {
+            val row = request.installs.singleOrNull { it.name == name && it.actionable } ?: return false
+            if (allow && !row.accepts(values)) return false
+        }
+        val pending = request.copy(sending = InstallAttempt(name), rejected = false)
+        // Reserve this exact card once, even if a tool event updates the rest of the chat during the tap.
+        val before = _state.getAndUpdate { if (it.connectionRequest === request) it.copy(connectionRequest = pending) else it }
+        if (before.connectionRequest !== request) return false
+        return try {
+            val reply = client.request("connection.respond", request.answer(runtime, profile, name, allow, values)) as? JsonObject
+            if (reply.string("status") != "ok") {
+                finishFailedAnswer(pending, rejected = reply.string("status") == "error")
+                return false
+            }
+            if (reply.boolean("settled") == true) {
+                _state.update { state ->
+                    val current = state.connectionRequest
+                    if (current?.id == request.id) state.copy(connectionRequest = current.copy(installs = emptyList())) else state
+                }
+            }
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            finishFailedAnswer(
+                pending,
+                unsupported = e is RpcException && (e.code == METHOD_NOT_FOUND || e.reason == "UNSUPPORTED_RUNTIME"),
+                rejected = e is RpcException && e.reason in setOf("INVALID_ANSWER", "INVALID_PARAMS"),
+            )
+            false
+        }
+    }
+
+    private fun finishFailedAnswer(pending: ConnectionRequest, unsupported: Boolean = false, rejected: Boolean = false) {
+        _state.update { state ->
+            val current = state.connectionRequest
+            if (current?.id != pending.id) return@update state
+            if (current.sending !== pending.sending && !(unsupported && current.sending == null)) return@update state
+            val next = when {
+                unsupported -> current.desktopOnly()
+                rejected -> current.copy(sending = null, rejected = true)
+                // The gateway may already have acted. Don't offer consent a second time.
+                else -> current.copy(unconfirmed = true)
+            }
+            state.copy(connectionRequest = next)
+        }
+    }
+
     private suspend fun followConnection() {
         var attachedBefore = false
         connection.state.collectLatest { connectionState ->
@@ -3439,7 +3522,7 @@ class ChatSession(
             "message.complete" -> {
                 // Nothing can still wait on a person once the turn is over; this also clears a
                 // clarify answered on another client, which gets no request.cancel.
-                _state.update { it.copy(inputRequests = emptyList()) }
+                _state.update { it.copy(inputRequests = emptyList(), connectionRequest = null) }
                 if (stoppedSteers) saveSteers()
                 // A steer already consumed before Stop can have a stored row even without a receipt.
                 val reread = foreignTurn || rewound || stoppedSteers || stoppedUnnamed(event.payload as? JsonObject)
@@ -3456,6 +3539,18 @@ class ChatSession(
                     scope.launch { loadHistory() }
                 } else if (cache != null) {
                     scope.launch { refreshSavedCopy() }
+                }
+            }
+            "connection.request", "connection.update" -> {
+                val next = event.connectionSnapshot() ?: return
+                val previous = _state.getAndUpdate { state ->
+                    val current = state.connectionRequest
+                    if (current?.id != next.id && event.type == "connection.update") state
+                    else state.copy(connectionRequest = next.after(current))
+                }.connectionRequest
+                if (previous?.id != next.id || previous.deadlineMillis != next.deadlineMillis || previous.installs.isEmpty()) {
+                    val current = _state.value.connectionRequest
+                    if (current?.id == next.id && current.seq == next.seq) expireConnection(current)
                 }
             }
             "clarify.request", "approval.request" -> {
@@ -4054,6 +4149,7 @@ class ChatSession(
         val inflight = result["inflight"] as? JsonObject
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
         val open = InputRequest.parseResume(result)
+        val pendingCard = openConnectionCard(result["pending_connection"] as? JsonObject)
         val streamed = inflight.string("assistant").orEmpty()
         val epoch = replayEpoch(client, result)
         val (resumable, waiting, rebuildTo) = streamMutex.withLock {
@@ -4103,6 +4199,11 @@ class ChatSession(
         if (connectedClient() !== client) throw StaleResume()
         val receipt = pending?.boundary?.receipt
         val early = receipt?.early.orEmpty()
+        // A connection update can precede the resume reply without a transcript sequence.
+        val connectionCard = pendingCard?.let { card ->
+            early.filter { it.type == "connection.update" }.mapNotNull { it.connectionSnapshot() }
+                .filter { it.id == card.id }.fold(card) { current, next -> next.after(current) }
+        }
         val interruptedReplay = client.sessionAuthority && (
             receipt?.overflow == true || early.any {
                 it.type == REPLAY_GAP || (epoch != null && it.replayEpoch != null && it.replayEpoch != epoch)
@@ -4151,6 +4252,7 @@ class ChatSession(
                 // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
                 responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
                 inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
+                connectionRequest = connectionCard?.after(state.connectionRequest),
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
                 .withPendingAdmissions(result["pending"])
@@ -4163,6 +4265,7 @@ class ChatSession(
                 .let { if (resumable) it else it.withoutCompactionDone() }
         }
         // Once the gateway confirmed idle (or a newer/authoritative start took over), don't reuse the old stashed time.
+        connectionCard?.let(::expireConnection)
         if (!running || _state.value.turnStartSource == TurnStartSource.Authoritative) stashedTurnStartedAtMillis = null
         // Named by the try of the update that landed, not by one that lost to another change.
         if (running && !resumable) turnReplyKey = replyKey
