@@ -120,7 +120,7 @@ class ChatListFiltersTest {
     @Test fun filterKeepsByChatStatusPinnedAndDrafts() {
         val pinned = chat("p", pinned = true)
         val plain = chat("n")
-        val unread = chat("u", lastActive = 50.0)
+        val unread = chat("u", activity = 50.0)
         assertEquals(listOf("p"), listOf(pinned, plain).filter { AttentionFilter.Pinned.keeps(it, null, false) }.map { it.id })
         assertEquals(listOf("n"), listOf(pinned, plain).filter { AttentionFilter.Drafts.keeps(it, null, draft = it.id == "n") }.map { it.id })
         // A chat the gateway marks unread shows as Unread even when this phone has seen it.
