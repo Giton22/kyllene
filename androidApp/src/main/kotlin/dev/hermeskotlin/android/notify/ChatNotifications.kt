@@ -313,10 +313,12 @@ class ChatNotifications(
     }
 
     /** The quiet notification Android requires while [ChatService] keeps the connection up. */
-    fun ongoing(connection: ConnectionState, pushAnywhere: Boolean = false): Notification {
+    fun ongoing(connection: ConnectionState, pushAnywhere: Boolean = false, paused: Boolean = false): Notification {
         val text = when {
             connection is ConnectionState.Connected -> str(R.string.notification_connected)
             connection is ConnectionState.Connecting || connection is ConnectionState.Reconnecting -> str(R.string.notification_reconnecting)
+            // Battery Saver stopped it on purpose: said, so nothing arriving is no surprise.
+            paused -> str(R.string.notification_paused_battery_saver)
             // Notifications anywhere holds the ntfy stream instead, so no connection isn't something wrong.
             pushAnywhere -> str(R.string.notification_push_anywhere)
             else -> str(R.string.notification_not_connected)
@@ -393,8 +395,8 @@ class ChatNotifications(
         return builder.build()
     }
 
-    fun postOngoing(connection: ConnectionState, pushAnywhere: Boolean = false) =
-        post(null, WORKING_ID, ongoing(connection, pushAnywhere))
+    fun postOngoing(connection: ConnectionState, pushAnywhere: Boolean = false, paused: Boolean = false) =
+        post(null, WORKING_ID, ongoing(connection, pushAnywhere, paused))
 
     /**
      * A question the agent is blocked on, answerable in place when it fits a notification. Every answer

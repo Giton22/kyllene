@@ -26,6 +26,7 @@ class ChatService : Service() {
     private val connection: GatewayConnection by inject()
     private val settings: SettingsStore by inject()
     private val keeper: ChatServiceKeeper by inject()
+    private val saver: BatterySaver by inject()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Into the foreground first, always: a service started this way and stopped before it is a crash.
@@ -33,7 +34,7 @@ class ChatService : Service() {
             ServiceCompat.startForeground(
                 this,
                 ChatNotifications.WORKING_ID,
-                notifications.ongoing(connection.state.value, settings.settings.value?.pushAnywhere == true),
+                notifications.ongoing(connection.state.value, settings.settings.value?.pushAnywhere == true, saver.pausedNow()),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
             )
         } catch (e: Exception) {

@@ -29,6 +29,7 @@ import org.koin.dsl.module
 
 val notifyModule = module {
     single { AppVisibility(androidApplication()) }
+    single { BatterySaver(androidContext(), get()) }
     single {
         val koin = getKoin()
         // A voice chat or a call already on, here or from the watch, has you: a question there is asked on it, and
@@ -49,13 +50,13 @@ val notifyModule = module {
     single { ChatServiceKeeper(androidContext()) }
     single { SignInKeeper(androidContext(), get()) } bind SignInKeepAlive::class
     single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
-    single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
+    single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
     single { WatchNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { RoomNotifier(get(), get(), get(), get(), get(), get()) }
     single { PushStore(androidContext()) } bind PushKeys::class
     single { InboxApi(get(), get()) }
-    single { PushListener(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+    single { PushListener(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     single { PushSetup(get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
     single { PhoneConfirmations(androidContext(), get()) }
     single { Geofences(androidContext(), get(), get()) } bind WatchedPlaces::class
