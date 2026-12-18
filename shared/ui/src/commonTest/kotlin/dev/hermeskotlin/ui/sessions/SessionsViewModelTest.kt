@@ -119,6 +119,8 @@ class SessionsViewModelTest {
         /** The saved gateways, when another one is signed in beside the bound gateway. */
         gateways: GatewayRepository? = null,
         profileStore: ProfileStore? = null,
+        /** The body of `GET /api/sessions/search`, as JSON. */
+        searchBody: String = """{"results":[]}""",
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -141,6 +143,7 @@ class SessionsViewModelTest {
                     )
                 }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
+                request.url.encodedPath == "/api/sessions/search" -> respond(searchBody, HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
                     if (profilesFail()) respond("", HttpStatusCode.ServiceUnavailable)
                     else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"default"}""", HttpStatusCode.OK, json)
@@ -1675,6 +1678,70 @@ class SessionsViewModelTest {
         vm.setVisible(true)
         runCurrent()
         assertEquals(emptyList(), vm.otherGateways.value)
+        vm.setVisible(false)
+    }
+
+    @Test
+    fun aSearchMatchesTheTitlesOfTheListedChats() = runTest(dispatcher) {
+        val vm = viewModel(
+            rows = """{"id":"a","title":"Kyllene release notes"},{"id":"b","title":"Groceries"}""",
+            searchBody = """{"results":[{"id":"c","title":"Unrelated","snippet":"a message hit"}]}""",
+        )
+        vm.bind(gateway)
+        vm.query.edit { append("release") }
+        advanceTimeBy(400)
+        runCurrent()
+
+        // The gateway's hits first, then the chat whose title matched, of the chats listed.
+        assertEquals(listOf("c", "a"), vm.state.value.searchResults?.map { it.id })
+        assertEquals("release", vm.state.value.searchedFor)
+
+        // Whatever the case typed.
+        vm.query.edit { replace(0, length, "RELEASE") }
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(listOf("c", "a"), vm.state.value.searchResults?.map { it.id })
+    }
+
+    @Test
+    fun aSearchMatchesAnotherGatewaysChatByItsTitle() = runTest(dispatcher) {
+        val other = SavedGateway("https://other.example.ts.net", name = "Other")
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(other)
+        repo.save(gateway)
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        cookies.addCookie(Url(other.url + "/api"), Cookie(name = "hermes_session_at", value = "x", domain = "other.example.ts.net", path = "/"))
+        val client = createHttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = this@SessionsViewModelTest.dispatcher
+            addHandler { request ->
+                when {
+                    request.url.host == "other.example.ts.net" && request.url.encodedPath == "/api/sessions" ->
+                        respond("""{"sessions":[{"id":"c","title":"Design review"},{"id":"d","title":"Lunch"}],"total":2}""", HttpStatusCode.OK, json)
+                    request.url.encodedPath == "/api/sessions/search" ->
+                        respond("""{"results":[]}""", HttpStatusCode.OK, json)
+                    else -> respond("""{"sessions":[{"id":"a","title":"Alpha"}],"total":1}""", HttpStatusCode.OK, json)
+                }
+            }
+        }), cookies)
+        val auth = AuthApi(client, cookies)
+        val connection = GatewayConnection(auth, { _, _ -> error("no socket") }, CoroutineScope(dispatcher))
+        val scope = CoroutineScope(dispatcher)
+        val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
+        val vm = SessionsViewModel(
+            SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
+            attention, SeenStore(InMemoryKeyValueStore()) { 0.0 }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
+            gateways = repo,
+        )
+        vm.bind(gateway)
+        vm.setVisible(true)
+        runCurrent()
+        vm.query.edit { append("design") }
+        advanceTimeBy(400)
+        runCurrent()
+
+        // Listed under the key its gateway gives it, as the sidebar lists another gateway's chat.
+        assertEquals(listOf(foreignKey(other.url, "c")), vm.state.value.searchResults?.map { it.id })
         vm.setVisible(false)
     }
 }

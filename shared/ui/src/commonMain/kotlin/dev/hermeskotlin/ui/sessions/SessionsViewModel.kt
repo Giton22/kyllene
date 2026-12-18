@@ -1447,7 +1447,13 @@ class SessionsViewModel(
                     val result = api.search(url, q, profile = profile)
                     _state.update {
                         when (result) {
-                            is ApiResult.Success -> it.copy(searchResults = result.value, searchedFor = q, searching = false)
+                            // The gateway looks through ids and message text; a chat's title is matched here too, among
+                            // the chats already listed (its own and the other signed-in gateways').
+                            is ApiResult.Success -> it.copy(
+                                searchResults = (result.value + titleMatches(q, result.value)).distinctBy { row -> row.id },
+                                searchedFor = q,
+                                searching = false,
+                            )
                             else -> it.copy(
                                 searchResults = emptyList(),
                                 searchedFor = q,
@@ -1459,6 +1465,26 @@ class SessionsViewModel(
                     }
                 }
         }
+    }
+
+    /**
+     * The listed chats whose title has [query] in it, after [found] (the gateway's own hits), which they aren't
+     * repeated from. Another gateway's chat is listed under its own key, as the sidebar lists it.
+     */
+    private fun titleMatches(query: String, found: List<SessionSummary>): List<SessionSummary> {
+        val seen = found.mapTo(HashSet()) { it.id }
+        val state = _state.value
+        // The list showing (recent, archived or a project's), so a search doesn't show a chat the list would leave out.
+        val own = (state.sessions + state.projectSessions.orEmpty())
+            .filter { it.id !in seen && it.title?.contains(query, ignoreCase = true) == true }
+        val ownSeen = seen + own.map { it.id }
+        val other = _otherGateways.value.flatMap { list ->
+            list.sessions
+                .filter { it.title?.contains(query, ignoreCase = true) == true }
+                .map { s -> s.copy(id = foreignKey(list.gateway.url, s.id)) }
+                .filter { it.id !in ownSeen }
+        }
+        return own + other
     }
 
     private companion object {
