@@ -450,6 +450,7 @@ class ChatViewModel(
     }
 
     internal val gatewayScreenOwner = host.session
+    internal val chatOwnerVersion = host.ownerVersion
 
     internal val transcript: StateFlow<ChatTranscript> = widgetSession
         .flatMapLatest { bound ->
