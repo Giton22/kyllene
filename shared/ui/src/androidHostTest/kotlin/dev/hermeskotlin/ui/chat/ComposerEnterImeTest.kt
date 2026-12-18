@@ -352,6 +352,32 @@ class ComposerEnterImeTest {
         )
     }
 
+    /**
+     * SwiftKey keeps the auto-space (and some keyboards an empty region) as its composing text once a word is
+     * finished. There is nothing of the user's to commit there, and taking the key to rework the buffer made the
+     * keyboard re-apply its own text over the line break: the key flashed and did nothing (#692).
+     */
+    @Test
+    fun softEnterAfterAFinishedWordIsLeftToTheKeyboard() {
+        val (state, ic) = setupComposer()
+        ic.commitText("hello", 1)
+        ic.setComposingText(" ", 1)
+        composeRule.waitForIdle()
+        assertEquals("hello ", state.text.toString())
+        assertNotNull(state.composition, "the auto-space is the keyboard's composing region here")
+
+        TrackingInputMethodManager.restartCount = 0
+        ic.sendSoftEnter()
+
+        assertEquals("hello \n", state.text.toString(), "the line break must land after the space")
+        assertEquals(TextRange(7), state.selection)
+        assertEquals(
+            0,
+            TrackingInputMethodManager.restartCount,
+            "nothing to commit, so the app must leave the buffer to the keyboard",
+        )
+    }
+
     @Test
     fun softEnterWithoutCompositionInsertsNewlineWithoutRestartingIme() {
         val (state, ic) = setupComposer()

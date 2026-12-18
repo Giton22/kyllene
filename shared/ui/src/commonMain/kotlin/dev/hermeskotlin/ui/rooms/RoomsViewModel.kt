@@ -477,6 +477,7 @@ class RoomsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (open.draftKey != openGeneration) return@launch
                 _opened.update { it?.copy(notice = wordsThen(Res.string.rooms_stop_failed, e.message)) }
             }
         }
@@ -500,6 +501,7 @@ class RoomsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (open.draftKey != openGeneration) return@launch
                 _opened.update { it?.copy(notice = wordsThen(Res.string.rooms_approval_failed, e.message)) }
             }
         }
@@ -520,6 +522,7 @@ class RoomsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (open.draftKey != openGeneration) return@launch
                 _opened.update { it?.copy(notice = wordsThen(Res.string.rooms_retry_failed, e.message)) }
             }
         }

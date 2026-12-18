@@ -33,8 +33,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import dev.hermeskotlin.core.cron.CronApi
 import dev.hermeskotlin.core.cron.CronJob
-import dev.hermeskotlin.core.cron.isRoutineOf
-import dev.hermeskotlin.core.cron.problem
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.models.ModelOption
@@ -129,13 +127,17 @@ class BotsViewModel(
     /** Bots that can't work until something is fixed, by profile: the roster's ⚠. */
     val troubles: StateFlow<Map<String, BotTrouble>> = health.troubles
 
-    private val _failingRoutines = MutableStateFlow<Map<String, CronJob>>(emptyMap())
+    private val routineJobs = MutableStateFlow<List<CronJob>>(emptyList())
 
     /** Each bot's routine whose last run went wrong, by profile: a quiet routine isn't always a healthy one. */
-    val failingRoutines: StateFlow<Map<String, CronJob>> = _failingRoutines.asStateFlow()
+    val failingRoutines: StateFlow<Map<String, CronJob>> = combine(_state, routineJobs) { state, jobs ->
+        failingRoutines(state.all, jobs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyMap())
 
     /** When the routines were last read, in epoch ms; they're read less often than the roster. */
     private var routinesReadAt = 0L
+    private var routineReads = 0L
+    private var gatewayBinding = 0L
 
     /** Whether the sidebar is on screen ([setVisible]); it stays composed while closed. */
     private val visible = MutableStateFlow(false)
@@ -149,8 +151,8 @@ class BotsViewModel(
      */
     val needsYou: StateFlow<List<NeedsYou>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
-        combine(_state, attention.waiting, troubles, _failingRoutines) { state, waiting, troubles, routines ->
-            needsYou(state.all, waiting, troubles, routines)
+        combine(_state, attention.waiting, troubles, routineJobs) { state, waiting, troubles, jobs ->
+            needsYou(state.all, waiting, troubles, failingRoutines(state.all, jobs))
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), emptyList())
 
@@ -191,8 +193,12 @@ class BotsViewModel(
         // While the roster shows, or a Desktop room's copy read from it: read it now, then on every change
         // the gateway reports, and slowly besides.
         viewModelScope.launch {
-            combine(gateway, visible, _mode, desktopRoomOpen, connection.state) { url, shown, mode, desktop, conn ->
-                url != null && (shown && mode == SidebarMode.Bots || desktop) && conn is ConnectionState.Connected
+            // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert.
+            val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
+                mode == SidebarMode.Bots || routines.isNotEmpty()
+            }.distinctUntilChanged()
+            combine(gateway, visible, watchRoster, desktopRoomOpen, connection.state) { url, shown, watch, desktop, conn ->
+                url != null && (shown && watch || desktop) && conn is ConnectionState.Connected
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     refreshNow()
@@ -265,9 +271,11 @@ class BotsViewModel(
         if (gateway.value == url) return
         // Another gateway's bots are other bots, whatever their names.
         if (gateway.value != null) health.reset()
+        gatewayBinding++
         gateway.value = url
         _state.value = BotsUiState()
-        _failingRoutines.value = emptyMap()
+        routineJobs.value = emptyList()
+        routineReads++
         routinesReadAt = 0L
         _avatars.value = emptyMap()
         avatarsAsked.clear()
@@ -306,11 +314,34 @@ class BotsViewModel(
 
     fun dismissNotice() = _state.update { it.copy(notice = null) }
 
+    fun dismissRoutineFailure(url: GatewayUrl, item: NeedsYou.Routine) {
+        if (gateway.value != url || _state.value.all.none { it.name == item.bot.name }) return
+        val occurrence = item.job.routineFailureOccurrence ?: return
+        val jobKey = item.job.routineDismissalKey
+        if (routineJobs.value.none { it.routineDismissalKey == jobKey && it.routineFailureOccurrence == occurrence }) return
+        val binding = gatewayBinding
+        viewModelScope.launch {
+            if (gatewayBinding != binding) return@launch
+            try {
+                api.dismissRoutineFailure(url, item.bot.name, jobKey, occurrence)
+                if (gatewayBinding != binding) return@launch
+                dropRosterReadsInFlight()
+                refreshNow()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gatewayBinding == binding) {
+                    _state.update { it.copy(notice = words(Res.string.bots_routine_dismiss_failed)) }
+                }
+            }
+        }
+    }
+
     /** Reads the routines again now, e.g. after the user fixed, paused or removed one. */
     fun refreshRoutines() {
         val url = gateway.value ?: return
         routinesReadAt = 0L
-        viewModelScope.launch { readRoutines(url, _state.value.all) }
+        viewModelScope.launch { readRoutines(url) }
     }
 
     /**
@@ -360,19 +391,22 @@ class BotsViewModel(
      */
     fun startFresh(bot: Bot, onOpened: (storedSessionId: String) -> Unit) {
         val url = gateway.value ?: return
+        val binding = gatewayBinding
         val chat = bot.canonicalSession ?: return open(bot) { id, _ -> onOpened(id) }
         _state.update { it.copy(opening = bot.name, notice = null) }
         viewModelScope.launch {
             // The row holding the title, and the live end of its lineage when compression moved it on.
             val ids = listOfNotNull(chat.id, chat.resolvedId).distinct()
             val failed = ids.map { sessions.setArchived(url, it, archived = true, profile = bot.name) }.firstOrNull { it !is ApiResult.Success }
+            if (failed == null) chats.forget(bot.name, url)
+            if (gatewayBinding != binding) return@launch
             if (failed != null) {
                 _state.update { it.copy(opening = null, notice = wordsThen(Res.string.bots_start_over_failed, failed.errorMessage, bot.label)) }
                 return@launch
             }
-            chats.forget(bot.name)
+            dropRosterReadsInFlight()
             _state.update { it.copy(opening = null) }
-            open(bot.copy(canonicalSession = null)) { id, _ -> onOpened(id) }
+            if (api.gateway == url) open(bot.copy(canonicalSession = null)) { id, _ -> onOpened(id) }
         }
     }
 
@@ -401,12 +435,13 @@ class BotsViewModel(
                     _state.update { it.copy(notice = wordsThen(Res.string.bots_made_without_model, made.problem, bot.label)) }
                     return@launch
                 }
+                val url = api.gateway
                 val stored = try {
                     api.startWithIntro(made.profile)
                 } catch (_: BotChatTakenException) {
                     chats.open(bot)
                 }
-                chats.note(listOf(bot.copy(canonicalSession = dev.hermeskotlin.core.bots.BotSession(id = stored))))
+                chats.note(listOf(bot.copy(canonicalSession = dev.hermeskotlin.core.bots.BotSession(id = stored))), url)
                 onOpened(bot, stored)
                 refreshNow()
             } catch (e: CancellationException) {
@@ -507,7 +542,7 @@ class BotsViewModel(
      * [photo] and the look go in the order [BotsApi.editBotWithAvatar] keeps, so no client draws a picture that
      * isn't there; one the gateway doesn't keep is said, with why, and the rest is saved all the same.
      */
-    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onDone: () -> Unit) {
+    fun save(bot: Bot, description: String?, soul: String?, look: Map<String, JsonElement?>, photo: PhotoEdit = PhotoEdit.Unchanged, onError: (Words) -> Unit, onDone: () -> Unit) {
         if (_busy.value != null) return
         _busy.value = words(Res.string.bots_saving)
         viewModelScope.launch {
@@ -528,8 +563,7 @@ class BotsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(notice = wordsThen(Res.string.bots_save_failed, e.message, bot.label)) }
-                onDone()
+                onError(wordsThen(Res.string.bots_save_failed, e.message, bot.label))
             } finally {
                 _busy.value = null
                 // Whatever part of a picture change went through, the next roster read shows what the gateway kept.
@@ -563,20 +597,25 @@ class BotsViewModel(
     fun delete(bot: Bot, onDeleted: () -> Unit) {
         val url = gateway.value ?: return
         if (_busy.value != null) return
+        val binding = gatewayBinding
         _busy.value = words(Res.string.bots_deleting, bot.label)
         _state.update { it.copy(notice = _busy.value) }
         viewModelScope.launch {
-            when (val result = profiles.delete(url, bot.name)) {
+            val result = profiles.delete(url, bot.name)
+            if (result is ApiResult.Success) {
+                chats.forget(bot.name, url)
+                cache?.forgetProfile(url, bot.name)
+            }
+            _busy.value = null
+            if (gatewayBinding != binding) return@launch
+            when (result) {
                 is ApiResult.Success -> {
-                    chats.forget(bot.name)
-                    cache?.forgetProfile(url, bot.name)
                     dropRosterReadsInFlight()
                     _state.update { it.regroup(it.all.filterNot { b -> b.name == bot.name }).copy(notice = words(Res.string.bots_deleted, bot.label)) }
                     onDeleted()
                 }
                 else -> _state.update { it.copy(notice = wordsThen(Res.string.bots_delete_failed, result.errorMessage, bot.label)) }
             }
-            _busy.value = null
             refreshNow()
         }
     }
@@ -603,14 +642,15 @@ class BotsViewModel(
         val url = gateway.value ?: return
         val read = ++rosterReads
         try {
+            if (api.gateway != url) return
             val roster = api.roster()
-            if (gateway.value != url) return
+            if (gateway.value != url || api.gateway != url) return
             // Reads overlap (the poll, an event, an action's own read) and can finish out of order: one asked
             // before the roster now shown is older than it, e.g. from before a bot was removed. It's dropped
             // whole, so it can't mark a forgotten chat as known again either.
             if (read < rosterShown) return
             rosterShown = read
-            chats.note(roster.bots)
+            chats.note(roster.bots, url)
             if (gateway.value != url) return
             if (read < rosterShown) return
             val ordered = roster.bots.forRoster()
@@ -627,7 +667,7 @@ class BotsViewModel(
             watch(ordered)
             unreadRefreshes.trySend(url)
             health.checkOnce(ordered.map { it.name })
-            readRoutines(url, ordered)
+            readRoutines(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
@@ -647,17 +687,13 @@ class BotsViewModel(
     }
 
     /** Finds each bot's failing routine, at most once a minute; a failed read keeps what was known. */
-    private suspend fun readRoutines(url: GatewayUrl, bots: List<Bot>) {
+    private suspend fun readRoutines(url: GatewayUrl) {
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - routinesReadAt < ROUTINES_EVERY_MS) return
         routinesReadAt = now
+        val read = ++routineReads
         val jobs = (cron.jobs(url) as? ApiResult.Success)?.value ?: return
-        if (gateway.value != url) return
-        _failingRoutines.value = bots.mapNotNull { bot ->
-            // One the user paused is set aside, not failing; one the scheduler paused over a problem says why.
-            jobs.firstOrNull { it.isRoutineOf(bot.name) && it.problem != null && (!it.paused || !it.pausedReason.isNullOrBlank()) }
-                ?.let { bot.name to it }
-        }.toMap()
+        if (gateway.value == url && read == routineReads) routineJobs.value = jobs
     }
 
     private fun BotsUiState.regroup(ordered: List<Bot>): BotsUiState {

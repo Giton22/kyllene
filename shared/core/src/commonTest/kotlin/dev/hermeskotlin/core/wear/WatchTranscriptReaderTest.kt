@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.auth.NativeSession
 import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.profiles.ProfileStore
@@ -81,6 +82,19 @@ class WatchTranscriptReaderTest {
         val page = s.reader.read(request())
         assertEquals(listOf("Saved question", "Saved reply"), page.messages.map { it.text })
         assertEquals(20, page.nextOffset)
+    }
+
+    @Test
+    fun ownerForwardedReactionInstructionsStayOutOfTheWatchTranscript() = runTest {
+        val s = setup()
+        val prompt = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Saved answer")))
+        s.gateway.http = { json("""{"session_id":"saved","messages":[
+            {"id":1,"role":"assistant","content":"Saved answer"},
+            {"id":2,"role":"user","content":$prompt,"display_metadata":{"submission_id":"desktop-forward-44cd3aed3d174cca8ee32203aae36ab8"}},
+            {"id":3,"role":"assistant","content":"Explanation"}
+        ]}""") }
+
+        assertEquals(listOf("Saved answer", "Explanation"), s.reader.read(request()).messages.map { it.text })
     }
 
     @Test

@@ -6,6 +6,8 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ControlAction
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SessionControl
+import dev.hermeskotlin.core.chat.TodoList
 import dev.hermeskotlin.core.media.LinkPreview
 import dev.hermeskotlin.core.settings.RunningSend
 import dev.hermeskotlin.core.slash.SlashSuggestion
@@ -53,6 +55,8 @@ interface ChatActions {
     /** Asks the agent to explain the selection: at once when nothing else waits to go out, else as a comment. */
     fun explain(source: CommentSource, anchor: SelectionAnchor)
 
+    fun canAskAside(): Boolean = composer.text.isEmpty()
+
     /** Starts a `/btw` side question about the selection in the composer. */
     fun askAside(source: CommentSource, anchor: SelectionAnchor)
 
@@ -65,6 +69,9 @@ interface ChatActions {
 
     /** Closes the suggested next message. */
     fun dismissSuggestedReply() {}
+
+    /** Already loaded bytes for the first frame of a gallery returning to the screen. */
+    fun cachedMedia(source: String): ByteArray? = null
 
     /** The bytes behind a picture or file in the chat, or null when it can't be had. */
     suspend fun loadMedia(source: String): ByteArray?
@@ -106,6 +113,8 @@ interface ChatActions {
     /** Sends an unsettled prompt again (the screen warns first when it may already have arrived). */
     fun resend(key: String)
 
+    fun dismissReactionFollowUp(key: String) {}
+
     /** Takes an unsettled prompt back into the composer to change it. */
     fun editMessage(key: String)
 
@@ -131,7 +140,13 @@ interface ChatActions {
     /** Hides the gateway notice with [key] (its ×). */
     fun dismissNotice(key: String) {}
 
-    /** Hides the finished side-task card the user tapped. */
+    /** Hides the automation strip without stopping the automation. */
+    fun dismissControl(control: SessionControl) {}
+
+    /** Hides the last plan without affecting live progress. */
+    fun dismissPlan(plan: TodoList) {}
+
+    /** Hides the finished command card the user tapped. */
     fun dismissSideCard(card: ChatMessage.Command) {}
 
     fun dismissAttachmentError()

@@ -121,7 +121,7 @@ Output:
             id = id, role = role, content = JsonPrimitive(text), toolCalls = toolCalls?.let(HermesJson::parseToJsonElement),
             toolCallId = toolCallId, displayKind = kind,
         )
-        val messages = historyToMessages(
+        val rows =
             listOf(
                 row(1, "user", "Message from 🤖 hermes (@hermes): how is it going?"),
                 row(2, "assistant", "All idle here."),
@@ -130,11 +130,15 @@ Output:
                 row(5, "user", "Ask scribe for the draft"),
                 row(6, "assistant", "", toolCalls = """[{"id":"c1","function":{"name":"message_agent","arguments":"{\"target\":\"@scribe\",\"message\":\"draft?\"}"}}]"""),
                 row(7, "tool", """{"status":"queued","delivery_id":"d","to":"@scribe","process_id":"proc_5"}""", toolCallId = "c1"),
-                row(8, "user", "Message from 🤖 scribe (@scribe): here it is"),
-                row(9, "assistant", "Scribe sent the draft."),
-                row(10, "assistant", "Your request was not processed.", kind = "failed_turn"),
-            ),
-        )
+                row(8, "user", "background", kind = "hidden").copy(displayMetadata = JsonPrimitive("""{"submission_id":"new"}""")),
+                row(9, "assistant", "NO_REPLY"),
+                row(10, "user", "Message from 🤖 scribe (@scribe): here it is"),
+                row(11, "assistant", "Scribe sent the draft."),
+                row(12, "assistant", "Your request was not processed.", kind = "failed_turn"),
+            )
+        val messages = historyToMessages(rows)
+        val direct = historyToMessages(rows.filterNot { it.id == 8L || it.id == 9L })
+        assertNull(direct.filterIsInstance<ChatMessage.Assistant>().last { it.text == "Scribe sent the draft." }.repliedTo)
         val replies = messages.filterIsInstance<ChatMessage.Assistant>()
         assertEquals("hermes", replies[0].repliedTo)
         // The silent answer to scribe's ping shows nothing at all.

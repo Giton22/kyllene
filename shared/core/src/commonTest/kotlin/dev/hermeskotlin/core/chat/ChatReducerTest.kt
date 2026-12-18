@@ -13,6 +13,121 @@ import kotlin.test.assertTrue
 class ChatReducerTest {
 
     @Test
+    fun aSilentBackgroundTurnKeepsItsOwnToolsAndDoesNotChangeThePreviousReply() {
+        for (kind in listOf("internal_notification", "process_complete", "async_delegation_complete")) {
+            val rows = HermesJson.decodeFromString<List<SessionMessage>>("""[
+                {"id":1,"role":"assistant","content":"Earlier reply"},
+                {"id":2,"role":"user","display_kind":"$kind","content":"Background work"},
+                {"id":3,"role":"assistant","tool_calls":[{"id":"t","function":{"name":"read_file"}}]},
+                {"id":4,"role":"tool","tool_call_id":"t","content":"ok"},
+                {"id":5,"role":"assistant","content":"NO_REPLY"}
+            ]""")
+            val replies = historyToMessages(rows).filterIsInstance<ChatMessage.Assistant>()
+            assertEquals(2, replies.size, kind)
+            assertEquals(1L, replies.first().reactionRowId)
+            assertTrue(replies.first().tools.isEmpty())
+            assertEquals("t", replies.last().tools.single().id)
+            assertTrue(replies.last().silentBackground)
+            assertEquals("", replies.last().text)
+        }
+    }
+
+    @Test
+    fun onlyAnExplicitSilentBackgroundResultLabelsTheToolList() {
+        fun reply(kind: String, final: String, before: String = ""): ChatMessage.Assistant {
+            val rows = HermesJson.decodeFromString<List<SessionMessage>>("""[
+                {"role":"user","display_kind":"$kind","content":"Check"},
+                {"role":"assistant","content":"$before","tool_calls":[{"id":"t","function":{"name":"search"}}]},
+                {"role":"tool","tool_call_id":"t","content":"ok"},
+                {"role":"assistant","content":"$final"}
+            ]""")
+            return historyToMessages(rows).filterIsInstance<ChatMessage.Assistant>().single()
+        }
+        assertTrue(reply("internal_notification", "[SILENT]").silentBackground)
+        assertFalse(reply("", "NO_REPLY").silentBackground)
+        assertFalse(reply("internal_notification", "").silentBackground)
+        assertFalse(reply("internal_notification", "NO_REPLY is a marker").silentBackground)
+        assertFalse(reply("internal_notification", "NO_REPLY", "Real reply").silentBackground)
+    }
+
+    @Test
+    fun missingResultsAndInterruptedHistoryDoNotClaimSilence() {
+        val rows = HermesJson.decodeFromString<List<SessionMessage>>("""[
+            {"role":"user","display_kind":"internal_notification","content":"Check"},
+            {"role":"assistant","tool_calls":[{"id":"a","function":{"name":"search"}}]},
+            {"role":"tool","tool_call_id":"a","content":"ok"},
+            {"role":"assistant","content":"NO_REPLY"}
+        ]""")
+        fun quiet(input: List<SessionMessage>) = historyToMessages(input).filterIsInstance<ChatMessage.Assistant>().last().silentBackground
+        val failed = rows[2].copy(content = JsonPrimitive("""{"success":false}"""))
+        assertFalse(quiet(rows.take(2) + failed + rows.last()))
+        val fromBot = rows.first().copy(content = JsonPrimitive("Message from 🤖 scribe (@scribe): ping"))
+        val result = historyToMessages(listOf(fromBot) + rows.drop(1)).filterIsInstance<ChatMessage.Assistant>().single()
+        assertTrue(result.silentBackground)
+        assertEquals(null, result.repliedTo)
+        assertFalse(quiet(rows.drop(1)))
+        assertFalse(quiet(rows.dropLast(1)))
+        assertFalse(quiet(rows.take(2) + rows.last()))
+        assertFalse(quiet(rows.dropLast(1) + rows.last().copy(displayMetadata = HermesJson.parseToJsonElement("""{"interrupted":true}"""))))
+        assertEquals(2, historyToMessages(rows + rows).filterIsInstance<ChatMessage.Assistant>().count { it.silentBackground })
+    }
+
+    @Test
+    fun successfulBlankDeliveryRetiresOnlyTheBareStreamedMarker() {
+        assertTrue(TranscriptRows.mayBeSilence("NO_"))
+        assertTrue(TranscriptRows.mayBeSilence("*NO_"))
+        assertTrue(TranscriptRows.mayBeSilence("NO_RE"))
+        assertTrue(TranscriptRows.mayBeSilence("*NO_RE"))
+        assertFalse(TranscriptRows.isSilence("+SILENT+"))
+        assertTrue(TranscriptRows.mayBeSilence("NO_REPLY"))
+        assertFalse(TranscriptRows.mayBeSilence("NO problem"))
+        assertFalse(TranscriptRows.mayBeSilence("No,"))
+        assertFalse(TranscriptRows.isSilence("~NO_REPLY~"))
+        val live = ChatState().reduce(event("message.start"))
+            .reduce(event("message.delta", """{"text":"NO"}"""))
+            .reduce(event("message.delta", """{"text":"_REPLY"}"""))
+        assertTrue(live.reduce(event("message.complete", """{"status":"complete","text":null}""")).messages.isEmpty())
+        assertTrue(live.reduce(event("message.complete", """{"status":"complete","reasoning":"Quiet"}""")).messages.isEmpty())
+        assertTrue(live.reduce(event("message.complete", """{"text":null}""")).messages.isEmpty())
+        assertTrue(live.reduce(event("message.complete", """{"status":"complete","text":"NO_REPLY"}""")).messages.isEmpty())
+        val delivered = ChatState().reduce(event("message.complete", """{"status":"complete","text":"No reply."}"""))
+        assertEquals("No reply.", assertIs<ChatMessage.Assistant>(delivered.messages.single()).text)
+        val stopped = live.reduce(event("message.complete", """{"status":"interrupted"}"""))
+        assertEquals("NO_REPLY", assertIs<ChatMessage.Assistant>(stopped.messages.single()).text)
+        val words = live.reduce(event("message.delta", """{"text":" is a marker"}""")).reduce(event("message.complete"))
+        assertEquals("NO_REPLY is a marker", assertIs<ChatMessage.Assistant>(words.messages.single()).text)
+    }
+
+    @Test
+    fun dismissedAutomationStaysHiddenThroughRoutineProgress() {
+        val control = ControlFixtures.parse(ControlFixtures.GOAL_LOOP_HEARTBEAT)!!
+        val hidden = ChatState(control = control, controlDismissed = true)
+        val goal = control.goal!!
+        val progress = control.copy(
+            revision = "new",
+            goal = goal.copy(turnsUsed = goal.turnsUsed + 1, updatedAt = 123.0),
+            loop = control.loop!!.copy(ticksFired = 7, nextDueAt = 456.0),
+            heartbeat = control.heartbeat!!.copy(fireCount = 8, lastFiredAt = 123.0),
+        )
+        val updated = hidden.withControl(progress)
+        assertEquals(progress, updated.control)
+        assertTrue(updated.controlDismissed)
+        assertFalse(updated.withControl(control.copy(goal = goal.copy(title = "New goal"))).controlDismissed)
+        assertFalse(updated.withControl(control.copy(loop = null)).controlDismissed)
+        assertFalse(updated.withControl(null).controlDismissed)
+    }
+
+    @Test
+    fun dismissedPlanStaysHiddenOnReplayButReturnsOnNewRevision() {
+        val plan = TodoList(listOf(TodoItem("a", "Check", TodoStatus.Completed)), revision = 1)
+        val hidden = ChatState(todos = plan, planDismissed = true)
+        val replay = hidden.copy(running = true).withTodos(plan.copy())
+        assertTrue(replay.todosLive)
+        assertTrue(replay.planDismissed)
+        assertFalse(replay.withTodos(plan.copy(revision = 2)).planDismissed)
+    }
+
+    @Test
     fun reopenedPdfReferenceRemainsOnePdfAttachment() {
         for ((reference, name) in mapOf(
             "`attachments/annual report.pdf`" to "annual report.pdf",

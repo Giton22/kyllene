@@ -627,6 +627,10 @@
     <string name="chat_done_delegated_with">Delegated with %1$s</string>
     <string name="chat_done_messaged_with">Messaged with %1$s</string>
     <string name="chat_done_used">Used %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">No alert · %1$d tool call</item>
+        <item quantity="other">No alert · %1$d tool calls</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">Ran %1$d tool</item>
         <item quantity="other">Ran %1$d tools</item>
@@ -677,4 +681,9 @@
     <string name="chat_cmd_profile_already">Already in %1$s.</string>
     <string name="chat_cmd_help_failed">Couldn’t load the command list. Type / to try again.</string>
     <string name="chat_cmd_help_group">Commands</string>
+    <string name="chat_usage_subscription_unavailable">Unavailable</string>
+    <string name="chat_usage_subscription_limited">Account limited</string>
+    <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
+    <string name="chat_usage_subscription_cached">Subscription usage</string>
+    <string name="chat_usage_subscription_account">Account %1$s</string>
 </resources>

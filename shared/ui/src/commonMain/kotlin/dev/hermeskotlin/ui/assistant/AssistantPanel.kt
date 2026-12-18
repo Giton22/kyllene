@@ -412,7 +412,7 @@ private fun ColumnScope.Ready(
     onOpenScreenSettings: () -> Unit,
 ) {
     val chat = state.chat
-    val messages = chat.messages.filter { it is ChatMessage.User || it is ChatMessage.Assistant }
+    val messages = chat.messages.filter { (it is ChatMessage.User && !it.hidden) || it is ChatMessage.Assistant }
     if (messages.isNotEmpty()) {
         val scroll = rememberScrollState()
         LaunchedEffect(messages.lastOrNull()?.let { (it as? ChatMessage.Assistant)?.text?.length ?: it.key }) {

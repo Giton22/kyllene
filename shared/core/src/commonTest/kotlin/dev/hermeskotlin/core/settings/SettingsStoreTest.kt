@@ -276,6 +276,23 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun theDockedSidebarDefaultsToOpenAndKeepsItsLastChoice() = runTest {
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val first = SettingsStore(disk, backgroundScope)
+        assertTrue(first.settings.filterNotNull().first().dockedSidebarOpen)
+
+        first.update { it.copy(dockedSidebarOpen = false) }
+        val reopened = SettingsStore(disk, backgroundScope)
+        val restored = reopened.settings.filterNotNull().first()
+        assertFalse(restored.dockedSidebarOpen)
+        assertEquals(ThemeMode.Dark, restored.theme)
+
+        reopened.update { it.copy(dockedSidebarOpen = true) }
+        assertTrue(SettingsStore(disk, backgroundScope).settings.filterNotNull().first().dockedSidebarOpen)
+    }
+
+    @Test
     fun theSidebarKeepsItsSwitchAndPagesUntilChangedAndRemembersTheChanges() = runTest {
         val disk = InMemoryKeyValueStore()
         // Settings saved before the options existed keep today's sidebar.

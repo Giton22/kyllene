@@ -596,6 +596,10 @@
     <string name="chat_done_delegated_with">Delegálva ezzel: %1$s</string>
     <string name="chat_done_messaged_with">Üzenet ezzel: %1$s</string>
     <string name="chat_done_used">Használva: %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">Nincs riasztás · %1$d eszközhívás</item>
+        <item quantity="other">Nincs riasztás · %1$d eszközhívás</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">%1$d eszköz futott</item>
         <item quantity="other">%1$d eszköz futott</item>
@@ -644,4 +648,9 @@
     <string name="chat_cmd_profile_already">Már ezen vagy: %1$s.</string>
     <string name="chat_cmd_help_failed">Nem sikerült betölteni a parancslistát. Írj be egy / jelet az újrapróbáláshoz.</string>
     <string name="chat_cmd_help_group">Parancsok</string>
+    <string name="chat_usage_subscription_unavailable">Nem érhető el</string>
+    <string name="chat_usage_subscription_limited">Fiók korlátozva</string>
+    <string name="chat_usage_subscription_percent">%1$s% maradt · %2$s% felhasználva</string>
+    <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
+    <string name="chat_usage_subscription_account">%1$s. fiók</string>
 </resources>

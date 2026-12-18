@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.sessions.SessionMessage
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -9,7 +10,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class HistoryToMessagesTest {
 
@@ -87,6 +90,45 @@ class HistoryToMessagesTest {
         assertIs<ChatMessage.User>(messages[5])
         assertEquals("Here is your summary", assertIs<ChatMessage.Assistant>(messages[6]).text)
         assertIs<TranscriptEvent.FailedTurn>(assertIs<ChatMessage.Event>(messages[8]).event)
+    }
+
+    @Test
+    fun aHiddenEmojiFollowUpKeepsBothRepliesAndTheirActionTargetsSeparate() {
+        val reply = "Original answer"
+        val prompt = checkNotNull(ReplyReaction.Explain.prompt(reply))
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Original question")),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive(reply)),
+            SessionMessage(id = 3, role = "user", content = JsonPrimitive(prompt), displayKind = "hidden"),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Explanation")),
+        ))
+
+        assertEquals(listOf(reply, "Explanation"), messages.filterIsInstance<ChatMessage.Assistant>().map { it.text })
+        assertEquals(listOf("Original question"), messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text })
+        assertEquals(1L, ChatState(messages = messages).regenerateTarget("row-2")?.rowId)
+        assertEquals(null, ChatState(messages = messages).regenerateTarget("row-4"))
+    }
+
+    @Test
+    fun aForwardedReactionIsHiddenButAnIdenticalTypedPromptStaysVisible() {
+        val prompt = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Original answer")))
+        val typed = JsonPrimitive("Explain this reply in plain language.\n\nThe reply ends: \"Original answer\"")
+        val forwarded = JsonObject(mapOf("submission_id" to JsonPrimitive("desktop-forward-44cd3aed3d174cca8ee32203aae36ab8")))
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "user", content = JsonPrimitive("Question")),
+            SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("Original answer")),
+            SessionMessage(
+                id = 3, role = "user", content = prompt,
+                displayMetadata = forwarded,
+            ),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Explanation")),
+            SessionMessage(id = 5, role = "user", content = typed, displayMetadata = forwarded),
+        ))
+
+        assertEquals(listOf("Original answer", "Explanation"), messages.filterIsInstance<ChatMessage.Assistant>().map { it.text })
+        val prompts = messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf("row-3"), prompts.filter { it.hidden }.map { it.key })
+        assertEquals(typed.content, prompts.last().text)
     }
 
     @Test
@@ -303,6 +345,73 @@ class HistoryToMessagesTest {
     }
 
     @Test
+    fun hiddenSubmissionsKeepCompletedRepliesAndTheirToolsSeparateAfterReload() {
+        val rows = listOf(
+            SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("First"), timestamp = 1.0),
+            SessionMessage(id = 2, role = "user", displayKind = "hidden", content = JsonPrimitive("private"),
+                displayMetadata = buildJsonObject { put("submission_id", "second") }),
+            SessionMessage(id = 3, role = "assistant", toolCalls = toolCall("terminal"), timestamp = 3.0),
+            SessionMessage(id = 4, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal"),
+            SessionMessage(id = 5, role = "assistant", content = JsonPrimitive("Second"), timestamp = 5.0),
+            SessionMessage(id = 6, role = "user", displayKind = "hidden",
+                displayMetadata = JsonPrimitive("""{"submission_id":"third"}""")),
+            SessionMessage(id = 7, role = "assistant", content = JsonPrimitive("Third"), timestamp = 7.0),
+        )
+
+        for (start in listOf(6.0, null)) {
+            val messages = historyToMessages(rows, turnStartedAt = start)
+            val visible = messages.filterNot { it is ChatMessage.User && it.hidden }
+            assertEquals(listOf("row-1", "row-3", "row-7"), visible.map { it.key })
+            val replies = visible.map { assertIs<ChatMessage.Assistant>(it) }
+            assertEquals(listOf("First", "Second", "Third"), replies.map { it.text })
+            assertEquals(listOf(1L, 5L, 7L), replies.map { it.reactionRowId })
+            assertEquals(listOf(0, 1, 0), replies.map { it.tools.size })
+            assertEquals("ok", replies[1].tools.single().output)
+        }
+    }
+
+    @Test
+    fun silentHiddenSubmissionKeepsItsOwnCompletedTools() {
+        val prompt = SessionMessage(id = 2, role = "user", displayKind = "hidden", content = JsonPrimitive("private"),
+            displayMetadata = buildJsonObject { put("submission_id", "background") })
+        val step = SessionMessage(id = 3, role = "assistant", toolCalls = toolCall("terminal"))
+        val result = SessionMessage(id = 4, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal")
+        val marker = SessionMessage(id = 5, role = "assistant", content = JsonPrimitive("NO_REPLY"))
+        val rows = listOf(SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("Earlier")), prompt, step, result, marker)
+        val messages = historyToMessages(rows)
+        assertTrue(assertIs<ChatMessage.User>(messages[1]).hidden)
+        val replies = messages.filterIsInstance<ChatMessage.Assistant>()
+        assertEquals(listOf("Earlier", ""), replies.map { it.text })
+        assertEquals(listOf(1L, null), replies.map { it.reactionRowId })
+        assertEquals("ok", replies.last().tools.single().output)
+        assertTrue(replies.last().silentBackground)
+
+        fun reply(vararg input: SessionMessage) = historyToMessages(input.toList()).filterIsInstance<ChatMessage.Assistant>().single()
+        val reaction = prompt.copy(content = JsonPrimitive(checkNotNull(ReplyReaction.Explain.prompt("Earlier"))))
+        assertFalse(reply(reaction, step, result, marker).silentBackground)
+        assertFalse(reply(prompt.copy(displayMetadata = null), step, result, marker).silentBackground)
+        assertFalse(reply(prompt, step, marker).silentBackground)
+        assertFalse(reply(prompt, step, result).silentBackground)
+        assertFalse(reply(prompt, step, result.copy(content = JsonPrimitive("""{"success":false}""")), marker).silentBackground)
+        val alert = reply(prompt, step, result, marker.copy(content = JsonPrimitive("Check this")))
+        assertFalse(alert.silentBackground)
+        assertEquals("Check this", alert.text)
+    }
+
+    @Test
+    fun hiddenContextWithoutASubmissionDoesNotSplitToolSteps() {
+        val messages = historyToMessages(listOf(
+            SessionMessage(id = 1, role = "assistant", toolCalls = toolCall("terminal")),
+            SessionMessage(id = 2, role = "tool", content = JsonPrimitive("ok"), toolCallId = "c-terminal"),
+            SessionMessage(id = 3, role = "user", displayKind = "hidden", content = JsonPrimitive("context")),
+            SessionMessage(id = 4, role = "assistant", content = JsonPrimitive("Done")),
+        ))
+        val reply = assertIs<ChatMessage.Assistant>(messages.single())
+        assertEquals("Done", reply.text)
+        assertEquals("ok", reply.tools.single().output)
+    }
+
+    @Test
     fun toolStepsMergeIntoOneReplyAndToolRowsDropOut() {
         val messages = historyToMessages(
             listOf(
@@ -355,6 +464,20 @@ class HistoryToMessagesTest {
             ),
         )
         assertEquals(3, messages.size)
+    }
+
+    @Test
+    fun filesWithTheSameNameInDifferentFoldersSurviveHistoryReload() {
+        val prompt = "@file:before/report.pdf\n@file:after/report.pdf\n\nCompare both reports"
+        val expanded = prompt + "\n\n--- Attached Context ---\n\n" +
+            "📄 @file:before/report.pdf (1 tokens)\n```\nold\n```\n\n" +
+            "📄 @file:after/report.pdf (1 tokens)\n```\nnew\n```"
+        for (text in listOf(prompt, expanded)) {
+            val row = SessionMessage(id = 1, role = "user", content = JsonPrimitive(text))
+            val user = historyToMessages(listOf(row)).single() as ChatMessage.User
+            assertEquals("Compare both reports", user.text)
+            assertEquals(listOf("report.pdf", "report.pdf"), user.attachments.map { it.name })
+        }
     }
 
     @Test
