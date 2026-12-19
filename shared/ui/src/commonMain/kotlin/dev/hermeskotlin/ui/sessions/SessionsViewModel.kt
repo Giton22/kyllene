@@ -29,6 +29,8 @@ import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.CRON_SOURCE
+import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.threads.ChatThread
@@ -225,6 +227,8 @@ class SessionsViewModel(
     private val cache: OfflineCache? = null,
     /** Makes a new project's folder on the gateway's machine. */
     private val files: MediaApi? = null,
+    /** Saves the filters and order for the next launch, and reads them back. */
+    private val listPrefs: ChatListPrefsStore? = null,
 ) : ViewModel() {
 
     /** Stamps an archive's undo offer, so it runs out on time even if the screen goes and comes back. */
@@ -257,25 +261,46 @@ class SessionsViewModel(
 
     fun setAttentionFilter(filter: AttentionFilter) {
         _attentionFilter.value = filter
+        saveListPrefs()
     }
 
-    fun setSort(sort: ChatSort) = _state.update { it.copy(sort = sort) }
+    fun setSort(sort: ChatSort) {
+        _state.update { it.copy(sort = sort) }
+        saveListPrefs()
+    }
 
-    fun setSource(source: String?) = _state.update { it.copy(source = source) }
+    fun setSource(source: String?) {
+        gatewayFilterChanged = true
+        _state.update { it.copy(source = source) }
+        saveListPrefs()
+    }
 
-    fun setModel(model: String?) = _state.update { it.copy(model = model) }
+    fun setModel(model: String?) {
+        gatewayFilterChanged = true
+        _state.update { it.copy(model = model) }
+        saveListPrefs()
+    }
 
     /** Leaves out the scheduled jobs' runs; a source filter on cron goes with it, so the list can't end up empty. */
-    fun setHideScheduled(hide: Boolean) = _state.update {
-        it.copy(hideScheduled = hide, source = if (hide && it.source == CRON_SOURCE) null else it.source)
+    fun setHideScheduled(hide: Boolean) {
+        _state.update {
+            it.copy(hideScheduled = hide, source = if (hide && it.source == CRON_SOURCE) null else it.source)
+        }
+        if (hide) gatewayFilterChanged = true
+        saveListPrefs()
     }
 
-    fun setPinsFirst(pins: Boolean) = _state.update { it.copy(pinsFirst = pins) }
+    fun setPinsFirst(pins: Boolean) {
+        _state.update { it.copy(pinsFirst = pins) }
+        saveListPrefs()
+    }
 
     /** Back to the gateway's own order and every chat, as a fresh list shows. */
     fun resetListFilters() {
         _attentionFilter.value = AttentionFilter.All
+        gatewayFilterChanged = true
         _state.update { it.copy(sort = ChatSort.Recent, source = null, model = null, hideScheduled = false, pinsFirst = true) }
+        saveListPrefs()
     }
 
     private val _user = MutableStateFlow<AuthUser?>(null)
@@ -354,6 +379,61 @@ class SessionsViewModel(
         observeServerChanges()
         observeSearch()
         markCaughtUpSeen()
+        restoreListPrefs()
+    }
+
+    /** The filters or order were changed here since the saved ones were read (or while they are read). */
+    private var listPrefsChanged = false
+    /** The source or model was changed on the bound gateway since its saved ones were read. */
+    private var gatewayFilterChanged = false
+
+    /** Puts back the filters and order saved from the last launch, unless one was picked here meanwhile. */
+    private fun restoreListPrefs() {
+        val store = listPrefs ?: return
+        viewModelScope.launch {
+            val saved = store.read()
+            if (listPrefsChanged) return@launch
+            val sort = saved.sort?.let { name -> ChatSort.entries.find { it.name == name } } ?: ChatSort.Recent
+            val filter = saved.filter?.let { name -> AttentionFilter.entries.find { it.name == name } } ?: AttentionFilter.All
+            _state.update {
+                it.copy(sort = sort, hideScheduled = saved.hideScheduled ?: false, pinsFirst = saved.pinsFirst ?: true)
+            }
+            _attentionFilter.value = filter
+        }
+    }
+
+    /** Puts back the source and model saved for [gateway], unless they were picked here since it was bound. */
+    private fun restoreGatewayFilter(gateway: SavedGateway) {
+        val store = listPrefs ?: return
+        gatewayFilterChanged = false
+        viewModelScope.launch {
+            val saved = store.read().byGateway[gateway.url] ?: return@launch
+            if (bound.value?.first != gateway.gatewayUrl || gatewayFilterChanged) return@launch
+            _state.update { it.copy(source = saved.source, model = saved.model) }
+        }
+    }
+
+    /**
+     * Saves the filters and order as they are now: the sort, Show filter, switches and the bound gateway's source
+     * and model, for the next launch.
+     */
+    private fun saveListPrefs() {
+        val store = listPrefs ?: return
+        listPrefsChanged = true
+        val state = _state.value
+        val filter = _attentionFilter.value
+        val url = bound.value?.first?.value
+        viewModelScope.launch {
+            store.edit { saved ->
+                saved.copy(
+                    sort = state.sort.name,
+                    filter = filter.name,
+                    hideScheduled = state.hideScheduled,
+                    pinsFirst = state.pinsFirst,
+                    byGateway = if (url == null) saved.byGateway else saved.byGateway + (url to ChatListGatewayFilter(state.source, state.model)),
+                )
+            }
+        }
     }
 
     /**
@@ -382,8 +462,13 @@ class SessionsViewModel(
         this.profile = profile
         bound.value = gateway.gatewayUrl to profile
         threadsRepo.bind(gateway.gatewayUrl, profile)
-        // The order picked stays across a gateway or profile; the source and model filters were of the old list.
-        _state.value = SessionsUiState(sort = _state.value.sort, pinsFirst = _state.value.pinsFirst)
+        // The order and switches picked stay across a gateway or profile; the source and model filters were of the
+        // old list and come back from the ones saved for this gateway.
+        _state.value = SessionsUiState(
+            sort = _state.value.sort,
+            hideScheduled = _state.value.hideScheduled,
+            pinsFirst = _state.value.pinsFirst,
+        )
         savedShownAt = null
         // The last list's projects mean nothing here; ask afresh.
         projectsJob?.cancel()
@@ -402,6 +487,7 @@ class SessionsViewModel(
             }
             refreshProfiles()
         }
+        restoreGatewayFilter(gateway)
     }
 
     /** Refetches the profile list, e.g. when the account sheet opens (one may have been added on the host). */
@@ -441,6 +527,11 @@ class SessionsViewModel(
                 canMakeProjects = it.canMakeProjects,
                 project = it.project,
                 projectSessions = it.projectSessions,
+                sort = it.sort,
+                source = it.source,
+                model = it.model,
+                hideScheduled = it.hideScheduled,
+                pinsFirst = it.pinsFirst,
             )
         }
         load(refresh = false)

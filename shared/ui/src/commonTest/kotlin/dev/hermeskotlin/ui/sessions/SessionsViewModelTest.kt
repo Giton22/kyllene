@@ -22,6 +22,7 @@ import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
 import kotlin.coroutines.EmptyCoroutineContext
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -111,6 +112,8 @@ class SessionsViewModelTest {
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
         beforeList: suspend () -> Unit = {},
         accountName: suspend (String) -> String = { "Me" },
+        /** The saved filters and order, for the next launch. */
+        listPrefs: ChatListPrefsStore? = null,
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -168,6 +171,7 @@ class SessionsViewModelTest {
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
             cache,
             MediaApi(client),
+            listPrefs = listPrefs,
         )
     }
 
@@ -1614,5 +1618,66 @@ class SessionsViewModelTest {
         assertEquals(null, RowStatus().readMark(open = "open" in chatsBeingRead("open", emptySet())))
         assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
         assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
+    }
+
+    @Test
+    fun theFiltersAndOrderAreKeptForTheNextLaunch() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val first = viewModel(listPrefs = store)
+        first.bind(gateway)
+        first.setSort(ChatSort.Title)
+        first.setAttentionFilter(AttentionFilter.Pinned)
+        first.setSource("telegram")
+        first.setModel("model-a")
+        first.setHideScheduled(true)
+        first.setPinsFirst(false)
+
+        // The app closed and opened again on the same gateway: the same filters and order come back.
+        val next = viewModel(listPrefs = store)
+        next.bind(gateway)
+        runCurrent()
+
+        val state = next.state.value
+        assertEquals(ChatSort.Title, state.sort)
+        assertEquals("telegram", state.source)
+        assertEquals("model-a", state.model)
+        assertTrue(state.hideScheduled)
+        assertFalse(state.pinsFirst)
+        assertEquals(AttentionFilter.Pinned, next.attentionFilter.value)
+
+        // Back to the defaults, and the next launch has none of them.
+        next.resetListFilters()
+        val third = viewModel(listPrefs = store)
+        third.bind(gateway)
+        runCurrent()
+        assertEquals(ChatSort.Recent, third.state.value.sort)
+        assertNull(third.state.value.source)
+        assertNull(third.state.value.model)
+        assertFalse(third.state.value.hideScheduled)
+        assertTrue(third.state.value.pinsFirst)
+        assertEquals(AttentionFilter.All, third.attentionFilter.value)
+    }
+
+    @Test
+    fun theSourceAndModelAreKeptForEachGateway() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val first = viewModel(listPrefs = store)
+        first.bind(gateway)
+        first.setSource("telegram")
+        first.setModel("model-a")
+
+        // Another gateway has its own sources and models: its saved ones are loaded on its own.
+        val other = SavedGateway("https://other.example.ts.net")
+        val second = viewModel(listPrefs = store)
+        second.bind(other)
+        runCurrent()
+        assertNull(second.state.value.source)
+        assertNull(second.state.value.model)
+
+        val back = viewModel(listPrefs = store)
+        back.bind(gateway)
+        runCurrent()
+        assertEquals("telegram", back.state.value.source)
+        assertEquals("model-a", back.state.value.model)
     }
 }
