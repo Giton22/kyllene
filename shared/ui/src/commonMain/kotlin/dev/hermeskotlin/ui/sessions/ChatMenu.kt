@@ -97,9 +97,9 @@ internal fun ChatMenu(
         session = session.takeIf { visible },
         anchor = anchor,
         onDismiss = onDismiss,
-        onTogglePinned = viewModel::togglePinned.takeUnless { botChat },
+        onTogglePinned = ({ s: SessionSummary -> viewModel.togglePinned(s) }).takeUnless { botChat },
         onRename = { s: SessionSummary -> renameTarget = s }.takeUnless { botChat },
-        onToggleArchived = viewModel::toggleArchived.takeUnless { botChat },
+        onToggleArchived = ({ s: SessionSummary -> viewModel.toggleArchived(s) }).takeUnless { botChat },
         onDelete = { s: SessionSummary -> deleteTarget = s }.takeUnless { botChat },
         onExport = {
             val bytes = transcriptMarkdown(title, messages).encodeToByteArray()
