@@ -3659,6 +3659,8 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
+    val commentLabel = stringResource(Res.string.chat_select_comment)
+    val commentHost = LocalCommentHost.current
     if (canMenu) {
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }) {
             listOfNotNull(
@@ -3710,15 +3712,15 @@ internal fun AssistantReply(
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
         message.tools.filter { it.name == MESSAGE_AGENT_TOOL }.forEach { MessagedLine(it) }
+        // Named the way the agent will know it: the newest reply, or an older one by its first words.
+        val source = remember(message.key, text, last) {
+            CommentSource(
+                messageKey = message.key,
+                label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(text)}”",
+                markdown = text,
+            )
+        }
         if (text.isNotBlank()) {
-            // Named the way the agent will know it: the newest reply, or an older one by its first words.
-            val source = remember(message.key, text, last) {
-                CommentSource(
-                    messageKey = message.key,
-                    label = if (last) LAST_REPLY else "your earlier reply that starts “${openingWords(text)}”",
-                    markdown = text,
-                )
-            }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
@@ -3759,6 +3761,11 @@ internal fun AssistantReply(
         }
         val usage = message.usage?.takeIf { settings.showUsage && !message.streaming }
         val actions = if (actionable) listOfNotNull(
+            // The selection toolbar's Comment can sit in Android's overflow behind other apps' actions; from here
+            // the comment is on all of the reply.
+            commentHost?.let { host ->
+                RowMenuItem(commentLabel, Lucide.MessageSquare) { host.onSelection(SelectionAction.Comment, source, SelectionAnchor.whole(text)) }
+            },
             onBranch?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
             onRegenerate?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
             onReadAloud?.takeIf { !reading && speakable }?.let { read -> RowMenuItem(readAloudLabel, Lucide.Volume2) { read(text) } },
