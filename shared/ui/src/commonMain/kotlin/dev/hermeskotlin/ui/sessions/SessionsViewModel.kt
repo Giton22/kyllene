@@ -1237,6 +1237,55 @@ class SessionsViewModel(
         },
     )
 
+    /** Pins or unpins another gateway's chat, on that gateway and in the list. */
+    fun togglePinned(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.setPinned(gateway.gatewayUrl, session.id, !session.pinned, profile) },
+    ) { it.copy(pinned = !session.pinned) }
+
+    /** Marks another gateway's chat unread, or read, there and on that gateway. */
+    fun setUnread(gateway: SavedGateway, session: SessionSummary, unread: Boolean) = changeOtherChat(
+        gateway, session.id, { profile -> api.setUnread(gateway.gatewayUrl, session.id, unread, profile) },
+    ) { it.copy(unread = unread) }
+
+    /** Renames another gateway's chat on its gateway and in the list. */
+    fun rename(gateway: SavedGateway, session: SessionSummary, title: String) = changeOtherChat(
+        gateway, session.id, { profile -> api.rename(gateway.gatewayUrl, session.id, title.trim(), profile) },
+    ) { it.copy(title = title.ifBlank { null }) }
+
+    /** Archives another gateway's chat: it leaves that gateway's recent list, which is the list shown of it. */
+    fun toggleArchived(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.setArchived(gateway.gatewayUrl, session.id, !session.archived, profile) },
+    ) { null }
+
+    /** Deletes another gateway's chat on its gateway and from the list. */
+    fun delete(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.delete(gateway.gatewayUrl, session.id, profile) },
+    ) { null }
+
+    /**
+     * Asks [gateway] to make a change to its chat [sessionId], read in its list with the list's profile. The row
+     * shows the change once the gateway agrees, or leaves the list when [change] drops it; a refusal says why.
+     */
+    private fun changeOtherChat(
+        gateway: SavedGateway,
+        sessionId: String,
+        call: suspend (profile: String?) -> ApiResult<Unit>,
+        change: (SessionSummary) -> SessionSummary?,
+    ) {
+        val list = _otherGateways.value.firstOrNull { it.gateway.url == gateway.url } ?: return
+        if (list.sessions.none { it.id == sessionId }) return
+        viewModelScope.launch {
+            when (val result = call(list.profile)) {
+                is ApiResult.Success -> _otherGateways.value = _otherGateways.value.map { read ->
+                    if (read.gateway.url != gateway.url) read else read.copy(
+                        sessions = read.sessions.mapNotNull { s -> if (s.id == sessionId) change(s) else s },
+                    )
+                }
+                else -> _state.update { it.copy(message = result.errorMessage.verbatim(), sessionExpired = result.isExpired) }
+            }
+        }
+    }
+
     /** Makes [session] a thread at the end of the Threads section; its chat is pinned so the gateway keeps it. */
     fun makeThread(session: SessionSummary) = threadAction(Res.string.sessions_thread_make_failed) {
         threadsRepo.makeThread(session)

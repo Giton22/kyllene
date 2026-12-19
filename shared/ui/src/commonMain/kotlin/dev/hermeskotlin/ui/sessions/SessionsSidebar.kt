@@ -672,13 +672,16 @@ fun SessionsSidebar(
     val shortcutBus = LocalShortcuts.current
     // The chat in a window of its own; where no window can open (a phone), it opens as a plain click does.
     val popOut: (SessionSummary) -> Unit = { s ->
-        // Another gateway's chat opens by switching to it, not in a window of this gateway's chat.
-        if (s.id in others) openHere(s) else {
+        val away = others[s.id]
+        // A window holds its own connection, so another gateway's chat opens in one of its own too.
+        val target = if (away != null) {
+            ChatTarget(away.gateway, away.session.id, away.session.displayTitle, profile = away.profile)
+        } else {
             // Opening a window preserves the unread boundary too.
-            val readUpTo = viewModel.readUpTo(s)
-            val popped = shortcutBus.fire(Shortcut.PopOut(ChatTarget(gateway, s.id, s.displayTitle, profile = profile, readUpTo = readUpTo)))
-            if (!popped) openHere(s) else if (s.id == selectedId) onNewChat(null)
+            ChatTarget(gateway, s.id, s.displayTitle, profile = profile, readUpTo = viewModel.readUpTo(s))
         }
+        val popped = shortcutBus.fire(Shortcut.PopOut(target))
+        if (!popped) openHere(s) else if (away == null && s.id == selectedId) onNewChat(null)
     }
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
@@ -792,7 +795,22 @@ fun SessionsSidebar(
     }
     // A right-click on a chat, on the desktop: its actions in a menu at the pointer, as the long-press sheet has them.
     val rowMenu: ((SessionSummary) -> List<RowMenuItem>)? = if (!isDesktop) null else { s ->
-        if (s.id in others) emptyList() else listOfNotNull(
+        val away = others[s.id]
+        // Another gateway's chat: its own gateway takes the actions (a project and a thread are this gateway's alone).
+        if (away != null) listOfNotNull(
+            RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) },
+            RowMenuItem(
+                if (away.session.pinned) unpinWord else pinWord,
+                if (away.session.pinned) Lucide.PinOff else Lucide.Pin,
+            ) { viewModel.togglePinned(away.gateway, away.session) },
+            RowMenuItem(
+                if (away.session.unread) markReadWord else markUnreadWord,
+                if (away.session.unread) Lucide.Check else Lucide.CircleDot,
+            ) { viewModel.setUnread(away.gateway, away.session, !away.session.unread) },
+            RowMenuItem(renameWord, Lucide.Pencil, key = Key.F2) { renameTarget = s },
+            RowMenuItem(archiveWord, Lucide.Archive) { viewModel.toggleArchived(away.gateway, away.session) },
+            RowMenuItem(deleteWord, Lucide.Trash2, destructive = true, key = Key.Delete) { deleteTarget = s },
+        ) else listOfNotNull(
             RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) }.takeIf { !s.archived },
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
@@ -1372,10 +1390,15 @@ fun SessionsSidebar(
         viewModel.startFresh(thread) { fresh -> onOpenSession(SessionSummary(fresh.sessionId, title = fresh.title, pinned = true), null) }
     }
     RenameDialog(renameTarget, onDismiss = { renameTarget = null }, onRename = { session, title ->
-        // On the desktop the chat itself shows the new name too, open here or in a window of its own, once the
-        // gateway has it: a refused rename goes back in the list, and so stays the old name there.
-        viewModel.rename(session, title) {
-            if (isDesktop) chatHost.retitled(session.id, title.trim().ifBlank { null })
+        val away = others[session.id]
+        if (away != null) {
+            viewModel.rename(away.gateway, away.session, title)
+        } else {
+            // On the desktop the chat itself shows the new name too, open here or in a window of its own, once the
+            // gateway has it: a refused rename goes back in the list, and so stays the old name there.
+            viewModel.rename(session, title) {
+                if (isDesktop) chatHost.retitled(session.id, title.trim().ifBlank { null })
+            }
         }
     })
     ProjectActionsSheet(
@@ -1412,10 +1435,15 @@ fun SessionsSidebar(
         deleteTarget,
         onDismiss = { deleteTarget = null },
         onDelete = {
-            // Before the delete, which takes the row out of the list at once.
-            val next = shownChats.after(it)
-            viewModel.delete(it)
-            onDeleted(it, next)
+            val away = others[it.id]
+            if (away != null) {
+                viewModel.delete(away.gateway, away.session)
+            } else {
+                // Before the delete, which takes the row out of the list at once.
+                val next = shownChats.after(it)
+                viewModel.delete(it)
+                onDeleted(it, next)
+            }
         },
     )
     DeleteManyDialog(

@@ -1748,4 +1748,65 @@ class SessionsViewModelTest {
         assertEquals(listOf(foreignKey(other.url, "c")), vm.state.value.searchResults?.map { it.id })
         vm.setVisible(false)
     }
+
+    @Test
+    fun anActionOnAnotherGatewaysChatGoesToItsGateway() = runTest(dispatcher) {
+        val other = SavedGateway("https://other.example.ts.net", name = "Other")
+        val repo = GatewayRepository(InMemoryKeyValueStore())
+        repo.save(other)
+        repo.save(gateway)
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        cookies.addCookie(Url(other.url + "/api"), Cookie(name = "hermes_session_at", value = "x", domain = "other.example.ts.net", path = "/"))
+        val patches = mutableListOf<String>()
+        val client = createHttpClient(MockEngine(MockEngineConfig().apply {
+            dispatcher = this@SessionsViewModelTest.dispatcher
+            addHandler { request ->
+                val path = request.url.encodedPath
+                when {
+                    path.endsWith("/mutation-snapshot") -> respond("""{"detail":"Not Found"}""", HttpStatusCode.NotFound, json)
+                    request.method == HttpMethod.Patch -> {
+                        patches += request.body.toByteArray().decodeToString()
+                        respond("{}", HttpStatusCode.OK, json)
+                    }
+                    request.url.host == "other.example.ts.net" && path == "/api/sessions" ->
+                        respond("""{"sessions":[{"id":"c","title":"Design review"},{"id":"d","title":"Lunch"}],"total":2}""", HttpStatusCode.OK, json)
+                    path == "/api/sessions/search" -> respond("""{"results":[]}""", HttpStatusCode.OK, json)
+                    else -> respond("""{"sessions":[{"id":"a","title":"Alpha"}],"total":1}""", HttpStatusCode.OK, json)
+                }
+            }
+        }), cookies)
+        val auth = AuthApi(client, cookies)
+        val connection = GatewayConnection(auth, { _, _ -> error("no socket") }, CoroutineScope(dispatcher))
+        val scope = CoroutineScope(dispatcher)
+        val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
+        val vm = SessionsViewModel(
+            SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
+            attention, SeenStore(InMemoryKeyValueStore()) { 0.0 }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
+            gateways = repo,
+        )
+        vm.bind(gateway)
+        vm.setVisible(true)
+        runCurrent()
+        val list = vm.otherGateways.value.single()
+        val chat = list.sessions.first { it.id == "c" }
+
+        vm.togglePinned(list.gateway, chat)
+        runCurrent()
+        assertTrue("pinned" in patches.last(), patches.last())
+        assertTrue(vm.otherGateways.value.single().sessions.first { it.id == "c" }.pinned)
+
+        vm.rename(list.gateway, chat, "Design")
+        runCurrent()
+        assertTrue("Design" in patches.last(), patches.last())
+        assertEquals("Design", vm.otherGateways.value.single().sessions.first { it.id == "c" }.title)
+
+        vm.toggleArchived(list.gateway, chat)
+        runCurrent()
+        assertEquals(listOf("d"), vm.otherGateways.value.single().sessions.map { it.id })
+
+        // The gateway in use has none of these: they went to the other gateway's address.
+        assertEquals(listOf("a"), vm.state.value.sessions.map { it.id })
+        vm.setVisible(false)
+    }
 }

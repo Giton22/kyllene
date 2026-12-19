@@ -38,6 +38,15 @@ import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.ui.HeraldTheme
 import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.core.auth.AuthApi
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.network.DeviceNetwork
+import dev.hermeskotlin.core.rpc.openGatewaySocket
+import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.profiles.ProfileStore
+import io.ktor.client.HttpClient
+import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.zoomAfter
 import dev.hermeskotlin.ui.DesktopBack
@@ -123,18 +132,37 @@ fun ChatWindow(
                 if (raiseGuard?.invoke() != false) LinuxWindowActivation.request(window)
             }
         }
-        val host = remember { ChatHost(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), active = koin.get()) }
+        // Her own connection to the gateway, as each of Hermes Desktop's windows has: another window's chat keeps
+        // running (and its replies keep coming) while the main window shows another gateway's chat.
+        val windowed = remember {
+            val scope = koin.get<CoroutineScope>()
+            val auth = koin.get<AuthApi>()
+            val client = koin.get<HttpClient>()
+            val connection = GatewayConnection(auth, { url, ticket -> client.openGatewaySocket(url, ticket) }, scope, network = koin.get<DeviceNetwork>())
+            val active = ActiveSessions(connection, scope, profiles = koin.get<ProfileStore>())
+            WindowHost(
+                connection,
+                ChatHost(connection, koin.get(), scope, koin.get(), koin.get(), koin.get(), active = active),
+            )
+        }
+        val host = windowed.host
+        LaunchedEffect(windowed, shown.gateway.gatewayUrl) { windowed.connection.start(shown.gateway.gatewayUrl) }
+        // Signed out of the gateway: its chats' windows close, as the main window's do, calls and all.
+        LaunchedEffect(windowed) {
+            windowed.connection.state.collect { if (it is ConnectionState.SessionExpired) onClose() }
+        }
         val focused = remember { MutableStateFlow(false) }
         val windowFocused = LocalWindowInfo.current.isWindowFocused
         LaunchedEffect(windowFocused) { focused.value = windowFocused }
         LaunchedEffect(host) { DesktopNotifier(host, koin.get(), focused, onPost, onNoticeChange).start(this) }
         val mainHost = koinInject<ChatHost>()
         val screenTool = koinInject<DesktopScreenTool>()
-        DisposableEffect(owner, host) {
+        DisposableEffect(owner, windowed) {
             screenTool.open(host)
             onDispose {
                 screenTool.close(host)
                 host.close()
+                windowed.connection.stop()
                 owner.viewModelStore.clear()
             }
         }
@@ -202,5 +230,8 @@ fun ChatWindow(
         }
     }
 }
+
+/** What a chat window holds of its own: its connection to its gateway, and the host of its chats on it. */
+private class WindowHost(val connection: GatewayConnection, val host: ChatHost)
 
 private fun androidx.compose.ui.graphics.Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
