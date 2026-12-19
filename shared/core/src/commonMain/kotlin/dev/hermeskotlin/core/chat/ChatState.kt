@@ -31,6 +31,8 @@ data class ToolActivity(
     val delegationIds: List<String> = emptyList(),
     /** For `image_generate`: the picture it made. */
     val generatedImage: GeneratedImage? = null,
+    /** Opaque handle only. The gateway registry identifies the plugin that owns this tool. */
+    val pluginResult: PluginResultRef? = null,
     /** For `phone_show_ui`: the screen the agent drew in the chat. */
     val agentScreen: AgentScreen? = null,
     /** Client receipt time for an observed live start. */
@@ -191,6 +193,8 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        /** Stored tool activity closed by an explicit silence marker on a gateway background delivery. */
+        val silentBackground: Boolean = false,
     ) : ChatMessage
 
     /**
@@ -230,7 +234,11 @@ sealed interface Attachment {
 
     data object Attaching : Attachment
 
-    data class Attached(val runtimeSessionId: String) : Attachment
+    data class Attached(
+        val runtimeSessionId: String,
+        /** Physical row whose authenticated resume confirmed a different canonical conversation. */
+        internal val resumedFrom: String? = null,
+    ) : Attachment
 
     data class Failed(val message: String) : Attachment
 }

@@ -141,6 +141,7 @@ fun ChatWindow(
         val titleBar = DesktopTitleBar.rememberFor(window)
         val focusHeld = remember { mutableStateOf(false) }
         CompositionLocalProvider(
+            desktopScrolling(window),
             LocalViewModelStoreOwner provides owner,
             LocalShortcuts provides shortcuts,
             LocalFocusHeld provides focusHeld,

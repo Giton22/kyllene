@@ -13,17 +13,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,24 +66,76 @@ import org.jetbrains.compose.resources.stringResource
 
 internal val LocalLinkPreviewLoader = staticCompositionLocalOf<suspend (String) -> LinkPreview?> { { null } }
 
+// Keep enough to measure a recycled row immediately at its current width. Images stay in the loader.
+internal class ReplyPreviews(val text: String, val urls: List<String>) {
+    val cards = mutableMapOf<String, LinkPreview>()
+}
+
 /** Each card loads independently; its place stays in source order even when another site answers first. */
 @Composable
-internal fun LinkPreviewCards(text: String) {
-    val urls by produceState(emptyList<String>(), text) {
-        value = withContext(Dispatchers.Default) { replyWebLinks(text) }
+internal fun LinkPreviewCards(
+    text: String,
+    messageKey: String,
+    previews: MutableMap<String, ReplyPreviews>?,
+    following: () -> Boolean,
+    onFrame: (Int) -> Unit,
+) {
+    val saved = previews?.get(messageKey)
+    val row by produceState(saved?.takeIf { it.text == text }, text) {
+        if (value?.text == text) return@produceState
+        val urls = withContext(Dispatchers.Default) { replyWebLinks(text) }
+        val next = ReplyPreviews(text, urls)
+        // A caption can grow while keeping its links. Carry those cards across even if a retry fails.
+        val previous = value ?: saved
+        for (url in urls) previous?.cards?.get(url)?.let { next.cards[url] = it }
+        if (next.cards.isEmpty()) previews?.remove(messageKey) else previews?.set(messageKey, next)
+        value = next
     }
+    val current = row ?: return
     val load = LocalLinkPreviewLoader.current
-    urls.forEach { url ->
+    val anchor by rememberUpdatedState(onFrame)
+    current.urls.forEach { url ->
         key(url) {
-            // A card already shown stays if a later try fails.
-            val card by produceState<LinkPreview?>(null, url, load) { value = load(url) ?: value }
-            card?.let { LinkPreviewCard(it) }
+            var card by remember { mutableStateOf(current.cards[url]) }
+            val restored = remember { card != null }
+            LaunchedEffect(current, load) {
+                val loaded = load(url) ?: return@LaunchedEffect
+                if (current !== row) return@LaunchedEffect
+                // Refresh only the thumbnail. A different title or description could resize a restored row.
+                val details = current.cards.getOrPut(url) {
+                    LinkPreview(url, loaded.title, loaded.description, null)
+                }
+                previews?.set(messageKey, current)
+                if (card == null) anchor(0)
+                card = LinkPreview(url, details.title, details.description, loaded.image)
+            }
+            card?.let {
+                val fromBottom = remember { !following() }
+                val motion = if (restored) Modifier else previewReveal(fromBottom, onFrame)
+                LinkPreviewCard(it, motion)
+            }
         }
     }
 }
 
 @Composable
-private fun LinkPreviewCard(card: LinkPreview) {
+private fun previewReveal(fromBottom: Boolean, onFrame: (Int) -> Unit): Modifier {
+    var height by remember { mutableStateOf(0) }
+    var previous by remember { mutableStateOf(0f) }
+    val progress = revealProgress { fraction ->
+        onFrame(lerp(0, height, fraction) - lerp(0, height, previous))
+        previous = fraction
+    } ?: return Modifier
+    val reveal = replyReveal(0, progress, fromBottom = fromBottom)
+    if (!fromBottom) return reveal
+    // Never pull the reader down for a card opening outside the viewport.
+    return reveal.onGloballyPositioned {
+        height = if (it.boundsInWindow().height > 0f) it.size.height else 0
+    }
+}
+
+@Composable
+private fun LinkPreviewCard(card: LinkPreview, modifier: Modifier) {
     val uris = LocalUriHandler.current
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val bitmap = card.image?.let { rememberDecodedImage(it, maxEdge = 320).bitmap }
@@ -96,7 +153,7 @@ private fun LinkPreviewCard(card: LinkPreview) {
         )
     }
     Row(
-        Modifier.fillMaxWidth().clip(shape).border(1.dp, Theme[colors][stroke], shape)
+        modifier.fillMaxWidth().clip(shape).border(1.dp, Theme[colors][stroke], shape)
             .background(Theme[colors][surface])
             .then(if (isDesktop) Modifier.onSecondaryPress { menuOpen = true } else Modifier)
             .handCursor().clickable(onClick = open).padding(12.dp),
