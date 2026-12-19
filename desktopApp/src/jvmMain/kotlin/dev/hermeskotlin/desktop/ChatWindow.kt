@@ -38,14 +38,10 @@ import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.ui.HeraldTheme
 import dev.hermeskotlin.core.settings.SettingsStore
-import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
-import dev.hermeskotlin.core.network.DeviceNetwork
-import dev.hermeskotlin.core.rpc.openGatewaySocket
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.profiles.ProfileStore
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.zoomAfter
@@ -136,9 +132,7 @@ fun ChatWindow(
         // running (and its replies keep coming) while the main window shows another gateway's chat.
         val windowed = remember {
             val scope = koin.get<CoroutineScope>()
-            val auth = koin.get<AuthApi>()
-            val client = koin.get<HttpClient>()
-            val connection = GatewayConnection(auth, { url, ticket -> client.openGatewaySocket(url, ticket) }, scope, network = koin.get<DeviceNetwork>())
+            val connection = koin.get<GatewayConnection>(named("window"))
             val active = ActiveSessions(connection, scope, profiles = koin.get<ProfileStore>())
             WindowHost(
                 connection,
