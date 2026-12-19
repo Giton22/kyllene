@@ -64,10 +64,13 @@ import dev.hermeskotlin.designsystem.warningSoft
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import dev.hermeskotlin.designsystem.components.Chip
+import dev.hermeskotlin.designsystem.components.Switch
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -408,6 +411,14 @@ fun SessionsSidebar(
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
     val attentionFilter by viewModel.attentionFilter.collectAsStateWithLifecycle()
     val drafts by viewModel.draftChats.collectAsStateWithLifecycle()
+    var filterOpen by remember { mutableStateOf(false) }
+    /** The source and model filters and the hidden scheduled runs, as the sheet sets them. */
+    val listScope = ChatListScope(state.source, state.model, state.hideScheduled)
+    /** The list is narrowed by a filter other than the running and needs-you pills: the sheet's filters or those pills. */
+    val filtered = attentionFilter != AttentionFilter.All || listScope.active
+    /** The list is ordered another way (or with the pins not first): one flat list, with no date buckets or sections. */
+    val ordered = state.sort != ChatSort.Recent || !state.pinsFirst
+    val keeps: (SessionSummary) -> Boolean = { s -> s.matchesList(listScope) && attentionFilter.keeps(s, statuses[s.id], s.id in drafts) }
     val settingsStore = koinInject<SettingsStore>()
     val settings = settingsStore.settings.collectAsStateWithLifecycle().value
     val pinnedCollapsed = settings?.pinnedCollapsed ?: false
@@ -632,7 +643,7 @@ fun SessionsSidebar(
         threadSections(threads, state.listed, state.sessions, state.project, projectIndex)
     }
     // The thread rows as the section shows them; moving one goes past its neighbour here, not in the whole list.
-    val shownThreads = sections.threads.filter { attentionFilter.keeps(statuses[it.session.id]) }
+    val shownThreads = sections.threads.filter { keeps(it.session) }
     val openHere: (SessionSummary) -> Unit = {
         // The viewport decides when the new messages have actually been read.
         val readUpTo = viewModel.readUpTo(it)
@@ -668,17 +679,24 @@ fun SessionsSidebar(
         }
     }
     val recentNow = Clock.System.now().toEpochMilliseconds()
-    val recentChats = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }
-    val (priority, remaining) = if (attentionFilter == AttentionFilter.All && !selection.active) {
+    val recentChats = sections.others.filter(keeps)
+    // Narrowed or ordered differently, the list is one plain list: what's waiting doesn't jump to the top, and a
+    // chat with a draft or a new reply is where the filter and order put it.
+    val (priority, remaining) = if (!filtered && !ordered && !selection.active) {
         splitPriorityWaiting(recentChats, statuses)
     } else {
         emptyList<SessionSummary>() to recentChats
     }
-    val (recentPinned, recentUnpinned) = remaining.partition { it.pinned }
-    val visibleRecent = priority +
-        visibleThreads(shownThreads, threadsCollapsed, selectedId, statuses, drafts).map { it.session } +
-        visiblePinned(recentPinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
-        groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
+    val (recentPinned, recentUnpinned) = if (ordered) emptyList<SessionSummary>() to remaining else remaining.partition { it.pinned }
+    val visibleRecent = if (ordered) {
+        // A thread's chat shows under the thread's name, as the Threads section names it.
+        sortChats(shownThreads.map { it.session.copy(title = it.thread.name) } + recentChats, state.sort, state.pinsFirst)
+    } else {
+        priority +
+            visibleThreads(shownThreads, threadsCollapsed, selectedId, statuses, drafts).map { it.session } +
+            visiblePinned(recentPinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
+            groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
+    }
     // The sidebar and desktop navigation use the same visible row order.
     val listed = when {
         isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats !in sidebarTabs -> emptyList()
@@ -799,11 +817,11 @@ fun SessionsSidebar(
     val selectableSessions = when {
         searchOpen && state.searchResults != null -> state.searchResults
         searchOpen && isDesktop -> sections.others
-        state.filter == SessionListFilter.Recent -> {
-            val (pinned, rest) = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }.partition { it.pinned }
+        state.filter == SessionListFilter.Recent -> if (ordered) visibleRecent else {
+            val (pinned, rest) = recentChats.partition { it.pinned }
             visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
         }
-        else -> state.sessions
+        else -> state.sessions.filter(keeps)
     }
     LaunchedEffect(selectableSessions) {
         if (selection.active) {
@@ -983,6 +1001,8 @@ fun SessionsSidebar(
                     onSearch = { searchOpen = true }.takeIf {
                         sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots)
                     },
+                    onFilters = { filterOpen = true }.takeIf { sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots) },
+                    filtersActive = filtered || ordered,
                     profiles = roster?.profiles.orEmpty(),
                     activeProfile = roster?.active(profile)?.name,
                     // Profiles made or removed on the host since show up, as the account sheet's do.
@@ -1109,17 +1129,17 @@ fun SessionsSidebar(
                         )
                     }
                     state.filter == SessionListFilter.Recent -> SessionList(
-                        sessions = sections.others.filter { attentionFilter.keeps(statuses[it.id]) },
+                        sessions = if (ordered) visibleRecent else recentChats,
                         selectedId = selectedId,
                         onOpen = click,
                         onActions = rowActions,
                         menu = rowMenu,
                         swipeRight = pinSwipe,
                         swipeLeft = archiveSwipe,
-                        threads = shownThreads,
+                        threads = if (ordered) emptyList() else shownThreads,
                         onOpenThread = { click(it.session) },
                         onThreadActions = { threadActions = it },
-                        reorderingThreads = reorderingThreads && attentionFilter == AttentionFilter.All && !selection.active,
+                        reorderingThreads = reorderingThreads && !filtered && !ordered && !selection.active,
                         onReordered = { ids ->
                             reorderingThreads = false
                             if (ids != shownThreads.map { it.thread.id }) viewModel.reorderThreads(ids)
@@ -1127,14 +1147,15 @@ fun SessionsSidebar(
                         // A filtered list stays short, so the end is always in sight: paging on would
                         // fetch the whole history. What's running or waiting is recent anyway. A project's
                         // chats come whole.
-                        canLoadMore = state.canLoadMore && attentionFilter == AttentionFilter.All && state.project == null,
+                        canLoadMore = state.canLoadMore && !filtered && !ordered && state.project == null,
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
                         statuses = statuses,
                         drafts = drafts,
-                        sectioned = true,
-                        mobileGrouped = true,
-                        showPriorityWaiting = attentionFilter == AttentionFilter.All,
+                        sectioned = !ordered,
+                        pinsFirst = state.pinsFirst,
+                        mobileGrouped = !ordered,
+                        showPriorityWaiting = !filtered && !ordered,
                         nowMillis = recentNow,
                         projectIndex = projectIndex,
                         shownProject = state.project,
@@ -1172,6 +1193,9 @@ fun SessionsSidebar(
                                     ListNotice(
                                         stringResource(if (state.project != null) Res.string.sessions_empty_project else Res.string.sessions_empty),
                                     )
+                                }
+                                filtered && state.listed.none(keeps) -> item(key = "none-match") {
+                                    ListNotice(stringResource(Res.string.sessions_no_matches))
                                 }
                                 attentionFilter == AttentionFilter.Running && state.listed.none { statuses[it.id]?.running == true } -> item(key = "none-running") {
                                     ListNotice(stringResource(Res.string.sessions_none_running))
@@ -1213,7 +1237,7 @@ fun SessionsSidebar(
                         stringResource(Res.string.sessions_nothing_archived_detail),
                     )
                     else -> SessionList(
-                        sessions = state.sessions,
+                        sessions = if (ordered) sortChats(state.sessions.filter(keeps), state.sort, state.pinsFirst) else state.sessions.filter(keeps),
                         selectedId = selectedId,
                         onOpen = open,
                         onActions = rowActions,
@@ -1293,6 +1317,29 @@ fun SessionsSidebar(
         }
     }
 
+    ChatFiltersSheet(
+        visible = filterOpen,
+        sessions = state.listed,
+        sort = state.sort,
+        attentionFilter = attentionFilter,
+        source = state.source,
+        model = state.model,
+        hideScheduled = state.hideScheduled,
+        pinsFirst = state.pinsFirst,
+        runningCount = state.listed.count { statuses[it.id]?.running == true },
+        needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true },
+        onDismiss = { filterOpen = false },
+        onSort = viewModel::setSort,
+        onFilter = viewModel::setAttentionFilter,
+        onSource = viewModel::setSource,
+        onModel = viewModel::setModel,
+        onHideScheduled = viewModel::setHideScheduled,
+        onPinsFirst = viewModel::setPinsFirst,
+        onReset = {
+            viewModel.resetListFilters()
+            filterOpen = false
+        },
+    )
     SessionActionsSheet(
         session = actionTarget,
         onDismiss = { actionTarget = null },
@@ -1654,6 +1701,10 @@ internal fun MainHeader(
     onAccount: () -> Unit,
     onSettings: () -> Unit,
     onSearch: (() -> Unit)?,
+    /** Opens the filter and sort sheet; null, the header has no filter button. */
+    onFilters: (() -> Unit)? = null,
+    /** A filter or another order is set, so the filter button stands out. */
+    filtersActive: Boolean = false,
     /** The gateway's profiles; with more than one, the header names the active one and opens them in a menu. */
     profiles: List<Profile> = emptyList(),
     /** The active profile's name, the launch profile's included. */
@@ -1775,6 +1826,14 @@ internal fun MainHeader(
                     contentDescription = stringResource(Res.string.sessions_search_chats),
                     onClick = onSearch,
                     tint = Theme[colors][textSecondary],
+                )
+            }
+            if (onFilters != null) {
+                IconButton(
+                    Lucide.SlidersHorizontal,
+                    contentDescription = stringResource(Res.string.sessions_filter_sort),
+                    onClick = onFilters,
+                    tint = if (filtersActive) Theme[colors][accentText] else Theme[colors][textSecondary],
                 )
             }
             val settingsWord = stringResource(Res.string.common_settings)
@@ -2505,6 +2564,8 @@ private fun SessionList(
     drafts: Set<String> = emptySet(),
     /** Pinned chats under a "PINNED" label, then [status] and the rest. */
     sectioned: Boolean = false,
+    /** The pinned chats are moved to the top when [sectioned] is off too; off, they stay as [sessions] orders them. */
+    pinsFirst: Boolean = true,
     /** Phone: groups unpinned chats by calendar bucket (Today, Yesterday, Previous 7 days, Older). */
     mobileGrouped: Boolean = false,
     /** Phone: promotes chats actively blocked on user approval/question to a top "Needs you" section. */
@@ -2602,7 +2663,7 @@ private fun SessionList(
             emptyList<SessionSummary>() to sessions
         }
         // Pinned chats stay on top, marked with a pin.
-        val (pinned, rest) = remaining.partition { it.pinned }
+        val (pinned, rest) = if (pinsFirst) remaining.partition { it.pinned } else emptyList<SessionSummary>() to remaining
         val row: @Composable (SessionSummary) -> Unit = { session ->
             val focus = remember(session.id) { FocusRequester() }
             DisposableEffect(session.id) {
@@ -3090,6 +3151,20 @@ internal fun AttentionFilter.keeps(status: RowStatus?): Boolean = when (this) {
     AttentionFilter.All -> true
     AttentionFilter.Running -> status?.running == true
     AttentionFilter.NeedsAttention -> status?.needsAttention == true
+    AttentionFilter.Unread -> status?.unread == true
+    // Pinned and Drafts depend on the chat itself, not on its status: see the overload below.
+    AttentionFilter.Pinned, AttentionFilter.Drafts -> false
+}
+
+/**
+ * Whether [session] shows under this filter, given its row's [status] and whether it holds a [draft]: what's running,
+ * waiting on the user or not yet read, pinned, or with a draft.
+ */
+internal fun AttentionFilter.keeps(session: SessionSummary, status: RowStatus?, draft: Boolean): Boolean = when (this) {
+    AttentionFilter.Pinned -> session.pinned
+    AttentionFilter.Drafts -> draft
+    AttentionFilter.Unread -> status?.unread == true || session.unread
+    else -> keeps(status)
 }
 
 /** What a row's disc shows, the most pressing first: waiting on the user, running, an unread reply, a draft. */
@@ -3664,6 +3739,142 @@ internal fun moveToProjectActionFor(
 ): ((SessionSummary) -> Unit)? = onMove.takeIf { session != null && canMoveSessionToProject(session, projects) }
 
 /** A session's verbs, from a sidebar row or the open chat's menu; the chat adds export and copy id. */
+/**
+ * The filter and sort sheet: how the chats are ordered, what they are narrowed to (Needs you, Running, Unread,
+ * Pinned or Drafts), a source and a model, and the switches for the pinned chats and the scheduled runs.
+ * Every option is shown as a chip, since the lists fit on a phone's width wrapped over lines.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatFiltersSheet(
+    visible: Boolean,
+    /** The rows the source and model choices come from, and the order shown as picked. */
+    sessions: List<SessionSummary>,
+    sort: ChatSort,
+    attentionFilter: AttentionFilter,
+    source: String?,
+    model: String?,
+    hideScheduled: Boolean,
+    pinsFirst: Boolean,
+    runningCount: Int,
+    needsAttentionCount: Int,
+    onDismiss: () -> Unit,
+    onSort: (ChatSort) -> Unit,
+    onFilter: (AttentionFilter) -> Unit,
+    onSource: (String?) -> Unit,
+    onModel: (String?) -> Unit,
+    onHideScheduled: (Boolean) -> Unit,
+    onPinsFirst: (Boolean) -> Unit,
+    onReset: () -> Unit,
+) {
+    // A centred dialog on the desktop and a sheet on a phone; ActionSheet's desktop menu is too narrow for the chips and switches.
+    BottomSheet(visible = visible, onDismiss = onDismiss) {
+        SheetHeader(stringResource(Res.string.sessions_filter_sort))
+        Column(Modifier.weight(1f, fill = false).verticalScrollWithBar().padding(horizontal = 18.dp)) {
+            FilterGroup(stringResource(Res.string.sessions_sort_by)) {
+                ChatSort.entries.forEach { option ->
+                    Chip(stringResource(option.label), selected = sort == option, onClick = { onSort(option) })
+                }
+            }
+            FilterGroup(stringResource(Res.string.sessions_filter_show)) {
+                AttentionFilter.entries.forEach { option ->
+                    val count = when (option) {
+                        AttentionFilter.Running -> runningCount
+                        AttentionFilter.NeedsAttention -> needsAttentionCount
+                        else -> 0
+                    }
+                    Chip(
+                        stringResource(option.label),
+                        selected = attentionFilter == option,
+                        onClick = { onFilter(option) },
+                        count = count.takeIf { it > 0 },
+                    )
+                }
+            }
+            // A gateway's chats come from a few sources and models; the ones listed (with the picked one, while the
+            // list is narrowed to it) are offered, so the chips stay to what the gateway actually has.
+            val sources = remember(sessions, source) {
+                (sessions.mapNotNull { it.source?.trim()?.takeIf(String::isNotEmpty) } + listOfNotNull(source)).distinct().sorted()
+            }
+            val models = remember(sessions, model) {
+                (sessions.mapNotNull { it.model?.trim()?.takeIf(String::isNotEmpty) } + listOfNotNull(model)).distinct().sorted()
+            }
+            if (sources.size > 1 || source != null) {
+                FilterGroup(stringResource(Res.string.sessions_filter_source)) {
+                    Chip(stringResource(Res.string.sessions_filter_any_source), selected = source == null, onClick = { onSource(null) })
+                    sources.forEach { value ->
+                        Chip(value, selected = source == value, onClick = { onSource(value) })
+                    }
+                }
+            }
+            if (models.size > 1 || model != null) {
+                FilterGroup(stringResource(Res.string.sessions_filter_model)) {
+                    Chip(stringResource(Res.string.sessions_filter_any_model), selected = model == null, onClick = { onModel(null) })
+                    models.forEach { value ->
+                        Chip(value, selected = model == value, onClick = { onModel(value) })
+                    }
+                }
+            }
+            FilterSwitch(stringResource(Res.string.sessions_filter_pins_first), pinsFirst, onPinsFirst)
+            FilterSwitch(stringResource(Res.string.sessions_filter_hide_scheduled), hideScheduled, onHideScheduled)
+            val changed = sort != ChatSort.Recent || attentionFilter != AttentionFilter.All || source != null ||
+                model != null || hideScheduled || !pinsFirst
+            if (changed) {
+                Button(
+                    stringResource(Res.string.sessions_filter_reset),
+                    onClick = onReset,
+                    variant = ButtonVariant.Secondary,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                )
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/** A heading and the chips of one choice, wrapped over lines so they fit a phone's width. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterGroup(title: String, options: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(
+            title,
+            style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium),
+            color = Theme[colors][textSecondary],
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) { options() }
+    }
+}
+
+/** One switch and its label, a full row that toggles it when tapped. */
+@Composable
+private fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = MinTouchTarget)
+            .clip(RoundedCornerShape(Theme[radii][radiusSmall]))
+            .clickable(interaction, indication = null, role = Role.Switch) { onChange(!checked) }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = Theme[typography][body],
+            color = Theme[colors][text],
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked)
+    }
+}
+
 @Composable
 internal fun SessionActionsSheet(
     session: SessionSummary?,
