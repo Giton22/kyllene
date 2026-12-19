@@ -877,6 +877,10 @@ private fun Home(
                     if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
                 },
+                onOpenForeignSession = { gateway, session ->
+                    app.openSessionOn(gateway, session.id, session.displayTitle)
+                    closeDrawerToChat()
+                },
                 onNewChat = { project ->
                     // Home, or a project made without a folder, is a pick too: a chat with no project.
                     app.newChat(cwd = project?.path?.takeIf { !project.isNoProject }, picked = project != null)

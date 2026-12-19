@@ -17,11 +17,13 @@ import kotlinx.coroutines.flow.combine
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.media.MediaApi
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.profiles.ProfileRoster
+import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
@@ -39,6 +41,10 @@ import dev.hermeskotlin.core.threads.renamed
 import dev.hermeskotlin.core.threads.withoutThread
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -190,6 +196,18 @@ sealed interface ListRead {
 }
 
 /**
+ * Another signed-in gateway's chat list, as the sidebar last read it: its rows and the profile they are of.
+ * No live socket is held for it, so its rows have no running, waiting or read marks; they are opened by switching
+ * to that gateway.
+ */
+data class GatewayChats(
+    val gateway: SavedGateway,
+    val profile: String?,
+    val sessions: List<SessionSummary> = emptyList(),
+    val loading: Boolean = true,
+)
+
+/**
  * Stored-session browser: list (REST, paged), search, and row actions. Refetches when the gateway
  * broadcasts `sessions.changed` / `session.title`, and after each reconnect (events may have been missed).
  * Marks chats waiting on the user ([AttentionTracker]) and ones with a reply not yet read ([SeenStore]).
@@ -211,6 +229,10 @@ class SessionsViewModel(
     private val cache: OfflineCache? = null,
     /** Makes a new project's folder on the gateway's machine. */
     private val files: MediaApi? = null,
+    /** The saved gateways: the other signed-in ones' chats are listed beside the bound gateway's. */
+    private val gateways: GatewayRepository? = null,
+    /** The profile picked on each gateway, whose other gateways' chats are listed. */
+    private val profileStore: ProfileStore? = null,
 ) : ViewModel() {
 
     /** Stamps an archive's undo offer, so it runs out on time even if the screen goes and comes back. */
@@ -258,6 +280,16 @@ class SessionsViewModel(
     private val _state = MutableStateFlow(SessionsUiState())
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
 
+    private val _otherGateways = MutableStateFlow<List<GatewayChats>>(emptyList())
+
+    /**
+     * The chats of the other signed-in gateways, in their saved order. Each list is read again while the sidebar
+     * is open (every [OTHERS_EVERY_MS]) and when the list is refreshed; no live socket is held for them.
+     */
+    val otherGateways: StateFlow<List<GatewayChats>> = _otherGateways.asStateFlow()
+    private var othersLoop: Job? = null
+    private var othersJob: Job? = null
+
     /** Whether the list is on screen ([setVisible]): the sidebar stays composed while closed. */
     private val visible = MutableStateFlow(false)
 
@@ -290,6 +322,69 @@ class SessionsViewModel(
     fun setVisible(shown: Boolean) {
         visible.value = shown
         if (shown && _state.value.filter == SessionListFilter.Recent) loadProjects(force = projectsStale)
+        if (shown) startOtherGateways() else stopOtherGateways()
+    }
+
+    /** Reads the other signed-in gateways' lists while the sidebar is open, and stops when it closes. */
+    private fun startOtherGateways() {
+        if (gateways == null || othersLoop?.isActive == true) return
+        othersLoop = viewModelScope.launch {
+            while (isActive && visible.value) {
+                loadOtherGateways()
+                delay(OTHERS_EVERY_MS)
+            }
+        }
+    }
+
+    private fun stopOtherGateways() {
+        othersLoop?.cancel()
+        othersLoop = null
+        othersJob?.cancel()
+        othersJob = null
+    }
+
+    /** Asks the other signed-in gateways for their lists again, e.g. on pull to refresh or after a gateway change. */
+    fun refreshOtherGateways() {
+        if (gateways == null || !visible.value) return
+        if (othersJob?.isActive == true) return
+        othersJob = viewModelScope.launch { loadOtherGateways() }
+    }
+
+    /**
+     * Lists the chats of every signed-in gateway but the bound one, each with the profile picked on it. A gateway
+     * that can't be read keeps its rows from before, or shows none (and the bound gateway's list beside it).
+     */
+    private suspend fun loadOtherGateways() {
+        val repo = gateways ?: return
+        val scope = bound.value ?: return
+        val list = repo.all()
+        // Another gateway or profile was bound while the saved ones were read: this one's for the old list.
+        if (bound.value != scope) return
+        val others = list.ordered.filter { it.gatewayUrl != scope.first && auth.hasStoredSession(it.gatewayUrl) }
+        // Keeps the rows read before while they load again, with the profile each was read in.
+        val known = _otherGateways.value.associateBy { it.gateway.url }
+        val profileOf = others.associate { it.url to profileStore?.get(it.gatewayUrl) }
+        if (bound.value != scope) return
+        _otherGateways.value = others.map { gw ->
+            known[gw.url]?.takeIf { it.profile == profileOf[gw.url] } ?: GatewayChats(gw, profileOf[gw.url])
+        }
+        if (others.isEmpty()) return
+        val results = coroutineScope {
+            others.map { gw ->
+                val profile = profileOf[gw.url]
+                async { gw to api.list(gw.gatewayUrl, filter = SessionListFilter.Recent, profile = profile) }
+            }.awaitAll()
+        }
+        // A gateway, profile or sign-out since: what came back is of the old list.
+        if (bound.value != scope) return
+        _otherGateways.value = results.map { (gw, result) ->
+            val profile = profileOf[gw.url]
+            when (result) {
+                is ApiResult.Success -> GatewayChats(gw, profile, result.value.sessions.filter { SessionListFilter.Recent.shows(it) }, loading = false)
+                // A gateway that stopped answering keeps what it showed; a gateway not signed in by now is left out.
+                else -> GatewayChats(gw, profile, known[gw.url]?.sessions.orEmpty(), loading = false)
+            }
+        }
     }
 
     val query = TextFieldState()
@@ -351,6 +446,11 @@ class SessionsViewModel(
         threadsRepo.bind(gateway.gatewayUrl, profile)
         _state.value = SessionsUiState()
         savedShownAt = null
+        if (newGateway) {
+            // Another gateway's list was read beside the old one's; this one's reads its own next.
+            _otherGateways.value = emptyList()
+            refreshOtherGateways()
+        }
         // The last list's projects mean nothing here; ask afresh.
         projectsJob?.cancel()
         projectSessionsJob?.cancel()
@@ -383,7 +483,10 @@ class SessionsViewModel(
         }
     }
 
-    fun refresh() = load(refresh = true)
+    fun refresh() {
+        refreshOtherGateways()
+        load(refresh = true)
+    }
 
     /** Background refetch without the spinner, e.g. when the list becomes visible again. */
     fun refreshQuietly() = reloadUnlessBulk()
@@ -1134,6 +1237,55 @@ class SessionsViewModel(
         },
     )
 
+    /** Pins or unpins another gateway's chat, on that gateway and in the list. */
+    fun togglePinned(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.setPinned(gateway.gatewayUrl, session.id, !session.pinned, profile) },
+    ) { it.copy(pinned = !session.pinned) }
+
+    /** Marks another gateway's chat unread, or read, there and on that gateway. */
+    fun setUnread(gateway: SavedGateway, session: SessionSummary, unread: Boolean) = changeOtherChat(
+        gateway, session.id, { profile -> api.setUnread(gateway.gatewayUrl, session.id, unread, profile) },
+    ) { it.copy(unread = unread) }
+
+    /** Renames another gateway's chat on its gateway and in the list. */
+    fun rename(gateway: SavedGateway, session: SessionSummary, title: String) = changeOtherChat(
+        gateway, session.id, { profile -> api.rename(gateway.gatewayUrl, session.id, title.trim(), profile) },
+    ) { it.copy(title = title.ifBlank { null }) }
+
+    /** Archives another gateway's chat: it leaves that gateway's recent list, which is the list shown of it. */
+    fun toggleArchived(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.setArchived(gateway.gatewayUrl, session.id, !session.archived, profile) },
+    ) { null }
+
+    /** Deletes another gateway's chat on its gateway and from the list. */
+    fun delete(gateway: SavedGateway, session: SessionSummary) = changeOtherChat(
+        gateway, session.id, { profile -> api.delete(gateway.gatewayUrl, session.id, profile) },
+    ) { null }
+
+    /**
+     * Asks [gateway] to make a change to its chat [sessionId], read in its list with the list's profile. The row
+     * shows the change once the gateway agrees, or leaves the list when [change] drops it; a refusal says why.
+     */
+    private fun changeOtherChat(
+        gateway: SavedGateway,
+        sessionId: String,
+        call: suspend (profile: String?) -> ApiResult<Unit>,
+        change: (SessionSummary) -> SessionSummary?,
+    ) {
+        val list = _otherGateways.value.firstOrNull { it.gateway.url == gateway.url } ?: return
+        if (list.sessions.none { it.id == sessionId }) return
+        viewModelScope.launch {
+            when (val result = call(list.profile)) {
+                is ApiResult.Success -> _otherGateways.value = _otherGateways.value.map { read ->
+                    if (read.gateway.url != gateway.url) read else read.copy(
+                        sessions = read.sessions.mapNotNull { s -> if (s.id == sessionId) change(s) else s },
+                    )
+                }
+                else -> _state.update { it.copy(message = result.errorMessage.verbatim(), sessionExpired = result.isExpired) }
+            }
+        }
+    }
+
     /** Makes [session] a thread at the end of the Threads section; its chat is pinned so the gateway keeps it. */
     fun makeThread(session: SessionSummary) = threadAction(Res.string.sessions_thread_make_failed) {
         threadsRepo.makeThread(session)
@@ -1344,7 +1496,13 @@ class SessionsViewModel(
                     val result = api.search(url, q, profile = profile)
                     _state.update {
                         when (result) {
-                            is ApiResult.Success -> it.copy(searchResults = result.value, searchedFor = q, searching = false)
+                            // The gateway looks through ids and message text; a chat's title is matched here too, among
+                            // the chats already listed (its own and the other signed-in gateways').
+                            is ApiResult.Success -> it.copy(
+                                searchResults = (result.value + titleMatches(q, result.value)).distinctBy { row -> row.id },
+                                searchedFor = q,
+                                searching = false,
+                            )
                             else -> it.copy(
                                 searchResults = emptyList(),
                                 searchedFor = q,
@@ -1356,6 +1514,26 @@ class SessionsViewModel(
                     }
                 }
         }
+    }
+
+    /**
+     * The listed chats whose title has [query] in it, after [found] (the gateway's own hits), which they aren't
+     * repeated from. Another gateway's chat is listed under its own key, as the sidebar lists it.
+     */
+    private fun titleMatches(query: String, found: List<SessionSummary>): List<SessionSummary> {
+        val seen = found.mapTo(HashSet()) { it.id }
+        val state = _state.value
+        // The list showing (recent, archived or a project's), so a search doesn't show a chat the list would leave out.
+        val own = (state.sessions + state.projectSessions.orEmpty())
+            .filter { it.id !in seen && it.title?.contains(query, ignoreCase = true) == true }
+        val ownSeen = seen + own.map { it.id }
+        val other = _otherGateways.value.flatMap { list ->
+            list.sessions
+                .filter { it.title?.contains(query, ignoreCase = true) == true }
+                .map { s -> s.copy(id = foreignKey(list.gateway.url, s.id)) }
+                .filter { it.id !in ownSeen }
+        }
+        return own + other
     }
 
     private companion object {
@@ -1370,6 +1548,9 @@ class SessionsViewModel(
 
         /** How often a change on the gateway may ask for the projects again; a turn changes sessions every 2 s. */
         const val PROJECTS_EVERY_MS = 30_000L
+
+        /** How often the other signed-in gateways' lists are read again while the sidebar is open. */
+        const val OTHERS_EVERY_MS = 30_000L
     }
 
     private fun getTimeMillis(): Long = Clock.System.now().toEpochMilliseconds()
