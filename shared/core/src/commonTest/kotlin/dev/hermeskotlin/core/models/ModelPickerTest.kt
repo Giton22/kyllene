@@ -117,6 +117,15 @@ class ModelPickerTest {
     }
 
     @Test
+    fun aTapPrefersTheCurrentProviderWhenTheModelIsNotTheCurrentOne() {
+        val opus = catalog.pickerModels().first()
+        // The current model is a different model on OpenRouter; nothing starred or recent matches this row.
+        val pick = opus.preferred("openrouter", "openrouter/deepseek/deepseek-v4", emptyList(), emptyList())
+        assertEquals("openrouter", pick.provider)
+        assertEquals("openrouter/anthropic/claude-opus-5.5", pick.starKey)
+    }
+
+    @Test
     fun unstarringARowUnstarsEveryProvider() {
         val opus = catalog.pickerModels().first()
         val starred = emptyList<String>().toggleStar(opus, opus.variants[1])

@@ -13,12 +13,13 @@ data class PickerModel(val name: String, val variants: List<ModelOption>) {
 
     /**
      * The provider a tap on the row picks: the one in use when this is the current model, else a starred one,
-     * else the most recently used one, else the first.
+     * else the most recently used one, else another variant from the provider in use, else the first.
      */
     fun preferred(provider: String?, id: String?, starred: Collection<String>, recent: List<String>): ModelOption =
         variants.firstOrNull { it.id == id && (provider == null || it.provider == provider) }
             ?: variants.firstOrNull { it.starKey in starred }
             ?: recent.firstNotNullOfOrNull { key -> variants.firstOrNull { it.starKey == key } }
+            ?: variants.firstOrNull { provider != null && it.provider == provider }
             ?: variants.first()
 }
 
