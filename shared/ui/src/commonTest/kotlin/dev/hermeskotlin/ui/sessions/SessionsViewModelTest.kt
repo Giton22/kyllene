@@ -1615,4 +1615,44 @@ class SessionsViewModelTest {
         assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
         assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
     }
+
+    @Test
+    fun withoutASharedWatermarkHeartbeatsDoNotShowNewReplyUntilAMessageArrives() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+        var lastActive = 1200.0
+        var messageCount = 6
+        val vm = viewModel(
+            seen = seen,
+            socket = LiveGateway(emptyMap()),
+            rowsNow = {
+                """{"id":"a","title":"Alpha","source":"desktop","last_active":$lastActive,"message_count":$messageCount,"last_read_at":null}"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+
+        // User reads the chat to its end while open, then leaves.
+        seen.setCaughtUp(CaughtUp(gateway.gatewayUrl, null, "a"))
+        runCurrent()
+        seen.setCaughtUp(null)
+        assertEquals(emptyMap(), vm.statuses.value)
+
+        // Subagent heartbeat advances last_active while message_count stays 6: stays idle, no New reply.
+        lastActive = 1260.0
+        vm.refresh()
+        vm.state.first { s -> s.sessions.firstOrNull { it.id == "a" }?.lastActive == 1260.0 }
+        runCurrent()
+        assertEquals(emptyMap(), vm.statuses.value)
+
+        // A new message arrives (message_count rises to 7): RowStatus shows New reply.
+        lastActive = 1320.0
+        messageCount = 7
+        vm.refresh()
+        vm.state.first { s -> s.sessions.firstOrNull { it.id == "a" }?.messageCount == 7 }
+        val status = vm.statuses.first { "a" in it }.getValue("a")
+        assertEquals(RowStatus(unread = true), status)
+        assertTrue(status.newReply)
+    }
 }

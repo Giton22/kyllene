@@ -364,4 +364,108 @@ class SeenStoreTest {
         assertTrue(seen.isUnread(chat.copy(lastReadAt = 1200.0, lastActive = 1400.0), resolvedId = "tip"))
     }
 
+    @Test
+    fun withoutASharedWatermarkActivityWithNoNewMessageIsNotUnread() = runTest {
+        val disk = InMemoryKeyValueStore()
+        val store = SeenStore(disk) { clock }
+        val read = SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 6)
+        store.markSeen(home, read)
+
+        // Subagent heartbeat moves last_active forward without adding a message.
+        val heartbeat = read.copy(lastActive = 1_260.0)
+        assertFalse(store.seen(home).first().isUnread(heartbeat))
+        assertNull(store.seen(home).first().readUpTo(heartbeat))
+
+        // Surviving a restart keeps the messageCount watermark too.
+        val reloaded = SeenStore(disk) { clock }.seen(home).first()
+        assertFalse(reloaded.isUnread(heartbeat))
+
+        // A real new message increments message_count and marks the chat unread.
+        val replied = read.copy(lastActive = 1_320.0, messageCount = 7)
+        assertTrue(reloaded.isUnread(replied))
+        assertEquals(1_200.0, reloaded.readUpTo(replied))
+    }
+
+    @Test
+    fun anEmptyChatWithZeroMessagesIsNotUnreadUntilAMessageArrives() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val empty = SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 0)
+
+        // Never read before, zero messages: not a new reply.
+        assertFalse(store.seen(home).first().isUnread(empty))
+
+        // Read at 0 messages, heartbeat moves last_active with 0 messages: still read.
+        store.markSeen(home, empty)
+        assertFalse(store.seen(home).first().isUnread(empty.copy(lastActive = 1_260.0)))
+
+        // First message arrives: unread.
+        assertTrue(store.seen(home).first().isUnread(empty.copy(lastActive = 1_320.0, messageCount = 1)))
+    }
+
+    @Test
+    fun aRowWithoutMessageCountFallsBackToLastActive() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val withoutCount = dev.hermeskotlin.core.network.HermesJson.decodeFromString(
+            SessionSummary.serializer(),
+            """{"id":"s1","source":"desktop","last_active":1200.0,"last_read_at":null}""",
+        )
+        assertNull(withoutCount.messageCount)
+        store.markSeen(home, withoutCount)
+
+        assertFalse(store.seen(home).first().isUnread(withoutCount))
+        assertTrue(store.seen(home).first().isUnread(withoutCount.copy(lastActive = 1_260.0)))
+
+        // Even if a chat was previously seen with a count, a row that omits message_count falls back cleanly.
+        store.markSeen(home, SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 4))
+        assertTrue(store.seen(home).first().isUnread(withoutCount.copy(lastActive = 1_260.0)))
+    }
+
+    @Test
+    fun aSharedWatermarkStillFollowsGatewayWatermarkRegardlessOfMessageCount() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val read = SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 6, lastReadAt = 1_200.0)
+        store.markSeen(home, read)
+
+        // Shared watermark path stays unchanged: activity past both last_read_at and local look counts as unread.
+        assertTrue(store.seen(home).first().isUnread(read.copy(lastActive = 1_260.0, unread = true)))
+        assertTrue(store.seen(home).first().isUnread(read.copy(lastActive = 1_260.0, unread = false)))
+    }
+
+    @Test
+    fun advancingLookWithoutCountClearsStaleMessageCountAndRestoreRevertsIt() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markSeen(home, SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 6))
+        val before = store.seen(home).first()
+
+        // Refused mark-read restores the prior messageCount too.
+        val replied = SessionSummary("s1", source = "desktop", lastActive = 1_300.0, messageCount = 7)
+        store.markSeen(home, replied)
+        assertFalse(store.seen(home).first().isUnread(replied))
+        store.restore(home, "s1", before)
+        assertEquals(before, store.seen(home).first())
+        assertTrue(store.seen(home).first().isUnread(replied))
+
+        // Leaving a chat at the same timestamp preserves messageCount; advancing without a count drops the stale count.
+        store.markLooked(home, "s1", at = 1_200.0, read = false)
+        assertFalse(store.seen(home).first().isUnread(SessionSummary("s1", source = "desktop", lastActive = 1_260.0, messageCount = 6)))
+
+        store.markLooked(home, "s1", at = 1_300.0)
+        assertFalse(store.seen(home).first().isUnread(replied))
+    }
+
+    @Test
+    fun externalSourceWithMessageCountOnlyCountsUnreadWhenLeftRunning() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        val tg = SessionSummary("tg", source = "telegram", lastActive = 1_200.0, messageCount = 4)
+        store.markSeen(home, tg)
+
+        // A new message on Telegram stays read when the user didn't leave a turn running here.
+        assertFalse(store.seen(home).first().isUnread(tg.copy(lastActive = 1_260.0, messageCount = 5)))
+
+        // When left running, a heartbeat with no new message stays quiet, and a new message marks unread.
+        store.markLooked(home, "tg", at = 1_200.0, running = true, read = false)
+        assertFalse(store.seen(home).first().isUnread(tg.copy(lastActive = 1_260.0, messageCount = 4)))
+        assertTrue(store.seen(home).first().isUnread(tg.copy(lastActive = 1_320.0, messageCount = 5)))
+    }
+
 }
