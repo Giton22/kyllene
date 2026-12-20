@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
@@ -95,6 +96,7 @@ import dev.hermeskotlin.core.cron.CronJob
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.inbox.Follow
 import dev.hermeskotlin.core.inbox.InboxRun
+import dev.hermeskotlin.core.inbox.NativeInboxItem
 import dev.hermeskotlin.designsystem.accentSoft
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.body
@@ -154,9 +156,14 @@ internal fun InboxPage(
     /** Opens a chat about a report: its own, or a new one with the report attached. */
     onOpenChat: (ReportChat) -> Unit = {},
     viewModel: InboxViewModel = koinViewModel(),
+    nativeViewModel: NativeInboxViewModel = koinViewModel(),
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
-    LaunchedEffect(gateway) { viewModel.bind(gateway) }
+    val native = nativeViewModel.state.collectAsStateWithLifecycle().value
+    LaunchedEffect(gateway) {
+        viewModel.bind(gateway)
+        nativeViewModel.bind(gateway)
+    }
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val openChat by rememberUpdatedState(onOpenChat)
     LaunchedEffect(viewModel) {
@@ -168,10 +175,20 @@ internal fun InboxPage(
             }
         }
     }
+    // The gateway's own Inbox has no chat id to ask for: its run is the stored session, the gateway's own chat.
+    LaunchedEffect(nativeViewModel, gateway) {
+        nativeViewModel.opened.collect { item ->
+            openChat(ReportChat(gateway.gatewayUrl.value, profile = null, title = item.title, storedSessionId = item.sessionId))
+        }
+    }
     // In sight: the page reads the gateway when it comes into view, and on its nudges only while it shows.
     DisposableEffect(visible) {
         viewModel.setVisible(visible)
-        onDispose { viewModel.setVisible(false) }
+        nativeViewModel.setVisible(visible)
+        onDispose {
+            viewModel.setVisible(false)
+            nativeViewModel.setVisible(false)
+        }
     }
     // The two lists keep their place while the page is away: a report, the follow or groups page, or a folder
     // opened over the folders. A list off screen can come back at its top, so where each was when it went is
@@ -214,6 +231,12 @@ internal fun InboxPage(
             viewModel.dismissMessage()
         }
     }
+    LaunchedEffect(native.message) {
+        if (native.message != null) {
+            delay(4_000)
+            nativeViewModel.dismissMessage()
+        }
+    }
     PlatformBackHandler(enabled = visible && state.open != null) { viewModel.closeRun() }
     PlatformBackHandler(enabled = visible && state.open == null && state.choosing) { viewModel.closeJobs() }
     PlatformBackHandler(enabled = visible && state.open == null && !state.choosing && state.grouping) { viewModel.closeGroups() }
@@ -237,15 +260,28 @@ internal fun InboxPage(
                     onContinue = state.open.session?.let { { viewModel.continueChat(state.open) } },
                     onCopy = { viewModel.copy(state.open) },
                 )
-                state.choosing -> FollowView(state, viewModel)
+                state.choosing -> FollowView(state, viewModel, gatewayInbox = native.supported)
                 state.grouping -> GroupsView(state, viewModel)
-                else -> InboxView(state, viewModel, onBack = onBack, onOpenSettings = onOpenSettings, foldersList = foldersList, runsList = runsList)
+                else -> InboxView(
+                    state,
+                    viewModel,
+                    onBack = onBack,
+                    onOpenSettings = onOpenSettings,
+                    foldersList = foldersList,
+                    runsList = runsList,
+                    native = native,
+                    nativeActions = nativeViewModel,
+                )
             }
         }
         // Over the page's foot, where the lists leave room for it: each page fills the height itself. Above the
         // sidebar's New chat button, which lies over that foot too.
-        state.message?.let {
-            MessageBanner(it.text(), onDismiss = viewModel::dismissMessage, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+        (state.message ?: native.message)?.let {
+            MessageBanner(
+                it.text(),
+                onDismiss = { viewModel.dismissMessage(); nativeViewModel.dismissMessage() },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
+            )
         }
     }
 }
@@ -258,6 +294,9 @@ internal fun InboxView(
     onOpenSettings: () -> Unit,
     foldersList: LazyListState = rememberLazyListState(),
     runsList: LazyListState = rememberLazyListState(),
+    /** The gateway's own Inbox, above the followed jobs' reports; nothing of it shows where the gateway has none. */
+    native: NativeInboxUiState = NativeInboxUiState(),
+    nativeActions: NativeInboxActions = NoNativeInboxActions,
 ) {
     val unread = state.unread
     val folders = state.groups.layout == InboxLayout.Folders
@@ -289,7 +328,12 @@ internal fun InboxView(
         IconButton(Lucide.FolderTree, contentDescription = stringResource(Res.string.inbox_folders_and_groups), onClick = viewModel::openGroups)
         IconButton(Lucide.Settings2, contentDescription = stringResource(Res.string.inbox_choose_jobs), onClick = viewModel::chooseJobs)
     }
-    state.block?.let { BlockNotice(it, onOpenSettings) }
+    val shown = state.shown
+    // Beside the folders and the full list, not inside a job's or a group's folder. Where it has reports it heads
+    // the page, and the followed jobs' notice, empty state and error go under it: they are only that feed's.
+    val gatewayItems = if (state.shownFilter == InboxFilter.All) native.items else emptyList()
+    val gatewayFirst = gatewayItems.isNotEmpty()
+    if (!gatewayFirst) state.block?.let { BlockNotice(it, onOpenSettings) }
     var renaming by remember { mutableStateOf<JobChip?>(null) }
     var folderMenu by remember { mutableStateOf<InboxFolder?>(null) }
     var runMenu by remember { mutableStateOf<InboxRun?>(null) }
@@ -299,13 +343,13 @@ internal fun InboxView(
         viewModel.renameJob(chip, name)
         renaming = null
     }
-    val shown = state.shown
     when {
-        state.loading && shown.isEmpty() -> ListSkeleton()
-        state.error != null && shown.isEmpty() -> EmptyState(Lucide.TriangleAlert, stringResource(Res.string.inbox_load_failed_title), state.error.text())
+        !gatewayFirst && state.loading && shown.isEmpty() -> ListSkeleton()
+        !gatewayFirst && state.error != null && shown.isEmpty() ->
+            EmptyState(Lucide.TriangleAlert, stringResource(Res.string.inbox_load_failed_title), state.error.text())
         shown.isEmpty() && state.shownFilter == InboxFilter.Failed ->
             EmptyState(Lucide.Inbox, stringResource(Res.string.inbox_no_failed_runs), stringResource(Res.string.inbox_no_failed_runs_detail))
-        shown.isEmpty() && state.block == null -> EmptyState(
+        !gatewayFirst && shown.isEmpty() && state.block == null -> EmptyState(
             Lucide.Inbox,
             stringResource(Res.string.inbox_empty),
             stringResource(Res.string.inbox_empty_detail),
@@ -316,6 +360,10 @@ internal fun InboxView(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (gatewayFirst) {
+                gatewayInbox(native, gatewayItems, nativeActions)
+                followedFeed(state, empty = state.folders.isEmpty() && state.failed == 0, onOpenSettings)
+            }
             items(state.folders, key = { it.filter.key }) { folder ->
                 FolderCard(
                     folder,
@@ -336,6 +384,10 @@ internal fun InboxView(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (gatewayFirst) {
+                gatewayInbox(native, gatewayItems, nativeActions)
+                followedFeed(state, empty = shown.isEmpty(), onOpenSettings)
+            }
             var lastDay: String? = null
             shown.forEach { run ->
                 val day = dayHeading(run.at)
@@ -605,7 +657,7 @@ private fun FailedFolder(count: Int, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BlockNotice(block: InboxBlock, onOpenSettings: () -> Unit) {
+private fun BlockNotice(block: InboxBlock, onOpenSettings: () -> Unit, modifier: Modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
     val text = when (block) {
         InboxBlock.PushOff -> stringResource(Res.string.inbox_needs_push)
         InboxBlock.PluginOld -> stringResource(Res.string.inbox_needs_plugin, InboxViewModel.NEEDS_PLUGIN)
@@ -613,8 +665,7 @@ private fun BlockNotice(block: InboxBlock, onOpenSettings: () -> Unit) {
     val action = stringResource(Res.string.inbox_open_settings)
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
     Column(
-        Modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+        modifier
             .fillMaxWidth()
             .background(Theme[colors][surface], shape)
             .border(1.dp, Theme[colors][stroke], shape)
@@ -641,7 +692,6 @@ private fun DayLabel(day: String) {
  * A run as a card: the job, when, the start of what it said, and a dot while it's unread. [modifier] goes on its
  * clickable node, as [SwipeRow]'s screen-reader actions must.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RunCard(
     run: InboxRun,
@@ -653,8 +703,40 @@ private fun RunCard(
     /** Its whole report is on its way, for Ask or Copy from its menu. */
     fetching: Boolean = false,
 ) {
+    ReportCard(
+        name,
+        runWhen(run.failed, timeLabel(run.at)),
+        remember(run.text) { run.text.toPreview() },
+        unread = unread,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier,
+        failed = run.failed,
+        busy = fetching,
+    )
+}
+
+/**
+ * A report as a card: [name], [time], the start of what it said ([preview]), and a dot while it's [unread]. [busy]
+ * puts a spinner in its tile; [onLongClick], when there is one, is its menu.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReportCard(
+    name: String,
+    time: String,
+    preview: String,
+    unread: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    failed: Boolean = false,
+    busy: Boolean = false,
+    /** Said under the time, such as why a report can only be read. */
+    note: String? = null,
+) {
     val shape = RoundedCornerShape(Theme[radii][radiusLarge])
-    val (tile, tint) = if (run.failed) Theme[colors][dangerSoft] to Theme[colors][danger] else Theme[colors][accentSoft] to Theme[colors][accentText]
+    val (tile, tint) = if (failed) Theme[colors][dangerSoft] to Theme[colors][danger] else Theme[colors][accentSoft] to Theme[colors][accentText]
     Row(
         modifier
             .fillMaxWidth()
@@ -662,19 +744,19 @@ private fun RunCard(
             .background(Theme[colors][surface])
             .border(1.dp, Theme[colors][stroke], shape)
             // A right-click is a desktop's long press, as on the session rows.
-            .then(if (isDesktop) Modifier.onSecondaryPress(onPress = onLongClick) else Modifier)
+            .then(if (isDesktop && onLongClick != null) Modifier.onSecondaryPress(onPress = onLongClick) else Modifier)
             .combinedClickable(
                 onClickLabel = stringResource(Res.string.inbox_read_named, name),
                 onClick = onClick,
-                onLongClickLabel = stringResource(Res.string.inbox_more_for_report),
+                onLongClickLabel = onLongClick?.let { stringResource(Res.string.inbox_more_for_report) },
                 onLongClick = onLongClick,
             )
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(36.dp).background(tile, RoundedCornerShape(Theme[radii][radiusSmall])), contentAlignment = Alignment.Center) {
-            if (fetching) Spinner(Modifier.size(16.dp), color = tint)
-            else UnstyledIcon(if (run.failed) Lucide.TriangleAlert else Lucide.Inbox, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            if (busy) Spinner(Modifier.size(16.dp), color = tint)
+            else UnstyledIcon(if (failed) Lucide.TriangleAlert else Lucide.Inbox, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -692,12 +774,15 @@ private fun RunCard(
                 }
             }
             Text(
-                runWhen(run.failed, timeLabel(run.at)),
+                time,
                 style = Theme[typography][code].copy(fontSize = 11.5.sp),
-                color = if (run.failed) Theme[colors][danger] else Theme[colors][textMuted],
+                color = if (failed) Theme[colors][danger] else Theme[colors][textMuted],
             )
+            note?.let {
+                Text(it, style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][accentText])
+            }
             Text(
-                remember(run.text) { run.text.toPreview() },
+                preview,
                 style = Theme[typography][bodySmall].copy(fontSize = 13.sp, lineHeight = 19.sp),
                 color = Theme[colors][textSecondary],
                 maxLines = 3,
@@ -705,6 +790,81 @@ private fun RunCard(
             )
         }
     }
+}
+
+/**
+ * The gateway's own Inbox at the head of a list: a label with its unread count and what to know about these
+ * reports, then each one newest first. Swiping a row flips its read state, which every client of the gateway
+ * shares; tapping one opens its chat. Nothing for no items.
+ */
+private fun LazyListScope.gatewayInbox(native: NativeInboxUiState, items: List<NativeInboxItem>, actions: NativeInboxActions) {
+    if (items.isEmpty()) return
+    item(key = "gateway-label") { GatewayLabel(native.unreadCount, native.loading, native.error) }
+    items(items, key = { "gateway/${it.sessionId}" }) { item ->
+        val swipe = if (item.unread) {
+            SwipeAction(stringResource(Res.string.inbox_mark_read), Lucide.Check, SwipeKind.Pin) { actions.setRead(item, read = true) }
+        } else {
+            SwipeAction(stringResource(Res.string.inbox_mark_unread), Lucide.CircleDot, SwipeKind.Pin) { actions.setRead(item, read = false) }
+        }
+        SwipeRow(start = swipe, end = swipe, shape = RoundedCornerShape(Theme[radii][radiusLarge])) { swipeActions ->
+            ReportCard(
+                item.title,
+                messageTime(item.deliveredAt, uses24HourClock()),
+                remember(item.preview) { item.preview.toPreview() },
+                unread = item.unread,
+                onClick = { actions.open(item) },
+                modifier = swipeActions,
+                busy = item.running,
+                note = if (item.running) stringResource(Res.string.inbox_gateway_running) else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GatewayLabel(unread: Int, loading: Boolean, error: Words?) {
+    Column(Modifier.padding(start = 6.dp, top = 10.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val title = if (unread > 0) pluralStringResource(Res.plurals.inbox_gateway_title_unread, unread, unread) else stringResource(Res.string.inbox_gateway_title)
+            Text(title.uppercase(), style = Theme[typography][eyebrow], color = Theme[colors][textTertiary])
+            if (loading) Spinner(Modifier.size(10.dp), color = Theme[colors][textTertiary])
+        }
+        Text(stringResource(Res.string.inbox_gateway_hint), style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][textTertiary])
+        error?.let { Text(it.text(), style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][danger]) }
+    }
+}
+
+/**
+ * Under the gateway's own Inbox, the head of the followed jobs' feed: its label, why it can't fetch ([InboxUiState.block])
+ * and, while it has nothing to show ([empty]), that it is loading, failed or is empty.
+ */
+private fun LazyListScope.followedFeed(state: InboxUiState, empty: Boolean, onOpenSettings: () -> Unit) {
+    item(key = "followed-label") { DayLabel(stringResource(Res.string.inbox_from_jobs)) }
+    state.block?.let { block -> item(key = "followed-block") { BlockNotice(block, onOpenSettings, modifier = Modifier) } }
+    if (!empty) return
+    item(key = "followed-empty") {
+        val error = state.error
+        when {
+            state.loading -> FeedNote(stringResource(Res.string.inbox_loading), null)
+            error != null -> FeedNote(stringResource(Res.string.inbox_load_failed_title), error.text())
+            state.block == null -> FeedNote(stringResource(Res.string.inbox_empty), stringResource(Res.string.inbox_empty_detail))
+        }
+    }
+}
+
+/** A short [title] and [detail] in a list, where a whole-page empty state would not fit. */
+@Composable
+private fun FeedNote(title: String, detail: String?) {
+    Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = Theme[typography][bodySmall].copy(fontWeight = FontWeight.SemiBold), color = Theme[colors][textSecondary])
+        detail?.let { Text(it, style = Theme[typography][bodySmall], color = Theme[colors][textTertiary]) }
+    }
+}
+
+/** For a page drawn without the gateway's Inbox, as in previews: there is nothing to ask of it. */
+internal object NoNativeInboxActions : NativeInboxActions {
+    override fun setRead(item: NativeInboxItem, read: Boolean) = Unit
+    override fun open(item: NativeInboxItem) = Unit
 }
 
 /** The foot of the list: the reports before the oldest one shown, from the gateway. */
@@ -1076,7 +1236,7 @@ private fun <T> DropdownSheet(
 
 /** Every job, each set to not follow, follow quietly, or notify; and one switch for failures. */
 @Composable
-internal fun FollowView(state: InboxUiState, viewModel: InboxActions) {
+internal fun FollowView(state: InboxUiState, viewModel: InboxActions, gatewayInbox: Boolean = false) {
     SubpageHeader(
         stringResource(Res.string.inbox_follow_title),
         onBack = viewModel::closeJobs,
@@ -1096,6 +1256,17 @@ internal fun FollowView(state: InboxUiState, viewModel: InboxActions) {
     ) {
         state.followingError?.let { error ->
             item(key = "following-error") { FollowingNotice(error, onRetry = viewModel::chooseJobs) }
+        }
+        // The gateway's own Inbox shows what jobs deliver to it whatever is picked here.
+        if (gatewayInbox) {
+            item(key = "gateway-note") {
+                Text(
+                    stringResource(Res.string.inbox_gateway_follow_note),
+                    style = Theme[typography][bodySmall],
+                    color = Theme[colors][textSecondary],
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
         item(key = "all") { AllJobsRow(state.following.default, enabled = enabled, onSet = viewModel::setAll) }
         item(key = "failures") {
