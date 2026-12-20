@@ -163,6 +163,46 @@ class ChatNotificationsTest {
     }
 
     @Test
+    fun generatedImageCacheEchoBeyondTheCutoffDoesNotLeadAReplyNotification() {
+        val text = "Checking. ".repeat(210) + "\n\nYour image is ready. /workspace/.hermes/cache/generated/images/cat.png"
+        notifications.postReply("chat", "Test", text, failed = false)
+        val notification = posted.activeNotifications.single().notification
+        assertEquals("Your image is ready.", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(text.toPlainText().take(2_000), notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test
+    fun generatedImageCacheEchoBeyondTheCutoffDoesNotLeadABotNotification() {
+        val text = "Checking. ".repeat(210) + "\n\nYour image is ready. /workspace/.hermes/cache/generated/images/cat.png"
+        notifications.postBotMessage(Bot("work"), null, "chat", text)
+        val message = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(
+            posted.activeNotifications.single().notification,
+        )!!.messages.single().text.toString()
+        assertEquals("Your image is ready.", message.lineSequence().first())
+        assertFalse(message.contains("cat.png"))
+    }
+
+    @Test
+    fun inlineGeneratedImageCacheEchoDoesNotLeadAReplyNotification() {
+        val text = "Still investigating. " + "work ".repeat(50) + "\n\nYour image is ready. /workspace/.hermes/cache/generated/images/cat.png"
+        notifications.postReply("chat", "Test", text, failed = false)
+        val notification = posted.activeNotifications.single().notification
+        assertEquals("Your image is ready.", notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals(text.toPlainText(), notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
+    }
+
+    @Test
+    fun inlineGeneratedImageCacheEchoDoesNotLeadABotNotification() {
+        val text = "Still investigating. " + "work ".repeat(50) + "\n\nYour image is ready. /workspace/.hermes/cache/generated/images/cat.png"
+        notifications.postBotMessage(Bot("work"), null, "chat", text)
+        val message = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(
+            posted.activeNotifications.single().notification,
+        )!!.messages.single().text.toString()
+        assertEquals("Your image is ready.", message.lineSequence().first())
+        assertFalse(message.lineSequence().first().contains("cat.png"))
+    }
+
+    @Test
     fun codeAloneDoesNotDisplaceTheResult() {
         for (sample in listOf(" \tprintln(42)", ">     println(42)", "`foo()`.", "`foo(\n    42)`.", "``foo(\n42)``.")) {
             checkReplyLeads("The build passed.\n\n$sample", "The build passed.")

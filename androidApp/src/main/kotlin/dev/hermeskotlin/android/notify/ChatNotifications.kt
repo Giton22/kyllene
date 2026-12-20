@@ -1120,6 +1120,9 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
+/** A generated-image cache echo carries no metadata here; drop the whole token before selecting a lead. */
+private val GENERATED_IMAGE_ECHO = Regex("""(?m)(?:^|(?<!\h)\h++)\S*/\.hermes/cache/generated/images/\S*""")
+
 private const val COMPACT_LIMIT = 200
 private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
 private val QUOTE_PREFIX = Regex("""^(?: {0,3}> ?)++""")
@@ -1132,7 +1135,7 @@ private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best r
 /** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
 private fun String.replyLead(preview: String): String? {
     if (preview.length <= COMPACT_LIMIT) return null
-    val text = extractReplyMedia(this).first.trim()
+    val text = extractReplyMedia(this).first.replace(GENERATED_IMAGE_ECHO, "").trim()
     if (text.length <= COMPACT_LIMIT) return null
     var fence: String? = null
     var atStart = false
