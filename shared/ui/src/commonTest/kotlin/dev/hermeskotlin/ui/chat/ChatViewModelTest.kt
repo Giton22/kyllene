@@ -227,6 +227,53 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun steerHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.Steer, listOf("session.steer"))
+    }
+
+    @Test
+    fun stopAndSendHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.StopAndSend, listOf("session.interrupt", "prompt.submit"))
+    }
+
+    private suspend fun TestScope.checkRunningSend(mode: RunningSend, route: List<String>) {
+        for (enabled in listOf(true, false)) for (accepted in listOf(true, false)) {
+            sent.clear()
+            val (vm, _) = viewModel(hideKeyboardAfterSend = enabled) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    "session.interrupt" -> """{"status":"interrupted"}"""
+                    "session.steer", "prompt.submit" -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat"))
+            vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+            var hides = 0
+            vm.composer.setTextAndPlaceCursorAtEnd("second")
+            vm.send(mode) { hides++ }
+            runCurrent()
+            if (mode == RunningSend.StopAndSend) {
+                assertEquals(0, hides)
+                socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"rt1","payload":{"status":"interrupted"}}}""")
+                runCurrent()
+            }
+            assertEquals(route, sentMethods().filter { it in setOf("session.steer", "session.interrupt", "prompt.submit") })
+            assertTrue(vm.composer.text.isEmpty())
+            assertEquals(0, hides)
+            val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == route.last() }
+            val status = if (mode == RunningSend.Steer) "queued" else "started"
+            val reply = if (accepted) """"result":{"status":"$status"}""" else """"error":{"code":4001,"message":"refused"}"""
+            socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},$reply}""")
+            runCurrent()
+            assertEquals(if (enabled && accepted) 1 else 0, hides)
+            assertEquals(if (accepted) "" else "second", vm.composer.text.toString())
+        }
+    }
+
+    @Test
     fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
         val (vm, host) = viewModel {
             when (it) {
