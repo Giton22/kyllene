@@ -30,7 +30,7 @@ interface ChatActions {
      * Sends the composer. Mid-turn it goes the way [mode] says (steered in, queued, or sent after a stop),
      * or as [runningSend] says when no mode was picked for this message.
      */
-    fun send(mode: RunningSend? = null)
+    fun send(mode: RunningSend? = null, hideKeyboard: () -> Unit = {})
 
     /** What Send does while a reply runs, from Settings. */
     val runningSend: StateFlow<RunningSend> get() = DefaultRunningSend

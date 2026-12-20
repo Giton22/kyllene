@@ -1400,7 +1400,7 @@ class ChatViewModel(
      * setting when none was picked: steered into the running turn, queued for the next, or sent once the
      * turn is stopped. A steer can't carry files, so with attachments it queues instead.
      */
-    override fun send(mode: RunningSend?) {
+    override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) {
         val chat = session.value ?: return
         val text = withoutEmptyListItem(composer.text)
         val attachments = _attachments.value
@@ -1437,6 +1437,13 @@ class ChatViewModel(
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) returnDraft(chat, text, attachments, comments)
+            // A new draft can have files or comments without any text when the acknowledgement arrives.
+            if (outcome == SendOutcome.Sent && chat === session.value &&
+                _attachments.value.isEmpty() && _comments.value.isEmpty() &&
+                settings.settings.value?.hideKeyboardAfterSend == true
+            ) {
+                hideKeyboard()
+            }
         }
     }
 

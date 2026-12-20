@@ -732,6 +732,15 @@ internal fun SettingsView(
                 }
 
                 Section(stringResource(Res.string.settings_section_chat)) {
+                    if (!isDesktop) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_hide_keyboard_after_send),
+                            detail = null,
+                            checked = settings.hideKeyboardAfterSend,
+                            onCheckedChange = { on -> onUpdate { it.copy(hideKeyboardAfterSend = on) } },
+                        )
+                        Divider()
+                    }
                     Field(
                         stringResource(Res.string.settings_running_send),
                         detail = stringResource(

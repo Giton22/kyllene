@@ -312,9 +312,10 @@ class AssistantPanelModel(
      * Sends what was typed with what the user chose to show: a circled part, else (on the first
      * question) the whole screen if they added it.
      */
-    fun send() {
+    fun send(hideKeyboard: () -> Unit) {
         val text = withoutEmptyListItem(composer.text).trim()
         val session = _session.value ?: return
+        val show = _shows.value
         val first = !session.state.value.hasConversation
         val circled = _circledPart.value
         val wholeScreen = circled == null && first && _includeScreen.value
@@ -337,6 +338,9 @@ class AssistantPanelModel(
             // Not sent: the words go back where they were typed, and what was shown stays for the retry.
             if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
             if (sent) {
+                if (session === _session.value && show == _shows.value && settings?.settings?.value?.hideKeyboardAfterSend == true) {
+                    hideKeyboard()
+                }
                 _includeScreen.value = false
                 if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
             }
@@ -391,7 +395,7 @@ class AssistantPanelModel(
     private var circledFull: Pair<ScreenContext, Deferred<ScreenContext>>? = null
 
     /** Dictates into the composer and sends what was said, as an assistant does. */
-    fun toggleDictation() {
+    fun toggleDictation(hideKeyboard: () -> Unit) {
         val saved = gateway ?: return
         if (voice.dictation.value.recording) return voice.finishDictation()
         val engine = settings?.let { (it.settings.value ?: AppSettings()).dictationEngine } ?: DictationEngine.Gateway
@@ -413,7 +417,7 @@ class AssistantPanelModel(
         ) { spoken ->
             val current = composer.text.toString()
             composer.setTextAndPlaceCursorAtEnd(withSpoken(if (current == shown) typed else current, spoken))
-            send()
+            send(hideKeyboard)
         }
     }
 

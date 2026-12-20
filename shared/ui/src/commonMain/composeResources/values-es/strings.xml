@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">Páginas</string>
     <string name="settings_sidebar_pages_off">Ocultas.</string>
     <string name="settings_sidebar_pages_all">Todas visibles.</string>
+    <string name="settings_hide_keyboard_after_send">Ocultar el teclado después de enviar</string>
     <string name="settings_running_send">Con una respuesta en curso, Enviar…</string>
     <string name="settings_running_send_detail">%1$s. Mantén pulsado Enviar para elegir otra opción solo para ese mensaje.</string>
     <string name="running_send_steer">Lo añade a la respuesta en curso</string>
