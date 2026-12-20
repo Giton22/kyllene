@@ -3,6 +3,9 @@ package dev.hermeskotlin.ui.chat
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import kotlinx.coroutines.CancellationException
+import java.util.UUID
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -24,6 +27,27 @@ actual fun rememberMediaActions(): MediaActions {
 }
 
 private class AndroidMediaActions(private val context: Context) : MediaActions {
+    override val openFile: suspend (ByteArray, String) -> String? = { bytes, name ->
+        var staged: File? = null
+        try {
+            val uri = withContext(Dispatchers.IO) {
+                val file = stageForOpen(context.cacheDir, name, bytes)
+                staged = file
+                FileProvider.getUriForFile(context, "${context.packageName}.attachments", file)
+            }
+            context.startActivity(viewFileIntent(uri, name))
+            // The receiving app can read the cache file after startActivity returns.
+            staged = null
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            getString(Res.string.chat_file_open_failed, name)
+        } finally {
+            staged?.parentFile?.deleteRecursively()
+        }
+    }
+
 
     override suspend fun save(bytes: ByteArray, name: String): String = withContext(Dispatchers.IO) {
         // MediaStore renames a file whose extension doesn't match its type (todo.md as text/plain became
@@ -73,4 +97,25 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
     private companion object {
         const val SHARE_DIR = "shared"
     }
+}
+
+// Never reuse a URI that a different viewer may still have permission to read.
+internal fun stageForOpen(cache: File, name: String, bytes: ByteArray): File {
+    val dir = File(cache, "shared/open-${UUID.randomUUID()}")
+    check(dir.mkdirs())
+    try {
+        val leaf = name.substringAfterLast('/').substringAfterLast('\\')
+        require(leaf.isNotBlank() && leaf != "." && leaf != "..")
+        return File(dir, leaf).apply { writeBytes(bytes) }
+    } catch (e: Exception) {
+        dir.deleteRecursively()
+        throw e
+    }
+}
+
+internal fun viewFileIntent(uri: Uri, name: String): Intent {
+    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+        ?: mimeTypeOf(name)
+    return Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }

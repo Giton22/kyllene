@@ -75,6 +75,7 @@ import com.composables.icons.lucide.Braces
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.FileCode
 import com.composables.icons.lucide.FileImage
@@ -433,6 +434,11 @@ internal fun FileViewerPage(
             if (busy || fetching) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
             } else {
+                actions.openFile?.let { open ->
+                    IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app_named, file.name), onClick = {
+                        withBytes { bytes -> notice = open(bytes, file.name)?.let { Notice(it, error = true) } }
+                    })
+                }
                 IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
                     withBytes { notice = Notice(actions.save(it, file.name)) }
                 })
