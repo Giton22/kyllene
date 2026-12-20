@@ -188,6 +188,7 @@ sealed interface FileProblem {
     data object PdfBroken : FileProblem
     data object PdfNoRoom : FileProblem
     data object PdfDesktopLimit : FileProblem
+    data object HtmlEncoding : FileProblem
     data object WidgetNotHtml : FileProblem
     data object WidgetTooBig : FileProblem
     data object WidgetEmpty : FileProblem
@@ -213,6 +214,7 @@ private fun FileProblem.resource(): Pair<StringResource, String?>? = when (this)
     FileProblem.PdfBroken -> Res.string.chat_pdf_broken to null
     FileProblem.PdfNoRoom -> Res.string.chat_pdf_no_room to null
     FileProblem.PdfDesktopLimit -> Res.string.chat_pdf_desktop_limit to null
+    FileProblem.HtmlEncoding -> Res.string.chat_html_encoding to null
     FileProblem.WidgetNotHtml -> Res.string.chat_widget_not_html to null
     FileProblem.WidgetTooBig -> Res.string.chat_widget_too_big to null
     FileProblem.WidgetEmpty -> Res.string.chat_widget_empty to null
@@ -354,8 +356,7 @@ internal fun FileViewerPage(
         }
         fetched = (got as FileDownload.Ready).bytes
         if (htmlPreview != null) {
-            val source = withContext(Dispatchers.Default) { attachmentHtml(got.bytes) }
-            value = if (source == null) FileLoad.Failed(FileProblem.WidgetNotHtml) else FileLoad.Ready(source)
+            value = withContext(Dispatchers.Default) { attachmentHtml(got.bytes) }
             return@produceState
         }
         // Platform openers own cancellation cleanup; an opened document closes with this page.
@@ -401,6 +402,8 @@ internal fun FileViewerPage(
         }
     }
 
+    fun save() = withBytes { notice = Notice(actions.save(it, file.name)) }
+
     fun share() = withBytes { bytes ->
         notice = actions.shareFailure(bytes, file.name)?.let { Notice(it, error = true) }
     }
@@ -441,9 +444,7 @@ internal fun FileViewerPage(
             if (busy || fetching) {
                 Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
             } else {
-                IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
-                    withBytes { notice = Notice(actions.save(it, file.name)) }
-                })
+                IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = ::save)
                 IconButton(shareIcon, contentDescription = shareNamed(file.name), onClick = ::share)
             }
         }
@@ -522,15 +523,17 @@ internal fun FileViewerPage(
                     state == FileLoad.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
                     state is FileLoad.Pdf -> PdfDocumentView(state.pages, Modifier.fillMaxSize())
                     // A PDF that came but won't open (a password, damage) can still go to an app that reads it.
-                    state is FileLoad.Failed -> Unavailable(
-                        file,
-                        kind,
-                        if (htmlPreview != null && state.problem == FileProblem.TooLargeToPreview)
-                            stringResource(Res.string.chat_html_limit) else fileProblemText(state.problem),
-                        onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } },
-                        onShare = (::share).takeIf { fetched != null },
-                    )
-                    ready == null -> Unavailable(file, kind, null, onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } }, onShare = ::share)
+                    state is FileLoad.Failed -> {
+                        val overLimit = htmlPreview != null && state.problem == FileProblem.TooLargeToPreview
+                        Unavailable(
+                            file,
+                            kind,
+                            if (overLimit) stringResource(Res.string.chat_html_limit) else fileProblemText(state.problem),
+                            onSave = ::save,
+                            onShare = (::share).takeIf { fetched != null || overLimit },
+                        )
+                    }
+                    ready == null -> Unavailable(file, kind, null, onSave = ::save, onShare = ::share)
                     html && !raw -> WidgetWebView(ready.text, widgetTheme(), file.name, Modifier.fillMaxSize(),
                         onReport = {}, onFailure = { htmlFailure = it })
                     else -> {

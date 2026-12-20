@@ -15,13 +15,14 @@ internal fun htmlAttachment(item: ReplyMedia): GatewayFile? {
 }
 
 /** Never run a lossy decoding or a prefix of an oversized page. */
-internal fun attachmentHtml(bytes: ByteArray): FileText? {
-    if (bytes.size > HTML_PREVIEW_BYTES || 0.toByte() in bytes) return null
+internal fun attachmentHtml(bytes: ByteArray): FileLoad {
+    if (bytes.size > HTML_PREVIEW_BYTES) return FileLoad.Failed(FileProblem.TooLargeToPreview)
+    if (0.toByte() in bytes) return FileLoad.Failed(FileProblem.WidgetNotHtml)
     val html = try {
         bytes.decodeToString(throwOnInvalidSequence = true)
     } catch (_: CharacterCodingException) {
-        return null
+        return FileLoad.Failed(FileProblem.HtmlEncoding)
     }
-    if (html.isBlank()) return null
-    return FileText(html, bytes.size.toLong(), truncated = false, binary = false, language = "html")
+    if (html.isBlank()) return FileLoad.Failed(FileProblem.WidgetNotHtml)
+    return FileLoad.Ready(FileText(html, bytes.size.toLong(), truncated = false, binary = false, language = "html"))
 }

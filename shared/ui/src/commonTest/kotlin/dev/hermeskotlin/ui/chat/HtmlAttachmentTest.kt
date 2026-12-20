@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.chat
 import dev.hermeskotlin.core.chat.extractReplyMedia
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 
 class HtmlAttachmentTest {
@@ -33,10 +34,10 @@ class HtmlAttachmentTest {
     @Test
     fun checksBytesBeforeDecoding() {
         val page = "<p>é</p>".padEnd(2 * 1024 * 1024 - 1)
-        assertEquals(page, attachmentHtml(page.encodeToByteArray())?.text)
-        assertNull(attachmentHtml((page + "x").encodeToByteArray()))
-        assertNull(attachmentHtml(byteArrayOf(60, 0, 62)))
-        assertNull(attachmentHtml(byteArrayOf(60, -61)))
-        assertNull(attachmentHtml(" \n".encodeToByteArray()))
+        assertEquals(page, assertIs<FileLoad.Ready>(attachmentHtml(page.encodeToByteArray())).text.text)
+        assertEquals(FileLoad.Failed(FileProblem.TooLargeToPreview), attachmentHtml((page + "x").encodeToByteArray()))
+        assertEquals(FileLoad.Failed(FileProblem.WidgetNotHtml), attachmentHtml(byteArrayOf(60, 0, 62)))
+        assertEquals(FileLoad.Failed(FileProblem.HtmlEncoding), attachmentHtml(byteArrayOf(60, -61)))
+        assertEquals(FileLoad.Failed(FileProblem.WidgetNotHtml), attachmentHtml(" \n".encodeToByteArray()))
     }
 }

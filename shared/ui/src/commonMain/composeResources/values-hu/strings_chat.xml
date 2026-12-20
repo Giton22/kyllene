@@ -72,6 +72,7 @@
     <string name="chat_file_missing">Nincs a Gatewayen, vagy a válasz megírása óta áthelyezték.</string>
     <string name="chat_file_private">A Gateway az ilyen fájlokat nem adja ki.</string>
     <string name="chat_file_refused">A Gateway nem osztja meg: %1$s.</string>
+    <string name="chat_html_encoding">A HTML-előnézethez UTF-8 kódolású szöveg szükséges.</string>
     <string name="chat_html_limit">A fájl meghaladja a HTML-előnézet 2 MiB-os korlátját. Ettől még mentheted vagy megoszthatod.</string>
     <string name="chat_file_too_large_preview">Túl nagy a Gateway előnézetéhez. A Mentés így is letölti.</string>
     <string name="chat_file_too_large_whole">Túl nagy ahhoz, hogy a Gateway elküldje.</string>
