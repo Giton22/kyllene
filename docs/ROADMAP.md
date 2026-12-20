@@ -1,1 +1,65 @@
-PLACEHOLDER_WILL_BE_REPLACED
+# Roadmap
+
+What Kyllene (formerly Herald) does today and what's planned, feature by feature, with the gateway protocol each one
+uses. The protocol itself is described in [hermes-protocol-research.md](hermes-protocol-research.md).
+
+- [x] implemented
+- [ ] not started
+- 🚧 in progress (written next to the item)
+- ⛔ not planned (written next to the item)
+
+---
+
+## Tech stack
+
+- [x] Kotlin Multiplatform project: shared `core` / `designsystem` / `ui` modules plus `androidApp`
+- [ ] iOS targets (`iosArm64`/`iosSimulatorArm64`)
+- [x] A `jvm` desktop target and an experimental `desktopApp` (Windows, macOS, Linux): the shared screens in a window, signed in by the browser, with chats, files and settings. In-app PDF pages are verified on the Linux Flatpak; Windows/macOS runtime validation is pending. Not there yet: phone tools. Voice runs on Linux and Windows; macOS has no native audio yet
+- [x] Desktop app works like Hermes Desktop: keyboard shortcuts (Ctrl+K palette, Ctrl+N, Ctrl+Tab, Ctrl+1…9, Ctrl+F find in the chat, Ctrl+J, Ctrl+/ and more; typing anywhere goes to the composer; Escape closes the innermost thing), OS notifications for approvals, questions and finished replies, a tray icon with close-to-tray, one instance, the window's place remembered, quick entry (Ctrl+Shift+Space; on Linux the key the desktop grants through its global shortcut portal, in the Flatpak and the .deb), chats in windows of their own (Ctrl+click, Ctrl+Shift+N, or the row's right-click menu), a file rail beside the chat in a wide window, `@file:` / `@folder:` completion from the gateway, files dropped or pasted onto the chat attached, and a long paste sent as a text file
+- [x] Desktop look and feel: denser controls sized for a mouse, sheets shown as centred dialogs that keep their place while a search filters them, action lists as compact menus at the pointer, right-click menus on chats, threads, messages, bots and rooms (arrow keys move through them), the app's own text menu with Comment, Explain and Ask aside on selected reply text and Open link / Copy link on a link (one right-click moves any open menu to what was clicked), reasoning text to select and copy, tooltips on icon buttons, a focus ring while the keyboard is in use (not after a click), scrollbars on every long list (none on a sidebar list that fits above its footer, #556), scrolling page and dialog and on wide code blocks (Shift+wheel scrolls them sideways), the first field focused on the connect, sign-in and new-bot pages, rename dialogs that open with the name selected and save on Enter, face and colour choices that wrap instead of scrolling, flat sidebar rows, the screens drawn up into the title bar, a section list beside Settings in a wide window that follows the scroll and marks the section in view, a model picker that searches as soon as it opens (Enter takes the best match), a Ctrl+K palette where the pointer and the arrow keys move one highlight, + opening the system's own file dialog straight away, Export saving through the system's Save dialog, and the phone-only settings and voice buttons hidden. Inbox appears when Notifications anywhere is available. Sidebar pages (Inbox, Scheduled, Insights, Capabilities, Plugins, Config) open in the main area beside the chat list; the sidebar docks from 600dp; the side rail opens by the chat pane's own width; rows don't archive on a mouse drag; the window has a minimum size and a chat popped out opens at the last one's size. Approvals take Enter (Allow once) and Esc (Deny); a question's answer, a password and new dialogs' fields take the focus as they open; Up and Down move through the `/` and `@` lists (Enter or Tab takes one) in chats and rooms, and Enter sends in a room. Sent prompts can be selected; right-click menus on scheduled jobs, gateways and project chips; a pointing hand on buttons and chips; scrollbars on file views, wide tables and the `/` list; desktop wording ("computer", not "phone"); and a busy system clipboard no longer shows an error box
+- [x] Desktop polish, all screens: a pointing hand on every clickable row, card, chip, switch and swatch; errors, commands, file paths and a question's text selectable to copy; Up and Down step through the chat list and the model picker (Enter opens the focused one), Enter in chat search opens the top match and Down goes into the list; Ctrl+S saves a job or config.yaml (config.yaml still asks first); a room takes the keyboard when it opens, and typing, Ctrl+L or a paste with nothing focused land in its composer; Esc in a Journey item goes back to the list; the text-size slider takes Tab and the arrow keys; toasts wait while the pointer is on them; colour and face tiles name themselves on hover; link previews get Open link / Copy link on a right-click; provider pills in the model picker wrap; a bot's Capabilities and Config pages keep a page's width; `/voice` says voice isn't on macOS yet; the shortcuts page lists the Ctrl / Shift / Alt+Shift clicks on chats; "Hermes Desktop" by name where the text means the other app
+- [x] Desktop releases and finish: a tag adds Windows (`.msi`, per user), macOS (`.dmg`) and Debian (`.deb`) installers to the draft release, signed and notarised when the signing secrets are set; Settings → About checks for a new desktop version (Install updates in place on Windows); an installed Windows Kyllene starts from its own class archive (AppCDS) and shows Windows notifications that stay in the Action Center, with Approve / Deny buttons and `herald://` links to the chat; the sidebar resizes by dragging its edge and keeps its width; type-ahead, F2 (rename) and Delete in the chat list, and Down from search to the first chat; Insights in two columns with a chart that reads out the day under the pointer; Plugins in a grid; a search over Settings; Settings and Config pickers open as popovers at their row; right-click a Config setting for Copy key / Copy value; a drop overlay while files are dragged over the chat; Copy, Edit and Branch on hover under the user's own prompts; a rename from the sidebar reaches an open chat window at once; chat-switching keys wait while a dialog or sheet is open; Config's first load is fetched ahead in the background; desktop ProGuard is disabled so installers and Flatpaks build faster (rules remain in `desktopApp/proguard-rules.pro`)
+- [x] Desktop on JetBrains Runtime 25 with its Chromium (JCEF): inline widgets in the chat, locked down as on the phone (no network, popups or dialogs), and plugin pages in the app signed in with its own session (Chromium reaches only the saved gateways, so a page's resources from other sites don't load); the quick entry rounded by Windows 11 and macOS themselves and moved by the window manager on Linux. Installers must be made with a JBR SDK with JCEF; with Chromium the MSI is 286 MB
+- [x] macOS: the system's own file dialogs (+ attach, Export) follow its light or dark appearance, not a light one always; they follow the system even when Kyllene's theme is set otherwise, as it can't be read before they're set up
+- [x] Experimental Linux Flatpak (x86_64, development identity `app.kyllene.Kyllene.Devel`): the desktop app built offline from a pinned commit with checksummed Gradle, Maven and JBR inputs, under XWayland; New chat, Quick entry and Call Hermes (Default Call Target) launcher actions, and the `herald://` link handler; see `docs/flatpak.md`
+- [x] Flatpak release bundles: a tag attaches the stable `app.kyllene.Kyllene` as `kyllene-desktop-<version>_x86_64.flatpak` (it fetches its runtime from Flathub) for a manual install, smoke-tested in its sandbox first; the next release's bundle installs over it
+- [x] Our own signed Flatpak repository on flatpak.kyllene.app: `flatpak install --user https://kyllene.app/kyllene.flatpakref` once, then `flatpak update` and software centres deliver each published release (a Flatpak doesn't update itself); a release bundle installed by hand updates from it too
+- [x] Desktop: a text selection shows over an inline code span in a reply; the span's background is a faint wash of the text color instead of an opaque fill, which hid the selection behind it (#409). Fenced code blocks, and the highlighter that marks what a review comment is about, are unchanged
+- [x] Linux desktop supports Notifications anywhere. Encrypted bot replies, scheduled job runs and test notifications reach the Flatpak while it is running, including while it is in the tray.
+- [x] Flatpak can start in the tray at login when enabled from the tray menu and approved by the desktop background portal.
+- [x] Desktop: each window paints its own background in the app's theme color, so where the picture lags the window (moved to another screen, dragged larger) the gap matches the app instead of showing the system's light grey (#404). In the Flatpak, Skia draws with its software renderer unless `SKIKO_RENDER_API` says otherwise, which stops the tearing on enlarging under XWayland (#405)
+- [x] Linux: the desktop app follows the desktop's light or dark setting as it changes, read from the settings portal (`org.freedesktop.appearance` `color-scheme`) with a short wait at start so the first frame is in the right theme, instead of Compose's single read; where the portal can't say, Compose's own answer stands. Windows and macOS are unchanged (#403)
+- [x] Linux: approvals, questions and finished replies arrive as the desktop's own notifications, through the notification portal (`org.freedesktop.portal.Notification`): a click opens the chat it came from, in its window, and an approval has Approve and Deny, each answering once and only while it still waits. A notice goes when its request is answered, its chat is replaced, its switch in Settings is turned off, or Kyllene quits; where the portal can't be reached, the tray's notification as before. Windows and macOS are unchanged (#290)
+- [x] Linux: the Flatpak's windows carry its app ID as their X11 window class (`app.kyllene.Kyllene`, or `app.kyllene.Kyllene.Devel`), the name of its desktop entry, so docks, task switchers and shells show Kyllene's icon and group its windows under it; AWT named them after the main class (`dev-hermeskotlin-desktop-MainKt`), which no entry claimed. The .deb, Windows and macOS are unchanged
+- [x] Compose Multiplatform UI built on **Compose Unstyled**, with our own design system (`HermesTheme` tokens + primitives), edge-to-edge
+- [x] Light/dark color schemes following the system, or forced from Settings, plus pure black
+- [x] Ktor client: OkHttp engine on Android, content negotiation, WebSockets plugin installed
+- [ ] Ktor Darwin engine (iOS)
+- [x] kotlinx.serialization
+- [ ] Kotlin models generated from `gateway-contract.openrpc.json`
+- [x] Koin for dependency injection, androidx ViewModel (KMP), Coroutines/Flow
+- [ ] Navigation library (KMP); a small route state machine (`AppViewModel`) is used for now
+- [x] Room KMP for the local cache
+- [ ] DataStore for settings
+- [x] Secure storage on Android (AES-GCM key in the Android Keystore) for the session cookie jar
+- [ ] Secure storage on iOS (Keychain)
+- [x] Markdown rendering (`multiplatform-markdown-renderer`)
+- [ ] Coil 3 for images
+- [x] Unit tests (Ktor `MockEngine`, coroutines-test)
+- [x] CI on GitHub Actions: unit tests and a debug build on every push
+- [x] Android lint in CI (`lintDebug`); a baseline holds the old issues, so only new ones fail the build
+- [x] Robolectric tests don't download Android at test time: Gradle fetches the `android-all-instrumented` jars for the SDK levels the tests use (cached in CI), and Robolectric is pointed at them
+- [x] Releases: a `v1.2.3` tag builds a signed APK into a draft GitHub release; the app offers newer releases
+- [x] Per-ABI APKs beside the universal one, a "Which APK?" table in the notes, and the update banner downloads the device's own and links to the release history of the repository offering the update
+- [x] F-Droid `foss` product flavor: strips Google Play Services Wearable (`play-services-wearable`) while keeping Pebble watch support, omits Play's encrypted `dependenciesInfo` block, builds unsigned release APKs with optional `-PabiFilter` per-ABI splits, tracks default `versionName`/`versionCode` in `version.properties` for F-Droid AutoUpdate, verifies zero GMS classes in CI, and includes a `packaging/fdroid/dev.herald.android.yml` recipe
+
+### Design system (`shared/designsystem`)
+- [x] Tokens: colors (light/dark), radii, typography
+- [x] `Button` (primary, secondary, outline, ghost, danger; three sizes; loading state; leading icon)
+- [x] `TextField` (label, placeholder, supporting text, error, leading icon, clear button)
+- [x] `Surface` (flat panel, or elevated with a soft shadow + hairline)
+- [x] `Spinner`, `StatusDot`
+- [x] `TextField` password mode (masked, show/hide toggle)
+- [x] `BottomSheet` with `SheetHeader`/`SheetAction` rows, `Dialog`, `IconButton` (plain or filled), pill `Button`, `Chip`, `SidebarLayout` (drawer on phones, docked and collapsible on wide screens)
+- [x] `MarkdownText` (themed GFM via multiplatform-markdown-renderer core, no Material) and `CopyButton`
+- [x] `Switch` and `SegmentedControl`; a pure black dark scheme (`PureBlack`)
