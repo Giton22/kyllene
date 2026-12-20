@@ -52,6 +52,10 @@ class DesktopPushNoticeTest {
         }
     }
 
+    @Test fun botRepliesKeepTheOpeningForPairingAndShowTheLastResult() = runTest {
+        assertReplyNotices { text -> desktopPushNotice(bot.copy(text = text), { true })!!.notice }
+    }
+
     @Test fun replyBodiesKeepShortOrUnstructuredTextAndSkipNonProseTails() = runTest {
         suspend fun body(text: String) = desktopPushNotice(bot.copy(text = text), { true })!!.notice.body
         val opening = "Starting.\r\n" + "work ".repeat(50)

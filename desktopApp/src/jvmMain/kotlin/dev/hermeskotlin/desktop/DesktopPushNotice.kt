@@ -50,7 +50,12 @@ internal suspend fun desktopPushNotice(
 private fun cleanLabel(value: String?): String = value.orEmpty().filterNot { it.isISOControl() }.trim().take(64)
 private fun preview(value: String?, fallback: String): String = desktopReplyPreview(value) ?: fallback
 
+private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
+private val QUOTE_PREFIX = Regex("""^(?: {0,3}> ?)++""")
+private val CODE_INDENT = Regex("""^(?: {4}| {0,3}\t)""")
+private val CODE_SPAN = Regex("""(`++)[^\n]*?\1""")
 private val POSSIBLE_PATH = Regex("""(?<!\d)/|/(?!\d)|\\""")
+private val THEMATIC_BREAK = Regex("""([-*_])(?:[ \t]*\1){2,}+""")
 private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best regards)[!.,]?|[—–]\s+.+|sent from .+""")
 
 /** Use the last prose paragraph only when the visible reply outgrows a notification. */
@@ -59,27 +64,34 @@ internal fun desktopReplyBody(value: String?, generated: List<GeneratedImage> = 
     val first = desktopReplyPreview(text)?.replyTextOrNull()?.dropLastWhile { it.isHighSurrogate() } ?: return null
     if (text.length <= BODY_LIMIT) return first
     var fence: String? = null
-    var atStart = true
+    var atStart = false
     var outcome = first
     for (raw in text.lineSequence()) {
-        val line = raw.filterNot { it.isISOControl() }.trim()
+        // Keep code indentation at every quote depth. Only fence matching ignores it.
+        val content = raw.replaceFirst(QUOTE_PREFIX, "")
+        val line = content.trim()
         if (fence != null) {
             if (line.startsWith(fence) && line.all { it == line.first() }) fence = null
         } else if (line.startsWith("```") || line.startsWith("~~~")) {
             fence = line.takeWhile { it == line.first() }
             atStart = true
-        } else if ("```" in line || "~~~" in line) {
-            break // A nested fence can continue across blank lines. Keep the preceding prose.
-        } else if ("<!--" in line || line == "---" || (line.startsWith("[") && "]:" in line)) {
+        } else if (line.isNotEmpty() && CODE_INDENT.containsMatchIn(content)) {
+            atStart = false
+        } else if ("```" in line || "~~~" in line || "<!--" in line || THEMATIC_BREAK.matches(line) ||
+            (line.startsWith("[") && "]:" in line)
+        ) {
             break
         } else if (line.isEmpty()) {
             atStart = true
         } else if (atStart) {
             atStart = false
-            // Push text can echo a generated file without the tool metadata needed to hide it.
-            if (POSSIBLE_PATH.containsMatchIn(line)) continue
-            if (line.any { it.isLetterOrDigit() } && !SIGN_OFF.matches(line) && line.replyTextOrNull() != null) {
-                outcome = line.take(BODY_LIMIT).dropLastWhile { it.isHighSurrogate() }
+            // Require words outside code and file references. A split span has no safe first line.
+            val prose = line.replace(CODE_SPAN, " ").replace(MARKDOWN_LINK, " ").trim()
+            if ('`' in prose || prose.startsWith('/') || prose.startsWith('\\')) continue
+            if (prose.split(' ', '\t').none { word -> word.any { it.isLetterOrDigit() } && !POSSIBLE_PATH.containsMatchIn(word) }) continue
+            val words = line.filterNot { it.isISOControl() }.replyTextOrNull() ?: continue
+            if (!SIGN_OFF.matches(words)) {
+                outcome = words.take(BODY_LIMIT).dropLastWhile { it.isHighSurrogate() }
             }
         }
     }
