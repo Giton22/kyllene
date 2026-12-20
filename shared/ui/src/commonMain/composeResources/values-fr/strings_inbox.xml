@@ -48,6 +48,16 @@
     <string name="inbox_ask_about_this">Poser une question</string>
     <string name="inbox_continue_its_chat">Continuer sa conversation</string>
     <string name="inbox_open_its_chat">Ouvrir sa conversation</string>
+    <string name="inbox_gateway_title">Sur le Gateway</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">Sur le Gateway · %1$d non lu</item>
+        <item quantity="other">Sur le Gateway · %1$d non lus</item>
+    </plurals>
+    <string name="inbox_gateway_hint">Ce que vos tâches ont déposé dans la boîte de réception du Gateway, lu ou non lu de la même façon sur chaque appareil. Ici, ils sont en lecture seule : pour répondre à l’un d’eux, poursuivez-le depuis l’appli web.</string>
+    <string name="inbox_gateway_running">Toujours en cours</string>
+    <string name="inbox_gateway_read_failed">Impossible de changer l’état lu de ce rapport.</string>
+    <string name="inbox_gateway_load_failed">Impossible d’actualiser la boîte de réception du Gateway.</string>
+    <string name="inbox_gateway_follow_note">Les rapports qu’une tâche dépose dans la boîte de réception du Gateway apparaissent dans la boîte de réception, quel que soit votre choix ici. Ce réglage définit seulement ce qui arrive sur cet appareil et ce qui notifie.</string>
     <string name="inbox_copy">Copier</string>
     <string name="inbox_copy_report">Copier le rapport</string>
     <string name="inbox_open_named">Ouvrir %1$s</string>
@@ -68,7 +78,7 @@
     </plurals>
     <string name="inbox_failed_runs">Exécutions en échec</string>
     <string name="inbox_open_failed_runs">Ouvrir les exécutions en échec</string>
-    <string name="inbox_needs_push">La boîte de réception a besoin de Notifications partout, qui indique au Gateway de quel appareil il s’agit.</string>
+    <string name="inbox_needs_push">Les tâches que vous suivez ont besoin de Notifications partout, qui indique au Gateway de quel appareil il s’agit.</string>
     <string name="inbox_needs_plugin">Le plugin herald-push du Gateway doit être en version %1$s pour la boîte de réception. Mettez-le à jour dans Paramètres.</string>
     <string name="inbox_open_settings">Ouvrir les paramètres</string>
     <string name="inbox_loading">Chargement…</string>
