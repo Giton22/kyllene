@@ -190,12 +190,15 @@ internal fun htmlDocument(html: String, theme: WidgetTheme): String {
         "a{color:var(--accent)}img{max-width:100%;height:auto}" +
         "table{border-collapse:collapse}td,th{border:1px solid var(--border);padding:4px 8px}</style>"
     // `<header>` and `<heading>` begin the same way, hence the whitespace-or-end after head.
+    // Desktop's widget host supports scripts. Apply the file policy before any supplied markup.
+    val policy = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" " +
+        "content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'\">"
     val head = Regex("<head(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)
-    if (head != null) return html.substring(0, head.range.last + 1) + prelude + html.substring(head.range.last + 1)
+    if (head != null) return policy + html.substring(0, head.range.last + 1) + prelude + html.substring(head.range.last + 1)
     val root = Regex("<html(\\s[^>]*)?>", RegexOption.IGNORE_CASE).find(html)
-    return if (root != null) {
+    return policy + if (root != null) {
         html.substring(0, root.range.last + 1) + "<head>$prelude</head>" + html.substring(root.range.last + 1)
     } else {
-        "<!doctype html><html><head>$prelude</head><body>$html</body></html>"
+        "<html><head>$prelude</head><body>$html</body></html>"
     }
 }

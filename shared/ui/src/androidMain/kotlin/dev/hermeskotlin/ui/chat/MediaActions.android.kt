@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 import java.io.File
-import java.security.MessageDigest
+import java.util.UUID
 
 @Composable
 actual fun rememberMediaActions(): MediaActions {
@@ -27,7 +27,7 @@ actual fun rememberMediaActions(): MediaActions {
 
 private class AndroidMediaActions(private val context: Context) : MediaActions {
 
-    override suspend fun save(bytes: ByteArray, name: String): String = withContext(Dispatchers.IO) {
+    override suspend fun save(bytes: ByteArray, name: String, delivery: String?): String = withContext(Dispatchers.IO) {
         // MediaStore renames a file whose extension doesn't match its type (todo.md as text/plain became
         // todo.md.txt), so take the type from Android's own table; unknown types keep the name as is.
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
@@ -58,15 +58,14 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
             false
         }
         if (!saved) return@withContext getString(Res.string.android_save_failed, name)
-        // Remembered by name, so the card in a later chat knows this file is here already.
-        SavedFiles.remember(context, name, uri)
+        if (delivery != null) SavedFiles.remember(context, delivery, uri)
         // After the file is published, and never a reason for it to fail: a blocked notification still leaves
         // the file on the phone.
         runCatching { notifySavedFile(context, uri, name, mime) }
         getString(Res.string.android_saved_to, folder)
     }
 
-    override suspend fun onPhone(name: String): Boolean = SavedFiles.onPhone(context, name)
+    override suspend fun onPhone(delivery: String): Boolean = SavedFiles.onPhone(context, delivery)
 
     override fun share(bytes: ByteArray, name: String) {
         // A fresh folder per share keeps the original file name, which the receiving app shows.
@@ -81,10 +80,13 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
     }
 
     override suspend fun open(bytes: ByteArray, name: String): String? = withContext(Dispatchers.IO) {
-        // A copy the receiving app can read, keyed by the bytes so the same file is written once.
-        val dir = File(context.cacheDir, "$OPEN_DIR/${bytes.size}-${contentKey(bytes)}").apply { mkdirs() }
-        val file = File(dir, name.replace('/', '_'))
-        if (!file.exists()) file.writeBytes(bytes)
+        // Only hand out a URI after the entire copy has been written.
+        val file = try {
+            val dir = File(context.cacheDir, "$OPEN_DIR/${UUID.randomUUID()}").apply { mkdirs() }
+            File(dir, name.replace('/', '_')).apply { writeBytes(bytes) }
+        } catch (_: Exception) {
+            return@withContext getString(Res.string.chat_file_open_failed, name)
+        }
         openFile(context, file, name)
     }
 
@@ -104,15 +106,18 @@ internal suspend fun openFile(
     file: File,
     name: String,
     uriFor: (File) -> Uri = { FileProvider.getUriForFile(context, "${context.packageName}.attachments", it) },
-): String? {
+): String? = try {
     val view = Intent(Intent.ACTION_VIEW)
         .setDataAndType(uriFor(file), mimeTypeOf(name))
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    if (view.resolveActivity(context.packageManager) == null) return getString(Res.string.chat_open_failed, name)
-    context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    return null
+    if (view.resolveActivity(context.packageManager) == null) {
+        getString(Res.string.chat_open_failed, name)
+    } else {
+        context.startActivity(Intent.createChooser(view, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        null
+    }
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    getString(Res.string.chat_file_open_failed, name)
 }
-
-/** Distinguishes two files that share a name and a size. */
-private fun contentKey(bytes: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).take(8).joinToString("") { "%02x".format(it) }

@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A save is remembered by name, and a copy deleted from Files afterwards is no longer on the phone. */
+/** A save is remembered by delivery, and a copy deleted from Files afterwards is no longer on the phone. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SavedFilesTest {
@@ -41,6 +41,32 @@ class SavedFilesTest {
         copy.delete()
 
         assertFalse(runBlocking { SavedFiles.onPhone(context, "gone.txt") }, "no copy, so Save comes back")
+    }
+
+    @Test
+    fun aSavedDeliveryBelongsToOneProfileChatAndReply() = runBlocking {
+        publish("notes.txt", "one")
+        val owner = listOf("gateway", "profile", "chat", "reply")
+        fun key(parts: List<String>) = deliveryKey(parts, "/reports/notes.txt")
+        SavedFiles.remember(context, key(owner), Uri.parse("content://$authority/notes.txt"))
+        for (index in owner.indices) {
+            assertFalse(SavedFiles.onPhone(context, key(owner.toMutableList().apply { this[index] = "other" })))
+        }
+        assertTrue(SavedFiles.onPhone(context, key(owner)))
+    }
+
+    @Test
+    fun aLiveReplyAndItsStoredRowIdentifyTheSameDelivery() {
+        val live = dev.hermeskotlin.core.chat.ChatMessage.Assistant("live-1", reactionRowId = 42)
+        val row = dev.hermeskotlin.core.sessions.SessionMessage(
+            id = 42, role = "assistant", content = kotlinx.serialization.json.JsonPrimitive("MEDIA:/reports/notes.txt"),
+        )
+        val stored = dev.hermeskotlin.core.chat.historyToMessages(listOf(row)).single() as dev.hermeskotlin.core.chat.ChatMessage.Assistant
+        val later = live.copy(reactionRowId = 43)
+        fun key(reply: dev.hermeskotlin.core.chat.ChatMessage.Assistant) =
+            deliveryKey(listOf(reply.deliveryId()), "/reports/notes.txt")
+        kotlin.test.assertEquals(key(live), key(stored))
+        kotlin.test.assertNotEquals(key(live), key(later))
     }
 
     private fun publish(name: String, text: String): File {

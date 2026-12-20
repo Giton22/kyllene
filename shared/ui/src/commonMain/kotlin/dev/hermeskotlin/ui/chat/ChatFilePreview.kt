@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.window.Dialog
 import dev.hermeskotlin.core.media.FileText
@@ -28,7 +29,12 @@ internal fun ChatFilePreview(preview: ChatPreview, onDismiss: () -> Unit) {
     val kind = GatewayFileKind.of(preview.name)
     // A cache write, so it happens off the click.
     val openElsewhere = {
-        scope.launch { actions.open(preview.bytes, preview.name)?.let(notify) }
+        scope.launch {
+            actions.open(preview.bytes, preview.name)?.let {
+                onDismiss()
+                notify(it)
+            }
+        }
         Unit
     }
 
@@ -43,7 +49,7 @@ internal fun ChatFilePreview(preview: ChatPreview, onDismiss: () -> Unit) {
 
         else -> {
             // A PDF's pages come from its whole bytes, so it must load rather than be handed a text preset.
-            val text = if (kind == GatewayFileKind.Pdf) null else preview.text()
+            val text = if (kind == GatewayFileKind.Pdf) null else remember(preview) { preview.text() }
             Dialog(onDismissRequest = onDismiss, properties = fullScreenDialogProperties()) {
                 FileViewerPage(
                     file = GatewayFile(preview.name),
@@ -61,9 +67,13 @@ internal fun ChatFilePreview(preview: ChatPreview, onDismiss: () -> Unit) {
 }
 
 /** The bytes as the text the viewer draws; an unknown extension is tried as text, and a NUL makes it binary. */
-private fun ChatPreview.text(): FileText = FileText(
-    text = bytes.decodeToString(),
-    byteSize = bytes.size.toLong(),
-    truncated = false,
-    binary = bytes.any { it == 0.toByte() },
-)
+internal fun ChatPreview.text(): FileText {
+    val end = minOf(bytes.size, 512 * 1024)
+    val binary = (0 until end).any { bytes[it] == 0.toByte() }
+    return FileText(
+        text = if (binary) "" else bytes.decodeToString(endIndex = end),
+        byteSize = bytes.size.toLong(),
+        truncated = end < bytes.size,
+        binary = binary,
+    )
+}

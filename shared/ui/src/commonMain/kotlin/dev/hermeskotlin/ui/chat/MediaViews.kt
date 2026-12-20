@@ -111,6 +111,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 
+internal val LocalDeliveredFile = staticCompositionLocalOf<(suspend (String) -> ByteArray?)?> { null }
+internal val LocalDeliveryScope = staticCompositionLocalOf<List<String?>> { emptyList() }
+
 internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
 
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
@@ -161,6 +164,7 @@ internal class ViewerImage(
 private val ViewerImage.frameKey: Any get() = source?.let { it to mediaScope } ?: this
 
 /** The pictures and files a reply delivered, under its text. */
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
 @Composable
 internal fun ReplyMediaList(
     media: List<ReplyMedia>,
@@ -169,6 +173,7 @@ internal fun ReplyMediaList(
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
     mediaScope: String = messageKey,
+    deliveryId: String? = null,
     reveal: Modifier? = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -198,10 +203,14 @@ internal fun ReplyMediaList(
             cache.cached(source, effectiveMediaScope(source, scopeKey, source in generatedSources))
         }) else fallbackCached
     }
+    val owner = LocalDeliveryScope.current
+    // Never share a live counter between sessions when the gateway supplied no row identity.
+    val delivery = deliveryId ?: remember(messageKey) { kotlin.uuid.Uuid.random().toString() }
     CompositionLocalProvider(
         LocalMediaLoader provides scopedLoad,
         LocalCachedMedia provides scopedCached,
         LocalMediaScope provides scopeKey,
+        LocalDeliveryScope provides (owner + delivery),
     ) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Keyed, so a picture's loaded bytes never show under another one when the list changes.
@@ -427,6 +436,10 @@ internal fun InlineFilePreviewFrame(
     }
 }
 
+/** Lengths keep names and paths containing punctuation distinct across accounts and replies. */
+internal fun deliveryKey(owner: List<String?>, source: String): String =
+    (owner + source).joinToString("") { if (it == null) "-" else "${it.length}:$it" }
+
 /** A delivered file: its name, with Save and Share. */
 @Composable
 internal fun ReplyFile(
@@ -438,7 +451,7 @@ internal fun ReplyFile(
     subtitle: String? = null,
     onOpen: (() -> Unit)? = null,
 ) {
-    val load = LocalMediaLoader.current
+    val load = LocalDeliveredFile.current ?: LocalMediaLoader.current
     val cache = LocalMediaCache.current
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
@@ -446,8 +459,10 @@ internal fun ReplyFile(
     var busy by remember { mutableStateOf(false) }
     var preview by remember(item) { mutableStateOf<ChatPreview?>(null) }
     // Asked when the chat opens, not remembered, so a copy deleted from Files gets Save back.
-    var onPhone by remember(item) { mutableStateOf(false) }
-    LaunchedEffect(item) { onPhone = actions.onPhone(item.name) }
+    val owner = LocalDeliveryScope.current
+    val delivery = remember(owner, item) { deliveryKey(owner, item.source) }
+    var onPhone by remember(delivery) { mutableStateOf(false) }
+    LaunchedEffect(delivery) { onPhone = actions.onPhone(delivery) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
@@ -519,7 +534,12 @@ internal fun ReplyFile(
             if (!onPhone) {
                 IconButton(
                     Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
-                    onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)); onPhone = actions.onPhone(name) } },
+                    onClick = {
+                        withBytes { bytes, name ->
+                            notify(actions.save(bytes, name, delivery))
+                            onPhone = actions.onPhone(delivery)
+                        }
+                    },
                 )
             }
             IconButton(

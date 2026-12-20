@@ -28,14 +28,15 @@ internal suspend fun notifySavedFile(context: Context, uri: Uri, name: String, m
     ) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     if (!manager.areNotificationsEnabled()) return
-    manager.createNotificationChannel(
+    if (manager.getNotificationChannel(SAVED_FILES_CHANNEL) == null) manager.createNotificationChannel(
         NotificationChannel(
             SAVED_FILES_CHANNEL,
             getString(Res.string.chat_saved_channel),
-            // Heads-up for a save; a lower level the user picks later stays.
-            NotificationManager.IMPORTANCE_HIGH,
+            // New alerts are opt-in. Android keeps the user's channel setting on subsequent saves.
+            NotificationManager.IMPORTANCE_NONE,
         ).apply { description = getString(Res.string.chat_saved_channel_description) },
     )
+    if (manager.getNotificationChannel(SAVED_FILES_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
     val open = Intent(context, OpenSavedFileActivity::class.java)
         .setDataAndType(uri, mime)
         .putExtra(Intent.EXTRA_TITLE, name)

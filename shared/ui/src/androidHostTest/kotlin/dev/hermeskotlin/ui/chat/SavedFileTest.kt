@@ -49,7 +49,25 @@ class SavedFileTest {
     }
 
     @Test
+    fun saveAlertsStartOffUntilEnabled() {
+        runBlocking { notifySavedFile(context, uri, "notes.txt", "text/plain") }
+        assertEquals(NotificationManager.IMPORTANCE_NONE, manager.getNotificationChannel(SAVED_FILES_CHANNEL).importance)
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+    }
+
+    @Test
+    fun deniedPermissionLeavesTheCopyReadable() {
+        shadowOf(context as android.app.Application).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        runBlocking { notifySavedFile(context, uri, "notes.txt", "text/plain") }
+        assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        assertTrue(runBlocking { readSavedBytes(context.contentResolver, uri) } is FileDownload.Ready)
+    }
+
+    @Test
     fun theNoticeOpensTheCopyThatWasSaved() {
+        manager.createNotificationChannel(android.app.NotificationChannel(
+            SAVED_FILES_CHANNEL, "Saved files", NotificationManager.IMPORTANCE_DEFAULT,
+        ))
         runBlocking { notifySavedFile(context, uri, "notes.txt", "text/plain") }
 
         val posted = shadowOf(manager).allNotifications.single()
