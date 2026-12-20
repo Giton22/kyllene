@@ -1,5 +1,8 @@
 package dev.hermeskotlin.desktop
 
+import dev.hermeskotlin.core.chat.GeneratedImage
+import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.inbox.InboxRun
 import dev.hermeskotlin.core.push.PushMessage
 import dev.hermeskotlin.desktop.resources.*
@@ -28,8 +31,8 @@ internal suspend fun desktopPushNotice(
             if (foreground || !notifyReplies || hiddenBots == null || bot in hiddenBots) return null
             val session = message.session?.takeIf { SESSION.matches(it) } ?: return null
             val label = cleanLabel(message.label).ifBlank { bot }
-            val reply = desktopReplyPreview(message.text)
-            PushNotice(DesktopNotice(label, reply ?: getString(Res.string.notice_reply_in), session, label, replyPreview = reply),
+            val reply = desktopReplyBody(message.text)
+            PushNotice(DesktopNotice(label, reply ?: getString(Res.string.notice_reply_in), session, label, replyPreview = desktopReplyPreview(message.text)),
                 bot.takeUnless { it == "default" }, PushDestination.Bot(bot, label, session))
         }
         PushMessage.CRON_RUN -> {
@@ -47,7 +50,44 @@ internal suspend fun desktopPushNotice(
 private fun cleanLabel(value: String?): String = value.orEmpty().filterNot { it.isISOControl() }.trim().take(64)
 private fun preview(value: String?, fallback: String): String = desktopReplyPreview(value) ?: fallback
 
+private val POSSIBLE_PATH = Regex("""(?<!\d)/|/(?!\d)|\\""")
+private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best regards)[!.,]?|[—–]\s+.+|sent from .+""")
+
+/** Use the last prose paragraph only when the visible reply outgrows a notification. */
+internal fun desktopReplyBody(value: String?, generated: List<GeneratedImage> = emptyList()): String? {
+    val text = extractReplyMedia(value.orEmpty(), generated).first.trim()
+    val first = desktopReplyPreview(text)?.replyTextOrNull()?.dropLastWhile { it.isHighSurrogate() } ?: return null
+    if (text.length <= BODY_LIMIT) return first
+    var fence: String? = null
+    var atStart = true
+    var outcome = first
+    for (raw in text.lineSequence()) {
+        val line = raw.filterNot { it.isISOControl() }.trim()
+        if (fence != null) {
+            if (line.startsWith(fence) && line.all { it == line.first() }) fence = null
+        } else if (line.startsWith("```") || line.startsWith("~~~")) {
+            fence = line.takeWhile { it == line.first() }
+            atStart = true
+        } else if ("```" in line || "~~~" in line) {
+            break // A nested fence can continue across blank lines. Keep the preceding prose.
+        } else if ("<!--" in line || line == "---" || (line.startsWith("[") && "]:" in line)) {
+            break
+        } else if (line.isEmpty()) {
+            atStart = true
+        } else if (atStart) {
+            atStart = false
+            // Push text can echo a generated file without the tool metadata needed to hide it.
+            if (POSSIBLE_PATH.containsMatchIn(line)) continue
+            if (line.any { it.isLetterOrDigit() } && !SIGN_OFF.matches(line) && line.replyTextOrNull() != null) {
+                outcome = line.take(BODY_LIMIT).dropLastWhile { it.isHighSurrogate() }
+            }
+        }
+    }
+    return if (fence == null) outcome else first
+}
+
+// Keep pairing on the opening because a push can omit the end of the live reply.
 internal fun desktopReplyPreview(value: String?): String? = value.orEmpty().lineSequence()
-    .map { line -> line.filterNot { it.isISOControl() }.trim() }.firstOrNull { it.isNotEmpty() }?.take(200)
+    .map { line -> line.filterNot { it.isISOControl() }.trim() }.firstOrNull { it.isNotEmpty() }?.take(BODY_LIMIT)
 private val PROFILE = Regex("^[A-Za-z0-9_.-]{1,64}$")
 private val SESSION = Regex("^[A-Za-z0-9_.:-]{1,128}$")

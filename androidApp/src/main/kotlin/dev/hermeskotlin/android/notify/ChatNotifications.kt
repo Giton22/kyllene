@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
+import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
@@ -746,7 +747,7 @@ class ChatNotifications(
             .setContentTitle(
                 if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
             )
-            .setContentText(preview)
+            .setContentText(if (failed) preview else text.replyLead(preview) ?: preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -790,8 +791,14 @@ class ChatNotifications(
         val shortcut = BotShortcuts.push(context, bot, picture)
         val person = BotShortcuts.person(bot, picture)
         val me = Person.Builder().setName(str(R.string.notification_you)).build()
-        // Messages stack like a messaging app's until the bot's notification is opened or cleared.
-        val history = (unreadBotMessages[bot.name].orEmpty() + (preview to System.currentTimeMillis())).takeLast(MAX_STACKED)
+        // MessagingStyle uses the same message collapsed and expanded. Keep the reply after
+        // its result, and pair on the original opening above since push can truncate the end.
+        val lead = text.replyLead(preview)
+        val message = if (lead == null || preview.lineSequence().first() == lead) preview else {
+            val body = preview.removeSuffix("\n$lead").trimEnd()
+            "$lead\n\n$body".take(MAX_PREVIEW).dropLastWhile { it.isHighSurrogate() }
+        }
+        val history = (unreadBotMessages[bot.name].orEmpty() + (message to System.currentTimeMillis())).takeLast(MAX_STACKED)
         unreadBotMessages[bot.name] = history
         val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_bot, bot.label)).build()
         val notification = NotificationCompat.Builder(context, CHANNEL_BOTS)
@@ -1113,12 +1120,61 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
+private const val COMPACT_LIMIT = 200
+private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
+private val QUOTE_PREFIX = Regex("""^(?: {0,3}> ?)++""")
+private val CODE_INDENT = Regex("""^(?: {4}| {0,3}\t)""")
+private val CODE_SPAN = Regex("""(`++)[^\n]*?\1""")
+private val POSSIBLE_PATH = Regex("""(?<!\d)/|/(?!\d)|\\""")
+private val THEMATIC_BREAK = Regex("""([-*_])(?:[ \t]*\1){2,}+""")
+private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best regards)[!.,]?|[—–]\s+.+|sent from .+""")
+
+/** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
+private fun String.replyLead(preview: String): String? {
+    if (preview.length <= COMPACT_LIMIT) return null
+    val text = extractReplyMedia(this).first.trim()
+    if (text.length <= COMPACT_LIMIT) return null
+    var fence: String? = null
+    var atStart = false
+    var result: String? = null
+    for (raw in text.lineSequence()) {
+        // Keep code indentation at every quote depth. Only fence matching ignores it.
+        val content = raw.replaceFirst(QUOTE_PREFIX, "")
+        val line = content.trim()
+        if (fence != null) {
+            if (line.startsWith(fence) && line.all { it == line.first() }) fence = null
+        } else if (line.startsWith("```") || line.startsWith("~~~")) {
+            fence = line.takeWhile { it == line.first() }
+            atStart = true
+        } else if (line.isNotEmpty() && CODE_INDENT.containsMatchIn(content)) {
+            atStart = false
+        } else if ("```" in line || "~~~" in line || "<!--" in line || THEMATIC_BREAK.matches(line) ||
+            (line.startsWith("[") && "]:" in line)
+        ) {
+            break
+        } else if (line.isEmpty()) {
+            atStart = true
+        } else if (atStart) {
+            atStart = false
+            // Require words outside code and file references. A split span has no safe first line.
+            val prose = line.replace(CODE_SPAN, " ").replace(MARKDOWN_LINK, " ").trim()
+            if ('`' in prose || prose.startsWith('/') || prose.startsWith('\\')) continue
+            if (prose.split(' ', '\t').none { word -> word.any { it.isLetterOrDigit() } && !POSSIBLE_PATH.containsMatchIn(word) }) continue
+            val words = line.filterNot { it.isISOControl() }.toPlainText().replyTextOrNull() ?: continue
+            if (words.any { it.isLetterOrDigit() } && !SIGN_OFF.matches(words)) {
+                result = words.take(COMPACT_LIMIT).dropLastWhile { it.isHighSurrogate() }
+            }
+        }
+    }
+    return if (fence == null) result else null
+}
+
 /** Markdown reads badly in the shade; keep the words, drop the markup. */
 internal fun String.toPlainText(): String = this
     .replace(Regex("```[^\\n]*\\n?"), "")
     .replace(Regex("(?m)^#{1,6}\\s+"), "")
     .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
     .replace(Regex("`([^`]+)`"), "$1")
-    .replace(Regex("!?\\[([^]]*)]\\([^)]*\\)"), "$1")
+    .replace(MARKDOWN_LINK, "$1")
     .replace(Regex("\\n{3,}"), "\n\n")
     .trim()

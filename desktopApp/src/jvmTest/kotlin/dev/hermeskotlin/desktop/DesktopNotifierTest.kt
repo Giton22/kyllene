@@ -3,7 +3,9 @@ package dev.hermeskotlin.desktop
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ClarifyQuestion
+import dev.hermeskotlin.core.chat.GeneratedImage
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.settings.AppSettings
 import kotlin.test.Test
@@ -65,6 +67,28 @@ class DesktopNotifierTest {
     }
 
     @Test
+    fun aLongSteeredReplyLeadsWithTheFinalVisibleParagraph() {
+        val text = "Checking the old plan.\n\n" + "Progress. ".repeat(30) +
+            "\n\nThe revised build passed.\nAll checks finished.\n\nThanks!\n\nMEDIA:/tmp/report.pdf\n\n[SILENT]"
+        val notices = noticesFor(running(), done(text, TurnOutcome.Complete), false, prefs, mutableSetOf())
+        assertEquals("The revised build passed.", notices.single().body)
+    }
+
+    @Test
+    fun generatedImageEchoesStayOutOfTheFinishedReply() {
+        val path = "/workspace/.hermes/cache/generated/images/cat.png"
+        val image = GeneratedImage("/root/cat.png", listOf(path))
+        val tool = ToolActivity("t", "image_generate", generatedImage = image)
+        val text = "Checking.\n\n" + "Progress. ".repeat(30) + "\n\nYour image is ready.\n\n$path"
+        val reply = ChatMessage.Assistant("a", text, tools = listOf(tool), outcome = TurnOutcome.Complete)
+        val state = done(text).copy(messages = listOf(reply))
+        fun body(state: ChatState) = noticesFor(running(), state, false, prefs, mutableSetOf()).single().body
+        assertEquals("Your image is ready.", body(state))
+        val inline = reply.copy(text = text.replace("ready.\n\n", "ready. "))
+        assertEquals("Your image is ready.", body(state.copy(messages = listOf(inline))))
+    }
+
+    @Test
     fun toolOnlyAndSilentTurnsDoNotSendReplyNotices() {
         for (text in listOf(" ", "[SILENT]")) {
             assertTrue(noticesFor(running(), done(text), focused = false, prefs, mutableSetOf()).isEmpty())
@@ -90,6 +114,10 @@ class DesktopNotifierTest {
     fun aFailureSaysSo() {
         val notices = noticesFor(running(), done("boom", TurnOutcome.Error), focused = false, prefs, mutableSetOf())
         assertEquals("<failed>", notices.single().title)
+        val text = "Failed to start.\n" + "details ".repeat(30) + "\n\nLast line"
+        val failed = noticesFor(running(), done(text, TurnOutcome.Error), false, prefs, mutableSetOf()).single()
+        assertEquals("Failed to start.", failed.body)
+        assertEquals(null, failed.replyPreview)
     }
 
     @Test
