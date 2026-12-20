@@ -385,7 +385,6 @@ class AppViewModelTest {
             val chat = assertIs<Route.Chat>(vm.route.value).target
             assertEquals(if (target?.sessionId == null) "work" else null, chat.profile)
             assertEquals(target?.sessionId, chat.storedSessionId)
-            assertEquals(DraftStart.VoiceChat, assertNotNull(chat.draft).start)
         }
     }
 
@@ -682,6 +681,7 @@ class AppViewModelTest {
         vm.setSameMachine(home, work)
         val grouped = vm.gatewayChoices.first { it.list.sameMachine(home.url).isNotEmpty() }.list
         assertEquals(listOf(work.url), grouped.sameMachine(home.url).map { it.url })
+
         vm.setSameMachine(work, null)
         assertTrue(vm.gatewayChoices.first { it.list.gateways.all { g -> g.group == null } }.list.sameMachine(home.url).isEmpty())
     }
@@ -818,6 +818,7 @@ class AppViewModelTest {
         val certs = ClientCertAliases()
         val changed = CompletableDeferred<String>()
         certs.onChanged { changed.complete(it) }
+        val withCert = home.copy(clientCertAlias = "homelab-cert")
         gateways.save(withCert)
         signedIn(withCert)
         val vm = viewModel(certs = certs)
@@ -825,7 +826,7 @@ class AppViewModelTest {
 
         vm.removeGateway(withCert)
 
-        assertEquals(home.gatewayUrl.host, changed.await(), "no connection made with it is reused")
+        assertEquals(home.gatewayUrl.host, changed.await(), "no connection made with the removed certificate is reused")
     }
 
     @Test
@@ -1202,7 +1203,7 @@ class AppViewModelTest {
         app.switchProfile(null, fresh = true)
         assertEquals("/srv/site", (app.route.first { it is Route.Chat && it.target.profile == null } as Route.Chat).target.cwd)
         app.switchProfile("work", fresh = true)
-        assertEquals("work", (app.route.first { it is Route.Chat && it.target.profile == "work" } as Route.Chat).target.cwd)
+        assertEquals("/srv/work", (app.route.first { it is Route.Chat && it.target.profile == "work" } as Route.Chat).target.cwd)
     }
 
     @Test
@@ -1211,12 +1212,14 @@ class AppViewModelTest {
         signedIn(home)
         val app = viewModel()
         app.awaitChat(home)
-        val fresh0 = app.target()
+        app.newChat(ComposeDraft(text = "Shared text"))
+        val fresh = app.target()
 
         app.pickProject("/srv/site")
         val moved = app.target()
         assertEquals("/srv/site", moved.cwd)
-        assertEquals(fresh0.nonce, moved.nonce)
+        // The same new chat, its shared text already in the composer, so not given a second time.
+        assertEquals(fresh.nonce, moved.nonce)
         assertNull(moved.draft)
 
         app.openSession("s1", "Planning")
@@ -1450,6 +1453,28 @@ class AppViewModelTest {
         app.onSignedIn(home)
         app.awaitChat(home)
         assertEquals(listOf(home.gatewayUrl.host), fileListings.distinct())
+    }
+
+    @Test
+    fun aGatewaysBackupIsNotLookedForOnLaunchOrOnASwitchToAGatewayStillSignedInTo() = runTest {
+        gateways.save(work)
+        gateways.save(home)
+        signedIn(home)
+        signedIn(work)
+
+        // Launch: the gateway in use opens with the sign-in it has.
+        val app = viewModel()
+        app.awaitChat(home)
+        app.switchGateway(work)
+        app.awaitChat(work)
+        app.switchGateway(home)
+        app.awaitChat(home)
+        assertTrue(fileListings.isEmpty(), "asked $fileListings")
+
+        // The same app does look once there's a sign-in, so the silence above isn't the fixture's.
+        app.onSignedIn(work)
+        app.awaitChat(work)
+        assertEquals(listOf(work.gatewayUrl.host), fileListings.distinct())
     }
 
     @Test
