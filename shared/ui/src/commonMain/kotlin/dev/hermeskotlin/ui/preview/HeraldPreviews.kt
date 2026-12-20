@@ -113,6 +113,12 @@ import dev.hermeskotlin.ui.plugins.PluginsView
 import dev.hermeskotlin.ui.assistant.AssistantBackdrop
 import dev.hermeskotlin.ui.assistant.AssistantCard
 import dev.hermeskotlin.ui.sessions.ProjectDraft
+import dev.hermeskotlin.core.projects.FolderListing
+import dev.hermeskotlin.core.projects.Project
+import dev.hermeskotlin.core.projects.ProjectsApi
+import dev.hermeskotlin.core.profiles.Profile
+import dev.hermeskotlin.ui.chat.GreetingPlaces
+import dev.hermeskotlin.ui.sessions.ProjectActionsSheet
 import dev.hermeskotlin.ui.sessions.NewProjectDialog
 import dev.hermeskotlin.ui.settings.AppIconScreen
 import dev.hermeskotlin.ui.settings.ConnectedDevicesView
@@ -540,6 +546,7 @@ fun HeraldPreview(
                     onSignInWithBrowser = {},
                     onCancelBrowser = {},
                     onChangeGateway = {},
+                    onBatterySettings = {},
                 )
                 PreviewScene.Loading -> OpenSidebar {
                     SidebarPage { InsightsView(InsightsUiState(), onBack = {}, onSelectPeriod = {}, onRetry = {}) }
