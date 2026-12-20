@@ -41,6 +41,8 @@ class SavedFilesTest {
         copy.delete()
 
         assertFalse(runBlocking { SavedFiles.onPhone(context, "gone.txt") }, "no copy, so Save comes back")
+        copy.writeText("unrelated replacement")
+        assertFalse(runBlocking { SavedFiles.onPhone(context, "gone.txt") }, "a missing copy stays forgotten")
     }
 
     @Test

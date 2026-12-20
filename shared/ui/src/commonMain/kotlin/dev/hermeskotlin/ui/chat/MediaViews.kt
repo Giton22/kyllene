@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -132,8 +133,11 @@ internal class ViewerImage(
     val gallery: ViewerGallery? = null,
 )
 
-/** The pictures and files a reply delivered, under its text. */
 @OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+@Composable
+internal fun rememberDeliveryToken(messageKey: String): String = rememberSaveable(messageKey) { kotlin.uuid.Uuid.random().toString() }
+
+/** The pictures and files a reply delivered, under its text. */
 @Composable
 internal fun ReplyMediaList(
     media: List<ReplyMedia>,
@@ -156,7 +160,7 @@ internal fun ReplyMediaList(
     if (!hasContent) return
     val owner = LocalDeliveryScope.current
     // Never share a live counter between sessions when the gateway supplied no row identity.
-    val delivery = deliveryId ?: remember(messageKey) { kotlin.uuid.Uuid.random().toString() }
+    val delivery = deliveryId ?: rememberDeliveryToken(messageKey)
     CompositionLocalProvider(LocalDeliveryScope provides (owner + delivery)) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Keyed, so a picture's loaded bytes never show under another one when the list changes.
@@ -441,12 +445,12 @@ internal fun ReplyFile(
         .border(1.dp, Theme[colors][stroke], shape)
         .background(Theme[colors][surface])
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
+    // A widget owns its interactive surface. Opening its source as a static page can leave it blank.
+    val row = if (insidePreview && item.preview) container else container.clickable(
+        enabled = enabled && !busy, onClickLabel = openNamed,
+    ) { withBytes { bytes, name -> preview = ChatPreview(name, bytes) } }
     Row(
-        container
-            .clickable(enabled = enabled && !busy, onClickLabel = openNamed) {
-                withBytes { bytes, name -> preview = ChatPreview(name, bytes) }
-            }
-            .padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
+        row.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (insidePreview) 0.dp else 10.dp),
     ) {

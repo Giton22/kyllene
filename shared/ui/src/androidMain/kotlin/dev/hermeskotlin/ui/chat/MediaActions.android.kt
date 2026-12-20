@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.getString
 import java.io.File
-import java.util.UUID
+import java.security.MessageDigest
 
 @Composable
 actual fun rememberMediaActions(): MediaActions {
@@ -80,10 +80,21 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
     }
 
     override suspend fun open(bytes: ByteArray, name: String): String? = withContext(Dispatchers.IO) {
-        // Only hand out a URI after the entire copy has been written.
+        // Keep existing read grants valid. Only publish complete copies, including on concurrent opens.
         val file = try {
-            val dir = File(context.cacheDir, "$OPEN_DIR/${UUID.randomUUID()}").apply { mkdirs() }
-            File(dir, name.replace('/', '_')).apply { writeBytes(bytes) }
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+            val dir = File(context.cacheDir, "$OPEN_DIR/$digest").apply { mkdirs() }
+            val copy = File(dir, name.replace('/', '_'))
+            if (!copy.isFile) {
+                val pending = File.createTempFile("opening", null, context.cacheDir)
+                try {
+                    pending.writeBytes(bytes)
+                    check(pending.renameTo(copy) || copy.isFile)
+                } finally {
+                    pending.delete()
+                }
+            }
+            copy
         } catch (_: Exception) {
             return@withContext getString(Res.string.chat_file_open_failed, name)
         }
