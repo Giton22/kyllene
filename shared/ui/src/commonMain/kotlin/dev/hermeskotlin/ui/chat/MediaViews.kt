@@ -110,6 +110,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 
+internal val LocalDeliveredFile = staticCompositionLocalOf<(suspend (String) -> ByteArray?)?> { null }
+internal val LocalDeliveryScope = staticCompositionLocalOf<List<String?>> { emptyList() }
+
 internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
 
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
@@ -130,6 +133,7 @@ internal class ViewerImage(
 )
 
 /** The pictures and files a reply delivered, under its text. */
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
 @Composable
 internal fun ReplyMediaList(
     media: List<ReplyMedia>,
@@ -137,6 +141,7 @@ internal fun ReplyMediaList(
     showGallery: Boolean = true,
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
+    deliveryId: String? = null,
     reveal: Modifier? = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -149,27 +154,32 @@ internal fun ReplyMediaList(
             (showGallery && reveal != null && item.source == gallery.firstOrNull()?.source)
     }
     if (!hasContent) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Keyed, so a picture's loaded bytes never show under another one when the list changes.
-        media.forEach { item -> key(item.source) {
-            val file = widgetFile(item)
-            when {
-                file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
-                item.isImage && item.source in gallerySources -> {
-                    if (showGallery && reveal != null && item.source == gallery.first().source) {
-                        Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                            imageState.content(gallery)
+    val owner = LocalDeliveryScope.current
+    // Never share a live counter between sessions when the gateway supplied no row identity.
+    val delivery = deliveryId ?: remember(messageKey) { kotlin.uuid.Uuid.random().toString() }
+    CompositionLocalProvider(LocalDeliveryScope provides (owner + delivery)) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Keyed, so a picture's loaded bytes never show under another one when the list changes.
+            media.forEach { item -> key(item.source) {
+                val file = widgetFile(item)
+                when {
+                    file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
+                    item.isImage && item.source in gallerySources -> {
+                        if (showGallery && reveal != null && item.source == gallery.first().source) {
+                            Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                imageState.content(gallery)
+                            }
                         }
                     }
+                    item.isImage -> ReplyImage(
+                        item,
+                        webImageAllowed = imageState.isAllowed(item.source),
+                        onAllowWebImage = { imageState.allow(item.source) },
+                    )
+                    else -> ReplyFile(item)
                 }
-                item.isImage -> ReplyImage(
-                    item,
-                    webImageAllowed = imageState.isAllowed(item.source),
-                    onAllowWebImage = { imageState.allow(item.source) },
-                )
-                else -> ReplyFile(item)
-            }
-        } }
+            } }
+        }
     }
 }
 
@@ -367,6 +377,10 @@ internal fun InlineFilePreviewFrame(
     }
 }
 
+/** Lengths keep names and paths containing punctuation distinct across accounts and replies. */
+internal fun deliveryKey(owner: List<String?>, source: String): String =
+    (owner + source).joinToString("") { if (it == null) "-" else "${it.length}:$it" }
+
 /** A delivered file: its name, with Save and Share. */
 @Composable
 internal fun ReplyFile(
@@ -376,15 +390,17 @@ internal fun ReplyFile(
     imageBytes: ByteArray? = null,
     visible: Boolean = true,
 ) {
-    val load = LocalMediaLoader.current
+    val load = LocalDeliveredFile.current ?: LocalMediaLoader.current
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var preview by remember(item) { mutableStateOf<ChatPreview?>(null) }
     // Asked when the chat opens, not remembered, so a copy deleted from Files gets Save back.
-    var onPhone by remember(item) { mutableStateOf(false) }
-    LaunchedEffect(item) { onPhone = actions.onPhone(item.name) }
+    val owner = LocalDeliveryScope.current
+    val delivery = remember(owner, item) { deliveryKey(owner, item.source) }
+    var onPhone by remember(delivery) { mutableStateOf(false) }
+    LaunchedEffect(delivery) { onPhone = actions.onPhone(delivery) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
@@ -452,7 +468,12 @@ internal fun ReplyFile(
             if (!onPhone) {
                 IconButton(
                     Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
-                    onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)); onPhone = actions.onPhone(name) } },
+                    onClick = {
+                        withBytes { bytes, name ->
+                            notify(actions.save(bytes, name, delivery))
+                            onPhone = actions.onPhone(delivery)
+                        }
+                    },
                 )
             }
             IconButton(

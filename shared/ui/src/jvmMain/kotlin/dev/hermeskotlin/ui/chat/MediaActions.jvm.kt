@@ -35,7 +35,7 @@ actual fun rememberMediaActions(): MediaActions {
 
 private fun desktopMediaActions(opener: DesktopFileOpener?, scope: CoroutineScope): MediaActions =
     object : MediaActions {
-        override suspend fun save(bytes: ByteArray, name: String): String =
+        override suspend fun save(bytes: ByteArray, name: String, delivery: String?): String =
             saveOutcome(bytes, name)?.text ?: getString(Res.string.desktop_save_cancelled)
 
         override suspend fun saveOutcome(bytes: ByteArray, name: String): SaveOutcome? {

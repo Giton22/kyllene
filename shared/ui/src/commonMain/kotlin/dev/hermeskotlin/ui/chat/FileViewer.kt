@@ -403,6 +403,7 @@ internal fun FileViewerPage(
         notice = actions.shareFailure(bytes, file.name)?.let { Notice(it, error = true) }
     }
 
+    val save: () -> Unit = { withBytes { notice = Notice(actions.save(it, file.name)) } }
     val drawn = kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Html
     val textual = ready != null && !drawn || ready != null && raw
 
@@ -443,9 +444,7 @@ internal fun FileViewerPage(
                 if (onOpenExternal != null) {
                     IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app), onClick = onOpenExternal)
                 } else {
-                    IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = {
-                        withBytes { notice = Notice(actions.save(it, file.name)) }
-                    })
+                    IconButton(Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, file.name), onClick = save)
                 }
                 IconButton(shareIcon, contentDescription = shareNamed(file.name), onClick = ::share)
             }
@@ -529,10 +528,10 @@ internal fun FileViewerPage(
                         file,
                         kind,
                         fileProblemText(state.problem),
-                        onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } },
+                        onSave = save.takeIf { onOpenExternal == null },
                         onShare = (::share).takeIf { fetched != null },
                     )
-                    ready == null -> Unavailable(file, kind, null, onSave = { withBytes { notice = Notice(actions.save(it, file.name)) } }, onShare = ::share)
+                    ready == null -> Unavailable(file, kind, null, onSave = save.takeIf { onOpenExternal == null }, onShare = ::share)
                     else -> {
                         val shown = rememberLinkedPictures(file, pictures, download, onOpenPicture)
                         val onLink by rememberUpdatedState(onOpenFile)
@@ -741,7 +740,7 @@ private fun DataTable(table: DelimitedTable, modifier: Modifier) {
 
 /** No preview: why, and Save / Share so the file can still be had. */
 @Composable
-private fun Unavailable(file: GatewayFile, kind: GatewayFileKind, error: String?, onSave: () -> Unit, onShare: (() -> Unit)? = null) {
+private fun Unavailable(file: GatewayFile, kind: GatewayFileKind, error: String?, onSave: (() -> Unit)?, onShare: (() -> Unit)? = null) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -766,7 +765,7 @@ private fun Unavailable(file: GatewayFile, kind: GatewayFileKind, error: String?
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            error ?: stringResource(if (isDesktop) Res.string.chat_file_save_hint_desktop else Res.string.chat_file_save_hint),
+            error ?: stringResource(if (onSave == null) Res.string.chat_open_in_app else if (isDesktop) Res.string.chat_file_save_hint_desktop else Res.string.chat_file_save_hint),
             style = Theme[typography][bodySmall],
             color = Theme[colors][textTertiary],
             textAlign = TextAlign.Center,
@@ -774,7 +773,7 @@ private fun Unavailable(file: GatewayFile, kind: GatewayFileKind, error: String?
         if (onShare != null) {
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(stringResource(Res.string.chat_save), onClick = onSave, leadingIcon = Lucide.Download, size = ButtonSize.Small)
+                if (onSave != null) Button(stringResource(Res.string.chat_save), onClick = onSave, leadingIcon = Lucide.Download, size = ButtonSize.Small)
                 Button(shareText(), onClick = onShare, leadingIcon = shareIcon, variant = ButtonVariant.Secondary, size = ButtonSize.Small)
             }
         }

@@ -1704,6 +1704,19 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun laterDeliveryAtTheSamePathReadsTheNewFile() = runTest(dispatcher) {
+        var body = "first"
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download") respond(body, HttpStatusCode.OK) else null
+        })
+        vm.open(ChatTarget(gateway, "chat", "Chat"))
+        val path = "/reports/notes.txt"
+        assertEquals("first", vm.loadDeliveredFile(path)?.decodeToString())
+        body = "other"
+        assertEquals("other", vm.loadDeliveredFile(path)?.decodeToString())
+    }
+
+    @Test
     fun cachedGalleryPicturesStayWithTheirGatewayAndProfile() = runTest(dispatcher) {
         val (vm, _) = viewModel()
         val first = ChatTarget(gateway, "same-id", "Chat", profile = "work")

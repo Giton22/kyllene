@@ -5,7 +5,7 @@ import androidx.compose.runtime.Composable
 /** Saving and sharing a picture or file the chat shows. */
 interface MediaActions {
     /** Saves to the device's shared storage; returns a sentence saying where, or what went wrong. */
-    suspend fun save(bytes: ByteArray, name: String): String
+    suspend fun save(bytes: ByteArray, name: String, delivery: String? = null): String
 
     /**
      * [save], and what came of it, so a caller doesn't read that from the sentence (which is in the user's
@@ -14,8 +14,8 @@ interface MediaActions {
      */
     suspend fun saveOutcome(bytes: ByteArray, name: String): SaveOutcome? = SaveOutcome(save(bytes, name), saved = true)
 
-    /** Whether [name] was saved here before and is still on the device, so the chat can leave Save off the card. */
-    suspend fun onPhone(name: String): Boolean = false
+    /** Whether this [delivery] was saved here before and is still on the device, so the chat can leave Save off the card. */
+    suspend fun onPhone(delivery: String): Boolean = false
 
     /** Opens the system share sheet for the file. */
     fun share(bytes: ByteArray, name: String)
