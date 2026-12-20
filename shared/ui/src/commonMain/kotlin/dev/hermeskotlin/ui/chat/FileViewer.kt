@@ -404,7 +404,9 @@ internal fun FileViewerPage(
     }
 
     val save: () -> Unit = { withBytes { notice = Notice(actions.save(it, file.name)) } }
-    val drawn = kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Html
+    var htmlUnavailable by remember(file) { mutableStateOf(false) }
+    val htmlPreview = kind == GatewayFileKind.Html && !htmlUnavailable
+    val drawn = kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || htmlPreview
     val textual = ready != null && !drawn || ready != null && raw
 
     Column(Modifier.fillMaxSize().background(Theme[colors][background]).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -458,7 +460,7 @@ internal fun FileViewerPage(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // The switch takes the room the buttons leave: it fills its width and would push them off screen.
-                if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json || kind == GatewayFileKind.Html) {
+                if (kind == GatewayFileKind.Markdown || kind == GatewayFileKind.Table || kind == GatewayFileKind.Json || htmlPreview) {
                     val source = stringResource(Res.string.chat_file_source)
                     // One word for the drawn side of every file that has this switch, against Source.
                     val shown = stringResource(Res.string.chat_file_preview)
@@ -533,14 +535,15 @@ internal fun FileViewerPage(
                     )
                     ready == null -> Unavailable(file, kind, null, onSave = save.takeIf { onOpenExternal == null }, onShare = ::share)
                     else -> {
-                        val shown = rememberLinkedPictures(file, pictures, download, onOpenPicture)
+                        // A delivered or saved copy has no reader for sibling files.
+                        val shown = if (onOpenExternal == null) rememberLinkedPictures(file, pictures, download, onOpenPicture) else null
                         val onLink by rememberUpdatedState(onOpenFile)
                         val links = remember(file) { { link: String -> file.resolve(link)?.let { onLink(it) }; Unit } }
                         CompositionLocalProvider(
                             LocalFileLinks provides links,
                             LocalMarkdownPictures provides shown,
                         ) {
-                            FileBody(file, kind, ready, raw = raw, wrap = wrap)
+                            FileBody(file, kind, ready, raw = raw || htmlUnavailable, wrap = wrap) { htmlUnavailable = true }
                         }
                     }
                 }
@@ -622,12 +625,13 @@ private val StackSaver = listSaver<List<GatewayFile>, Any>(
 private const val PICTURE_EDGE = 1600
 
 @Composable
-private fun FileBody(file: GatewayFile, kind: GatewayFileKind, text: FileText, raw: Boolean, wrap: Boolean) {
+private fun FileBody(file: GatewayFile, kind: GatewayFileKind, text: FileText, raw: Boolean, wrap: Boolean, onHtmlUnavailable: () -> Unit) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val framed = Modifier.fillMaxSize().clip(shape).background(Theme[colors][well]).border(1.dp, Theme[colors][stroke], shape)
     // An HTML file is a page. Where the platform has no browser to draw it with, it keeps its source.
     if (kind == GatewayFileKind.Html && !raw) {
         if (HtmlBody(text.text, rememberWidgetTheme(), Modifier.fillMaxSize())) return
+        LaunchedEffect(file) { onHtmlUnavailable() }
     }
     when {
         // Rendered Markdown reads as a page of its own, not a box on one.

@@ -27,6 +27,14 @@ class HtmlDocumentTest {
     }
 
     @Test
+    fun truncatedTextEndsAtACompleteCharacter() {
+        val prefix = "a".repeat(512 * 1024 - 1)
+        val preview = ChatPreview("report.html", (prefix + "€").encodeToByteArray())
+        assertEquals(prefix.length, preview.text().text.length)
+        assertEquals("€", ChatPreview("report.txt", "€".encodeToByteArray()).text().text)
+    }
+
+    @Test
     fun thePreludeGoesFirstInTheHead() {
         val page = htmlDocument("<!doctype html><html><head lang=\"en\"><title>t</title></head><body>b</body></html>", theme)
 

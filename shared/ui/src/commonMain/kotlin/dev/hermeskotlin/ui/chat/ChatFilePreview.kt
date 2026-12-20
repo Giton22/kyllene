@@ -68,7 +68,9 @@ internal fun ChatFilePreview(preview: ChatPreview, onDismiss: () -> Unit) {
 
 /** The bytes as the text the viewer draws; an unknown extension is tried as text, and a NUL makes it binary. */
 internal fun ChatPreview.text(): FileText {
-    val end = minOf(bytes.size, 512 * 1024)
+    var end = minOf(bytes.size, 512 * 1024)
+    // If the next byte continues a UTF-8 character, omit that incomplete character.
+    while (end in 1 until bytes.size && bytes[end].toInt() and 0xc0 == 0x80) end--
     val binary = (0 until end).any { bytes[it] == 0.toByte() }
     return FileText(
         text = if (binary) "" else bytes.decodeToString(endIndex = end),
