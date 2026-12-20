@@ -16,6 +16,7 @@ import dev.hermeskotlin.ui.sessions.ConfigViewModel
 import dev.hermeskotlin.ui.plugins.PluginsViewModel
 import dev.hermeskotlin.ui.sessions.InsightsViewModel
 import dev.hermeskotlin.ui.inbox.InboxViewModel
+import dev.hermeskotlin.ui.inbox.NativeInboxViewModel
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.inbox.NoInboxNotices
 import dev.hermeskotlin.ui.sessions.ScheduledViewModel
@@ -39,11 +40,12 @@ val uiModule = module {
     viewModelOf(::SignInViewModel)
     viewModelOf(::SessionsViewModel)
     // Handed the sidebar's list view model, whose list it reads.
-    viewModel { params -> OtherChatsViewModel(params.get(), get(), get(), get()) }
+    viewModel { params -> OtherChatsViewModel(params.get(), get(), get(), get(), get()) }
     viewModelOf(::BotsViewModel)
     viewModelOf(::RoomsViewModel)
     viewModelOf(::ScheduledViewModel)
     viewModel { InboxViewModel(get(), get(), get(), get(), get(), get(), getOrNull<InboxNotices>() ?: NoInboxNotices) }
+    viewModelOf(::NativeInboxViewModel)
     viewModelOf(::CapabilitiesViewModel)
     viewModelOf(::SkillsHubViewModel)
     viewModelOf(::ConfigViewModel)
@@ -52,7 +54,7 @@ val uiModule = module {
     // Spelled out: past 22 parameters viewModelOf has no overload, and the last two are optional.
     viewModel {
         ChatViewModel(
-            get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+            get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
             get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
             seen = getOrNull(),
             threads = getOrNull(),
@@ -68,7 +70,7 @@ val uiModule = module {
     // host holds only the main window's chat.
     viewModel(named(CHAT_WINDOW)) { params ->
         ChatViewModel(
-            get(), params.get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
+            get(), params.get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
             get(), get(), get(), get(), get(), get(), get(), get(), get(), get(),
             seen = getOrNull(),
             threads = getOrNull(),
