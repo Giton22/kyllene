@@ -82,6 +82,24 @@ class DesktopNotifierTest {
     }
 
     @Test
+    fun finishedRepliesHideImageEchoesWithAndWithoutToolMetadata() {
+        fun post(text: String, echo: String?): DesktopNotice {
+            val tools = if (echo == null) emptyList() else listOf(
+                ToolActivity("t", "image_generate", generatedImage = GeneratedImage("/root/cat.png", listOf(echo)))
+            )
+            val reply = ChatMessage.Assistant("a", text, tools = tools, outcome = TurnOutcome.Complete)
+            return noticesFor(running(), done(text).copy(messages = listOf(reply)), false, prefs, mutableSetOf()).single()
+        }
+        assertImageNotices(words.replyIn) { text, _ -> post(text, null) }
+        assertImageNotices(words.replyIn, ::post)
+        val custom = "/custom/output/cat.png"
+        val text = "Your image is ready. $custom"
+        val notice = post(text, custom)
+        assertEquals("Your image is ready.", notice.body)
+        assertEquals(desktopReplyPreview(text), notice.replyPreview)
+    }
+
+    @Test
     fun generatedImageEchoesStayOutOfTheFinishedReply() {
         val path = "/workspace/.hermes/cache/generated/images/cat.png"
         val image = GeneratedImage("/root/cat.png", listOf(path))
@@ -204,5 +222,35 @@ internal inline fun assertReplyNotices(post: (String) -> DesktopNotice) {
         val notice = post(text)
         assertEquals(preview, notice.replyPreview, text)
         assertEquals(body, notice.body, text)
+    }
+}
+
+internal inline fun assertImageNotices(fallback: String, post: (String, String) -> DesktopNotice) {
+    val sandbox = "/workspace/.hermes/cache/generated/images/cat.png"
+    val host = "/root/.hermes/cache/generated/images/cat.png"
+    val start = "Checking.\n\n" + "Progress. ".repeat(30) + "\n\n"
+    val ready = "Your image is ready."
+    val ordinary = "The build failed in src/main."
+
+    for (path in listOf(sandbox, host)) {
+        val cases = listOf(
+            start + ready + " " + path to ready,
+            start + ready + "\n\n" + path to ready,
+            ready + " " + path to ready,
+            ready + "\n\n" + path to ready,
+            ready + " " + path + "\n\n```kt\nunfinished" to ready,
+            start + ready + " " + path + " " + path to ready,
+            start + ordinary + " " + path to ordinary,
+            path to fallback,
+            "$ready $path\n\nOther prose." to ready,
+            "$ready $path\n\nOther prose.\n\n```kt\n" + "unfinished ".repeat(30) to ready,
+            "$ready ($path), " + host.replace("cat.png", "dog.webp") to ready,
+            "Your image ($path) is ready." to ready,
+        )
+        for ((text, expected) in cases) {
+            val notice = post(text, path)
+            assertEquals(desktopReplyPreview(text), notice.replyPreview, text)
+            assertEquals(expected, notice.body, text)
+        }
     }
 }

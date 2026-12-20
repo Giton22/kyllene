@@ -82,6 +82,11 @@ class DesktopPushNoticeTest {
         }
     }
 
+    @Test fun textOnlyPushHidesGeneratedImageEchoes() = runTest {
+        val fallback = desktopPushNotice(bot.copy(text = ""), { true })!!.notice.body
+        assertImageNotices(fallback) { text, _ -> desktopPushNotice(bot.copy(text = text), { true })!!.notice }
+    }
+
     @Test fun pushDoesNotPromoteAnUnverifiedImagePath() = runTest {
         val text = "Checking.\n\n" + "Progress. ".repeat(30) + "\n\nYour image is ready.\n\n/workspace/.hermes/cache/generated/images/cat.png"
         assertEquals("Your image is ready.", desktopPushNotice(bot.copy(text = text), { true })!!.notice.body)

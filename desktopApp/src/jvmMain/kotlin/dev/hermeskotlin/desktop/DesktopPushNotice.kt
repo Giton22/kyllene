@@ -50,6 +50,8 @@ internal suspend fun desktopPushNotice(
 private fun cleanLabel(value: String?): String = value.orEmpty().filterNot { it.isISOControl() }.trim().take(64)
 private fun preview(value: String?, fallback: String): String = desktopReplyPreview(value) ?: fallback
 
+// Text-only push lacks tool metadata. Drop the whole cache token, including its root and wrappers.
+private val GENERATED_IMAGE_ECHO = Regex("""(?Um)(?:^|(?<!\h)\h++)\S*/\.hermes/cache/generated/images/\S*""")
 private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
 private val QUOTE_PREFIX = Regex("""^(?: {0,3}> ?)++""")
 private val CODE_INDENT = Regex("""^(?: {4}| {0,3}\t)""")
@@ -60,7 +62,8 @@ private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best r
 
 /** Use the last prose paragraph only when the visible reply outgrows a notification. */
 internal fun desktopReplyBody(value: String?, generated: List<GeneratedImage> = emptyList()): String? {
-    val text = extractReplyMedia(value.orEmpty(), generated).first.trim()
+    val visible = extractReplyMedia(value.orEmpty(), generated).first
+    val text = visible.replace(GENERATED_IMAGE_ECHO, "").trim()
     val first = desktopReplyPreview(text)?.replyTextOrNull()?.dropLastWhile { it.isHighSurrogate() } ?: return null
     if (text.length <= BODY_LIMIT) return first
     var fence: String? = null
