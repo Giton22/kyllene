@@ -319,6 +319,7 @@ class AppViewModelTest {
         assertTrue(signIn.adding)
         assertFalse(vm.returnToChat(source, target))
         assertSame(signIn, vm.route.value)
+        assertSame(source, chatHost.session.value)
     }
 
     // Push is never registered; bot-call tests supply their own connected RPC transport.
@@ -385,6 +386,7 @@ class AppViewModelTest {
             val chat = assertIs<Route.Chat>(vm.route.value).target
             assertEquals(if (target?.sessionId == null) "work" else null, chat.profile)
             assertEquals(target?.sessionId, chat.storedSessionId)
+            assertEquals(DraftStart.VoiceChat, assertNotNull(chat.draft).start)
         }
     }
 
@@ -895,6 +897,7 @@ class AppViewModelTest {
         access.set("typo.example.com", token)
 
         viewModel().awaitChat(work)
+
         assertEquals(token, access.get(work.gatewayUrl.host))
         assertNull(access.get("typo.example.com"))
     }
@@ -1753,6 +1756,7 @@ class AppViewModelTest {
         oneMachine()
         ProfileStore(store).set(tailnet.gatewayUrl, "work")
         lastChats.set(tailnet.gatewayUrl, LastChat("s1", "First"), "work")
+        unreachable += "home.example.ts.net"
         val vm = viewModel()
         assertEquals("s1", vm.awaitChat(tailnet).target.storedSessionId)
         val gate = CompletableDeferred<Unit>()
