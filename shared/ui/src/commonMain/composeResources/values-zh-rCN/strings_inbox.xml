@@ -47,7 +47,7 @@
     <plurals name="inbox_gateway_title_unread">
         <item quantity="other">在网关上 · %1$d 条未读</item>
     </plurals>
-    <string name="inbox_gateway_hint">你的任务投递到网关收件箱的内容，已读状态在每台设备上都一致。这里只能阅读：要回复某条，请在网页应用中继续。</string>
+    <string name="inbox_gateway_hint">你的任务投递到网关收件箱的内容，已读状态在每台设备上都一致。打开一条即可回复。</string>
     <string name="inbox_gateway_running">仍在运行</string>
     <string name="inbox_gateway_read_failed">无法更改该报告的已读状态。</string>
     <string name="inbox_gateway_load_failed">无法刷新网关收件箱。</string>

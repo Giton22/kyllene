@@ -53,7 +53,7 @@
         <item quantity="one">Sur le Gateway · %1$d non lu</item>
         <item quantity="other">Sur le Gateway · %1$d non lus</item>
     </plurals>
-    <string name="inbox_gateway_hint">Ce que vos tâches ont déposé dans la boîte de réception du Gateway, lu ou non lu de la même façon sur chaque appareil. Ici, ils sont en lecture seule : pour répondre à l’un d’eux, poursuivez-le depuis l’appli web.</string>
+    <string name="inbox_gateway_hint">Ce que vos tâches ont déposé dans la boîte de réception du Gateway, lu ou non lu de la même façon sur chaque appareil. Ouvrez-en un pour y répondre.</string>
     <string name="inbox_gateway_running">Toujours en cours</string>
     <string name="inbox_gateway_read_failed">Impossible de changer l’état lu de ce rapport.</string>
     <string name="inbox_gateway_load_failed">Impossible d’actualiser la boîte de réception du Gateway.</string>

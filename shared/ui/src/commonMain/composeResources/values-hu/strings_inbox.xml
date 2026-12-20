@@ -53,7 +53,7 @@
         <item quantity="one">A Gateway-en · %1$d olvasatlan</item>
         <item quantity="other">A Gateway-en · %1$d olvasatlan</item>
     </plurals>
-    <string name="inbox_gateway_hint">Amit a feladataid a Gateway beérkezett üzenetei közé kézbesítettek, minden eszközön ugyanúgy olvasott vagy olvasatlan. Itt csak olvashatók: ha válaszolnál valamelyikre, folytasd a webes alkalmazásban.</string>
+    <string name="inbox_gateway_hint">Amit a feladataid a Gateway beérkezett üzenetei közé kézbesítettek, minden eszközön ugyanúgy olvasott vagy olvasatlan. Nyiss meg egyet a válaszadáshoz.</string>
     <string name="inbox_gateway_running">Még fut</string>
     <string name="inbox_gateway_read_failed">Nem sikerült megváltoztatni, hogy olvasott-e a jelentés.</string>
     <string name="inbox_gateway_load_failed">Nem sikerült frissíteni a Gateway beérkezett üzeneteit.</string>

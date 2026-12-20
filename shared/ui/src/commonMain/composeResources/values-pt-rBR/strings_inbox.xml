@@ -53,7 +53,7 @@
         <item quantity="one">No Gateway · %1$d não lido</item>
         <item quantity="other">No Gateway · %1$d não lidos</item>
     </plurals>
-    <string name="inbox_gateway_hint">O que suas tarefas entregaram à caixa de entrada do Gateway, lido ou não lido igual em todos os dispositivos. Aqui eles são somente leitura: para responder a um, continue-o pelo app web.</string>
+    <string name="inbox_gateway_hint">O que suas tarefas entregaram à caixa de entrada do Gateway, lido ou não lido igual em todos os dispositivos. Abra um para responder a ele.</string>
     <string name="inbox_gateway_running">Ainda em execução</string>
     <string name="inbox_gateway_read_failed">Não foi possível mudar se esse relatório foi lido.</string>
     <string name="inbox_gateway_load_failed">Não foi possível atualizar a caixa de entrada do Gateway.</string>

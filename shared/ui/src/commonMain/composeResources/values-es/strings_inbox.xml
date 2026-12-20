@@ -53,7 +53,7 @@
         <item quantity="one">En el Gateway · %1$d sin leer</item>
         <item quantity="other">En el Gateway · %1$d sin leer</item>
     </plurals>
-    <string name="inbox_gateway_hint">Lo que tus tareas entregaron a la bandeja de entrada del Gateway, leído o sin leer igual en todos los dispositivos. Aquí solo se pueden leer: para responder a uno, continúalo desde la app web.</string>
+    <string name="inbox_gateway_hint">Lo que tus tareas entregaron a la bandeja de entrada del Gateway, leído o sin leer igual en todos los dispositivos. Abre uno para responderle.</string>
     <string name="inbox_gateway_running">Aún en ejecución</string>
     <string name="inbox_gateway_read_failed">No se pudo cambiar si ese informe está leído.</string>
     <string name="inbox_gateway_load_failed">No se pudo actualizar la bandeja de entrada del Gateway.</string>

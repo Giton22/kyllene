@@ -57,7 +57,7 @@
         <item quantity="one">On the gateway · %1$d unread</item>
         <item quantity="other">On the gateway · %1$d unread</item>
     </plurals>
-    <string name="inbox_gateway_hint">What your jobs delivered to the gateway’s Inbox, read or unread alike on every device. Here they can only be read: to reply to one, continue it from the web app.</string>
+    <string name="inbox_gateway_hint">What your jobs delivered to the gateway’s Inbox, read or unread alike on every device. Open one to reply to it.</string>
     <string name="inbox_gateway_running">Still running</string>
     <string name="inbox_gateway_read_failed">Couldn’t change whether that report is read.</string>
     <string name="inbox_gateway_load_failed">Couldn’t refresh the gateway’s Inbox.</string>

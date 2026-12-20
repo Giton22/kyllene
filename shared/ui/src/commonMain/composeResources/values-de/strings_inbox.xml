@@ -53,7 +53,7 @@
         <item quantity="one">Auf dem Gateway · %1$d ungelesen</item>
         <item quantity="other">Auf dem Gateway · %1$d ungelesen</item>
     </plurals>
-    <string name="inbox_gateway_hint">Was deine Jobs im Posteingang des Gateways abgelegt haben, auf jedem Gerät gleich gelesen oder ungelesen. Hier lassen sie sich nur lesen: Um auf einen zu antworten, setze ihn in der Web-App fort.</string>
+    <string name="inbox_gateway_hint">Was deine Jobs im Posteingang des Gateways abgelegt haben, auf jedem Gerät gleich gelesen oder ungelesen. Öffne einen, um darauf zu antworten.</string>
     <string name="inbox_gateway_running">Läuft noch</string>
     <string name="inbox_gateway_read_failed">Konnte nicht ändern, ob der Bericht gelesen ist.</string>
     <string name="inbox_gateway_load_failed">Der Posteingang des Gateways konnte nicht aktualisiert werden.</string>
