@@ -546,6 +546,7 @@ fun HeraldPreview(
                     onSignInWithBrowser = {},
                     onCancelBrowser = {},
                     onChangeGateway = {},
+                    onBatterySettings = {},
                 )
                 PreviewScene.Loading -> OpenSidebar {
                     SidebarPage { InsightsView(InsightsUiState(), onBack = {}, onSelectPeriod = {}, onRetry = {}) }
@@ -1073,6 +1074,14 @@ private fun SupportCardNarrowLightPreview() = HeraldPreview(PreviewScene.Support
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun SidebarProfilesPreview() = HeraldPreview(PreviewScene.SidebarProfiles)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarProfilesLightPreview() = HeraldPreview(PreviewScene.SidebarProfiles, dark = false)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun ThreadsPreview() = HeraldPreview(PreviewScene.Threads)
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
