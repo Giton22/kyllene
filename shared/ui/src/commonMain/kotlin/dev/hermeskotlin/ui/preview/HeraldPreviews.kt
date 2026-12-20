@@ -1222,10 +1222,6 @@ private fun ModelSearchPreview() = HeraldPreview(PreviewScene.ModelSearch)
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
-private fun ModelsAllPreview() = HeraldPreview(PreviewScene.ModelsAll)
-
-@Preview(widthDp = 412, heightDp = 892)
-@Composable
 private fun ConnectPreview() = HeraldPreview(PreviewScene.Connect)
 
 @Preview(widthDp = 412, heightDp = 892)
