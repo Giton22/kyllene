@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.assistant
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import dev.hermeskotlin.core.auth.AuthApi
+import dev.hermeskotlin.core.auth.NativeTokens
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -23,11 +24,17 @@ import io.ktor.http.Cookie
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -63,7 +70,11 @@ class AssistantPanelModelTest {
         override suspend fun play(audio: SpokenAudio) = Unit
     }
 
-    private fun TestScope.model(profiles: ProfileStore = this@AssistantPanelModelTest.profiles): AssistantPanelModel {
+    private fun TestScope.model(
+        profiles: ProfileStore = this@AssistantPanelModelTest.profiles,
+        gateways: GatewayRepository = this@AssistantPanelModelTest.gateways,
+        auth: AuthApi = this@AssistantPanelModelTest.auth,
+    ): AssistantPanelModel {
         val connection = GatewayConnection(auth, openSocket = { _, _ -> error("no socket in tests") }, scope = backgroundScope)
         return AssistantPanelModel(
             gateways, auth, profiles, connection, SessionsApi(client), AudioApi(client), Silent, Silent, backgroundScope,
@@ -387,6 +398,161 @@ class AssistantPanelModelTest {
         model.phase.first { it == AssistantPhase.Ready }
         runCurrent()
         assertEquals(home.gatewayUrl, model.session.value?.gateway)
+        assertEquals("coder", model.session.value?.profile)
+        model.close()
+    }
+
+    /**
+     * A gateway switch and call-up arriving while a bind is reading auth on a signed-out gateway must not settle
+     * SignedOut: the bind retries and takes up the signed-in gateway.
+     */
+    @Test
+    fun aCallUpAfterSwitchingToASignedInGatewayDuringASignedOutBindEndsReady() = runTest {
+        gateways.save(work)
+        signedIn(work)
+        gateways.save(home)
+        gateways.select(home.url)
+        val authHold = CompletableDeferred<Unit>()
+        val tokenStore = object : KeyValueStore {
+            private var held = true
+            override suspend fun get(key: String): String? {
+                if (held) {
+                    held = false
+                    authHold.await()
+                }
+                return null
+            }
+            override suspend fun put(key: String, value: String) = Unit
+            override suspend fun remove(key: String) = Unit
+        }
+        val heldAuth = AuthApi(client, cookies, NativeTokens(tokenStore))
+        val model = model(auth = heldAuth)
+        runCurrent()
+
+        // Kyllene switches to the signed-in gateway and the user calls the assistant up while home's auth read is held.
+        gateways.select(work.url)
+        model.begin(expectText = false, expectScreenshot = false)
+        authHold.complete(Unit)
+
+        val phase = model.phase.first { it != AssistantPhase.Loading }
+        assertEquals(AssistantPhase.Ready, phase)
+        assertEquals(work.gatewayUrl, model.session.value?.gateway)
+        model.close()
+    }
+
+    /** A store that throws while reading gateways or auth during bind settles SignedOut instead of staying in Loading. */
+    @Test
+    fun aStoreThatThrowsReadingGatewaysOrAuthDoesNotStayInLoading() = runTest {
+        val broken = object : KeyValueStore {
+            override suspend fun get(key: String): String? = throw IllegalStateException("store unreadable")
+            override suspend fun put(key: String, value: String) = Unit
+            override suspend fun remove(key: String) = Unit
+        }
+        val brokenGateways = GatewayRepository(broken)
+        val brokenAuth = AuthApi(client, PersistentCookiesStorage(broken), NativeTokens(broken))
+        val model = model(profiles = ProfileStore(broken), gateways = brokenGateways, auth = brokenAuth)
+
+        val phase = model.phase.first { it != AssistantPhase.Loading }
+        assertEquals(AssistantPhase.SignedOut, phase)
+        model.close()
+    }
+
+    /**
+     * A profile change recorded on a signed-out gateway before it is removed is cleared when the panel settles
+     * SignedOut, so later call-ups with no gateway do not bounce through Loading again.
+     */
+    @Test
+    fun aProfileChangeBeforeRemovingTheLastGatewayDoesNotLeaveSignedOutReloading() = runTest {
+        gateways.save(home)
+        val model = model()
+        assertEquals(AssistantPhase.SignedOut, model.phase.first { it != AssistantPhase.Loading })
+        runCurrent()
+
+        profiles.set(home.gatewayUrl, "writer")
+        runCurrent()
+        gateways.remove(home.url)
+
+        model.begin(expectText = false, expectScreenshot = false)
+        assertEquals(AssistantPhase.SignedOut, model.phase.first { it != AssistantPhase.Loading })
+        runCurrent()
+
+        model.begin(expectText = false, expectScreenshot = false)
+        assertEquals(AssistantPhase.SignedOut, model.phase.value)
+        model.close()
+    }
+
+    /**
+     * Rapid profile switches and call-ups from another thread while the model runs on Dispatchers.Default always
+     * settle on the latest profile, with no stale Ready or lost call-up.
+     */
+    @Test
+    fun rapidProfileSwitchesAndCallUpsAcrossThreadsAlwaysSettleOnTheLatestPick() = runBlocking {
+        val localStore = InMemoryKeyValueStore()
+        val localCookies = PersistentCookiesStorage(localStore)
+        val localGateways = GatewayRepository(localStore)
+        val localProfiles = ProfileStore(localStore)
+        val localAuth = AuthApi(client, localCookies)
+        localGateways.save(home)
+        localCookies.addCookie(Url(home.url + "/"), Cookie("hermes_session_at", "token", path = "/"))
+        localProfiles.set(home.gatewayUrl, "p0")
+
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val connection = GatewayConnection(localAuth, openSocket = { _, _ -> error("no socket in tests") }, scope = appScope)
+        val model = AssistantPanelModel(
+            localGateways, localAuth, localProfiles, connection, SessionsApi(client), AudioApi(client), Silent, Silent, appScope,
+        )
+        try {
+            withTimeout(5_000) { model.phase.first { it == AssistantPhase.Ready } }
+            for (i in 1..40) {
+                val target = "p$i"
+                localProfiles.set(home.gatewayUrl, target)
+                model.begin(expectText = false, expectScreenshot = false)
+                if (i % 3 == 0) {
+                    val next = "p${i}b"
+                    localProfiles.set(home.gatewayUrl, next)
+                    model.begin(expectText = false, expectScreenshot = false)
+                    withTimeout(5_000) { model.phase.first { it == AssistantPhase.Ready } }
+                    assertEquals(next, model.session.value?.profile)
+                } else {
+                    withTimeout(5_000) { model.phase.first { it == AssistantPhase.Ready } }
+                    assertEquals(target, model.session.value?.profile)
+                }
+            }
+        } finally {
+            model.close()
+            appScope.cancel()
+        }
+    }
+
+    /**
+     * A call-up arriving during a bind to a new gateway whose profile matches the old gateway's profile still moves
+     * the session onto the new gateway rather than keeping the old gateway's chat.
+     */
+    @Test
+    fun aCallUpDuringBindToAnotherGatewayWithTheSameProfileStillMovesToThatGateway() = runTest {
+        val slow = HeldStore(store)
+        gateways.save(work)
+        gateways.save(home)
+        signedIn(home)
+        signedIn(work)
+        ProfileStore(slow).set(home.gatewayUrl, "coder")
+        ProfileStore(slow).set(work.gatewayUrl, "coder")
+        gateways.select(home.url)
+        val model = model(ProfileStore(slow))
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals(home.gatewayUrl, model.session.value?.gateway)
+
+        gateways.select(work.url)
+        val read = slow.hold()
+        model.begin(expectText = false, expectScreenshot = false)
+        runCurrent()
+        model.begin(expectText = false, expectScreenshot = false)
+        read.complete(Unit)
+
+        model.phase.first { it == AssistantPhase.Ready }
+        runCurrent()
+        assertEquals(work.gatewayUrl, model.session.value?.gateway)
         assertEquals("coder", model.session.value?.profile)
         model.close()
     }
