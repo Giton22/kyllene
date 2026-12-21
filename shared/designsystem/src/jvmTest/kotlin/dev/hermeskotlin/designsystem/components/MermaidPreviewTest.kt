@@ -71,4 +71,19 @@ class MermaidPreviewTest {
             busy.cancelAndJoin()
         }
     }
+
+    @Test
+    fun rejectedSourceIsRememberedButUnavailableRuntimeIsNot() = runBlocking {
+        val cache = DiagramCache()
+        val key = Diagram("invalid", dark = false)
+        var attempts = 0
+        val renderer = DiagramRenderer { _, _ ->
+            attempts++
+            if (attempts == 1) null else throw DiagramRejected()
+        }
+        repeat(3) { assertEquals(null, cache.preview(key, renderer)) }
+        assertEquals(2, attempts)
+        cache.preview(key.copy(source = "different"), renderer)
+        assertEquals(3, attempts)
+    }
 }

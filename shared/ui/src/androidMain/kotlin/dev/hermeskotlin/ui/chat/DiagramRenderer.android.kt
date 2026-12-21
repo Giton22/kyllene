@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import dev.hermeskotlin.designsystem.components.DiagramRenderer
+import dev.hermeskotlin.designsystem.components.DiagramRejected
 import kotlinx.coroutines.*
 import kotlin.io.encoding.Base64
 
@@ -62,7 +63,8 @@ private class AndroidDiagramRenderer(private val context: Context) : DiagramRend
             view.destroy()
         }
         withContext(Dispatchers.Default) {
-            if (png == "failed" || png.length > 7_000_000) return@withContext null
+            if (png == "failed") throw DiagramRejected()
+            if (png.length > 7_000_000) return@withContext null
             val bytes = Base64.decode(png)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
         }

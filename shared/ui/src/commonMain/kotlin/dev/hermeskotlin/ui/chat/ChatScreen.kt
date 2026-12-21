@@ -680,7 +680,7 @@ fun ChatScreen(
         LocalModelPillBounds provides modelPillBounds,
         LocalAgentScreens provides rememberAgentScreenContext(),
         LocalResultSession provides results,
-        LocalDiagramCache provides if (screenShown) remember(conversationKey, target.nonce) { DiagramCache() } else null,
+        LocalDiagramCache provides remember(conversationKey, target.nonce) { DiagramCache() }.takeIf { screenShown },
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.

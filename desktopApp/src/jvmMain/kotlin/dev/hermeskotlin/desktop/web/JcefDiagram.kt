@@ -2,6 +2,7 @@ package dev.hermeskotlin.desktop.web
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import dev.hermeskotlin.designsystem.components.DiagramRejected
 import dev.hermeskotlin.ui.chat.diagramDocument
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ internal suspend fun CefApp.renderDiagram(source: String, dark: Boolean): ImageB
                 persistent: Boolean, callback: CefQueryCallback,
             ): Boolean {
                 if (!frame.isMain || frame.url != DIAGRAM_URL || persistent) return false
-                result.complete(request.takeIf { it != "failed" && it.length <= 7_000_000 })
+                result.complete(request.takeIf { it.length <= 7_000_000 })
                 callback.success("")
                 return true
             }
@@ -47,6 +48,7 @@ internal suspend fun CefApp.renderDiagram(source: String, dark: Boolean): ImageB
         client.dispose()
         context.dispose()
     } ?: return null
+    if (encoded == "failed") throw DiagramRejected()
     return withContext(Dispatchers.Default) {
         Image.makeFromEncoded(Base64.decode(encoded)).use { it.toComposeImageBitmap() }
     }

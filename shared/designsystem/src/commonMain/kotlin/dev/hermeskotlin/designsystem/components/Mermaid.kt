@@ -18,8 +18,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Only chat replies supply a renderer. Other Markdown surfaces keep plain code. */
 fun interface DiagramRenderer {
+    // Desktop Chromium has its own startup timeout, separate from the per-page budget.
+    suspend fun prepare() {}
     suspend fun render(source: String, dark: Boolean): ImageBitmap?
 }
+
+// An explicit rejection from the bundled page, distinct from an unavailable browser.
+class DiagramRejected : Exception()
 
 val LocalDiagramRenderer = staticCompositionLocalOf<@Composable () -> DiagramRenderer?> { { null } }
 
@@ -42,28 +47,32 @@ val LocalDiagramCache = staticCompositionLocalOf<DiagramCache?> { null }
 
 /** Owned by the visible chat. Switching conversations discards both the source keys and the pixels. */
 class DiagramCache {
-    private val images = linkedMapOf<Diagram, ImageBitmap>()
+    private class Preview(val image: ImageBitmap?) {
+        val pixels = image?.let { it.width * it.height } ?: 0
+    }
+    private val images = linkedMapOf<Diagram, Preview>()
 
     // Called on the composition thread. No waiting behind unrelated misses on a cache hit.
     private fun cached(key: Diagram) = images.remove(key)?.also { images[key] = it }
 
     internal suspend fun preview(key: Diagram, renderer: DiagramRenderer): ImageBitmap? {
-        cached(key)?.let { return it }
+        cached(key)?.let { return it.image }
         delay(180)
         return rendering.withLock {
-            cached(key)?.let { return@withLock it }
+            cached(key)?.let { return@withLock it.image }
             val image = try {
-                withTimeoutOrNull(8000) { renderer.render(key.source, key.dark) }
+                renderer.prepare()
+                withTimeoutOrNull(8000) { renderer.render(key.source, key.dark) } ?: return@withLock null
+            } catch (_: DiagramRejected) {
+                null
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                null
+                return@withLock null
             }
-            if (image != null) {
-                images[key] = image
-                while (images.size > 24 || images.values.sumOf { it.width * it.height } > 4_000_000) {
-                    images.remove(images.keys.first())
-                }
+            images[key] = Preview(image)
+            while (images.size > 24 || images.values.sumOf { it.pixels } > 4_000_000) {
+                images.remove(images.keys.first())
             }
             image
         }
@@ -93,7 +102,8 @@ internal fun DiagramPreview(source: String, dark: Boolean) {
             image?.let {
                 val ratio = it.width.toFloat() / it.height
                 // Fit the whole diagram first. Wide diagrams can be enlarged and panned.
-                val fit = minOf(maxWidth, it.width.dp, (600 * ratio).dp)
+                // preview.js rasterizes at up to 2x. Keep downsampled previews conservative too.
+                val fit = minOf(maxWidth, (it.width / 2f).dp, (600 * ratio).dp)
                 val width = if (expanded) maxOf(fit, minOf(it.width.dp, (1200 * ratio).dp)) else fit
                 SideEffect { reserved = width / ratio }
                 Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {

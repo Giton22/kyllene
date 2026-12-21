@@ -92,6 +92,7 @@ import java.util.Vector
 
 /** Widgets and plugin pages in the Chromium the JetBrains Runtime carries; see [Jcef]. */
 internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: GatewayRepository) : DesktopWeb, DiagramRenderer {
+    override suspend fun prepare() { app() }
     override suspend fun render(source: String, dark: Boolean) = app()?.renderDiagram(source, dark)
 
     private val cardDrafts = AgentCardDrafts()
