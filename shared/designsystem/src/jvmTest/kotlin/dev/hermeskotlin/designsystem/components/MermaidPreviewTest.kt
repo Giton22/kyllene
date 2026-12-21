@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import kotlinx.coroutines.*
+import kotlin.test.assertSame
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -47,5 +49,26 @@ class MermaidPreviewTest {
         chat.value = DiagramCache()
         settle()
         assertEquals(4, calls.size)
+    }
+
+    @Test
+    fun aSlowMissDoesNotBlockAnAlreadyRenderedDiagram() = runBlocking {
+        val cache = DiagramCache()
+        val key = Diagram("graph LR; A-->B", dark = false)
+        lateinit var pixels: ImageBitmap
+        runComposeUiTest { pixels = ImageBitmap(30, 20) }
+        cache.preview(key, DiagramRenderer { _, _ -> pixels })
+        val started = CompletableDeferred<Unit>()
+        val busy = launch {
+            cache.preview(key.copy(dark = true), DiagramRenderer { _, _ -> started.complete(Unit); awaitCancellation() })
+        }
+        try {
+            started.await()
+            assertSame(pixels, withTimeoutOrNull(250) {
+                cache.preview(key, DiagramRenderer { _, _ -> error("already rendered") })
+            })
+        } finally {
+            busy.cancelAndJoin()
+        }
     }
 }

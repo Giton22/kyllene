@@ -26,8 +26,13 @@ val LocalDiagramRenderer = staticCompositionLocalOf<@Composable () -> DiagramRen
 // Do not let the document supply Mermaid configuration via front matter or directives.
 internal fun canPreview(language: String?, source: String, streaming: Boolean) =
     !streaming && language.equals("mermaid", ignoreCase = true) && source.length in 1..8192 &&
-        source.isNotBlank() && !source.trimStart().startsWith("---") && !source.contains("%%{") &&
+        source.isNotBlank() && !hasFrontMatter(source) && !source.contains("%%{") &&
         source.count { it == '\n' } < 200
+
+private fun hasFrontMatter(source: String): Boolean = source.lineSequence()
+    .map { line -> line.trimStart { it.isWhitespace() || it == '\uFEFF' } }
+    .firstOrNull { it.isNotEmpty() && !it.startsWith("%%") }
+    ?.startsWith("---") == true
 
 internal data class Diagram(val source: String, val dark: Boolean)
 
@@ -39,22 +44,29 @@ val LocalDiagramCache = staticCompositionLocalOf<DiagramCache?> { null }
 class DiagramCache {
     private val images = linkedMapOf<Diagram, ImageBitmap>()
 
-    internal suspend fun preview(key: Diagram, renderer: DiagramRenderer) = rendering.withLock {
-        images.remove(key)?.let { images[key] = it; return@withLock it }
-        val image = try {
-            withTimeoutOrNull(8000) { renderer.render(key.source, key.dark) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            null
-        }
-        if (image != null) {
-            images[key] = image
-            while (images.size > 24 || images.values.sumOf { it.width * it.height } > 4_000_000) {
-                images.remove(images.keys.first())
+    // Called on the composition thread. No waiting behind unrelated misses on a cache hit.
+    private fun cached(key: Diagram) = images.remove(key)?.also { images[key] = it }
+
+    internal suspend fun preview(key: Diagram, renderer: DiagramRenderer): ImageBitmap? {
+        cached(key)?.let { return it }
+        delay(180)
+        return rendering.withLock {
+            cached(key)?.let { return@withLock it }
+            val image = try {
+                withTimeoutOrNull(8000) { renderer.render(key.source, key.dark) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
             }
+            if (image != null) {
+                images[key] = image
+                while (images.size > 24 || images.values.sumOf { it.width * it.height } > 4_000_000) {
+                    images.remove(images.keys.first())
+                }
+            }
+            image
         }
-        image
     }
 }
 
@@ -73,7 +85,6 @@ internal fun DiagramPreview(source: String, dark: Boolean) {
                 // Keep the scroll height without pinning evicted pixels in a long, still-composed reply.
                 image = null
             } else if (image == null) {
-                delay(180)
                 image = cache.preview(diagram, renderer)
             }
         }
