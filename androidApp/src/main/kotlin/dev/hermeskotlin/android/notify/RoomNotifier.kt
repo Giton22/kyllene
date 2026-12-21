@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -60,7 +61,7 @@ class RoomNotifier(
     private enum class CheckResult { Ok, Failed, Unsupported }
 
     fun start() {
-        val wantsReplies = settings.settings.map { (it ?: AppSettings()).notifyReplies }.distinctUntilChanged()
+        val wantsReplies = settings.settings.filterNotNull().map { it.notifyReplies }.distinctUntilChanged()
         // Back in sight (or with reply notifications off), the next stretch out of sight takes stock anew.
         scope.launch {
             combine(visibility.visible, wantsReplies) { shown, wants -> shown || !wants }
@@ -109,7 +110,7 @@ class RoomNotifier(
         } catch (e: CancellationException) {
             throw e
         } catch (e: RpcException) {
-            return if (UNKNOWN_METHOD.containsMatchIn(e.message)) CheckResult.Unsupported else CheckResult.Failed
+            return if (e.code == METHOD_NOT_FOUND || UNKNOWN_METHOD.containsMatchIn(e.message)) CheckResult.Unsupported else CheckResult.Failed
         } catch (_: Exception) {
             // A failed read, or the socket dropping: nothing to tell.
             return CheckResult.Failed
@@ -154,6 +155,9 @@ class RoomNotifier(
 
         /** Events read per room per check; a busier stretch notifies about its first part, stacked. */
         const val MAX_READ = 50
+
+        /** Standard JSON-RPC error code for an unknown method. */
+        const val METHOD_NOT_FOUND = -32601
 
         val UNKNOWN_METHOD = Regex("method not found|unknown method|no handler", RegexOption.IGNORE_CASE)
     }

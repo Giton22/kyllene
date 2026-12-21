@@ -136,6 +136,8 @@ class BotsViewModel(
 
     /** When the routines were last read, in epoch ms; they're read less often than the roster. */
     private var routinesReadAt = 0L
+    /** A `cron.changed` event arrived while idle, so routines must refresh on returning from idle. */
+    private var routinesPending = false
     private var routineReads = 0L
     private var gatewayBinding = 0L
 
@@ -243,7 +245,12 @@ class BotsViewModel(
         // A job changed (the launch store's jobs only; others are read on the minute): no waiting a minute.
         viewModelScope.launch {
             connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect {
-                if (connection.idle.value) routinesReadAt = 0L else refreshRoutines()
+                if (connection.idle.value) {
+                    routinesReadAt = 0L
+                    routinesPending = true
+                } else {
+                    refreshRoutines()
+                }
             }
         }
         // Chats name bots too (their messages to each other), so the roster is read once per connection
@@ -259,7 +266,9 @@ class BotsViewModel(
             }
                 .distinctUntilChanged()
                 .collect { ready ->
-                    if (ready && _state.value.all.isEmpty()) refreshNow()
+                    if (!ready) return@collect
+                    if (_state.value.all.isEmpty()) refreshNow()
+                    else if (routinesPending) refreshRoutines()
                 }
         }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
@@ -288,6 +297,7 @@ class BotsViewModel(
         routineJobs.value = emptyList()
         routineReads++
         routinesReadAt = 0L
+        routinesPending = false
         _avatars.value = emptyMap()
         avatarsAsked.clear()
         watched.clear()
@@ -708,6 +718,7 @@ class BotsViewModel(
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - routinesReadAt < ROUTINES_EVERY_MS) return
         routinesReadAt = now
+        routinesPending = false
         val read = ++routineReads
         val jobs = (cron.jobs(url) as? ApiResult.Success)?.value ?: return
         if (gateway.value == url && read == routineReads) routineJobs.value = jobs

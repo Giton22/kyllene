@@ -436,6 +436,8 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
@@ -731,6 +733,7 @@ fun ChatScreen(
         loadSubagentTranscript = { id, cursor ->
             if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
         },
+        connectionIdle = viewModel.connectionIdle,
         onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
@@ -955,6 +958,7 @@ internal fun ChatView(
     rail: (@Composable () -> Unit)? = null,
     onOpenSubagentTranscript: () -> Unit = {},
     loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
+    connectionIdle: StateFlow<Boolean> = MutableStateFlow(false),
     onOpenToolDetails: () -> Unit = {},
     onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
@@ -1017,6 +1021,7 @@ internal fun ChatView(
                         onDismiss = ::closeSubagents,
                         desktop = isDesktop,
                         modifier = Modifier.fillMaxSize(),
+                        idle = connectionIdle,
                     )
                 }
             }

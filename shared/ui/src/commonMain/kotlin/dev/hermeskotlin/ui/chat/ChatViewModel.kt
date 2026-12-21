@@ -302,6 +302,7 @@ class ChatViewModel(
 
     override val composer = TextFieldState()
     val connectionState: StateFlow<ConnectionState> = connection.state
+    val connectionIdle: StateFlow<Boolean> = connection.idle
 
     override val runningSend: StateFlow<RunningSend> = settings.settings
         .map { it?.runningSend ?: RunningSend.Steer }

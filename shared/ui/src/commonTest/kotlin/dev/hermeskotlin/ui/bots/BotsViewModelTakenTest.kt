@@ -162,6 +162,10 @@ class BotsViewModelTakenTest {
             inbound.close()
         }
 
+        fun emit(type: String, payload: String = "{}") {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":$payload}}""")
+        }
+
         fun sent(method: String): List<JsonObject> = requests.filter { it.first == method }.map { it.second }
     }
 
@@ -169,6 +173,7 @@ class BotsViewModelTakenTest {
         socket: RaceGateway,
         chats: BotChats? = null,
         onConnection: (GatewayConnection) -> Unit = {},
+        cronJobs: () -> String = { """{"jobs":[]}""" },
         history: suspend (String?, Int) -> Pair<HttpStatusCode, String> = { _, _ -> error("Unexpected history request") },
     ): BotsViewModel {
         val config = MockEngineConfig()
@@ -180,7 +185,7 @@ class BotsViewModelTakenTest {
                 request.url.encodedPath.endsWith("/messages") -> history(
                     request.url.parameters["profile"], request.url.parameters["offset"]?.toInt() ?: 0,
                 )
-                request.url.encodedPath.endsWith("api/cron/jobs") -> HttpStatusCode.OK to """{"jobs":[]}"""
+                request.url.encodedPath.endsWith("api/cron/jobs") -> HttpStatusCode.OK to cronJobs()
                 else -> HttpStatusCode.OK to """{"ticket":"T","ttl_seconds":30}"""
             }
             respond(body, status, json)
@@ -686,5 +691,36 @@ class BotsViewModelTakenTest {
         runCurrent()
         assertEquals(idleStart + 2, socket.sent("profiles.list").size)
         vm.setVisible(false)
+    }
+
+    @Test
+    fun cronChangedWhileIdleRefreshesRoutinesOnReturnOutsideBotsTab() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        var cronReads = 0
+        val vm = viewModel(
+            socket,
+            onConnection = { connection = it },
+            cronJobs = { cronReads++; """{"jobs":[]}""" },
+        )
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        while (cronReads < 1) delay(10)
+        runCurrent()
+        val beforeIdle = cronReads
+
+        // Stay on Chats tab (sidebar hidden, not watching Bots roster), go idle, and receive cron.changed.
+        connection.setIdle(true)
+        runCurrent()
+        socket.emit("cron.changed")
+        delay(1_000)
+        runCurrent()
+        assertEquals(beforeIdle, cronReads)
+
+        // Leaving idle refreshes routines promptly even though the Bots tab is not open.
+        connection.setIdle(false)
+        delay(10)
+        runCurrent()
+        assertEquals(beforeIdle + 1, cronReads)
     }
 }

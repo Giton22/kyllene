@@ -17,12 +17,14 @@ import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -169,5 +171,102 @@ class RoomNotifierTest {
         advanceTimeBy(180_000)
         runCurrent()
         assertEquals(1, unsupported.transport.methods.count { it == "groups.list" })
+    }
+
+    @Test
+    fun unloadedSettingsDoNotPollBeforeNotifyRepliesLoadsFalse() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val backing = InMemoryKeyValueStore()
+        backing.put("settings.v1", """{"notifyReplies":false}""")
+        val delayedStore = object : KeyValueStore {
+            override suspend fun get(key: String): String? {
+                gate.await()
+                return backing.get(key)
+            }
+            override suspend fun put(key: String, value: String) = backing.put(key, value)
+            override suspend fun remove(key: String) = backing.remove(key)
+        }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val config = MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler {
+                respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val client = createHttpClient(MockEngine(config), cookies)
+        val transport = FakeRoomTransport(backgroundScope) { """{"rooms":[]}""" }
+        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> transport }, backgroundScope)
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        val settings = SettingsStore(delayedStore, backgroundScope)
+        val visibility = AppVisibility(app)
+        val notifications = ChatNotifications(app)
+        val sessions = SessionsApi(client)
+        val host = ChatHost(connection, sessions, backgroundScope)
+        val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()), settings, notifications, NoOpWear)
+        val notifier = RoomNotifier(RoomsApi(connection), connection, visibility, settings, notifications, bots, scope = backgroundScope)
+        notifier.start()
+        runCurrent()
+
+        // While settings have not loaded yet, no groups.list poll should fire.
+        assertEquals(0, transport.methods.count { it == "groups.list" })
+
+        gate.complete(Unit)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, transport.methods.count { it == "groups.list" })
+    }
+
+    @Test
+    fun unsupportedMethodResetsAfterReconnect() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val config = MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler {
+                respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            }
+        }
+        val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
+        val client = createHttpClient(MockEngine(config), cookies)
+        var failUnsupported = true
+        val transports = mutableListOf<FakeRoomTransport>()
+        val connection = GatewayConnection(
+            AuthApi(client, cookies),
+            { _, _ ->
+                FakeRoomTransport(backgroundScope) {
+                    if (failUnsupported) "!custom error message" else """{"rooms":[]}"""
+                }.also { transports += it }
+            },
+            backgroundScope,
+        )
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
+        settings.settings.filterNotNull().first()
+        settings.update { it.copy(notifyReplies = true) }
+        val visibility = AppVisibility(app)
+        val notifications = ChatNotifications(app)
+        val sessions = SessionsApi(client)
+        val host = ChatHost(connection, sessions, backgroundScope)
+        val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()), settings, notifications, NoOpWear)
+        val notifier = RoomNotifier(RoomsApi(connection), connection, visibility, settings, notifications, bots, scope = backgroundScope)
+        notifier.start()
+        runCurrent()
+
+        // First connection returns JSON-RPC -32601 with custom wording: stops polling on this socket.
+        assertEquals(1, transports[0].methods.count { it == "groups.list" })
+        advanceTimeBy(90_000)
+        runCurrent()
+        assertEquals(1, transports[0].methods.count { it == "groups.list" })
+
+        // Reconnect on a new socket resets unsupported and resumes polling.
+        failUnsupported = false
+        transports[0].close(1000, "reconnect")
+        connection.state.first { it !is ConnectionState.Connected }
+        advanceTimeBy(2_000)
+        connection.state.first { it is ConnectionState.Connected }
+        runCurrent()
+        assertEquals(1, transports[1].methods.count { it == "groups.list" })
     }
 }
