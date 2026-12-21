@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.HermesTheme
 import java.awt.image.BufferedImage
@@ -107,6 +108,44 @@ class InlineWidgetToolbarTest {
             assertEquals(listOf(expected), loads)
             assertEquals(listOf(expected), downloads)
             assertTrue(mediaLoads.isEmpty())
+        }
+    }
+
+    @Test
+    fun backslashPreviewDirectiveUsesNormalizedFileNameInWidgetToolbar() = runComposeUiTest {
+        val (_, media) = extractReplyMedia("::preview{file=\"E:\\work\\chart.html\"}")
+        val expected = GatewayFile("E:/work/chart.html")
+        val loads = mutableListOf<GatewayFile>()
+        val downloads = mutableListOf<GatewayFile>()
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalWidgetFiles provides WidgetFiles(
+                        identity = "test-profile",
+                        load = {
+                            loads.add(it)
+                            FileLoad.Failed(FileProblem.WidgetNotLoaded)
+                        },
+                        download = {
+                            downloads.add(it)
+                            FileDownload.Failed(FileProblem.WidgetNotFetched)
+                        },
+                    ),
+                ) {
+                    Box(Modifier.size(700.dp, 400.dp)) {
+                        ReplyMediaList(media, messageKey = "reply")
+                    }
+                }
+            }
+        }
+
+        onNodeWithText("chart.html").assertIsDisplayed()
+        onNodeWithText("E:\\work\\chart.html").assertDoesNotExist()
+        onNodeWithContentDescription("Save chart.html").performClick()
+        waitForIdle()
+        runOnIdle {
+            assertEquals(listOf(expected), loads)
+            assertEquals(listOf(expected), downloads)
         }
     }
 

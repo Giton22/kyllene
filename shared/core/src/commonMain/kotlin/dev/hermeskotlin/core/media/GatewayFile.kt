@@ -31,10 +31,10 @@ data class GatewayFile(val path: String, val line: Int? = null) {
             SCHEME.containsMatchIn(trimmed) && !isNameAndLine(trimmed)
         ) {
             val absolute = fromLink(trimmed) ?: return null
-            // In a file on a Windows drive, `/b.md` is on that drive.
-            val drive = DRIVE_ROOT.find(path)?.value
-            return if (drive != null && absolute.path.startsWith("/") && !absolute.path.startsWith("//")) {
-                absolute.copy(path = drive.dropLast(1) + absolute.path)
+            // In a file on a Windows drive or UNC share, `/b.md` stays on that root.
+            val root = DRIVE_ROOT.find(path)?.value ?: UNC_SHARE_ROOT.find(path)?.value
+            return if (root != null && absolute.path.startsWith("/") && !absolute.path.startsWith("//")) {
+                absolute.copy(path = root.dropLast(1) + absolute.path)
             } else {
                 absolute
             }
@@ -101,8 +101,8 @@ data class GatewayFile(val path: String, val line: Int? = null) {
                 line = line ?: match.groupValues[1].toIntOrNull()
                 path = path.substring(0, match.range.first)
             }
-            if (path.isEmpty() || path == "/" || path == "~/" || DRIVE_ROOT.matches(path) ||
-                path.startsWith("//") && (!UNC_SHARE_ROOT.containsMatchIn(path) || UNC_SHARE_ROOT.matches(path))
+            if (path.isEmpty() || path == "/" || path == "~/" || DRIVE_ROOT_ONLY.matches(path) ||
+                path.startsWith("//") && (!UNC_SHARE_ROOT.containsMatchIn(path) || UNC_SHARE_ROOT_ONLY.matches(path))
             ) {
                 return null
             }
@@ -114,8 +114,10 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         private val LINE_SUFFIX = Regex(""":(\d+)(?::\d+)?$""")
         private val WINDOWS_DRIVE = Regex("""^/[A-Za-z]:/""")
         private val WINDOWS_DRIVE_PATH = Regex("""^[A-Za-z]:[\\/]""")
-        private val WINDOWS_UNC_PATH = Regex("""^\\\\[^\\/]+\\""")
+        private val WINDOWS_UNC_PATH = Regex("""^\\\\(?![.?]\\)[^\\/]+\\""")
+        private val DRIVE_ROOT_ONLY = Regex("""^[A-Za-z]:/+$""")
         private val UNC_SHARE_ROOT = Regex("""^//[^/]+/[^/]+/""")
+        private val UNC_SHARE_ROOT_ONLY = Regex("""^//[^/]+/[^/]+/+$""")
 
         /**
          * `App.kt:42` or `Makefile:12`: a name and a line, not a scheme. The name has a dot or is a file

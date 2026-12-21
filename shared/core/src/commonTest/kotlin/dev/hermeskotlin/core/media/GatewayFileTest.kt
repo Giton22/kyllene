@@ -72,7 +72,10 @@ class GatewayFileTest {
             "http://example.com/a.html", "https://example.com/a.html", "mailto:me@example.com",
             "data:text/html,hi", "custom://host/a.html", "//cdn.example.com/x.js",
             "report.md", "a/b.html", "a\\b.html",
-            "E:/", "E:\\", "file:///E:/", "\\\\server\\", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\\\a.html",
+            "E:/", "E:\\", "E://", "E:\\\\", "E://:42", "E://#L12", "file:///E:/", "file:///E://",
+            "\\\\server\\", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\share\\\\",
+            "\\\\server\\share//", "\\\\server\\share\\\\:42", "\\\\server\\share\\\\#L12",
+            "\\\\server\\\\a.html", "\\\\?\\E:\\a\\b.html", "\\\\.\\pipe\\foo",
         ).forEach { assertNull(GatewayFile.fromLink(it), it) }
     }
 
@@ -82,6 +85,7 @@ class GatewayFileTest {
         assertEquals(GatewayFile("E:/other/b.md"), file.resolve("E:/other/b.md"))
         assertEquals(GatewayFile("E:/other/b.md"), file.resolve("E:\\other\\b.md"))
         assertEquals(GatewayFile("//server/share/b.md"), file.resolve("\\\\server\\share\\b.md"))
+        assertEquals(GatewayFile("//server/share/b.md"), GatewayFile("//server/share/docs/a.md").resolve("/b.md"))
         assertEquals(GatewayFile("//server/share/b.md"), GatewayFile("//server/share/docs/a.md").resolve("../b.md"))
         assertEquals(GatewayFile("//server/share/b.md"), GatewayFile("//server/share/a.md").resolve("../../b.md"))
     }
