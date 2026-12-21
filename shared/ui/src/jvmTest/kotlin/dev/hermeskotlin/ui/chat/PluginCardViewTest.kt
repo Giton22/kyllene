@@ -2,6 +2,9 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -40,6 +43,28 @@ class PluginCardViewTest {
             onNodeWithText("example-plugin").performClick()
             onNodeWithText("Build 42 passed in 18s.").assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun pluginCardDisclosureKeyDoesNotCollideAcrossHyphenatedIds() = runComposeUiTest {
+        var card by mutableStateOf(
+            TranscriptEvent.PluginCard(text = "First card body", pluginId = "card", cardId = "demo-1"),
+        )
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                Box(Modifier.size(360.dp, 500.dp)) {
+                    TranscriptEventRow(card)
+                }
+            }
+        }
+        onNodeWithText("First card body").assertIsDisplayed()
+        onNodeWithText("card").performClick()
+        onNodeWithText("First card body").assertDoesNotExist()
+
+        runOnUiThread {
+            card = TranscriptEvent.PluginCard(text = "Second card body", pluginId = "card-demo", cardId = "1")
+        }
+        onNodeWithText("Second card body").assertIsDisplayed()
     }
 
     @Test

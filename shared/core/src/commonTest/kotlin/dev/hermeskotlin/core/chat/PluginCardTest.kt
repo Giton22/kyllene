@@ -111,6 +111,57 @@ class PluginCardTest {
     }
 
     @Test
+    fun hyphenatedPluginAndCardIdsDoNotCollideInLiveReducer() {
+        val afterFirst = ChatState().reduce(
+            cardEvent(pluginId = "card", cardId = "demo-1", text = "First card"),
+            now = 1700000001.0,
+        )
+        val afterSecond = afterFirst.reduce(
+            cardEvent(pluginId = "card-demo", cardId = "1", text = "Second card"),
+            now = 1700000002.0,
+        )
+        assertEquals(2, afterSecond.messages.size, "distinct hyphenated (pluginId, cardId) pairs must not collide")
+        assertEquals(2, afterSecond.messages.map { it.key }.distinct().size, "live plugin card keys must be unique")
+        assertEquals(
+            listOf(
+                TranscriptEvent.PluginCard("First card", pluginId = "card", cardId = "demo-1"),
+                TranscriptEvent.PluginCard("Second card", pluginId = "card-demo", cardId = "1"),
+            ),
+            afterSecond.messages.map { assertIs<ChatMessage.Event>(it).event },
+        )
+
+        val duplicateSecond = afterSecond.reduce(
+            cardEvent(pluginId = "card-demo", cardId = "1", text = "Second card"),
+            now = 1700000003.0,
+        )
+        assertEquals(afterSecond, duplicateSecond, "exact (pluginId, cardId) duplicate should still be skipped")
+    }
+
+    @Test
+    fun pluginCardRowIsNotHijackedByCompactionOrDelegationMatchers() {
+        val rows = listOf(
+            cardRow(
+                id = 2,
+                content = "[CONTEXT SUMMARY]: earlier turns",
+                metadata = """{"display_text":"Card after summary","plugin_card":{"plugin_id":"example-plugin","card_id":"c-1"}}""",
+            ),
+            cardRow(
+                id = 3,
+                content = "[ASYNC DELEGATION COMPLETE \u2014 worker-1]\nStatus: completed",
+                metadata = """{"display_text":"Card after delegation","plugin_card":{"plugin_id":"example-plugin","card_id":"c-2"}}""",
+            ),
+        )
+        val messages = historyToMessages(rows, liveSessionId = "stored-1")
+        assertEquals(
+            listOf(
+                TranscriptEvent.PluginCard("Card after summary", pluginId = "example-plugin", cardId = "c-1"),
+                TranscriptEvent.PluginCard("Card after delegation", pluginId = "example-plugin", cardId = "c-2"),
+            ),
+            messages.map { assertIs<ChatMessage.Event>(it).event },
+        )
+    }
+
+    @Test
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun aCardPostedWhileTheChatIsOpenNeverBecomesAPrompt() = runTest {
         val gateway = FakeGateway(backgroundScope, reconnects = false)

@@ -131,7 +131,7 @@ private fun PluginCardDisclosure(event: TranscriptEvent.PluginCard) {
         AdaptiveTranscriptDisclosure(
             icon = { UnstyledIcon(Lucide.Puzzle, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp)) },
             label = title,
-            disclosureKey = event.cardId?.let { "plugin-card-${event.pluginId.orEmpty()}-$it" },
+            disclosureKey = event.cardId?.let { "plugin-card:${event.pluginId?.length ?: -1}:${event.pluginId.orEmpty()}:$it" },
             initiallyOpen = true,
         ) { CopyableOnDesktop { MarkdownText(event.text) } }
     }

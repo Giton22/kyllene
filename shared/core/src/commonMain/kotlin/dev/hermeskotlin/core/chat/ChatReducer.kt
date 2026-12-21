@@ -197,22 +197,19 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
             val text = payload.string("text")?.trim()?.takeIf { it.isNotEmpty() } ?: return this
             val pluginId = payload.string("plugin_id")?.trim()?.takeIf { it.isNotEmpty() }
             val cardId = payload.string("card_id")?.trim()?.takeIf { it.isNotEmpty() }
-            val key = if (pluginId != null && cardId != null) "plugin-card-$pluginId-$cardId" else "plugin-card-$keySeq"
-            val duplicate = messages.any { message ->
-                message.key == key ||
-                    (pluginId != null && cardId != null &&
-                        ((message as? ChatMessage.Event)?.event as? TranscriptEvent.PluginCard)?.let {
-                            it.pluginId == pluginId && it.cardId == cardId
-                        } == true)
+            val duplicate = pluginId != null && cardId != null && messages.any { message ->
+                ((message as? ChatMessage.Event)?.event as? TranscriptEvent.PluginCard)?.let {
+                    it.pluginId == pluginId && it.cardId == cardId
+                } == true
             }
             if (duplicate) return this
             copy(
                 messages = messages + ChatMessage.Event(
-                    key = key,
+                    key = "plugin-card-$keySeq",
                     event = TranscriptEvent.PluginCard(text = text, pluginId = pluginId, cardId = cardId),
                     timestamp = now,
                 ),
-                keySeq = if (pluginId != null && cardId != null) keySeq else keySeq + 1,
+                keySeq = keySeq + 1,
             )
         }
         else -> this
@@ -744,7 +741,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
             }
             return@forEachIndexed
         }
-        if ((row.role == "user" || row.role == "assistant") && row.displayKind != "failed_turn") {
+        if ((row.role == "user" || row.role == "assistant") && row.displayKind != "failed_turn" && row.displayKind != "plugin_card") {
             TranscriptRows.compaction(row.text)?.let { checkpoint ->
                 messages += ChatMessage.Event(key, checkpoint, timestamp = row.timestamp)
                 replyingTo = null
@@ -775,7 +772,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     }
                 }
                 // Background subagents reporting back: written for the agent, so a line here, and their results go to their card.
-                parseDelegationReport(shownText)?.let { report ->
+                if (row.displayKind != "plugin_card") parseDelegationReport(shownText)?.let { report ->
                     messages.settle(report)
                     messages += ChatMessage.Notice(key, report.line, stored = true)
                     rememberRequest(row, shownText)
