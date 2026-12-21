@@ -69,6 +69,48 @@ class InlineWidgetToolbarTest {
     }
 
     @Test
+    fun windowsDrivePreviewRendersAsInlineWidgetNotFileCard() = runComposeUiTest {
+        val item = ReplyMedia("E:/work/chart.html", "chart.html", isImage = false, preview = true)
+        val expected = GatewayFile("E:/work/chart.html")
+        val loads = mutableListOf<GatewayFile>()
+        val downloads = mutableListOf<GatewayFile>()
+        val mediaLoads = mutableListOf<String>()
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalMediaLoader provides { source -> mediaLoads.add(source); null },
+                    LocalWidgetFiles provides WidgetFiles(
+                        identity = "test-profile",
+                        load = {
+                            loads.add(it)
+                            FileLoad.Failed(FileProblem.WidgetNotLoaded)
+                        },
+                        download = {
+                            downloads.add(it)
+                            FileDownload.Failed(FileProblem.WidgetNotFetched)
+                        },
+                    ),
+                ) {
+                    Box(Modifier.size(700.dp, 400.dp)) {
+                        ReplyMediaList(listOf(item), messageKey = "reply")
+                    }
+                }
+            }
+        }
+
+        // InlineWidget shows the retry footer and uses WidgetFiles; a standalone ReplyFile card shows "HTML" and uses LocalMediaLoader.
+        onNodeWithText("Click to retry.", substring = true).assertIsDisplayed()
+        onNodeWithText("HTML").assertDoesNotExist()
+        onNodeWithContentDescription("Save ${item.name}").performClick()
+        waitForIdle()
+        runOnIdle {
+            assertEquals(listOf(expected), loads)
+            assertEquals(listOf(expected), downloads)
+            assertTrue(mediaLoads.isEmpty())
+        }
+    }
+
+    @Test
     fun remoteImageToolbarFollowsHoverAfterOptInAndImageStillOpens() = runComposeUiTest {
         val item = ReplyMedia("https://example.com/chart.png", "chart.png", isImage = true)
         val bytes = ByteArrayOutputStream().use { output ->

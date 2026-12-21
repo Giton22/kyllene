@@ -48,6 +48,45 @@ class GatewayFileTest {
     }
 
     @Test
+    fun windowsDriveAndUncPathsAreGatewayFiles() {
+        assertEquals(GatewayFile("E:/a/b.html"), GatewayFile.fromLink("E:/a/b.html"))
+        assertEquals(GatewayFile("e:/a/b.html"), GatewayFile.fromLink("e:/a/b.html"))
+        assertEquals(GatewayFile("E:/a/b.html"), GatewayFile.fromLink("E:\\a\\b.html"))
+        assertEquals(GatewayFile("E:/a/b/c.html"), GatewayFile.fromLink("E:/a\\b/c.html"))
+        assertEquals(GatewayFile("//server/share/a.html"), GatewayFile.fromLink("\\\\server\\share\\a.html"))
+        // Drive paths normalise to the same form as file:///E:/... so gateway downloads match.
+        assertEquals(GatewayFile.fromLink("file:///E:/a/b.html"), GatewayFile.fromLink("E:/a/b.html"))
+        assertEquals(GatewayFile.fromLink("file:///E:/a/b.html"), GatewayFile.fromLink("E:\\a\\b.html"))
+        assertEquals(GatewayFile("E:/a/b.html", line = 42), GatewayFile.fromLink("E:/a/b.html:42"))
+        assertEquals(GatewayFile("E:/a/b.html", line = 42), GatewayFile.fromLink("E:\\a\\b.html:42:7"))
+        assertEquals(GatewayFile("E:/a/b.html", line = 12), GatewayFile.fromLink("E:\\a\\b.html#L12"))
+        assertEquals(GatewayFile("E:/My Docs/b.html"), GatewayFile.fromLink("E:\\My%20Docs\\b.html"))
+        assertEquals(GatewayFile("//server/share/a.html", line = 5), GatewayFile.fromLink("\\\\server\\share\\a.html#L5"))
+        // Existing non-Windows paths keep their results.
+        assertEquals(GatewayFile("/abs/file.html"), GatewayFile.fromLink("/abs/file.html"))
+        assertEquals(GatewayFile("~/x.html"), GatewayFile.fromLink("~/x.html"))
+        assertEquals(GatewayFile("E:/x.html"), GatewayFile.fromLink("file:///E:/x.html"))
+        // Bare drive-relative names, real URI schemes, protocol-relative URLs, relative names, and bare roots stay null.
+        listOf(
+            "e:foo", "E:foo/bar.html", "ab:/foo/bar.html",
+            "http://example.com/a.html", "https://example.com/a.html", "mailto:me@example.com",
+            "data:text/html,hi", "custom://host/a.html", "//cdn.example.com/x.js",
+            "report.md", "a/b.html", "a\\b.html",
+            "E:/", "E:\\", "file:///E:/", "\\\\server\\", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\\\a.html",
+        ).forEach { assertNull(GatewayFile.fromLink(it), it) }
+    }
+
+    @Test
+    fun windowsAbsoluteAndUncLinksResolveDirectly() {
+        val file = GatewayFile("C:/work/docs/a.md")
+        assertEquals(GatewayFile("E:/other/b.md"), file.resolve("E:/other/b.md"))
+        assertEquals(GatewayFile("E:/other/b.md"), file.resolve("E:\\other\\b.md"))
+        assertEquals(GatewayFile("//server/share/b.md"), file.resolve("\\\\server\\share\\b.md"))
+        assertEquals(GatewayFile("//server/share/b.md"), GatewayFile("//server/share/docs/a.md").resolve("../b.md"))
+        assertEquals(GatewayFile("//server/share/b.md"), GatewayFile("//server/share/a.md").resolve("../../b.md"))
+    }
+
+    @Test
     fun relativeLinksJoinTheFilesFolder() {
         val file = GatewayFile("/opt/data/docs/index.md")
         assertEquals(GatewayFile("/opt/data/docs/part2.md"), file.resolve("part2.md"))
