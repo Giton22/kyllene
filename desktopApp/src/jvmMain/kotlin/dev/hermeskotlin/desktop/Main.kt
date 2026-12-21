@@ -521,6 +521,7 @@ fun main(args: Array<String>) {
             val titleBar = DesktopTitleBar.rememberFor(window)
             val focusHeld = remember { mutableStateOf(false) }
             CompositionLocalProvider(
+                desktopScrolling(window),
                 LocalShortcuts provides shortcuts,
                 LocalDesktopBack provides back,
                 LocalClipboard provides rememberPatientClipboard(),

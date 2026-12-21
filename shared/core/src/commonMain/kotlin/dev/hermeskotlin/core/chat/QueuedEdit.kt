@@ -46,12 +46,13 @@ fun ChatState.canEditQueued(key: String): Boolean {
  */
 internal fun replaceableAdmissions(pending: JsonElement?): Set<String>? {
     val rows = pending as? JsonArray ?: return null
-    return rows.mapNotNullTo(mutableSetOf()) { row ->
-        val admission = row as? JsonObject ?: return@mapNotNullTo null
-        val controls = admission["controls"] as? JsonArray ?: return@mapNotNullTo null
-        val replace = controls.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull == REPLACE_CONTROL }
-        admission.string("admission_id")?.takeIf { replace && admission.string("status") == "queued" }
-    }
+    return rows.mapNotNullTo(mutableSetOf()) { (it as? JsonObject)?.replaceableId() }
+}
+
+private fun JsonObject.replaceableId(): String? {
+    val controls = get("controls") as? JsonArray ?: return null
+    val replace = controls.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull == REPLACE_CONTROL }
+    return string("admission_id")?.takeIf { it.isNotBlank() && replace && string("status") == "queued" }
 }
 
 /** A `prompt.replace_queued` of prompt [key]'s admission [replaced] to [text], not answered yet. */
@@ -80,6 +81,46 @@ internal fun ChatState.withPendingAdmissions(pending: JsonElement?): ChatState {
 }
 
 /**
+ * On resume the pending list can be the only copy of waiting prompts. Hermes offers replace
+ * for interactive text, excluding hidden reactions and automation (session_queued_controls.py).
+ */
+internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
+    if (pending !is JsonArray) return this
+    // A cancellation or replacement can be missed while disconnected. Keep local sends
+    // and edits awaiting a reply, which can race the snapshot.
+    val listed = pending.mapNotNullTo(mutableSetOf()) { (it as? JsonObject).string("admission_id") }
+    val kept = messages.filterNot { message ->
+        message is ChatMessage.User && message.queued && message.key.startsWith("queued-") &&
+            message.admissionId !in listed && message.admissionId !in startedAdmissions &&
+            unansweredQueuedEdits.values.none { it.key == message.key }
+    }
+    val admissions = startedAdmissions.toMutableSet()
+    val submissions = mutableSetOf<String>()
+    for (message in kept) if (message is ChatMessage.User) {
+        message.admissionId?.let(admissions::add)
+        message.submissionId?.let(submissions::add)
+    }
+    val restored = pending.mapNotNull { item ->
+        val row = item as? JsonObject ?: return@mapNotNull null
+        val id = row.replaceableId() ?: return@mapNotNull null
+        val input = row.string("input_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val text = row.string("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        if (id in admissions || input in submissions || row.string("display_kind") == "hidden" ||
+            row.boolean("automation") == true || row.boolean("steering") == true
+        ) return@mapNotNull null
+        admissions.add(id)
+        submissions.add(input)
+        val key = "queued-$id"
+        val (files, shown) = skillInvocationText(text)?.let { emptyList<ShownAttachment>() to it } ?: splitAttachmentRefs(text, key)
+        ChatMessage.User(
+            key, shown, queued = true, attachments = files, sentText = text.takeIf { files.isEmpty() },
+            submissionId = input, admissionId = id,
+        )
+    }
+    return copy(messages = kept + restored)
+}
+
+/**
  * Queued prompt [key] after the gateway admitted its edit, which [replaced] the prompt's admission, as [admission]
  * (sent as [submission]): the new text, and, like the gateway, at the back of the queue. One whose turn already began
  * isn't waiting any more. A prompt that no longer holds [replaced] (another chat's, after a switch) is left alone.
@@ -95,7 +136,10 @@ internal fun ChatState.withQueuedEdit(
     val prompt = messages.getOrNull(index) as? ChatMessage.User ?: return this
     if (prompt.admissionId != replaced) return this
     val started = admission in startedAdmissions
-    val edited = prompt.copy(text = text, sentText = text, admissionId = admission, submissionId = submission, queued = !started)
+    val edited = prompt.copy(
+        text = text, sentText = text, admissionId = admission, submissionId = submission, queued = !started,
+        queuedAfter = if (started) lastPromptRow() else null,
+    )
     val rest = messages.toMutableList().apply { removeAt(index) }
     // The back of the queue: after the last prompt still waiting, or where it was if it's the only one.
     val lastQueued = rest.indexOfLast { it is ChatMessage.User && it.queued }

@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.sessions
 
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.network.apiCall
 import dev.hermeskotlin.core.network.map
 import io.ktor.client.HttpClient
@@ -17,6 +18,10 @@ import io.ktor.http.contentType
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -136,7 +141,20 @@ class SessionsApi(private val client: HttpClient) {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}")) {
             profile?.let { parameter("profile", it) }
         }
-    }.map { it.body<SessionTotals>() }
+    }.map {
+        val row = it.body<JsonObject>()
+        val totals = HermesJson.decodeFromJsonElement<SessionTotals>(row)
+        // Older gateways omit the field. Only an explicit null means tracking can start here.
+        // Resuming a bridge can change source to desktop while created_source retains its origin.
+        fun native(field: String): Boolean {
+            val source = (row[field] as? JsonPrimitive)?.content?.trim()?.lowercase()
+            return source in LOCAL_SOURCES && source !in MACHINE_SOURCES
+        }
+        val origin = row["created_source"]
+        if (row["last_read_at"] == JsonNull && native("source") && (origin == null || origin == JsonNull || native("created_source"))) {
+            totals.copy(canStartReadTracking = true)
+        } else totals
+    }
 
     /** Sets a title; an empty [title] clears it. Titles are unique per profile, so a clash is a 400 with a message. */
     suspend fun rename(url: GatewayUrl, sessionId: String, title: String, profile: String? = null): ApiResult<Unit> =
@@ -149,8 +167,9 @@ class SessionsApi(private val client: HttpClient) {
         patch(url, sessionId, SessionPatch(archived = archived, profile = profile))
 
     /** Sets the gateway's read state (`last_read_at`), which every client shares; the chat's lineage follows. */
-    suspend fun setUnread(url: GatewayUrl, sessionId: String, unread: Boolean, profile: String? = null): ApiResult<Unit> =
-        patch(url, sessionId, SessionPatch(unread = unread, profile = profile))
+    suspend fun setUnread(url: GatewayUrl, sessionId: String, unread: Boolean, profile: String? = null,
+        stillCurrent: () -> Boolean = { true },
+    ): ApiResult<Unit> = patch(url, sessionId, SessionPatch(unread = unread, profile = profile), stillCurrent)
 
     /**
      * Changes several of a chat's fields in one call; null leaves a field as it is. The gateway sets the title
@@ -179,8 +198,8 @@ class SessionsApi(private val client: HttpClient) {
         }
 
     // A new title isn't sent again over a race: it could overwrite one another device just gave the chat.
-    private suspend fun patch(url: GatewayUrl, sessionId: String, body: SessionPatch): ApiResult<Unit> =
-        mutate(url, sessionId, body.profile, gone = ApiResult.Failed(404, GONE_MESSAGE), retry = body.title == null) { identity ->
+    private suspend fun patch(url: GatewayUrl, sessionId: String, body: SessionPatch, stillCurrent: () -> Boolean = { true }): ApiResult<Unit> =
+        mutate(url, sessionId, body.profile, gone = ApiResult.Failed(404, GONE_MESSAGE), retry = body.title == null, stillCurrent = stillCurrent) { identity ->
             client.patch(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}")) {
                 contentType(ContentType.Application.Json)
                 setBody(
@@ -206,6 +225,7 @@ class SessionsApi(private val client: HttpClient) {
         profile: String?,
         gone: ApiResult<Unit>,
         retry: Boolean = true,
+        stillCurrent: () -> Boolean = { true },
         send: suspend (MutationIdentity?) -> HttpResponse,
     ): ApiResult<Unit> {
         var result: ApiResult<Unit> = gone
@@ -229,6 +249,8 @@ class SessionsApi(private val client: HttpClient) {
                     else -> return read.map { }
                 }
             }
+            // An obsolete automatic read is a successful no-op, including after a retry snapshot.
+            if (!stillCurrent()) return ApiResult.Success(Unit)
             result = apiCall { send(identity) }.map { }
             if (identity == null || !result.lostRace()) return result.inWords()
         }
