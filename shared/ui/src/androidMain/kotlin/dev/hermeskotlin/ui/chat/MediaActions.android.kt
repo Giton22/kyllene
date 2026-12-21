@@ -101,7 +101,13 @@ private class AndroidMediaActions(private val context: Context) : MediaActions {
 
 // Never reuse a URI that a different viewer may still have permission to read.
 internal fun stageForOpen(cache: File, name: String, bytes: ByteArray): File {
-    val dir = File(cache, "shared/open-${UUID.randomUUID()}")
+    // Give the viewer time to read, then retire old opens without touching Share's folders.
+    val shared = File(cache, "shared")
+    val cutoff = System.currentTimeMillis() - java.util.concurrent.TimeUnit.DAYS.toMillis(1)
+    shared.listFiles()?.forEach { old ->
+        if (old.name.startsWith("open-") && old.isDirectory && old.lastModified() < cutoff) old.deleteRecursively()
+    }
+    val dir = File(shared, "open-${UUID.randomUUID()}")
     check(dir.mkdirs())
     try {
         val leaf = name.substringAfterLast('/').substringAfterLast('\\')

@@ -87,7 +87,6 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyMedia
-import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
@@ -386,15 +385,16 @@ internal fun ReplyFile(
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    val open = actions.openFile?.takeIf { !item.isImage && item.onGateway }
 
-    fun withBytes(fetch: (suspend () -> FileDownload)? = download, action: suspend (ByteArray, String) -> Unit) {
+    fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
         busy = true
         scope.launch {
             try {
                 when {
                     imageActions -> imageBytes?.let { action(it, item.name.withImageExtension(it)) }
-                    fetch != null -> when (val result = fetch()) {
+                    download != null -> when (val result = download()) {
                         is FileDownload.Ready -> action(result.bytes, item.name)
                         is FileDownload.Failed -> notify(fileProblemWords(result.problem))
                     }
@@ -439,16 +439,12 @@ internal fun ReplyFile(
             }
         }
         if (busy) {
-            val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
+            val slot = if (insidePreview) Modifier.size(MinTouchTarget * (if (open == null) 2 else 3), MinTouchTarget) else Modifier.size(40.dp)
             Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
-            val files = LocalWidgetFiles.current
-            if (!item.isImage && item.onGateway && files != null) actions.openFile?.let { open ->
+            if (open != null) {
                 IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app_named, item.name), onClick = {
-                    // Fetch the current file through the profile bound to this transcript.
-                    withBytes(fetch = { openCardDownload(files, item.gatewayPath, download) }) { bytes, name ->
-                        open(bytes, name)?.let(notify)
-                    }
+                    withBytes { bytes, name -> open(bytes, name)?.let(notify) }
                 })
             }
             IconButton(
@@ -742,12 +738,3 @@ private const val INLINE_EDGE = 1280
 
 /** Long edge in the viewer, enough to zoom into text. */
 private const val VIEWER_EDGE = 3072
-
-internal suspend fun openCardDownload(
-    files: WidgetFiles,
-    path: String,
-    previewDownload: (suspend () -> FileDownload)?,
-): FileDownload = fileActionDownload {
-    // A preview already resolved its link. A MEDIA path is literal, including any percent escapes.
-    previewDownload?.invoke() ?: files.download(GatewayFile(path))
-}
