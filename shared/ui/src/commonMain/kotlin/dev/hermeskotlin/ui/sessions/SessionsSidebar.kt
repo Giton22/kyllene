@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -412,17 +413,25 @@ fun SessionsSidebar(
     val attentionFilter by viewModel.attentionFilter.collectAsStateWithLifecycle()
     val drafts by viewModel.draftChats.collectAsStateWithLifecycle()
     var filterOpen by remember { mutableStateOf(false) }
+    val activeSessions = if (state.filter == SessionListFilter.Archived) state.sessions else state.listed
+    val canHideScheduled = remember(state.filter, activeSessions) { canShowScheduledRuns(state.filter, activeSessions) }
     /** The source and model filters and the hidden scheduled runs, as the sheet sets them. */
-    val listScope = ChatListScope(state.source, state.model, state.hideScheduled)
+    val listScope = remember(state.filter, state.source, state.model, state.hideScheduled, activeSessions) {
+        effectiveListScope(state.filter, state.source, state.model, state.hideScheduled, activeSessions)
+    }
     /** The list is narrowed by a filter other than the running and needs-you pills: the sheet's filters or those pills. */
     val filtered = attentionFilter != AttentionFilter.All || listScope.active
+    /** The list is sorted in a non-default order, which does not match gateway pagination order. */
+    val reordered = state.sort != ChatSort.Recent
     /** The list is ordered another way (or with the pins not first): one flat list, with no date buckets or sections. */
-    val ordered = state.sort != ChatSort.Recent || !state.pinsFirst
+    val ordered = reordered || !state.pinsFirst
     val keeps: (SessionSummary) -> Boolean = { s -> s.matchesList(listScope) && attentionFilter.keeps(s, statuses[s.id], s.id in drafts) }
     val settingsStore = koinInject<SettingsStore>()
     val settings = settingsStore.settings.collectAsStateWithLifecycle().value
     val pinnedCollapsed = settings?.pinnedCollapsed ?: false
     val threadsCollapsed = settings?.threadsCollapsed ?: false
+    val effectivePinnedCollapsed = pinnedCollapsed && !filtered
+    val effectiveThreadsCollapsed = threadsCollapsed && !filtered
     val projectsAsDropdown = settings?.projectsAsDropdown ?: false
     // Without its switch, the sidebar shows the view picked in Settings, whatever was last picked on this gateway.
     val modeSwitch = settings?.sidebarModeSwitch ?: true
@@ -643,7 +652,10 @@ fun SessionsSidebar(
         threadSections(threads, state.listed, state.sessions, state.project, projectIndex)
     }
     // The thread rows as the section shows them; moving one goes past its neighbour here, not in the whole list.
-    val shownThreads = sections.threads.filter { keeps(it.session) }
+    val shownThreads = remember(sections.threads, listScope, attentionFilter, statuses, drafts) {
+        sections.threads.filter { keeps(it.session) }
+    }
+    val threadBySessionId = remember(shownThreads) { shownThreads.associateBy { it.session.id } }
     val openHere: (SessionSummary) -> Unit = {
         // The viewport decides when the new messages have actually been read.
         val readUpTo = viewModel.readUpTo(it)
@@ -679,23 +691,56 @@ fun SessionsSidebar(
         }
     }
     val recentNow = Clock.System.now().toEpochMilliseconds()
-    val recentChats = sections.others.filter(keeps)
+    val recentChats = remember(sections.others, listScope, attentionFilter, statuses, drafts) {
+        sections.others.filter(keeps)
+    }
+    val archivedShown = remember(state.filter, state.sessions, ordered, state.sort, state.pinsFirst, listScope, attentionFilter, statuses, drafts) {
+        if (state.filter != SessionListFilter.Archived) emptyList()
+        else {
+            val matching = state.sessions.filter(keeps)
+            if (ordered) sortChats(matching, state.sort, state.pinsFirst) else matching
+        }
+    }
+    val runningCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.running == true } }
+    val needsAttentionCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.needsAttention == true } }
     // Narrowed or ordered differently, the list is one plain list: what's waiting doesn't jump to the top, and a
     // chat with a draft or a new reply is where the filter and order put it.
-    val (priority, remaining) = if (!filtered && !ordered && !selection.active) {
-        splitPriorityWaiting(recentChats, statuses)
-    } else {
-        emptyList<SessionSummary>() to recentChats
+    val (priority, remaining) = remember(filtered, ordered, selection.active, recentChats, statuses) {
+        if (!filtered && !ordered && !selection.active) {
+            splitPriorityWaiting(recentChats, statuses)
+        } else {
+            emptyList<SessionSummary>() to recentChats
+        }
     }
-    val (recentPinned, recentUnpinned) = if (ordered) emptyList<SessionSummary>() to remaining else remaining.partition { it.pinned }
-    val visibleRecent = if (ordered) {
-        // A thread's chat shows under the thread's name, as the Threads section names it.
-        sortChats(shownThreads.map { it.session.copy(title = it.thread.name) } + recentChats, state.sort, state.pinsFirst)
-    } else {
-        priority +
-            visibleThreads(shownThreads, threadsCollapsed, selectedId, statuses, drafts).map { it.session } +
-            visiblePinned(recentPinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
-            groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
+    val (recentPinned, recentUnpinned) = remember(ordered, remaining) {
+        if (ordered) emptyList<SessionSummary>() to remaining else remaining.partition { it.pinned }
+    }
+    val visibleRecent = remember(
+        ordered,
+        shownThreads,
+        recentChats,
+        state.sort,
+        state.pinsFirst,
+        priority,
+        effectiveThreadsCollapsed,
+        effectivePinnedCollapsed,
+        selectedId,
+        statuses,
+        drafts,
+        recentPinned,
+        selection.ids,
+        recentUnpinned,
+        recentNow / 60_000L,
+    ) {
+        if (ordered) {
+            // A thread's chat shows under the thread's name, as the Threads section names it.
+            sortChats(shownThreads.map { it.session.copy(title = it.thread.name) } + recentChats, state.sort, state.pinsFirst)
+        } else {
+            priority +
+                visibleThreads(shownThreads, effectiveThreadsCollapsed, selectedId, statuses, drafts).map { it.session } +
+                visiblePinned(recentPinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
+                groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
+        }
     }
     // The sidebar and desktop navigation use the same visible row order.
     val listed = when {
@@ -714,13 +759,14 @@ fun SessionsSidebar(
             chatsInView(
                 recent = visibleRecent,
                 others = sections.others,
-                filtered = state.sessions,
+                filtered = archivedShown,
                 results = state.searchResults,
                 searchOpen = searchOpen,
                 recentFilter = state.filter == SessionListFilter.Recent,
                 botsSide = sidebarTab != MobileSidebarTab.Chats,
                 visible = visible,
                 desktop = isDesktop,
+                filteredPinsFirst = !ordered && state.pinsFirst,
             )
         }
         // A chat in a window of its own never also opens in the main window.
@@ -817,11 +863,13 @@ fun SessionsSidebar(
     val selectableSessions = when {
         searchOpen && state.searchResults != null -> state.searchResults
         searchOpen && isDesktop -> sections.others
-        state.filter == SessionListFilter.Recent -> if (ordered) visibleRecent else {
+        state.filter == SessionListFilter.Recent -> if (ordered) {
+            visibleRecent.filterNot { it.id in threadBySessionId }
+        } else {
             val (pinned, rest) = recentChats.partition { it.pinned }
-            visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
+            visiblePinned(pinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
         }
-        else -> state.sessions.filter(keeps)
+        else -> archivedShown
     }
     LaunchedEffect(selectableSessions) {
         if (selection.active) {
@@ -979,7 +1027,13 @@ fun SessionsSidebar(
                         viewModel.setFilter(SessionListFilter.Recent)
                     },
                     actions = {
-                        if (state.sessions.isNotEmpty()) {
+                        IconButton(
+                            Lucide.SlidersHorizontal,
+                            contentDescription = stringResource(Res.string.sessions_filter_sort),
+                            onClick = { filterOpen = true },
+                            tint = if (filtered || ordered) Theme[colors][accentText] else Theme[colors][textSecondary],
+                        )
+                        if (selectableSessions.isNotEmpty()) {
                             IconButton(
                                 Lucide.ListChecks,
                                 contentDescription = stringResource(Res.string.sessions_select_chats),
@@ -1001,7 +1055,7 @@ fun SessionsSidebar(
                     onSearch = { searchOpen = true }.takeIf {
                         sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots)
                     },
-                    onFilters = { filterOpen = true }.takeIf { sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots) },
+                    onFilters = { filterOpen = true }.takeIf { sidebarTab == MobileSidebarTab.Chats },
                     filtersActive = filtered || ordered,
                     profiles = roster?.profiles.orEmpty(),
                     activeProfile = roster?.active(profile)?.name,
@@ -1137,6 +1191,7 @@ fun SessionsSidebar(
                         swipeRight = pinSwipe,
                         swipeLeft = archiveSwipe,
                         threads = if (ordered) emptyList() else shownThreads,
+                        flatThreads = if (ordered) threadBySessionId else emptyMap(),
                         onOpenThread = { click(it.session) },
                         onThreadActions = { threadActions = it },
                         reorderingThreads = reorderingThreads && !filtered && !ordered && !selection.active,
@@ -1144,10 +1199,9 @@ fun SessionsSidebar(
                             reorderingThreads = false
                             if (ids != shownThreads.map { it.thread.id }) viewModel.reorderThreads(ids)
                         },
-                        // A filtered list stays short, so the end is always in sight: paging on would
-                        // fetch the whole history. What's running or waiting is recent anyway. A project's
-                        // chats come whole.
-                        canLoadMore = state.canLoadMore && !filtered && !ordered && state.project == null,
+                        // A filtered or re-sorted list stays short or reorders out of gateway page order, so paging
+                        // stops there; turning Pins first off alone keeps gateway order and continues to page.
+                        canLoadMore = state.canLoadMore && !filtered && !reordered && state.project == null,
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
                         statuses = statuses,
@@ -1159,10 +1213,10 @@ fun SessionsSidebar(
                         nowMillis = recentNow,
                         projectIndex = projectIndex,
                         shownProject = state.project,
-                        pinnedCollapsed = pinnedCollapsed,
-                        onTogglePinned = { settingsStore.update { it.copy(pinnedCollapsed = !it.pinnedCollapsed) } },
-                        threadsCollapsed = threadsCollapsed,
-                        onToggleThreads = { settingsStore.update { it.copy(threadsCollapsed = !it.threadsCollapsed) } },
+                        pinnedCollapsed = effectivePinnedCollapsed,
+                        onTogglePinned = if (filtered) null else ({ settingsStore.update { it.copy(pinnedCollapsed = !it.pinnedCollapsed) } }),
+                        threadsCollapsed = effectiveThreadsCollapsed,
+                        onToggleThreads = if (filtered) null else ({ settingsStore.update { it.copy(threadsCollapsed = !it.threadsCollapsed) } }),
                         selectionMode = selection.active,
                         selectedIds = selection.ids,
                         onStartSelect = startSelect,
@@ -1189,25 +1243,22 @@ fun SessionsSidebar(
                                     )
                                 }
                                 state.project != null && state.projectSessions == null -> item(key = "project-loading") { ListSkeleton() }
-                                state.listed.isEmpty() -> item(key = "empty") {
+                                state.listed.isEmpty() && shownThreads.isEmpty() -> item(key = "empty") {
                                     ListNotice(
                                         stringResource(if (state.project != null) Res.string.sessions_empty_project else Res.string.sessions_empty),
                                     )
                                 }
-                                filtered && state.listed.none(keeps) -> item(key = "none-match") {
-                                    ListNotice(stringResource(Res.string.sessions_no_matches))
+                                else -> emptyFilterNotice(
+                                    attentionFilter = attentionFilter,
+                                    listScope = listScope,
+                                    hasMatches = shownThreads.isNotEmpty() || recentChats.isNotEmpty(),
+                                )?.let { notice ->
+                                    item(key = "none-match") { ListNotice(stringResource(notice)) }
                                 }
-                                attentionFilter == AttentionFilter.Running && state.listed.none { statuses[it.id]?.running == true } -> item(key = "none-running") {
-                                    ListNotice(stringResource(Res.string.sessions_none_running))
-                                }
-                                attentionFilter == AttentionFilter.NeedsAttention && state.listed.none { statuses[it.id]?.needsAttention == true } ->
-                                    item(key = "none-waiting") { ListNotice(stringResource(Res.string.sessions_none_waiting)) }
                             }
                         },
                     ) {
                         if (!selection.active && !state.loading && state.error == null) {
-                            val runningCount = state.listed.count { statuses[it.id]?.running == true }
-                            val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
                             item(key = "chat-context") {
                                 MobileContextRow(
                                     projects = state.projects,
@@ -1237,21 +1288,32 @@ fun SessionsSidebar(
                         stringResource(Res.string.sessions_nothing_archived_detail),
                     )
                     else -> SessionList(
-                        sessions = if (ordered) sortChats(state.sessions.filter(keeps), state.sort, state.pinsFirst) else state.sessions.filter(keeps),
+                        sessions = archivedShown,
                         selectedId = selectedId,
                         onOpen = open,
                         onActions = rowActions,
                         menu = rowMenu,
                         swipeRight = archiveSwipe,
                         swipeLeft = deleteSwipe,
-                        canLoadMore = state.canLoadMore,
+                        canLoadMore = state.canLoadMore && !filtered && !reordered,
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
+                        statuses = statuses,
                         drafts = drafts,
+                        pinsFirst = state.pinsFirst,
                         selectionMode = selection.active,
                         selectedIds = selection.ids,
                         onStartSelect = startSelect,
                         onToggleSelect = toggleSelect,
+                        status = {
+                            emptyFilterNotice(
+                                attentionFilter = attentionFilter,
+                                listScope = listScope,
+                                hasMatches = archivedShown.isNotEmpty(),
+                            )?.let { notice ->
+                                item(key = "none-match") { ListNotice(stringResource(notice)) }
+                            }
+                        },
                     )
                 }
             }
@@ -1319,15 +1381,16 @@ fun SessionsSidebar(
 
     ChatFiltersSheet(
         visible = filterOpen,
-        sessions = state.listed,
+        sessions = activeSessions,
         sort = state.sort,
         attentionFilter = attentionFilter,
         source = state.source,
         model = state.model,
         hideScheduled = state.hideScheduled,
+        showHideScheduled = canHideScheduled,
         pinsFirst = state.pinsFirst,
-        runningCount = state.listed.count { statuses[it.id]?.running == true },
-        needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true },
+        runningCount = runningCount,
+        needsAttentionCount = needsAttentionCount,
         onDismiss = { filterOpen = false },
         onSort = viewModel::setSort,
         onFilter = viewModel::setAttentionFilter,
@@ -1363,7 +1426,7 @@ fun SessionsSidebar(
     )
     ThreadActionsSheet(
         row = threadActions,
-        shown = shownThreads.map { it.thread },
+        shown = if (ordered || listScope.active) emptyList() else shownThreads.map { it.thread },
         onDismiss = { threadActions = null },
         onStartFresh = { freshThread = it.thread },
         onRename = { renameThread = it.thread },
@@ -1788,34 +1851,37 @@ internal fun MainHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))
-                        Text(
-                            gatewayLabel,
-                            style = Theme[typography][caption].copy(fontSize = 12.sp),
-                            color = Theme[colors][textTertiary],
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        // The profile takes what it needs up to a cap, and the gateway the rest: a long name of
-                        // either is cut short and the chevron always shows.
-                        if (switching && active != null) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val profileMax = (maxWidth - 84.dp).coerceIn(36.dp, PROFILE_NAME_MAX_WIDTH)
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))
                             Text(
-                                "· ${active.label}",
+                                gatewayLabel,
                                 style = Theme[typography][caption].copy(fontSize = 12.sp),
-                                color = Theme[colors][textSecondary],
+                                color = Theme[colors][textTertiary],
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = PROFILE_NAME_MAX_WIDTH),
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            // The profile takes what it needs up to a cap that still leaves room for the gateway
+                            // label on narrow 304dp/360dp sidebars, and the chevron always shows.
+                            if (switching && active != null) {
+                                Text(
+                                    "· ${active.label}",
+                                    style = Theme[typography][caption].copy(fontSize = 12.sp),
+                                    color = Theme[colors][textSecondary],
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = profileMax),
+                                )
+                            }
+                            UnstyledIcon(
+                                if (menuOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+                                contentDescription = null,
+                                tint = Theme[colors][textTertiary],
+                                modifier = Modifier.size(12.dp),
                             )
                         }
-                        UnstyledIcon(
-                            if (menuOpen) Lucide.ChevronUp else Lucide.ChevronDown,
-                            contentDescription = null,
-                            tint = Theme[colors][textTertiary],
-                            modifier = Modifier.size(12.dp),
-                        )
                     }
                 }
                 }
@@ -2122,6 +2188,7 @@ internal fun chatsInView(
     botsSide: Boolean,
     visible: Boolean,
     desktop: Boolean,
+    filteredPinsFirst: Boolean = true,
 ): List<SessionSummary> {
     val found = results.takeIf { visible }
     return when {
@@ -2129,7 +2196,7 @@ internal fun chatsInView(
         found != null -> found.pinnedFirst()
         searchOpen && visible && desktop -> others.pinnedFirst()
         recentFilter -> recent
-        else -> filtered.pinnedFirst()
+        else -> if (filteredPinsFirst) filtered.pinnedFirst() else filtered
     }
 }
 
@@ -2137,7 +2204,7 @@ internal fun chatsInView(
 private fun List<SessionSummary>.pinnedFirst(): List<SessionSummary> = partition { it.pinned }.let { (pinned, rest) -> pinned + rest }
 
 /** Lets the search field hand the focus to the first chat the list under it shows. */
-private class ListFocus {
+internal class ListFocus {
     var first: (() -> Boolean)? = null
 
     fun focusFirst(): Boolean = first?.invoke() ?: false
@@ -2543,7 +2610,7 @@ private fun String.initials(): String =
         .joinToString("") { it.first().uppercase() }
 
 @Composable
-private fun SessionList(
+internal fun SessionList(
     sessions: List<SessionSummary>,
     selectedId: String?,
     onOpen: (SessionSummary) -> Unit,
@@ -2578,6 +2645,8 @@ private fun SessionList(
     shownProject: Project? = null,
     /** The Threads section, above Pinned; [sessions] no longer holds their chats. */
     threads: List<ThreadRow> = emptyList(),
+    /** Flat-list mode: threads mixed into [sessions] by their session id, keeping thread styling and actions. */
+    flatThreads: Map<String, ThreadRow> = emptyMap(),
     onOpenThread: (ThreadRow) -> Unit = {},
     onThreadActions: (ThreadRow) -> Unit = {},
     /** The Threads section shows drag handles; [onReordered] gets the order once the user is done. */
@@ -2693,6 +2762,33 @@ private fun SessionList(
                 )
             }
         }
+        val threadRow: @Composable (ThreadRow, Boolean) -> Unit = { threadItem, registerFocus ->
+            val focusMod = if (registerFocus) {
+                val focus = remember(threadItem.session.id) { FocusRequester() }
+                DisposableEffect(threadItem.session.id) {
+                    requesters[threadItem.session.id] = focus
+                    onDispose { if (requesters[threadItem.session.id] === focus) requesters.remove(threadItem.session.id) }
+                }
+                Modifier.focusRequester(focus)
+            } else {
+                Modifier
+            }
+            SessionRow(
+                threadItem.session.copy(title = threadItem.thread.name),
+                selected = !selectionMode && (threadItem.session.id == selectedId || threadItem.thread.sessionId == selectedId),
+                showSnippet = false,
+                status = statuses[threadItem.session.id],
+                draft = threadItem.session.id in drafts,
+                projectLabel = projectIndex.labelFor(threadItem.session, shownProject),
+                thread = true,
+                onClick = { if (!selectionMode) onOpenThread(threadItem) },
+                onActions = { if (!selectionMode) onThreadActions(threadItem) },
+                // On a desktop the thread's actions are a menu at the pointer: a right-click opens it.
+                modifier = focusMod
+                    .then(if (selectionMode) Modifier.alpha(0.45f) else Modifier)
+                    .then(if (isDesktop && !selectionMode) Modifier.onSecondaryPress { onThreadActions(threadItem) } else Modifier),
+            )
+        }
         if (sectioned) {
             if (priorityWaiting.isNotEmpty()) {
                 item(key = "label-needs-you", contentType = SectionLabelType) {
@@ -2727,22 +2823,8 @@ private fun SessionList(
                         visibleThreads(threads, threadsCollapsed, selectedId, statuses, drafts),
                         key = { "thread-${it.thread.id}" },
                         contentType = { SessionRowType },
-                    ) { row ->
-                        SessionRow(
-                            row.session.copy(title = row.thread.name),
-                            selected = !selectionMode && (row.session.id == selectedId || row.thread.sessionId == selectedId),
-                            showSnippet = false,
-                            status = statuses[row.session.id],
-                            draft = row.session.id in drafts,
-                            projectLabel = projectIndex.labelFor(row.session, shownProject),
-                            thread = true,
-                            onClick = { if (!selectionMode) onOpenThread(row) },
-                            onActions = { if (!selectionMode) onThreadActions(row) },
-                            // On a desktop the thread's actions are a menu at the pointer: a right-click opens it.
-                            modifier = Modifier
-                                .then(if (selectionMode) Modifier.alpha(0.45f) else Modifier)
-                                .then(if (isDesktop && !selectionMode) Modifier.onSecondaryPress { onThreadActions(row) } else Modifier),
-                        )
+                    ) { item ->
+                        threadRow(item, false)
                     }
                 }
             }
@@ -2783,7 +2865,11 @@ private fun SessionList(
             if (loadingMore) item(key = "loading-more") { ListSpinner() }
             return@rows
         }
-        items(pinned + rest, key = { it.id }, contentType = { SessionRowType }) { row(it) }
+        status()
+        items(pinned + rest, key = { it.id }, contentType = { SessionRowType }) { session ->
+            val threadItem = flatThreads[session.id]
+            if (threadItem != null) threadRow(threadItem, true) else row(session)
+        }
         if (loadingMore) item(key = "loading-more") { ListSpinner() }
     }
     Box(Modifier.fillMaxSize()) {
@@ -3151,7 +3237,7 @@ internal fun AttentionFilter.keeps(status: RowStatus?): Boolean = when (this) {
     AttentionFilter.All -> true
     AttentionFilter.Running -> status?.running == true
     AttentionFilter.NeedsAttention -> status?.needsAttention == true
-    AttentionFilter.Unread -> status?.unread == true
+    AttentionFilter.Unread -> status?.newReply == true
     // Pinned and Drafts depend on the chat itself, not on its status: see the overload below.
     AttentionFilter.Pinned, AttentionFilter.Drafts -> false
 }
@@ -3163,7 +3249,6 @@ internal fun AttentionFilter.keeps(status: RowStatus?): Boolean = when (this) {
 internal fun AttentionFilter.keeps(session: SessionSummary, status: RowStatus?, draft: Boolean): Boolean = when (this) {
     AttentionFilter.Pinned -> session.pinned
     AttentionFilter.Drafts -> draft
-    AttentionFilter.Unread -> status?.unread == true || session.unread
     else -> keeps(status)
 }
 
@@ -3755,6 +3840,8 @@ internal fun ChatFiltersSheet(
     source: String?,
     model: String?,
     hideScheduled: Boolean,
+    /** False when the current list already excludes scheduled runs server-side (e.g. Recent). */
+    showHideScheduled: Boolean = true,
     pinsFirst: Boolean,
     runningCount: Int,
     needsAttentionCount: Int,
@@ -3816,9 +3903,11 @@ internal fun ChatFiltersSheet(
                 }
             }
             FilterSwitch(stringResource(Res.string.sessions_filter_pins_first), pinsFirst, onPinsFirst)
-            FilterSwitch(stringResource(Res.string.sessions_filter_hide_scheduled), hideScheduled, onHideScheduled)
+            if (showHideScheduled) {
+                FilterSwitch(stringResource(Res.string.sessions_filter_hide_scheduled), hideScheduled, onHideScheduled)
+            }
             val changed = sort != ChatSort.Recent || attentionFilter != AttentionFilter.All || source != null ||
-                model != null || hideScheduled || !pinsFirst
+                model != null || (hideScheduled && showHideScheduled) || !pinsFirst
             if (changed) {
                 Button(
                     stringResource(Res.string.sessions_filter_reset),
@@ -3860,7 +3949,14 @@ private fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) ->
             .fillMaxWidth()
             .heightIn(min = MinTouchTarget)
             .clip(RoundedCornerShape(Theme[radii][radiusSmall]))
-            .clickable(interaction, indication = null, role = Role.Switch) { onChange(!checked) }
+            .handCursor()
+            .toggleable(
+                value = checked,
+                interactionSource = interaction,
+                indication = rememberHoverIndication(Theme[colors][text]),
+                role = Role.Switch,
+                onValueChange = onChange,
+            )
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,

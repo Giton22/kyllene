@@ -260,47 +260,72 @@ class SessionsViewModel(
     private val requestsByChat = attention.requestsByChat
 
     fun setAttentionFilter(filter: AttentionFilter) {
+        editedFilter = true
         _attentionFilter.value = filter
-        saveListPrefs()
+        saveListPrefs(saveFilter = true)
     }
 
     fun setSort(sort: ChatSort) {
+        editedSort = true
         _state.update { it.copy(sort = sort) }
-        saveListPrefs()
+        saveListPrefs(saveSort = true)
     }
 
     fun setSource(source: String?) {
-        gatewayFilterChanged = true
-        _state.update { it.copy(source = source) }
-        saveListPrefs()
+        editedSource = true
+        var clearedHideScheduled = false
+        _state.update {
+            val clearHide = source == CRON_SOURCE && it.hideScheduled
+            clearedHideScheduled = clearHide
+            it.copy(source = source, hideScheduled = if (clearHide) false else it.hideScheduled)
+        }
+        if (clearedHideScheduled) editedHideScheduled = true
+        saveListPrefs(saveHideScheduled = clearedHideScheduled, saveSource = true)
     }
 
     fun setModel(model: String?) {
-        gatewayFilterChanged = true
+        editedModel = true
         _state.update { it.copy(model = model) }
-        saveListPrefs()
+        saveListPrefs(saveModel = true)
     }
 
     /** Leaves out the scheduled jobs' runs; a source filter on cron goes with it, so the list can't end up empty. */
     fun setHideScheduled(hide: Boolean) {
+        editedHideScheduled = true
+        var clearedSource = false
         _state.update {
-            it.copy(hideScheduled = hide, source = if (hide && it.source == CRON_SOURCE) null else it.source)
+            val clearSource = hide && it.source == CRON_SOURCE
+            clearedSource = clearSource
+            it.copy(hideScheduled = hide, source = if (clearSource) null else it.source)
         }
-        if (hide) gatewayFilterChanged = true
-        saveListPrefs()
+        if (clearedSource) editedSource = true
+        saveListPrefs(saveHideScheduled = true, saveSource = clearedSource)
     }
 
     fun setPinsFirst(pins: Boolean) {
+        editedPinsFirst = true
         _state.update { it.copy(pinsFirst = pins) }
-        saveListPrefs()
+        saveListPrefs(savePinsFirst = true)
     }
 
     /** Back to the gateway's own order and every chat, as a fresh list shows. */
     fun resetListFilters() {
+        editedSort = true
+        editedFilter = true
+        editedHideScheduled = true
+        editedPinsFirst = true
+        editedSource = true
+        editedModel = true
         _attentionFilter.value = AttentionFilter.All
-        gatewayFilterChanged = true
         _state.update { it.copy(sort = ChatSort.Recent, source = null, model = null, hideScheduled = false, pinsFirst = true) }
-        saveListPrefs()
+        saveListPrefs(
+            saveSort = true,
+            saveFilter = true,
+            saveHideScheduled = true,
+            savePinsFirst = true,
+            saveSource = true,
+            saveModel = true,
+        )
     }
 
     private val _user = MutableStateFlow<AuthUser?>(null)
@@ -382,55 +407,96 @@ class SessionsViewModel(
         restoreListPrefs()
     }
 
-    /** The filters or order were changed here since the saved ones were read (or while they are read). */
-    private var listPrefsChanged = false
-    /** The source or model was changed on the bound gateway since its saved ones were read. */
-    private var gatewayFilterChanged = false
+    /** Per-field guards so an edit before async prefs restore never gets clobbered or wipes unrelated saved prefs. */
+    private var editedSort = false
+    private var editedFilter = false
+    private var editedHideScheduled = false
+    private var editedPinsFirst = false
+    private var editedSource = false
+    private var editedModel = false
+    private var restoreGatewayJob: Job? = null
 
-    /** Puts back the filters and order saved from the last launch, unless one was picked here meanwhile. */
+    private fun listScopeKey(url: GatewayUrl, profile: String?): String =
+        url.value + (profile?.let { "#$it" } ?: "")
+
+    /** Puts back the filters and order saved from the last launch, skipping any field already edited here. */
     private fun restoreListPrefs() {
         val store = listPrefs ?: return
         viewModelScope.launch {
             val saved = store.read()
-            if (listPrefsChanged) return@launch
-            val sort = saved.sort?.let { name -> ChatSort.entries.find { it.name == name } } ?: ChatSort.Recent
-            val filter = saved.filter?.let { name -> AttentionFilter.entries.find { it.name == name } } ?: AttentionFilter.All
-            _state.update {
-                it.copy(sort = sort, hideScheduled = saved.hideScheduled ?: false, pinsFirst = saved.pinsFirst ?: true)
+            val savedSort = saved.sort?.let { name -> ChatSort.entries.find { it.name == name } } ?: ChatSort.Recent
+            val savedFilter = saved.filter?.let { name -> AttentionFilter.entries.find { it.name == name } } ?: AttentionFilter.All
+            val savedHideScheduled = saved.hideScheduled ?: false
+            val savedPinsFirst = saved.pinsFirst ?: true
+            _state.update { current ->
+                val hideScheduled = if (editedHideScheduled || (editedSource && current.source == CRON_SOURCE)) {
+                    current.hideScheduled
+                } else {
+                    savedHideScheduled
+                }
+                val source = if (hideScheduled && current.source == CRON_SOURCE) null else current.source
+                current.copy(
+                    sort = if (editedSort) current.sort else savedSort,
+                    hideScheduled = hideScheduled,
+                    source = source,
+                    pinsFirst = if (editedPinsFirst) current.pinsFirst else savedPinsFirst,
+                )
             }
-            _attentionFilter.value = filter
+            if (!editedFilter) _attentionFilter.value = savedFilter
         }
     }
 
-    /** Puts back the source and model saved for [gateway], unless they were picked here since it was bound. */
-    private fun restoreGatewayFilter(gateway: SavedGateway) {
+    /** Puts back the source and model saved for [scope], unless edited here since it was bound. */
+    private fun restoreGatewayFilter(scope: Pair<GatewayUrl, String?>) {
         val store = listPrefs ?: return
-        gatewayFilterChanged = false
-        viewModelScope.launch {
-            val saved = store.read().byGateway[gateway.url] ?: return@launch
-            if (bound.value?.first != gateway.gatewayUrl || gatewayFilterChanged) return@launch
-            _state.update { it.copy(source = saved.source, model = saved.model) }
+        editedSource = false
+        editedModel = false
+        restoreGatewayJob?.cancel()
+        restoreGatewayJob = viewModelScope.launch {
+            val saved = store.read().byGateway[listScopeKey(scope.first, scope.second)] ?: return@launch
+            if (bound.value != scope) return@launch
+            _state.update { current ->
+                val nextSource = if (editedSource) current.source else saved.source?.takeUnless { current.hideScheduled && it == CRON_SOURCE }
+                val nextModel = if (editedModel) current.model else saved.model
+                current.copy(source = nextSource, model = nextModel)
+            }
         }
     }
 
     /**
-     * Saves the filters and order as they are now: the sort, Show filter, switches and the bound gateway's source
-     * and model, for the next launch.
+     * Saves only the fields modified by the caller, so an early edit before async restore finishes never overwrites
+     * other saved preferences or another gateway/profile's source and model.
      */
-    private fun saveListPrefs() {
+    private fun saveListPrefs(
+        saveSort: Boolean = false,
+        saveFilter: Boolean = false,
+        saveHideScheduled: Boolean = false,
+        savePinsFirst: Boolean = false,
+        saveSource: Boolean = false,
+        saveModel: Boolean = false,
+    ) {
         val store = listPrefs ?: return
-        listPrefsChanged = true
         val state = _state.value
         val filter = _attentionFilter.value
-        val url = bound.value?.first?.value
+        val scopeKey = bound.value?.let { (url, profile) -> listScopeKey(url, profile) }
         viewModelScope.launch {
             store.edit { saved ->
+                val byGateway = if ((!saveSource && !saveModel) || scopeKey == null) {
+                    saved.byGateway
+                } else {
+                    val existing = saved.byGateway[scopeKey] ?: ChatListGatewayFilter()
+                    val updated = existing.copy(
+                        source = if (saveSource) state.source else existing.source,
+                        model = if (saveModel) state.model else existing.model,
+                    )
+                    saved.byGateway + (scopeKey to updated)
+                }
                 saved.copy(
-                    sort = state.sort.name,
-                    filter = filter.name,
-                    hideScheduled = state.hideScheduled,
-                    pinsFirst = state.pinsFirst,
-                    byGateway = if (url == null) saved.byGateway else saved.byGateway + (url to ChatListGatewayFilter(state.source, state.model)),
+                    sort = if (saveSort) state.sort.name else saved.sort,
+                    filter = if (saveFilter) filter.name else saved.filter,
+                    hideScheduled = if (saveHideScheduled) state.hideScheduled else saved.hideScheduled,
+                    pinsFirst = if (savePinsFirst) state.pinsFirst else saved.pinsFirst,
+                    byGateway = byGateway,
                 )
             }
         }
@@ -487,7 +553,7 @@ class SessionsViewModel(
             }
             refreshProfiles()
         }
-        restoreGatewayFilter(gateway)
+        restoreGatewayFilter(gateway.gatewayUrl to profile)
     }
 
     /** Refetches the profile list, e.g. when the account sheet opens (one may have been added on the host). */

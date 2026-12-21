@@ -1,8 +1,12 @@
 package dev.hermeskotlin.ui.sessions
 
 import dev.hermeskotlin.core.sessions.CRON_SOURCE
+import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.sessions_no_matches
+import dev.hermeskotlin.ui.resources.sessions_none_running
+import dev.hermeskotlin.ui.resources.sessions_none_waiting
 import dev.hermeskotlin.ui.resources.sessions_sort_created
 import dev.hermeskotlin.ui.resources.sessions_sort_messages
 import dev.hermeskotlin.ui.resources.sessions_sort_oldest
@@ -30,29 +34,67 @@ data class ChatListScope(
 }
 
 /**
- * Whether [session] is in the list as [scope] narrows it and its row shows [status] and [draft]: a chat in a source,
- * a model and, when [hideScheduled], a scheduled job's run is left out.
+ * Whether scheduled (cron) runs can appear in [filter]'s list: Archived does not exclude them server-side,
+ * and Recent only has them if an older gateway returned one anyway.
+ */
+internal fun canShowScheduledRuns(filter: SessionListFilter, sessions: List<SessionSummary>): Boolean =
+    CRON_SOURCE !in filter.excludeSources || sessions.any { it.source?.trim() == CRON_SOURCE }
+
+/**
+ * The effective [ChatListScope] for [filter]: `hideScheduled` only activates where scheduled runs can appear,
+ * so toggling it on Recent (which already excludes cron server-side) never falsely disables pagination or sections.
+ */
+internal fun effectiveListScope(
+    filter: SessionListFilter,
+    source: String?,
+    model: String?,
+    hideScheduled: Boolean,
+    sessions: List<SessionSummary> = emptyList(),
+): ChatListScope = ChatListScope(
+    source = source,
+    model = model,
+    hideScheduled = hideScheduled && canShowScheduledRuns(filter, sessions),
+)
+
+/**
+ * Empty-state notice when a filter leaves no matching rows. Preserves specific "Nothing is running" and
+ * "Nothing needs you" notices when no additional [listScope] filter is active.
+ */
+internal fun emptyFilterNotice(
+    attentionFilter: AttentionFilter,
+    listScope: ChatListScope,
+    hasMatches: Boolean,
+): StringResource? = when {
+    hasMatches -> null
+    !listScope.active && attentionFilter == AttentionFilter.Running -> Res.string.sessions_none_running
+    !listScope.active && attentionFilter == AttentionFilter.NeedsAttention -> Res.string.sessions_none_waiting
+    attentionFilter != AttentionFilter.All || listScope.active -> Res.string.sessions_no_matches
+    else -> null
+}
+
+/**
+ * Whether [session] is in the list as [scope] narrows it: a chat in a source, a model and, when
+ * [ChatListScope.hideScheduled], a scheduled job's run is left out.
  */
 internal fun SessionSummary.matchesList(scope: ChatListScope): Boolean =
-    (scope.source == null || source == scope.source) &&
-        (scope.model == null || model == scope.model) &&
-        !(scope.hideScheduled && source == CRON_SOURCE)
+    (scope.source == null || source?.trim() == scope.source) &&
+        (scope.model == null || model?.trim() == scope.model) &&
+        !(scope.hideScheduled && source?.trim() == CRON_SOURCE)
 
 /**
  * The chats ordered as [sort] says, the pinned ones first when [pinsFirst]. A chat with no activity (or start, or
  * messages) goes last; chats that tie keep the gateway's order, by id.
  */
 internal fun sortChats(rows: List<SessionSummary>, sort: ChatSort, pinsFirst: Boolean): List<SessionSummary> {
-    fun Number?.orLow(): Double = this?.toDouble() ?: Double.NEGATIVE_INFINITY
-    fun Number?.orHigh(): Double = this?.toDouble() ?: Double.POSITIVE_INFINITY
+    fun Number?.orLow(): Double = this?.toDouble()?.takeIf { it.isFinite() } ?: Double.NEGATIVE_INFINITY
+    fun Number?.orHigh(): Double = this?.toDouble()?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY
     val ordered = rows.sortedWith { a, b ->
-        var order = 0
-        when (sort) {
-            ChatSort.Recent -> order = b.activityAt.orLow().compareTo(a.activityAt.orLow())
-            ChatSort.Oldest -> order = a.activityAt.orHigh().compareTo(b.activityAt.orHigh())
-            ChatSort.Created -> order = b.startedAt.orLow().compareTo(a.startedAt.orLow())
-            ChatSort.Title -> order = naturalCompare(a.displayTitle.trim(), b.displayTitle.trim())
-            ChatSort.Messages -> order = b.messageCount.compareTo(a.messageCount)
+        var order = when (sort) {
+            ChatSort.Recent -> b.activityAt.orLow().compareTo(a.activityAt.orLow())
+            ChatSort.Oldest -> a.activityAt.orHigh().compareTo(b.activityAt.orHigh())
+            ChatSort.Created -> b.startedAt.orLow().compareTo(a.startedAt.orLow())
+            ChatSort.Title -> naturalCompare(a.displayTitle.trim(), b.displayTitle.trim())
+            ChatSort.Messages -> b.messageCount.orLow().compareTo(a.messageCount.orLow())
         }
         if (order == 0) order = b.activityAt.orLow().compareTo(a.activityAt.orLow())
         if (order == 0) order = a.id.compareTo(b.id)

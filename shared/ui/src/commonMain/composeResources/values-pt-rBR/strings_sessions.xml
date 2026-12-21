@@ -534,18 +534,18 @@
     <string name="sessions_sort_by">Ordenar por</string>
     <string name="sessions_sort_recent">Atividade mais recente</string>
     <string name="sessions_sort_oldest">Atividade mais antiga</string>
-    <string name="sessions_sort_created">Chats mais novos</string>
+    <string name="sessions_sort_created">Conversas mais novas</string>
     <string name="sessions_sort_title">Título A-Z</string>
     <string name="sessions_sort_messages">Mais mensagens</string>
-    <string name="sessions_filter_unread">Não lidos</string>
-    <string name="sessions_filter_pinned">Fixados</string>
+    <string name="sessions_filter_unread">Não lidas</string>
+    <string name="sessions_filter_pinned">Fixadas</string>
     <string name="sessions_filter_drafts">Rascunhos</string>
     <string name="sessions_filter_show">Mostrar</string>
     <string name="sessions_filter_source">Origem</string>
     <string name="sessions_filter_any_source">Qualquer origem</string>
     <string name="sessions_filter_model">Modelo</string>
     <string name="sessions_filter_any_model">Qualquer modelo</string>
-    <string name="sessions_filter_pins_first">Fixados primeiro</string>
+    <string name="sessions_filter_pins_first">Fixadas primeiro</string>
     <string name="sessions_filter_hide_scheduled">Ocultar agendados</string>
     <string name="sessions_filter_reset">Redefinir</string>
 </resources>

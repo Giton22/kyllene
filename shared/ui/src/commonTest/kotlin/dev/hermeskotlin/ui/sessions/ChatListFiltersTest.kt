@@ -1,9 +1,15 @@
 package dev.hermeskotlin.ui.sessions
 
+import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.sessions_no_matches
+import dev.hermeskotlin.ui.resources.sessions_none_running
+import dev.hermeskotlin.ui.resources.sessions_none_waiting
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatListFiltersTest {
@@ -14,7 +20,7 @@ class ChatListFiltersTest {
         pinned: Boolean = false,
         activity: Double? = 1_000.0,
         started: Double? = 900.0,
-        messages: Int = 0,
+        messages: Int? = 0,
         source: String? = null,
         model: String? = null,
     ) = SessionSummary(
@@ -81,10 +87,55 @@ class ChatListFiltersTest {
     @Test fun sortsByMostMessages() {
         val rows = listOf(
             chat("few", messages = 2),
+            chat("none", messages = null),
             chat("many", messages = 20),
             chat("some", messages = 5),
         )
-        assertEquals(listOf("many", "some", "few"), sortChats(rows, ChatSort.Messages, pinsFirst = false).map { it.id })
+        assertEquals(listOf("many", "some", "few", "none"), sortChats(rows, ChatSort.Messages, pinsFirst = false).map { it.id })
+    }
+
+    @Test fun nonFiniteActivityTimestampsGoLastInRecentAndOldest() {
+        val rows = listOf(
+            chat("nan", activity = Double.NaN),
+            chat("old", activity = 100.0),
+            chat("new", activity = 300.0),
+        )
+        assertEquals(listOf("new", "old", "nan"), sortChats(rows, ChatSort.Recent, pinsFirst = false).map { it.id })
+        assertEquals(listOf("old", "new", "nan"), sortChats(rows, ChatSort.Oldest, pinsFirst = false).map { it.id })
+    }
+
+    @Test fun matchesSourceAndModelIgnoringSurroundingWhitespace() {
+        val padded = chat("p", source = " telegram ", model = " model-a ")
+        val cron = chat("c", source = " cron ")
+        assertTrue(padded.matchesList(ChatListScope(source = "telegram", model = "model-a")))
+        assertFalse(cron.matchesList(ChatListScope(hideScheduled = true)))
+    }
+
+    @Test fun hideScheduledDoesNotActivateScopeOnRecentUnlessCronRowsExist() {
+        val normal = listOf(chat("a", source = "desktop"))
+        val recent = effectiveListScope(SessionListFilter.Recent, source = null, model = null, hideScheduled = true, sessions = normal)
+        assertFalse(recent.hideScheduled)
+        assertFalse(recent.active)
+
+        val archived = effectiveListScope(SessionListFilter.Archived, source = null, model = null, hideScheduled = true, sessions = normal)
+        assertTrue(archived.hideScheduled)
+        assertTrue(archived.active)
+
+        val recentWithCron = effectiveListScope(SessionListFilter.Recent, source = null, model = null, hideScheduled = true, sessions = listOf(chat("c", source = "cron")))
+        assertTrue(recentWithCron.hideScheduled)
+        assertTrue(recentWithCron.active)
+    }
+
+    @Test fun emptyFilterNoticePreservesSpecificNoticesWhenScopeIsInactive() {
+        val noScope = ChatListScope()
+        val withScope = ChatListScope(source = "telegram")
+        assertEquals(Res.string.sessions_none_running, emptyFilterNotice(AttentionFilter.Running, noScope, hasMatches = false))
+        assertEquals(Res.string.sessions_none_waiting, emptyFilterNotice(AttentionFilter.NeedsAttention, noScope, hasMatches = false))
+        assertEquals(Res.string.sessions_no_matches, emptyFilterNotice(AttentionFilter.Running, withScope, hasMatches = false))
+        assertEquals(Res.string.sessions_no_matches, emptyFilterNotice(AttentionFilter.Pinned, noScope, hasMatches = false))
+        assertEquals(Res.string.sessions_no_matches, emptyFilterNotice(AttentionFilter.All, withScope, hasMatches = false))
+        assertNull(emptyFilterNotice(AttentionFilter.Running, noScope, hasMatches = true))
+        assertNull(emptyFilterNotice(AttentionFilter.All, noScope, hasMatches = false))
     }
 
     @Test fun tiedChatsKeepTheOrderTheyCameIn() {
@@ -123,8 +174,9 @@ class ChatListFiltersTest {
         val unread = chat("u", activity = 50.0)
         assertEquals(listOf("p"), listOf(pinned, plain).filter { AttentionFilter.Pinned.keeps(it, null, false) }.map { it.id })
         assertEquals(listOf("n"), listOf(pinned, plain).filter { AttentionFilter.Drafts.keeps(it, null, draft = it.id == "n") }.map { it.id })
-        // A chat the gateway marks unread shows as Unread even when this phone has seen it.
-        assertTrue(AttentionFilter.Unread.keeps(unread.copy(unread = true), null, false))
+        // Unread follows RowStatus.newReply: a locally read row or a running turn does not show as unread.
+        assertFalse(AttentionFilter.Unread.keeps(unread.copy(unread = true), null, false))
+        assertFalse(AttentionFilter.Unread.keeps(plain, RowStatus(unread = true, running = true), false))
         assertTrue(AttentionFilter.Unread.keeps(plain, RowStatus(unread = true), false))
         assertFalse(AttentionFilter.Unread.keeps(plain, RowStatus(), false))
         assertEquals(listOf("p", "n"), listOf(pinned, plain).filter { AttentionFilter.All.keeps(it, null, false) }.map { it.id })
