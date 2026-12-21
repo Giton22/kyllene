@@ -275,7 +275,7 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
                     override fun onBeforeResourceLoad(browser: CefBrowser, frame: CefFrame, request: CefRequest): Boolean {
                         val target = parseUrl(request.url)
                         val own = target != null && origin != null && sameOrigin(target, origin)
-                        if (own && frame.isMain && request.resourceType == CefRequest.ResourceType.RT_MAIN_FRAME) {
+                        if (own) {
                             headers.forEach { (name, value) -> request.setHeaderByName(name, value, true) }
                         } else if (headers.isNotEmpty()) {
                             // A redirect keeps the headers it started with: off the gateway, they come off.
