@@ -173,4 +173,23 @@
     <string name="bots_change_failed">Couldn’t change %1$s.</string>
     <string name="bots_dismiss_routine_failure">Dismiss routine failure</string>
     <string name="bots_routine_dismiss_failed">Couldn’t dismiss the routine failure.</string>
+    <string name="rooms_model_name_one">Name one member to change: /model @name</string>
+    <string name="rooms_model_no_bot">%1$s’s bot isn’t on this gateway any more.</string>
+    <string name="rooms_status_title">Status</string>
+    <string name="rooms_status_close">Close the status</string>
+    <string name="rooms_status_replying">Replying now</string>
+    <string name="rooms_status_queued">In line, %1$d ahead</string>
+    <string name="rooms_status_idle">Not in a turn</string>
+    <string name="rooms_status_waiting_on_you">Waiting on you</string>
+    <string name="rooms_status_last_failed">Last turn didn’t go through: %1$s</string>
+    <string name="rooms_status_tokens">%1$s in · %2$s out · %3$s cached</string>
+    <string name="rooms_status_cost_estimate">about %1$s</string>
+    <string name="rooms_status_no_turns">No turns here yet</string>
+    <string name="rooms_status_reading">Reading its turns…</string>
+    <string name="rooms_status_usage_failed">Couldn’t read what its turns used.</string>
+    <string name="rooms_slash_status">Model, tokens and turn of each member</string>
+    <string name="rooms_slash_model">Change a member’s model</string>
+    <string name="rooms_new_no_roster">A member of this room is missing its bot or handle, so it can’t be made again.</string>
+    <string name="rooms_slash_new">Start over: a new room with the same members</string>
+    <string name="rooms_status_context">≈ %1$s in context (messages only)</string>
 </resources>
