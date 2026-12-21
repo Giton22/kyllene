@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -198,6 +199,26 @@ class RoomsApi(private val connection: GatewayConnection) {
             },
             timeoutMs = SEND_TIMEOUT_MS,
         )
+    }
+
+    /**
+     * The stored session [profile]'s turns in the room [roomId] run in, by the exact-title lookup the room's driver
+     * uses (`session.list {profile, title}`, which finds hidden rows and resolves a compressed chat to its newest
+     * part); null when the member has had no turn there yet, or the session authority won't show it to this login.
+     */
+    suspend fun memberSession(roomId: String, profile: String): String? {
+        val reply = try {
+            client().request("session.list", buildJsonObject {
+                put("profile", profile)
+                put("title", roomSessionTitle(roomId))
+            }) as? JsonObject
+        } catch (e: RpcException) {
+            // The session authority answers a title it won't confirm to this login as not found.
+            if (e.reason == "not_found") return null
+            throw e
+        }
+        val row = (reply?.get("sessions") as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+        return listOf("resolved_id", "session_id", "id").firstNotNullOfOrNull { key -> row.payloadText(key)?.takeIf { it.isNotBlank() } }
     }
 
     private fun <T> decode(element: JsonElement, serializer: KSerializer<T>, what: String): T =

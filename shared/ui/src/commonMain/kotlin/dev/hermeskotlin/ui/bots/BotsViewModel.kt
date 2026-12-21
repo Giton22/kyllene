@@ -280,6 +280,8 @@ class BotsViewModel(
         _avatars.value = emptyMap()
         avatarsAsked.clear()
         watched.clear()
+        _modelPicker.value = ModelPickerState()
+        modelsOf = null
         viewModelScope.launch {
             remembered = modes.get(url)
             _mode.value = remembered
@@ -469,11 +471,12 @@ class BotsViewModel(
         // Another bot's catalog (and a pick of its waiting to be confirmed) mustn't show while this one's loads.
         if (modelsOf != bot.name) _modelPicker.value = ModelPickerState()
         modelsOf = bot.name
+        val binding = gatewayBinding
         _modelPicker.update { it.copy(loading = true, error = null, saveError = null) }
         viewModelScope.launch {
             try {
                 val catalog = models.options(profile = bot.name)
-                if (modelsOf == bot.name) _modelPicker.update { it.copy(catalog = catalog, loading = false) }
+                if (gatewayBinding == binding && modelsOf == bot.name) _modelPicker.update { it.copy(catalog = catalog, loading = false) }
                 // Prices the gateway left out follow a few seconds later; the list works without them.
                 val prices = try {
                     models.missingPrices(catalog, profile = bot.name)
@@ -482,11 +485,11 @@ class BotsViewModel(
                 } catch (e: Exception) {
                     null
                 }
-                if (prices != null && modelsOf == bot.name) _modelPicker.update { it.copy(catalog = it.catalog?.withPrices(prices)) }
+                if (prices != null && gatewayBinding == binding && modelsOf == bot.name) _modelPicker.update { it.copy(catalog = it.catalog?.withPrices(prices)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (modelsOf == bot.name) _modelPicker.update { it.copy(loading = false, error = e.message ?: getString(Res.string.bots_models_load_failed)) }
+                if (gatewayBinding == binding && modelsOf == bot.name) _modelPicker.update { it.copy(loading = false, error = e.message ?: getString(Res.string.bots_models_load_failed)) }
             }
         }
     }
@@ -501,11 +504,13 @@ class BotsViewModel(
     fun setModel(bot: Bot, model: ModelOption, confirmed: Boolean = false, onSaved: () -> Unit = {}) {
         // One save at a time: a second pick while one is out would race it.
         if (_modelPicker.value.saving) return
+        val binding = gatewayBinding
         // Said in the sheet, which covers the editor and the roster's notices alike.
         _modelPicker.update { it.copy(confirm = null, saving = true, saveError = null) }
         viewModelScope.launch {
             try {
                 val warning = api.setModel(bot.name, model.id, model.provider, confirmed)
+                if (gatewayBinding != binding) return@launch
                 if (warning != null) {
                     _modelPicker.update { it.copy(confirm = PendingSwitch(model, warning), saving = false) }
                     return@launch
@@ -519,10 +524,11 @@ class BotsViewModel(
                 // A model it can't use was the likeliest thing wrong with it.
                 health.recheck(bot.name)
                 refreshNow()
-                onSaved()
+                if (gatewayBinding == binding) onSaved()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (gatewayBinding != binding) return@launch
                 // The sheet is the chat's, which takes text: said here, in the app's language.
                 val said = getString(Res.string.bots_model_change_failed, bot.label)
                 val why = e.message?.trim()?.takeIf { it.isNotEmpty() }
