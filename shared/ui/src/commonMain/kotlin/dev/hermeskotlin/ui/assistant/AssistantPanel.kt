@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -142,6 +143,7 @@ import dev.hermeskotlin.ui.components.ProvideAppWords
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.briefError
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import org.koin.compose.koinInject
 
@@ -350,7 +352,14 @@ internal fun AssistantCard(
                 onClose = onClose,
             )
             when (state.phase) {
-                AssistantPhase.Loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner() }
+                AssistantPhase.Loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    // A call-up reads the saved pick, which takes a moment: the spinner only for a wait long enough to see.
+                    val shown by produceState(false) {
+                        delay(SPINNER_DELAY_MS)
+                        value = true
+                    }
+                    if (shown) Spinner() else Spacer(Modifier.size(20.dp))
+                }
                 AssistantPhase.SignedOut -> SignedOut(onSignIn)
                 AssistantPhase.Ready -> Ready(state, actions, connected, microphoneAllowed, onAllowMicrophone, onOpenScreenSettings)
             }
@@ -704,3 +713,6 @@ private fun CircledChip(part: ScreenContext, onCircleAgain: () -> Unit, onRemove
         IconButton(Lucide.X, contentDescription = stringResource(Res.string.assistant_remove_circled), onClick = onRemove)
     }
 }
+
+/** How long Loading waits before it shows its spinner: a call-up's read of the saved pick is usually done by then. */
+private const val SPINNER_DELAY_MS = 400L

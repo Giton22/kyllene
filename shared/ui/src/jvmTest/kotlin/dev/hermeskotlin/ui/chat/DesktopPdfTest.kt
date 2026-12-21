@@ -213,12 +213,21 @@ class DesktopPdfTest {
     }
 
     @Test
-    fun renderDeadlineAndExplicitCloseUnblockPipeReads() = runBlocking {
+    fun renderDeadlineAndExplicitCloseUnblockPipeReads() =
+        assertRenderDeadlineAndExplicitCloseUnblockPipeReads(launchStallMillis = 0)
+
+    @Test
+    fun renderDeadlineAndExplicitCloseSurviveStalledLaunch() =
+        assertRenderDeadlineAndExplicitCloseUnblockPipeReads(launchStallMillis = 1_000)
+
+    private fun assertRenderDeadlineAndExplicitCloseUnblockPipeReads(launchStallMillis: Long) = runBlocking {
         for (explicitClose in listOf(false, true)) {
             lateinit var process: Process
-            val pages = assertIs<PdfOpen.Ready>(openDesktopPdf(pdf(), timeoutMillis = 500) {
-                fixture("ready").also { process = it }
-            }).pages
+            val pages = assertIs<PdfOpen.Ready>(
+                openDesktopPdf(pdf(), timeoutMillis = 500, openTimeoutMillis = 15_000) {
+                    stalled(launchStallMillis) { fixture("ready") }.also { process = it }
+                },
+            ).pages
             pages.use {
                 val rendering = async { it.render(0, 100, 200) }
                 withTimeout(5_000) {
@@ -232,15 +241,25 @@ class DesktopPdfTest {
     }
 
     @Test
-    fun closeDuringReplacementStartupCannotPublishALiveWorker() = runBlocking {
+    fun closeDuringReplacementStartupCannotPublishALiveWorker() =
+        assertCloseDuringReplacementStartupCannotPublishALiveWorker(replacementStallMillis = 0)
+
+    @Test
+    fun closeDuringStalledReplacementStartupCannotPublishALiveWorker() =
+        assertCloseDuringReplacementStartupCannotPublishALiveWorker(replacementStallMillis = 1_000)
+
+    private fun assertCloseDuringReplacementStartupCannotPublishALiveWorker(replacementStallMillis: Long) = runBlocking {
         var launches = 0
         val replacement = CompletableDeferred<Process>()
         val release = java.util.concurrent.CountDownLatch(1)
         lateinit var process: Process
-        val pages = assertIs<PdfOpen.Ready>(openDesktopPdf(pdf(), timeoutMillis = 300) {
-            fixture("ready").also {
+        val pages = assertIs<PdfOpen.Ready>(openDesktopPdf(pdf()) {
+            val launch = ++launches
+            stalled(if (launch == 2) replacementStallMillis else 0) {
+                fixture(if (launch == 1) "exit-on-render" else "ready")
+            }.also {
                 process = it
-                if (++launches == 2) {
+                if (launch == 2) {
                     replacement.complete(it)
                     release.await(3, TimeUnit.SECONDS)
                 }
@@ -300,6 +319,25 @@ class DesktopPdfTest {
             }
             assertTrue(process.waitFor(3, TimeUnit.SECONDS))
         }
+    }
+
+    /** Simulates an uninterruptible OS process-creation stall before launching the fixture process. */
+    private fun stalled(millis: Long, start: () -> Process): Process {
+        if (millis > 0) {
+            val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+            var interrupted = false
+            while (true) {
+                val remaining = end - System.nanoTime()
+                if (remaining <= 0) break
+                try {
+                    TimeUnit.NANOSECONDS.sleep(remaining)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+        return start()
     }
 
     private fun fixture(mode: String): Process {
