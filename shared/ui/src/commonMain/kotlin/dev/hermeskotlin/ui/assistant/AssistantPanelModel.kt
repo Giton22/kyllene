@@ -32,11 +32,14 @@ import dev.hermeskotlin.ui.voice.VoiceController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +50,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlin.concurrent.Volatile
 
 /** Where the panel stands before there is anything to ask: still reading the saved gateway, or nobody signed in. */
 enum class AssistantPhase { Loading, SignedOut, Ready }
@@ -123,8 +127,25 @@ class AssistantPanelModel(
 ) {
     private val scope = CoroutineScope(appScope.coroutineContext + SupervisorJob(appScope.coroutineContext[Job]))
 
-    private val _phase = MutableStateFlow(AssistantPhase.Loading)
-    val phase: StateFlow<AssistantPhase> = _phase.asStateFlow()
+    private data class PhaseStamp(val phase: AssistantPhase, val callUp: Int)
+
+    /** Pairs [phase] with the call-up counter so settling out of Loading is atomic with overtaking call-ups. */
+    private val phaseState = MutableStateFlow(PhaseStamp(AssistantPhase.Loading, 0))
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    val phase: StateFlow<AssistantPhase> = object : StateFlow<AssistantPhase> {
+        override val value: AssistantPhase get() = phaseState.value.phase
+        override val replayCache: List<AssistantPhase> get() = listOf(value)
+        override suspend fun collect(collector: FlowCollector<AssistantPhase>): Nothing {
+            var last: AssistantPhase? = null
+            phaseState.collect {
+                if (it.phase != last) {
+                    last = it.phase
+                    collector.emit(it.phase)
+                }
+            }
+        }
+    }
 
     private val _session = MutableStateFlow<ChatSession?>(null)
     val session: StateFlow<ChatSession?> = _session.asStateFlow()
@@ -161,14 +182,20 @@ class AssistantPanelModel(
 
     val connectionState get() = connection.state
 
-    private var gateway: SavedGateway? = null
-    private var profile: String? = null
+    @Volatile private var gateway: SavedGateway? = null
+    @Volatile private var profile: String? = null
     private var sessionScope: CoroutineScope? = null
 
-    // Above init: bind() may run before the constructor gets past it, and a later initializer would undo it.
+    /** Kyllene picked another profile on the panel's gateway since [bind] read it: the next call-up takes it up. */
+    private val profileMoved = MutableStateFlow(false)
+
+    /** Wakes the one worker taking up a gateway or checking the pick on a call-up; never two running at once. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    // Above init: take() may run before the constructor gets past it, and a later initializer would undo it.
     private var speakerJob: Job? = null
 
-    /** Whether [speaker] is all the gateway can tell: false while it's unknown or its picture failed to load. */
+    /** Whether [speaker] is all the gateway can tell: false while it's unknown or its picture failed to load. Guarded by [speakerLock]. */
     private var speakerSettled = false
 
     /** Counts binds; a read of the speaker writes only if no bind came since it began. Guarded by [speakerLock]. */
@@ -176,32 +203,110 @@ class AssistantPanelModel(
     private val speakerLock = Mutex()
 
     init {
-        scope.launch { bind() }
+        wake.trySend(Unit)
+        scope.launch {
+            while (true) {
+                wake.receive()
+                take()
+            }
+        }
+        // The gateway taken up now, or the one Kyllene is on, which a bind under way may be about to take up.
+        scope.launch {
+            profiles.changes.collect { if (it == gateway?.gatewayUrl || it == gateways.list.value.current?.gatewayUrl) profileMoved.value = true }
+        }
+    }
+
+    /** Transitions out of Loading to [target] only if no newer call-up overtook [seen]. */
+    private fun settle(target: AssistantPhase, seen: Int): Boolean =
+        phaseState.compareAndSet(PhaseStamp(AssistantPhase.Loading, seen), PhaseStamp(target, seen))
+
+    /** Reconciles the panel with the gateway and profile Kyllene is on, retrying if a call-up overtook it. */
+    private suspend fun take() {
+        while (true) {
+            val state = phaseState.value
+            if (state.phase != AssistantPhase.Loading) return
+            val seen = state.callUp
+            val bound = gateway
+            val current = gateways.list.value.current
+            val moved = bound == null || _session.value?.gateway != bound.gatewayUrl || current?.url != bound.url || profileMoved.value
+            val settled = if (moved) bind(seen) else checkPick(bound, seen)
+            if (settled) return
+        }
+    }
+
+    /**
+     * Checks the saved profile on [bound] when gateway and [profileMoved] look unchanged. Keeps the chat if the pick
+     * still matches and no call-up overtook the read; otherwise takes the new gateway or profile up in [bind].
+     */
+    private suspend fun checkPick(bound: SavedGateway, seen: Int): Boolean {
+        val picked = readOr(profile) { profiles.get(bound.gatewayUrl) }
+        // Another call-up arrived while reading: start over so the loop reads the latest pick.
+        if (phaseState.value.callUp != seen) return false
+        val same = bound.url == gateways.list.value.current?.url && !profileMoved.value && picked == profile
+        if (!same) return bind(seen)
+        keepChat()
+        return settle(AssistantPhase.Ready, seen)
     }
 
     /** Takes up the gateway Kyllene is on, its picked profile and a new chat there. */
-    private suspend fun bind() {
+    private suspend fun bind(seen: Int): Boolean {
         // The last gateway's bot doesn't answer here, signed in or not. Under the lock, so a read that's just
         // finishing (cancelling is only a request) can't put it back.
         speakerJob?.cancel()
-        speakerLock.withLock {
-            speakerReads++
-            _speaker.value = null
+        val speakerRead = speakerLock.withLock {
             speakerSettled = false
+            _speaker.value = null
+            ++speakerReads
         }
-        val saved = gateways.current()
-        if (saved == null || !auth.hasStoredSession(saved.gatewayUrl)) {
+        val saved = try {
+            gateways.current()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            if (phaseState.value.callUp != seen) return false
             gateway = null
-            _phase.value = AssistantPhase.SignedOut
-            return
+            profileMoved.value = false
+            return settle(AssistantPhase.SignedOut, seen)
         }
+        val signedIn = saved != null && try {
+            auth.hasStoredSession(saved.gatewayUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (saved == null || !signedIn) {
+            // A gateway switch or call-up arrived while reading gateways or auth: retry instead of settling SignedOut.
+            if (gateways.current()?.url != saved?.url || phaseState.value.callUp != seen) return false
+            gateway = null
+            profileMoved.value = false
+            return settle(AssistantPhase.SignedOut, seen)
+        }
+        // Cleared before the read, so a pick that lands while it's read still moves the panel.
+        profileMoved.value = false
+        // A store that can't be read keeps the profile of the chat held on this gateway, or its launch profile: never
+        // Loading for good. Kept here until the checks below pass: a bind that starts over reads again.
+        val held = _session.value?.takeIf { it.gateway == saved.gatewayUrl }?.profile
+        val picked = readOr(held) { profiles.get(saved.gatewayUrl) }
+        // Kyllene moved to another gateway or profile while this one was read, or a call-up came that may follow a pick
+        // saved meanwhile: start again from what's current now.
+        if (gateways.current()?.url != saved.url || profileMoved.value || phaseState.value.callUp != seen) return false
         gateway = saved
-        profile = profiles.get(saved.gatewayUrl)
+        profile = picked
         // Already running when Kyllene is open; otherwise the panel brings the socket up while the user speaks.
         connection.start(saved.gatewayUrl)
         newChat()
-        _phase.value = AssistantPhase.Ready
-        readSpeaker(saved, profile)
+        readSpeaker(saved, profile, speakerRead)
+        return settle(AssistantPhase.Ready, seen)
+    }
+
+    /** What [read] gives, or [fallback] when the store can't be read. */
+    private suspend fun readOr(fallback: String?, read: suspend () -> String?): String? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback
     }
 
     /**
@@ -209,11 +314,10 @@ class AssistantPanelModel(
      * to "Hermes" when it can't be had (offline, or the roster failed), or drawn as its shape when its picture can't;
      * the next call-up asks again.
      */
-    private fun readSpeaker(saved: SavedGateway, profile: String?) {
+    private fun readSpeaker(saved: SavedGateway, profile: String?, read: Int) {
         val bots = bots ?: return
         speakerJob?.cancel()
         speakerJob = scope.launch {
-            val read = speakerLock.withLock { speakerReads }
             withTimeoutOrNull(SPEAKER_WAIT_MS) { connection.state.first { it is ConnectionState.Connected } } ?: return@launch
             val roster = try {
                 bots.roster()
@@ -264,17 +368,28 @@ class AssistantPanelModel(
             // "Add" on a screen that never came would send nothing with the question.
             if (_screen.value.let { it.callUp == callUp && it.missed }) _includeScreen.value = false
         }
-        // The panel outlives a call-up, and Kyllene may have switched gateways since: the socket is shared, so
-        // the chat must move along with it.
+        // The panel outlives a call-up, and Kyllene may have switched gateways or profiles since: the socket is
+        // shared, so the chat must move along with it, and answer as the profile picked now.
+        // Loading until the check or bind settles, so nothing on this call-up (its listening, a send) goes to an
+        // outdated chat, and what waits on Ready runs again once it is.
         val current = gateways.list.value.current
-        if (_phase.value != AssistantPhase.Loading && current?.url != gateway?.url) scope.launch { bind() }
-        else {
-            // The last call-up's chat goes on in the sessions list; an unused one is simply kept.
-            if (_session.value?.state?.value?.hasConversation == true) newChat()
-            // Couldn't tell last time which bot answers, or get its picture (offline, say): ask again now.
-            gateway?.takeIf { !speakerSettled && speakerJob?.isActive != true }?.let { readSpeaker(it, profile) }
+        val bound = gateway
+        val moved = current?.url != bound?.url || profileMoved.value
+        if (phaseState.value.phase == AssistantPhase.Loading || moved || bound != null) {
+            phaseState.update { PhaseStamp(AssistantPhase.Loading, it.callUp + 1) }
+            wake.trySend(Unit)
         }
         _shows.update { it + 1 }
+    }
+
+    /** A call-up on the gateway and profile the panel holds: the chat goes on unless it was used. */
+    private suspend fun keepChat() {
+        // The last call-up's chat goes on in the sessions list; an unused one is simply kept.
+        if (_session.value?.state?.value?.hasConversation == true) newChat()
+        // Couldn't tell last time which bot answers, or get its picture (offline, say): ask again now.
+        val saved = gateway ?: return
+        val read = speakerLock.withLock { if (!speakerSettled && speakerJob?.isActive != true) speakerReads else null }
+        if (read != null) readSpeaker(saved, profile, read)
     }
 
     /** Back after stepping aside (for Android's microphone prompt): the same chat and screen, listening again. */

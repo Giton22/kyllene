@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.TurnUsage
 import kotlin.test.Test
@@ -62,6 +63,19 @@ class BlankRepliesTest {
         ChatMessage.Assistant("a5", reasoning = "Stopped early.", outcome = TurnOutcome.Interrupted),
         ChatMessage.Assistant("a6", reasoning = "It failed.", outcome = TurnOutcome.Error, error = "Provider error"),
     )
+
+    @Test
+    fun onlyTheMatchingRoutineFoldsIntoVisibleTools() {
+        val event = ChatMessage.Event("delivery", TranscriptEvent.Routine("Garden", "Check soil"))
+        val earlier = event.copy(key = "earlier")
+        val reply = ChatMessage.Assistant("reply", silentBackground = true, silentRoutine = event,
+            tools = listOf(ToolActivity("t", "search")))
+        val rows = listOf(earlier, event, reply)
+        assertEquals(listOf(earlier, reply), rows.withoutBlankReplies(showReasoning = true))
+        assertEquals(listOf(earlier, event), rows.withoutBlankReplies(showReasoning = false, showTools = false))
+        val other = listOf(earlier, reply.copy(silentRoutine = null))
+        assertEquals(other, other.withoutBlankReplies(showReasoning = true))
+    }
 
     @Test
     fun quietToolsLeaveNoEmptyHeaderWhenActivityIsHidden() {
