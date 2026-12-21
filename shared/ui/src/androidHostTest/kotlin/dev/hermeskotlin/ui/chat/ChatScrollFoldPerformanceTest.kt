@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.NonRestartableComposable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -267,6 +266,9 @@ class ChatScrollFoldPerformanceTest {
             "short" to "Quick check: both branches return the same value.",
             "wide-code-line" to "```json\n{\"payload\":\"${"x".repeat(4000)}\"}\n```",
             "long-link-url" to "See [brief note](https://example.org/${"segment/".repeat(400)}end) for context.",
+            "nested-paren-url" to "See [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)_${"segment/".repeat(400)}end) for context.",
+            "bracket-display-math" to "\\[ " + (1..120).joinToString(" + ") { "\\mathrm{term}_{$it}" } + " \\]",
+            "inline-triple-backtick" to "```foo```\n" + (1..25).joinToString("\n") { "w$it" },
             "borderline-inline" to (1..5).joinToString("\n\n") { "Short step $it fits comfortably inside the budget." },
         )
         val activeCase = androidx.compose.runtime.mutableStateOf(cases.first())
@@ -278,6 +280,7 @@ class ChatScrollFoldPerformanceTest {
                 CompositionLocalProvider(
                     LocalOpenTranscriptPreview provides { previewOpened = true },
                     LocalTranscriptInlineBudget provides transcriptInlineBudget(700.dp),
+                    LocalTranscriptContentWidth provides 328.dp,
                 ) {
                     Box(Modifier.size(360.dp, 700.dp)) {
                         androidx.compose.runtime.key(key) {
@@ -295,6 +298,7 @@ class ChatScrollFoldPerformanceTest {
             composeRule.onNodeWithText("Reasoning").performClick()
             composeRule.waitForIdle()
             assertEquals(false, previewOpened, "Case '${case.first}' should open inline instead of routing to preview")
+            composeRule.onNodeWithContentDescription("Collapse", useUnmergedTree = true).assertIsDisplayed()
         }
     }
 
