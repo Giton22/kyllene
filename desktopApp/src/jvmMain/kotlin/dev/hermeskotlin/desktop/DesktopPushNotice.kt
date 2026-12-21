@@ -1,5 +1,11 @@
 package dev.hermeskotlin.desktop
 
+import dev.hermeskotlin.core.chat.GeneratedImage
+import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.findReplyLead
+import dev.hermeskotlin.core.chat.isBlankAfterEchoRemoval
+import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.inbox.InboxRun
 import dev.hermeskotlin.core.push.PushMessage
 import dev.hermeskotlin.desktop.resources.*
@@ -28,8 +34,8 @@ internal suspend fun desktopPushNotice(
             if (foreground || !notifyReplies || hiddenBots == null || bot in hiddenBots) return null
             val session = message.session?.takeIf { SESSION.matches(it) } ?: return null
             val label = cleanLabel(message.label).ifBlank { bot }
-            val reply = desktopReplyPreview(message.text)
-            PushNotice(DesktopNotice(label, reply ?: getString(Res.string.notice_reply_in), session, label, replyPreview = reply),
+            val reply = desktopReplyBody(message.text)
+            PushNotice(DesktopNotice(label, reply ?: getString(Res.string.notice_reply_in), session, label, replyPreview = desktopReplyPreview(message.text)),
                 bot.takeUnless { it == "default" }, PushDestination.Bot(bot, label, session))
         }
         PushMessage.CRON_RUN -> {
@@ -47,7 +53,21 @@ internal suspend fun desktopPushNotice(
 private fun cleanLabel(value: String?): String = value.orEmpty().filterNot { it.isISOControl() }.trim().take(64)
 private fun preview(value: String?, fallback: String): String = desktopReplyPreview(value) ?: fallback
 
+/** Use the last prose paragraph only when the visible reply outgrows a notification. */
+internal fun desktopReplyBody(value: String?, generated: List<GeneratedImage> = emptyList()): String? {
+    val raw = value.orEmpty()
+    val visible = extractReplyMedia(raw, generated).first
+    val cleaned = stripGeneratedImageCacheEchoes(visible)
+    val text = cleaned.trim()
+    if (text.replyTextOrNull() == null) return null
+    if ((visible != raw || cleaned != visible) && isBlankAfterEchoRemoval(text)) return null
+    val first = desktopReplyPreview(text)?.dropLastWhile { it.isHighSurrogate() } ?: return null
+    if (text.length <= BODY_LIMIT) return first
+    return findReplyLead(text, BODY_LIMIT) ?: first
+}
+
+// Keep pairing on the opening because a push can omit the end of the live reply.
 internal fun desktopReplyPreview(value: String?): String? = value.orEmpty().lineSequence()
-    .map { line -> line.filterNot { it.isISOControl() }.trim() }.firstOrNull { it.isNotEmpty() }?.take(200)
+    .map { line -> line.filterNot { it.isISOControl() }.trim() }.firstOrNull { it.isNotEmpty() }?.take(BODY_LIMIT)
 private val PROFILE = Regex("^[A-Za-z0-9_.-]{1,64}$")
 private val SESSION = Regex("^[A-Za-z0-9_.:-]{1,128}$")

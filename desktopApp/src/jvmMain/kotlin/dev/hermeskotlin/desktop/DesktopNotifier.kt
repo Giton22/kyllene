@@ -89,7 +89,8 @@ internal fun noticesFor(
             if (!failed && text.replyTextOrNull() == null) return notices
             notices += DesktopNotice(
                 title = if (failed) words.replyFailed else chat ?: words.replied,
-                body = text.lineSequence().firstOrNull { it.isNotBlank() }?.take(BODY_LIMIT) ?: words.replyIn,
+                body = if (failed) text.lineSequence().firstOrNull { it.isNotBlank() }?.take(BODY_LIMIT) ?: words.replyIn
+                    else desktopReplyBody(text, reply.tools.mapNotNull { it.generatedImage }) ?: words.replyIn,
                 sessionId = state.storedSessionId,
                 chatTitle = chat,
                 replyPreview = if (failed) null else desktopReplyPreview(text),
@@ -116,7 +117,7 @@ private fun requestBody(request: InputRequest): String = when (request) {
     else -> ""
 }.lineSequence().firstOrNull { it.isNotBlank() }?.take(BODY_LIMIT).orEmpty()
 
-private const val BODY_LIMIT = 200
+internal const val BODY_LIMIT = 200
 
 /** Follows whichever chat is open in [host] and hands what it should tell to [post]. */
 class DesktopNotifier(
