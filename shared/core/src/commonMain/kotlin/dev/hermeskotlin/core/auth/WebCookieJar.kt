@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.withLock
 data class WebSession(
     /** `Set-Cookie` values for the view's cookie store. */
     val cookies: List<String>,
-    /** Headers the first load (and a retry) sends beyond cookies. */
+    /** Headers sent on gateway requests beyond cookies (e.g. Cloudflare Access or Pangolin access tokens). */
     val headers: Map<String, String>,
     /** When the lent access token lapses, in epoch ms; the app renews and lends a fresh one then. Null when unknown. */
     val expiresAt: Long?,
@@ -104,12 +104,10 @@ class WebCookieJar(
                 put(CF_ACCESS_CLIENT_ID, token.clientId)
                 put(CF_ACCESS_CLIENT_SECRET, token.clientSecret)
             }
-            access.getPangolin(url.host)
-                ?.takeIf { it.pangolinAccessTokenId.isNotBlank() && it.pangolinAccessTokenSecret.isNotBlank() }
-                ?.let { token ->
-                    put(PANGOLIN_ACCESS_TOKEN_ID, token.pangolinAccessTokenId)
-                    put(PANGOLIN_ACCESS_TOKEN, token.pangolinAccessTokenSecret)
-                }
+            access.getPangolin(url.host)?.let { token ->
+                put(PANGOLIN_ACCESS_TOKEN_ID, token.pangolinAccessTokenId)
+                put(PANGOLIN_ACCESS_TOKEN, token.pangolinAccessTokenSecret)
+            }
         }
     }
 }

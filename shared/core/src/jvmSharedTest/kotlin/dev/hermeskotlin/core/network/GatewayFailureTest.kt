@@ -103,6 +103,14 @@ class GatewayFailureTest {
         for (secret in listOf("SECRET-TICKET", "SECRET-TOKEN", "SECRET-BARE", "pw@", "/api/ws")) assertFalse(secret in shown, "$secret in $shown")
         assertEquals("Failed to connect to home.example.ts.net (192.168.1.20 ticket=…", shown)
         assertEquals("Connection refused", redactedError("Connection refused"))
+
+        val headerErrors = listOf(
+            "Header value 'TOP-SECRET-VALUE\nline2' contains illegal character '\\n' (code 10)",
+            "Unexpected char 0x0a at 10 in P-Access-Token value: TOP-SECRET-VALUE",
+        )
+        for (err in headerErrors) {
+            assertFalse("TOP-SECRET-VALUE" in redactedError(err), "secret leaked in ${redactedError(err)}")
+        }
     }
 
     private suspend fun call(engine: MockEngine) = apiCall { createHttpClient(engine).get("https://home.example.ts.net/api/status") }

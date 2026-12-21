@@ -32,18 +32,28 @@ class AccessTokens(private val store: KeyValueStore) {
     private var cache: Map<String, AccessToken>? = null
     private var pangolinCache: Map<String, PangolinAccessToken>? = null
 
-    suspend fun get(host: String): AccessToken? = mutex.withLock { load()[accessHostKey(host)] }
+    suspend fun get(host: String): AccessToken? = mutex.withLock {
+        load()[accessHostKey(host)]?.takeIf { isValidHeaderToken(it.clientId) && isValidHeaderToken(it.clientSecret) }
+    }
 
     /** A null [token] forgets the host's token. */
     suspend fun set(host: String, token: AccessToken?) = edit { tokens ->
-        if (token == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to token)
+        val valid = token?.takeIf { isValidHeaderToken(it.clientId) && isValidHeaderToken(it.clientSecret) }
+        if (valid == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to valid)
     }
 
-    suspend fun getPangolin(host: String): PangolinAccessToken? = mutex.withLock { loadPangolin()[accessHostKey(host)] }
+    suspend fun getPangolin(host: String): PangolinAccessToken? = mutex.withLock {
+        loadPangolin()[accessHostKey(host)]?.takeIf {
+            isValidHeaderToken(it.pangolinAccessTokenId) && isValidHeaderToken(it.pangolinAccessTokenSecret)
+        }
+    }
 
     /** A null [token] forgets the host's Pangolin access token. */
     suspend fun setPangolin(host: String, token: PangolinAccessToken?) = editPangolin { tokens ->
-        if (token == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to token)
+        val valid = token?.takeIf {
+            isValidHeaderToken(it.pangolinAccessTokenId) && isValidHeaderToken(it.pangolinAccessTokenSecret)
+        }
+        if (valid == null) tokens - accessHostKey(host) else tokens + (accessHostKey(host) to valid)
     }
 
     /** Forgets the tokens of every host not in [hosts], e.g. one tested but never signed in to. */
@@ -88,6 +98,10 @@ class AccessTokens(private val store: KeyValueStore) {
 /** The host as Access tokens are keyed: lower case, without IPv6 brackets or a trailing dot. */
 fun accessHostKey(host: String): String = host.lowercase().trim('[', ']').trimEnd('.')
 
+/** Whether [value] is non-empty printable ASCII that HTTP clients can send as a header without throwing. */
+internal fun isValidHeaderToken(value: String): Boolean =
+    value.isNotEmpty() && value.all { it in '\u0021'..'\u007E' }
+
 /**
  * Sends the host's Cloudflare Access service token and/or Pangolin resource access token on every gateway
  * request, the `/api/ws` upgrade included. Only over https/wss: access proxies are always TLS, and the secret
@@ -100,12 +114,10 @@ fun cloudflareAccess(tokens: AccessTokens) = createClientPlugin("CloudflareAcces
             request.headers[CF_ACCESS_CLIENT_ID] = token.clientId
             request.headers[CF_ACCESS_CLIENT_SECRET] = token.clientSecret
         }
-        tokens.getPangolin(request.url.host)
-            ?.takeIf { it.pangolinAccessTokenId.isNotBlank() && it.pangolinAccessTokenSecret.isNotBlank() }
-            ?.let { token ->
-                request.headers[PANGOLIN_ACCESS_TOKEN_ID] = token.pangolinAccessTokenId
-                request.headers[PANGOLIN_ACCESS_TOKEN] = token.pangolinAccessTokenSecret
-            }
+        tokens.getPangolin(request.url.host)?.let { token ->
+            request.headers[PANGOLIN_ACCESS_TOKEN_ID] = token.pangolinAccessTokenId
+            request.headers[PANGOLIN_ACCESS_TOKEN] = token.pangolinAccessTokenSecret
+        }
     }
 }
 
@@ -126,8 +138,15 @@ fun isCloudflareRefusal(status: Int, server: String?, isJson: Boolean): Boolean 
     status == 403 && !isJson && server.equals("cloudflare", ignoreCase = true)
 
 /**
- * Pangolin rejecting a request that carried a resource access token: Pangolin answers 401 or redirects (302)
+ * Pangolin rejecting a probe that carried a resource access token: Pangolin answers 401 or redirects (302)
  * to its login page before the request reaches Hermes.
  */
 fun isPangolinRefusal(status: Int, pangolinTokenSent: Boolean): Boolean =
     pangolinTokenSent && (status == 401 || status == 302)
+
+/**
+ * Pangolin rejecting an authenticated API call that carried a resource access token: either a 302 redirect
+ * to its login page or a non-JSON 401 (Hermes's own 401s are JSON).
+ */
+fun isPangolinApiRefusal(status: Int, isJson: Boolean, pangolinTokenSent: Boolean): Boolean =
+    pangolinTokenSent && (status == 302 || (status == 401 && !isJson))

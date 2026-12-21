@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
 import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import dev.hermeskotlin.core.gateway.isAccessLoginRedirect
 import dev.hermeskotlin.core.gateway.isCloudflareRefusal
+import dev.hermeskotlin.core.gateway.isPangolinApiRefusal
 import io.ktor.client.call.body
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.request
@@ -45,20 +46,20 @@ internal suspend fun apiCall(isLogin: Boolean = false, block: suspend () -> Http
         val status = response.status
         when {
             status.isSuccess() -> ApiResult.Success(response)
-            status == HttpStatusCode.Unauthorized ->
-                if (isLogin) ApiResult.InvalidCredentials else ApiResult.SessionExpired
-            status == HttpStatusCode.TooManyRequests -> ApiResult.RateLimited
             isAccessLoginRedirect(status.value, response.headers[HttpHeaders.Location]) ||
                 isCloudflareRefusal(status.value, response.headers[HttpHeaders.Server], response.isJson) ->
                 ApiResult.Failed(
                     status.value, ACCESS_BLOCKED,
                     GatewayFailure.AccessBlocked(status.value, tokenSent = response.request.headers[CF_ACCESS_CLIENT_ID] != null),
                 )
-            status == HttpStatusCode.Found && response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null ->
+            isPangolinApiRefusal(status.value, response.isJson, response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null) ->
                 ApiResult.Failed(
                     status.value, PANGOLIN_ACCESS_BLOCKED,
                     GatewayFailure.PangolinAccessBlocked(status.value),
                 )
+            status == HttpStatusCode.Unauthorized ->
+                if (isLogin) ApiResult.InvalidCredentials else ApiResult.SessionExpired
+            status == HttpStatusCode.TooManyRequests -> ApiResult.RateLimited
             status.value >= 500 -> ApiResult.Unavailable(response.errorMessage(), GatewayFailure.ServerError(status.value))
             else -> ApiResult.Failed(status.value, response.errorMessage())
         }

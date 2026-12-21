@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
@@ -56,6 +57,7 @@ class ConnectViewModelTest {
         certs: ClientCertAliases = ClientCertAliases(),
         gateways: GatewayRepository = GatewayRepository(InMemoryKeyValueStore()),
         reply: CompletableDeferred<Unit>? = null,
+        tokens: AccessTokens = access,
     ): ConnectViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends.
         val config = MockEngineConfig()
@@ -69,7 +71,7 @@ class ConnectViewModelTest {
                 headersOf(HttpHeaders.ContentType, "application/json"),
             )
         }
-        return ConnectViewModel(GatewayProbe(createHttpClient(MockEngine(config), access = access)), access, certs, gateways)
+        return ConnectViewModel(GatewayProbe(createHttpClient(MockEngine(config), access = tokens)), tokens, certs, gateways)
     }
 
     /** The mock engine completes on Ktor's own dispatcher, so wait for the state instead of the test scheduler. */
@@ -230,6 +232,93 @@ class ConnectViewModelTest {
         awaitResult(vm)
         assertEquals("p-id", seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
         assertEquals("p-secret", seen.single().headers[PANGOLIN_ACCESS_TOKEN])
+    }
+
+    @Test
+    fun forgettingPangolinTokenBeforeEditingToAnotherHostDoesNotHideItsSavedToken() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val gated = GatedKeyValueStore(gate)
+        val tokens = AccessTokens(gated)
+        tokens.setPangolin("first.example.com", PangolinAccessToken("p-1", "s-1"))
+        tokens.setPangolin("second.example.com", PangolinAccessToken("p-2", "s-2"))
+        val vm = viewModel(tokens = tokens)
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://first.example.com")
+        vm.onUrlEdited()
+        assertTrue(vm.pangolinSaved.value)
+
+        gated.pauseWrites = true
+        vm.forgetPangolinAccessToken()
+        // Edit to another host that has its own saved Pangolin token while the delete is still in flight.
+        vm.url.setTextAndPlaceCursorAtEnd("https://second.example.com")
+        vm.onUrlEdited()
+        gate.complete(Unit)
+
+        assertTrue(vm.pangolinSaved.value, "late completion of host A forget must not hide host B's saved token")
+        assertNull(tokens.getPangolin("first.example.com"))
+        assertNotNull(tokens.getPangolin("second.example.com"))
+    }
+
+    @Test
+    fun forgettingPangolinTokenThenTestingDoesNotSendTheForgottenToken() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val gated = GatedKeyValueStore(gate)
+        val tokens = AccessTokens(gated)
+        tokens.setPangolin("hermes.example.com", PangolinAccessToken("p-1", "s-1"))
+        val vm = viewModel(tokens = tokens)
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.onUrlEdited()
+        assertTrue(vm.pangolinSaved.value)
+
+        gated.pauseWrites = true
+        vm.forgetPangolinAccessToken()
+        vm.testConnection()
+        gate.complete(Unit)
+        awaitResult(vm)
+
+        assertNull(seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
+        assertNull(seen.single().headers[PANGOLIN_ACCESS_TOKEN])
+        assertFalse(vm.pangolinSaved.value)
+    }
+
+    @Test
+    fun forgettingBothAccessAndPangolinTokensInSequenceClearsBoth() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val gated = GatedKeyValueStore(gate)
+        val tokens = AccessTokens(gated)
+        tokens.set("hermes.example.com", AccessToken("cf-id", "cf-secret"))
+        tokens.setPangolin("hermes.example.com", PangolinAccessToken("p-id", "p-secret"))
+        val vm = viewModel(tokens = tokens)
+
+        vm.url.setTextAndPlaceCursorAtEnd("https://hermes.example.com")
+        vm.onUrlEdited()
+        assertTrue(vm.accessSaved.value)
+        assertTrue(vm.pangolinSaved.value)
+
+        gated.pauseWrites = true
+        vm.forgetAccessToken()
+        vm.forgetPangolinAccessToken()
+        gate.complete(Unit)
+
+        assertFalse(vm.accessSaved.value)
+        assertFalse(vm.pangolinSaved.value)
+        assertNull(tokens.get("hermes.example.com"))
+        assertNull(tokens.getPangolin("hermes.example.com"))
+    }
+
+    private class GatedKeyValueStore(private val gate: CompletableDeferred<Unit>) : KeyValueStore {
+        private val delegate = InMemoryKeyValueStore()
+        var pauseWrites = false
+        override suspend fun get(key: String): String? = delegate.get(key)
+        override suspend fun put(key: String, value: String) {
+            if (pauseWrites) gate.await()
+            delegate.put(key, value)
+        }
+        override suspend fun remove(key: String) {
+            if (pauseWrites) gate.await()
+            delegate.remove(key)
+        }
     }
 
     @Test

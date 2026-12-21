@@ -75,24 +75,27 @@ class ConnectViewModel(
     private var probeJob: Job? = null
     private var lookupJob: Job? = null
 
+    /** The last access or Pangolin token forget in flight; reads and probes wait for it. */
+    private var tokenJob: Job? = null
+
     /** The last certificate pick being stored; the probe waits for it so it presents what was just picked. */
     private var certJob: Job? = null
 
-    fun forgetAccessToken() {
-        val host = GatewayUrl.parseOrNull(url.text.toString())?.host ?: return
-        lookupJob?.cancel()
-        lookupJob = viewModelScope.launch {
-            access.set(host, null)
-            _accessSaved.value = false
-        }
-    }
+    fun forgetAccessToken() = forgetToken({ access.set(it, null) }, { _accessSaved.value = false })
 
-    fun forgetPangolinAccessToken() {
+    fun forgetPangolinAccessToken() = forgetToken({ access.setPangolin(it, null) }, { _pangolinSaved.value = false })
+
+    private fun forgetToken(clear: suspend (String) -> Unit, clearSaved: () -> Unit) {
         val host = GatewayUrl.parseOrNull(url.text.toString())?.host ?: return
+        val hostKey = accessHostKey(host)
         lookupJob?.cancel()
-        viewModelScope.launch {
-            access.setPangolin(host, null)
-            _pangolinSaved.value = false
+        val previous = tokenJob
+        tokenJob = viewModelScope.launch {
+            previous?.join()
+            clear(host)
+            if (GatewayUrl.parseOrNull(url.text.toString())?.host?.let(::accessHostKey) == hostKey) {
+                clearSaved()
+            }
         }
     }
 
@@ -135,11 +138,11 @@ class ConnectViewModel(
             _state.value = ConnectUiState(urlError = e)
             return
         }
-        val clientId = accessClientId.text.trim().toString()
-        val clientSecret = accessClientSecret.text.trim().toString()
+        val clientId = accessClientId.text.trimToken()
+        val clientSecret = accessClientSecret.text.trimToken()
         val accessHalfFilled = clientId.isEmpty() != clientSecret.isEmpty()
-        val pangolinId = pangolinAccessTokenId.text.trim().toString()
-        val pangolinSecret = pangolinAccessTokenSecret.text.trim().toString()
+        val pangolinId = pangolinAccessTokenId.text.trimToken()
+        val pangolinSecret = pangolinAccessTokenSecret.text.trimToken()
         val pangolinHalfFilled = pangolinId.isEmpty() != pangolinSecret.isEmpty()
         if (accessHalfFilled || pangolinHalfFilled) {
             _state.value = ConnectUiState(
@@ -152,18 +155,19 @@ class ConnectViewModel(
         probeJob?.cancel()
         _state.value = ConnectUiState(testing = true)
         probeJob = viewModelScope.launch {
+            tokenJob?.join()
             // Saved before the probe, so the probe, the sign-in and the chat all go through Access / Pangolin with them.
             if (clientId.isNotEmpty() || pangolinId.isNotEmpty()) {
                 lookupJob?.cancel()
                 if (clientId.isNotEmpty()) {
                     access.set(gatewayUrl.host, AccessToken(clientId, clientSecret))
-                    _accessSaved.value = true
+                    _accessSaved.value = access.get(gatewayUrl.host) != null
                     accessClientId.clearText()
                     accessClientSecret.clearText()
                 }
                 if (pangolinId.isNotEmpty()) {
                     access.setPangolin(gatewayUrl.host, PangolinAccessToken(pangolinId, pangolinSecret))
-                    _pangolinSaved.value = true
+                    _pangolinSaved.value = access.getPangolin(gatewayUrl.host) != null
                     pangolinAccessTokenId.clearText()
                     pangolinAccessTokenSecret.clearText()
                 }
@@ -183,8 +187,14 @@ class ConnectViewModel(
         val host = GatewayUrl.parseOrNull(url.text.toString())?.host
         lookupJob?.cancel()
         lookupJob = viewModelScope.launch {
-            _accessSaved.value = host != null && access.get(host) != null
-            _pangolinSaved.value = host != null && access.getPangolin(host) != null
+            val pendingToken = tokenJob
+            pendingToken?.join()
+            val accessFound = host != null && access.get(host) != null
+            val pangolinFound = host != null && access.getPangolin(host) != null
+            if (tokenJob === pendingToken) {
+                _accessSaved.value = accessFound
+                _pangolinSaved.value = pangolinFound
+            }
             // Pending picks first, then the saved gateways: retyping a saved address shows its certificate.
             // A pick made meanwhile is stored first and shows itself, so this never shows the one it replaced.
             val pick = certJob
@@ -194,3 +204,6 @@ class ConnectViewModel(
         }
     }
 }
+
+private fun CharSequence.trimToken(): String =
+    trim { it.isWhitespace() || it == '\u00A0' || it == '\u200B' || it == '\uFEFF' }.toString()

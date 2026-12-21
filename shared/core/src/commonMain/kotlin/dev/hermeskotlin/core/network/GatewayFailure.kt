@@ -126,13 +126,22 @@ fun httpFailure(status: Int): GatewayFailure = when {
  * taken out: they ride in URLs and queries, and a shown line can be copied.
  */
 fun redactedError(text: String): String =
-    text.replace(URL) { it.groups[1]?.value.orEmpty() }.replace(SECRET) { "${it.groups[1]?.value}=…" }
+    text.replace(URL) { it.groups[1]?.value.orEmpty() }
+        .replace(SECRET) { "${it.groups[1]?.value}=…" }
+        .replace(HEADER_VALUE_QUOTED, "Header value '…'")
+        .replace(HEADER_VALUE_COLON) { "${it.groups[1]?.value}: …" }
 
 /** A URL; group 1 is its host. */
 private val URL = Regex("""\b[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^/@\s]*@)?([^/:?#\s]+)\S*""")
 
 /** A ticket, token or key handed over in a query or form; group 1 is its name. */
 private val SECRET = Regex("""\b(ticket|token|access_token|refresh_token|key|code)=[^&\s]+""", RegexOption.IGNORE_CASE)
+
+/** Ktor's IllegalHeaderValueException message, which quotes the offending header value. */
+private val HEADER_VALUE_QUOTED = Regex("""Header value '[^']*'""", RegexOption.DOT_MATCHES_ALL)
+
+/** OkHttp's Headers.checkValue message, which echoes the offending header value after "in <name> value:". */
+private val HEADER_VALUE_COLON = Regex("""(\bin [^\s]+ value):\s*.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
 /** What the platform's own network and TLS errors in [error]'s cause chain say; null when none of them is there. */
 internal expect fun platformFailure(error: Throwable): GatewayFailure?

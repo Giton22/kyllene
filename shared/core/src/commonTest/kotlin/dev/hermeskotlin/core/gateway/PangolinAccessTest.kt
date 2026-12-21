@@ -65,8 +65,26 @@ class PangolinAccessTest {
 
         http.get("https://hermes.example.com/api/status")
 
+        assertNull(access.getPangolin("hermes.example.com"))
         assertNull(seen.single().headers[PANGOLIN_ACCESS_TOKEN_ID])
         assertNull(seen.single().headers[PANGOLIN_ACCESS_TOKEN])
+    }
+
+    @Test
+    fun tokensWithIllegalHeaderCharactersAreIgnoredWithoutThrowing() = runTest {
+        for (bad in listOf(
+            PangolinAccessToken("id\r\nEvil: 1", "secret"),
+            PangolinAccessToken("id", "sec\nret"),
+            PangolinAccessToken("id", "sec\u00A0ret"),
+            PangolinAccessToken("id", "sec\u200Bret"),
+        )) {
+            access.setPangolin("hermes.example.com", bad)
+            assertNull(access.getPangolin("hermes.example.com"), "expected $bad to be rejected")
+            val http = client { respond("{}", HttpStatusCode.OK, json) }
+            http.get("https://hermes.example.com/api/status")
+            assertNull(seen.last().headers[PANGOLIN_ACCESS_TOKEN_ID])
+            assertNull(seen.last().headers[PANGOLIN_ACCESS_TOKEN])
+        }
     }
 
     @Test
@@ -159,5 +177,19 @@ class PangolinAccessTest {
 
         assertEquals(ApiResult.SessionExpired, apiCall { http.get(url.resolve("api/auth/me")) })
         assertEquals(ApiResult.InvalidCredentials, apiCall(isLogin = true) { http.get(url.resolve("auth/password-login")) })
+    }
+
+    @Test
+    fun apiCallNonJson401WithPangolinTokenSaysInvalidPangolinToken() = runTest {
+        access.setPangolin(url.host, token)
+        val http = client { respond("Unauthorized", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "text/plain")) }
+
+        val me = assertIs<ApiResult.Failed>(apiCall { http.get(url.resolve("api/auth/me")) })
+        assertEquals(PANGOLIN_ACCESS_BLOCKED, me.message)
+        assertEquals(GatewayFailure.PangolinAccessBlocked(401), me.failure)
+
+        val login = assertIs<ApiResult.Failed>(apiCall(isLogin = true) { http.get(url.resolve("auth/password-login")) })
+        assertEquals(PANGOLIN_ACCESS_BLOCKED, login.message)
+        assertEquals(GatewayFailure.PangolinAccessBlocked(401), login.failure)
     }
 }

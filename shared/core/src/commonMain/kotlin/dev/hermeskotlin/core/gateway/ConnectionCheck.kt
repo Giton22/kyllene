@@ -141,7 +141,8 @@ class ConnectionCheck(
             StageResult.Failed(note(CheckNote.Kind.SignInExpired), note(CheckNote.Kind.FixSignInPasswordOrBrowser))
         ApiResult.RateLimited -> StageResult.Failed(note(CheckNote.Kind.SignInRateLimited), note(CheckNote.Kind.FixWaitAMinute))
         is ApiResult.Unavailable -> StageResult.Failed(note(CheckNote.Kind.SignInUnavailable, redactedError(result.message)), reachFix(url))
-        is ApiResult.Failed -> StageResult.Failed(note(CheckNote.Kind.SignInRefused, redactedError(result.message)), note(CheckNote.Kind.FixSignInOrUpdate))
+        is ApiResult.Failed -> proxyRefusal(result.failure)
+            ?: StageResult.Failed(note(CheckNote.Kind.SignInRefused, redactedError(result.message)), note(CheckNote.Kind.FixSignInOrUpdate))
     }
 
     suspend fun live(url: GatewayUrl): StageResult {
@@ -151,7 +152,8 @@ class ConnectionCheck(
                 return StageResult.Failed(note(CheckNote.Kind.TicketExpired), note(CheckNote.Kind.FixSignInAgain))
             is ApiResult.Unavailable -> return StageResult.Failed(note(CheckNote.Kind.TicketUnavailable, redactedError(result.message)), reachFix(url))
             ApiResult.RateLimited -> return StageResult.Failed(note(CheckNote.Kind.RequestsRateLimited), note(CheckNote.Kind.FixWaitAMinute))
-            is ApiResult.Failed -> return StageResult.Failed(note(CheckNote.Kind.TicketRefused, redactedError(result.message)), note(CheckNote.Kind.FixUpdateHermesTryAgain))
+            is ApiResult.Failed -> return proxyRefusal(result.failure)
+                ?: StageResult.Failed(note(CheckNote.Kind.TicketRefused, redactedError(result.message)), note(CheckNote.Kind.FixUpdateHermesTryAgain))
         }
         var transport: RpcTransport? = null
         return try {
@@ -195,6 +197,19 @@ class ConnectionCheck(
             note(CheckNote.Kind.ChatFailed, redactedError(e.message ?: e::class.simpleName.orEmpty())),
             note(CheckNote.Kind.FixAllowUpgradesOrRetry),
         )
+    }
+
+    private fun proxyRefusal(failure: GatewayFailure?): StageResult.Failed? = when (failure) {
+        is GatewayFailure.PangolinAccessBlocked -> StageResult.Failed(
+            note(CheckNote.Kind.PangolinTokenRefused, failure.status.toString()),
+            note(CheckNote.Kind.FixCheckPangolinToken),
+        )
+        is GatewayFailure.AccessBlocked -> if (failure.tokenSent) {
+            StageResult.Failed(note(CheckNote.Kind.AccessTokenRefused, failure.status.toString()), note(CheckNote.Kind.FixCheckAccessToken))
+        } else {
+            StageResult.Failed(note(CheckNote.Kind.AccessBlocked, failure.status.toString()), note(CheckNote.Kind.FixAddAccessToken))
+        }
+        else -> null
     }
 
     private companion object {
