@@ -32,6 +32,11 @@ data class SeenChats(
      */
     val markedUnread: Map<String, Double> = emptyMap(),
     /**
+     * How many messages ([SessionSummary.messageCount]) each chat had when last read here. Used when a chat has no
+     * shared read watermark, so activity that writes no message (such as a subagent heartbeat) never marks it unread.
+     */
+    val messageCounts: Map<String, Int> = emptyMap(),
+    /**
      * Gateway-clock timestamps read to the end on this device whose shared read update has not yet been
      * confirmed by the gateway, cleared once the gateway confirms the read or the chat is marked unread.
      */
@@ -40,7 +45,9 @@ data class SeenChats(
 
     /**
      * The gateway's tracked read state takes precedence over a local look. With no shared watermark,
-     * activity after the local look counts as new. `is_active` stays set after a turn ends and cannot rule it out.
+     * a chat with a known [SessionSummary.messageCount] is unread only when its message count rises past what was
+     * last read here; rows without a message count (or chats not yet read with one) fall back to activity after the
+     * local look. `is_active` stays set after a turn ends and cannot rule it out.
      *
      * A compressed chat may also have a local look under [resolvedId], its current stored transcript.
      * A chat from outside the gateway's clients ([isExternalSource]: Telegram, Discord, a plugin's bridge) is read
@@ -61,10 +68,19 @@ data class SeenChats(
             return session.unread || activity > shared
         }
         if (session.unread) return true
-        val activity = session.activityAt ?: return false
-        val looked = resolvedId?.let { maxOf(lastLook(session.id), lastLook(it)) } ?: lastLook(session.id)
-        if (activity <= looked + SEEN_SLACK_SECONDS) return false
-        return !isExternalSource(session.source) || session.unread || session.id in leftRunning || resolvedId in leftRunning
+        val count = session.messageCount?.takeIf { it >= 0 }
+        val seenCount = seenMessageCount(session.id, resolvedId)
+        val hasNew = when {
+            count != null && seenCount != null -> count > seenCount
+            count == 0 -> false
+            else -> {
+                val activity = session.activityAt ?: return false
+                val looked = resolvedId?.let { maxOf(lastLook(session.id), lastLook(it)) } ?: lastLook(session.id)
+                activity > looked + SEEN_SLACK_SECONDS
+            }
+        }
+        if (!hasNew) return false
+        return !isExternalSource(session.source) || session.id in leftRunning || resolvedId in leftRunning
     }
 
     /**
@@ -77,6 +93,18 @@ data class SeenChats(
 
     /** When the user last looked at the chat [sessionId] on this phone, or when tracking began if never. */
     fun lastLook(sessionId: String): Double = chats[sessionId] ?: since
+
+    private fun seenMessageCount(sessionId: String, resolvedId: String?): Int? {
+        if (resolvedId == null || resolvedId == sessionId) return messageCounts[sessionId]
+        val latestLook = listOfNotNull(chats[sessionId], chats[resolvedId]).maxOrNull()
+        fun currentCount(id: String): Int? {
+            val count = messageCounts[id] ?: return null
+            if (latestLook == null) return count
+            val looked = chats[id] ?: return null
+            return count.takeIf { looked + SEEN_SLACK_SECONDS >= latestLook }
+        }
+        return listOfNotNull(currentCount(sessionId), currentCount(resolvedId)).maxOrNull()
+    }
 }
 
 /** A chat by its gateway, profile (null: the launch profile) and stored id. */
@@ -119,8 +147,20 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
     /** Records that the user has seen [session] as it is now, which ends a Mark unread too (Mark read). */
     suspend fun markSeen(gateway: GatewayUrl, session: SessionSummary, profile: String? = null) {
         val activity = session.activityAt
-            ?: return edit(key(gateway, profile)) { it.copy(markedUnread = it.markedUnread - session.id) }
-        markLooked(gateway, session.id, activity, profile)
+        val count = session.messageCount?.takeIf { it >= 0 }
+        if (activity == null) {
+            return edit(key(gateway, profile)) { current ->
+                val counts = count?.let {
+                    (current.messageCounts - session.id + (session.id to it)).entries.toList()
+                        .takeLast(MAX_REMEMBERED).associate { e -> e.key to e.value }
+                } ?: current.messageCounts
+                current.copy(
+                    messageCounts = counts,
+                    markedUnread = current.markedUnread - session.id,
+                )
+            }
+        }
+        markLooked(gateway, session.id, activity, profile, messageCount = count)
     }
 
     /**
@@ -135,20 +175,43 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
         profile: String? = null,
         running: Boolean = false,
         read: Boolean = true,
+        messageCount: Int? = null,
     ) = edit(key(gateway, profile)) { current ->
         val leftRunning = if (running) {
             (current.leftRunning - sessionId + sessionId).toList().takeLast(MAX_REMEMBERED).toSet()
         } else {
             current.leftRunning - sessionId
         }
-        val newer = (current.chats[sessionId] ?: Double.MIN_VALUE) < at
+        val previous = current.chats[sessionId]
+        val newer = (previous ?: Double.MIN_VALUE) < at
         // The oldest entries go first; anything dropped counts as read up to `since`, which is fine.
         val chats = if (!newer) current.chats else (current.chats + (sessionId to at)).entries.sortedByDescending { it.value }
             .take(MAX_REMEMBERED).associate { it.key to it.value }
+        val evicted = if (!newer) emptySet() else current.chats.keys - chats.keys
+        val count = messageCount?.takeIf { it >= 0 }
+        val rawCounts = when {
+            count != null -> when {
+                previous != null && at + SEEN_SLACK_SECONDS < previous ->
+                    // An older row cannot establish a count past a newer look, though a higher count still moves forward.
+                    current.messageCounts[sessionId]?.let { existing ->
+                        if (count > existing) current.messageCounts - sessionId + (sessionId to count) else current.messageCounts
+                    } ?: current.messageCounts
+                previous != null && at < previous ->
+                    current.messageCounts - sessionId + (sessionId to maxOf(current.messageCounts[sessionId] ?: count, count))
+                else -> current.messageCounts - sessionId + (sessionId to count)
+            }
+            // Advancing the look without a message count (e.g. from the open transcript) invalidates an older count.
+            newer -> current.messageCounts - sessionId
+            else -> current.messageCounts
+        }
+        val prunedCounts = (rawCounts - evicted).let { if (sessionId !in chats) it - sessionId else it }
+        val messageCounts = if (prunedCounts.size <= MAX_REMEMBERED) prunedCounts
+        else prunedCounts.entries.toList().takeLast(MAX_REMEMBERED).associate { it.key to it.value }
         current.copy(
             chats = chats,
             leftRunning = leftRunning,
             markedUnread = if (read) current.markedUnread - sessionId else current.markedUnread,
+            messageCounts = messageCounts,
         )
     }
 
@@ -229,6 +292,7 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
                 chats = current.chats.like(before.chats),
                 leftRunning = if (sessionId in before.leftRunning) current.leftRunning + sessionId else current.leftRunning - sessionId,
                 markedUnread = current.markedUnread.like(before.markedUnread),
+                messageCounts = current.messageCounts.like(before.messageCounts),
                 unconfirmedRead = current.unconfirmedRead.like(before.unconfirmedRead),
             )
         }
