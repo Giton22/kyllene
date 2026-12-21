@@ -7,8 +7,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@a2ui/lit": "0.17.0",
-    "@a2ui/web_core": "0.17.0"
+    "@a2ui/lit": "0.17.1",
+    "@a2ui/web_core": "0.18.0"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
