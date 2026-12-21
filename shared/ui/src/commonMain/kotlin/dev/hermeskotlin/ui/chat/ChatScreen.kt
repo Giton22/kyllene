@@ -481,8 +481,8 @@ fun ChatScreen(
     val gatewayScreenOwner by viewModel.gatewayScreenOwner.collectAsStateWithLifecycle()
     // The same chat reopened with a new position (a notification for it) keeps the last one until the new one is read.
     val readPosition = viewModel.readPosition.collectAsStateWithLifecycle().value
-        ?.takeIf { it.target.copy(readUpTo = null) == target.copy(readUpTo = null) }
-    val ownsTranscript = transcript.owner?.copy(readUpTo = null) == target.copy(readUpTo = null)
+        ?.takeIf { it.target.sameChatIdentity() == target.sameChatIdentity() }
+    val ownsTranscript = transcript.owner?.sameChatIdentity() == target.sameChatIdentity()
     // Keep this small lifecycle signal observable through stop/start, when transcript collection is paused.
     val screenShown = viewModel.screenShown.collectAsState().value
     val picker = viewModel.picker.collectAsStateWithLifecycle().value
