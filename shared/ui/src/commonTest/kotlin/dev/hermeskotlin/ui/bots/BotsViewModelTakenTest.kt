@@ -168,6 +168,7 @@ class BotsViewModelTakenTest {
     private suspend fun viewModel(
         socket: RaceGateway,
         chats: BotChats? = null,
+        onConnection: (GatewayConnection) -> Unit = {},
         history: suspend (String?, Int) -> Pair<HttpStatusCode, String> = { _, _ -> error("Unexpected history request") },
     ): BotsViewModel {
         val config = MockEngineConfig()
@@ -190,6 +191,7 @@ class BotsViewModelTakenTest {
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, scope)
         connection.start(gateway.gatewayUrl)
         (connection.state.first { it is ConnectionState.Connected } as ConnectionState.Connected).client.ready.await()
+        onConnection(connection)
         val api = BotsApi(connection)
         val host = ChatHost(connection, SessionsApi(client), scope)
         return BotsViewModel(
@@ -654,5 +656,35 @@ class BotsViewModelTakenTest {
 
         vm.bind(SavedGateway("https://other.example.ts.net").gatewayUrl)
         assertEquals(dev.hermeskotlin.ui.chat.ModelPickerState(), vm.modelPicker.value)
+    }
+
+    @Test
+    fun rosterPollPausesWhileIdleAndRefreshesOnReturn() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket, onConnection = { connection = it })
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        runCurrent()
+        vm.setVisible(true)
+        vm.setMode(dev.hermeskotlin.core.bots.SidebarMode.Bots, remember = false)
+        runCurrent()
+
+        connection.setIdle(true)
+        runCurrent()
+        val idleStart = socket.sent("profiles.list").size
+
+        delay(120_000)
+        runCurrent()
+        assertEquals(idleStart, socket.sent("profiles.list").size)
+
+        // Leaving idle refreshes immediately once and resumes the 30 s poll.
+        connection.setIdle(false)
+        runCurrent()
+        assertEquals(idleStart + 1, socket.sent("profiles.list").size)
+        delay(31_000)
+        runCurrent()
+        assertEquals(idleStart + 2, socket.sent("profiles.list").size)
+        vm.setVisible(false)
     }
 }

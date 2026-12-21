@@ -197,8 +197,11 @@ class BotsViewModel(
             val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
                 mode == SidebarMode.Bots || routines.isNotEmpty()
             }.distinctUntilChanged()
-            combine(gateway, visible, watchRoster, desktopRoomOpen, connection.state) { url, shown, watch, desktop, conn ->
-                url != null && (shown && watch || desktop) && conn is ConnectionState.Connected
+            val linkActive = combine(connection.state, connection.idle) { conn, idle ->
+                conn is ConnectionState.Connected && !idle
+            }.distinctUntilChanged()
+            combine(gateway, visible, watchRoster, desktopRoomOpen, linkActive) { url, shown, watch, desktop, ready ->
+                url != null && (shown && watch || desktop) && ready
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     refreshNow()
@@ -208,9 +211,9 @@ class BotsViewModel(
         }
         viewModelScope.launch {
             connection.events
-                .filter { it.type == "sessions.changed" && (visible.value && _mode.value == SidebarMode.Bots || desktopRoomOpen.value) }
+                .filter { it.type == "sessions.changed" && !connection.idle.value && (visible.value && _mode.value == SidebarMode.Bots || desktopRoomOpen.value) }
                 .debounce(EVENT_DEBOUNCE_MS)
-                .collect { refreshNow() }
+                .collect { if (!connection.idle.value) refreshNow() }
         }
         // History can be slow. Keep a single worker per gateway and recheck the latest roster after it catches up.
         viewModelScope.launch {
@@ -239,16 +242,24 @@ class BotsViewModel(
         }
         // A job changed (the launch store's jobs only; others are read on the minute): no waiting a minute.
         viewModelScope.launch {
-            connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect { refreshRoutines() }
+            connection.events.filter { it.type == "cron.changed" }.debounce(EVENT_DEBOUNCE_MS).collect {
+                if (connection.idle.value) routinesReadAt = 0L else refreshRoutines()
+            }
         }
         // Chats name bots too (their messages to each other), so the roster is read once per connection
         // even while the Chats side shows. A new socket has to be asked to watch the bots again.
         viewModelScope.launch {
-            combine(gateway, connection.state) { url, conn -> url != null && conn is ConnectionState.Connected }
+            connection.state.map { (it as? ConnectionState.Connected)?.client }
                 .distinctUntilChanged()
-                .collect { connected ->
-                    watched.clear()
-                    if (connected && _state.value.all.isEmpty()) refreshNow()
+                .collect { watched.clear() }
+        }
+        viewModelScope.launch {
+            combine(gateway, connection.state, connection.idle) { url, conn, idle ->
+                url != null && conn is ConnectionState.Connected && !idle
+            }
+                .distinctUntilChanged()
+                .collect { ready ->
+                    if (ready && _state.value.all.isEmpty()) refreshNow()
                 }
         }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll

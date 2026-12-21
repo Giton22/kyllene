@@ -1908,9 +1908,18 @@ class ChatSession(
      * covers the event going to a runtime this chat no longer holds (a reconnect, another chat open meanwhile).
      */
     private suspend fun followBackgroundTask(taskId: String) {
-        repeat(BACKGROUND_POLLS) {
-            delay(BACKGROUND_POLL_MS)
+        var polls = 0
+        while (polls < BACKGROUND_POLLS) {
+            val paused = if (connection.idle.value) {
+                connection.idle.first { !it }
+                true
+            } else {
+                withTimeoutOrNull(BACKGROUND_POLL_MS) { connection.idle.first { it } } != null
+            }
+            // Screen went off during the wait (or was off before it): wait until active, then check right away.
+            if (paused && connection.idle.value) connection.idle.first { !it }
             if (!isRunningTask(taskId)) return
+            polls++
             val rows = (sessions.messages(gateway, taskId, limit = 1, profile = profile) as? ApiResult.Success)?.value?.messages
             val last = rows?.lastOrNull()
             val answer = last?.takeIf { it.role == "assistant" && it.storedToolCalls.isEmpty() }?.text?.trim()
