@@ -156,6 +156,26 @@ class LinuxTrustManagerTest {
         }
     }
 
+    @Test fun emptyLeadingBundleFallsThroughAndUtf8BomPemLoadsFirstCert(): Unit = runBlocking {
+        val zeroByteBundle = File(pki.dir, "zero-byte.crt").apply { writeBytes(ByteArray(0)) }
+        val bomPem = File(pki.dir, "bom-ca.pem").apply {
+            writeText("\uFEFF" + pki.caPem.readText(), Charsets.UTF_8)
+        }
+        TlsServer(pki.caSignedServerStore).use { server ->
+            val trust = desktopTrustManager(
+                isLinux = true,
+                bundleCandidates = listOf(zeroByteBundle, bomPem),
+                sslCertFile = null,
+            )
+            val client = createHttpClient(desktopPlainEngine(trust))
+            try {
+                assertEquals(200, client.get(server.url).status.value)
+            } finally {
+                client.close()
+            }
+        }
+    }
+
     @Test fun nonLinuxOrMissingBundleReturnsDefaultTrustManagerUnchanged() {
         val defaultTrust = defaultJvmTrustManager()
         assertSame(
@@ -229,7 +249,9 @@ class LinuxTrustManagerTest {
     }
 
     private class SyntheticPki {
-        val dir: File = Files.createTempDirectory("kyllene-trust-test").toFile().apply { deleteOnExit() }
+        val dir: File = Files.createTempDirectory("kyllene-trust-test").toFile().also { root ->
+            Runtime.getRuntime().addShutdownHook(Thread { root.deleteRecursively() })
+        }
         val caPem: File = File(dir, "test-ca.pem")
         val caSignedServerStore: KeyStore
         val wrongHostServerStore: KeyStore

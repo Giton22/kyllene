@@ -56,9 +56,9 @@ internal fun findLinuxCaBundles(
 ): List<File> {
     val found = mutableListOf<File>()
     sslCertFile?.trim()?.takeIf { it.isNotEmpty() }?.let(::File)
-        ?.takeIf { it.isFile && it.canRead() }
+        ?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
         ?.let { found.add(it) }
-    val systemBundle = candidates.firstOrNull { it.isFile && it.canRead() }
+    val systemBundle = candidates.firstOrNull { it.isFile && it.canRead() && it.length() > 0L }
     if (systemBundle != null && found.none { sameFile(it, systemBundle) }) {
         found.add(systemBundle)
     }
@@ -102,7 +102,7 @@ internal fun readPemCertificates(file: File): List<X509Certificate> {
     try {
         file.bufferedReader(Charsets.UTF_8).useLines { lines ->
             for (raw in lines) {
-                val line = raw.trim()
+                val line = raw.trim().removePrefix("\uFEFF").trim()
                 if (line == BEGIN_CERT) {
                     pem.setLength(0)
                     pem.append(line).append('\n')
