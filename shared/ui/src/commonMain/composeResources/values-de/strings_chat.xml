@@ -615,8 +615,12 @@
     <string name="chat_done_messaged_with">Mit %1$s geschrieben</string>
     <string name="chat_done_used">%1$s genutzt</string>
     <plurals name="chat_silent_tools">
-        <item quantity="one">Kein Alarm · %1$d Werkzeugaufruf</item>
-        <item quantity="other">Kein Alarm · %1$d Werkzeugaufrufe</item>
+        <item quantity="one">Kein Alarm · %1$d Tool</item>
+        <item quantity="other">Kein Alarm · %1$d Tools</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="one">Routine „%1$s“ lief · Kein Alarm · %2$d Tool</item>
+        <item quantity="other">Routine „%1$s“ lief · Kein Alarm · %2$d Tools</item>
     </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">%1$d Tool ausgeführt</item>
