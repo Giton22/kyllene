@@ -1067,6 +1067,52 @@ class ChatViewModelTest {
         }
     }
 
+    @Test
+    fun reopeningAReadBotChatUsesItsLocalReadWhenTheSharedWriteWasInterrupted() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1250.0 }
+        val snapshot = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes, snapshot)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+        vm.open(bot)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo, "Leaving above the latest is not a read")
+
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1", "scribe"))
+
+        vm.open(other)
+        runCurrent()
+        snapshot.complete(Unit)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+
+        vm.open(bot.copy(readUpTo = seen.lastLook(gateway.gatewayUrl, "s1", "scribe")))
+        runCurrent()
+        assertEquals(1300.0, vm.readPosition.value?.readUpTo)
+
+        // An explicit opening still uses the shared watermark.
+        vm.open(bot.copy(readUpTo = 1100.0, preferLocalRead = false))
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+
+        // The local mark remains authoritative for an ordinary switch.
+        seen.markUnread(gateway.gatewayUrl, "s1", 1200.0, "scribe")
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+    }
+
     /** A chat with a prompt at 1100 and a reply at 1300; the detail route answers [detail], PATCHes go to [writes]. */
     private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>,
         snapshot: CompletableDeferred<Unit>? = null, pending: () -> CompletableDeferred<Unit>? = { null }) =

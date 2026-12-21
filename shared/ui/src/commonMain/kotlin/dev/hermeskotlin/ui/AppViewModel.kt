@@ -616,10 +616,17 @@ class AppViewModel(
      * Opens [bot]'s permanent chat, the stored session [storedSessionId], in the bot's own profile; [readUpTo] is
      * how far it had been read, when it has new messages since.
      */
-    fun openBotChat(bot: Bot, storedSessionId: String, readUpTo: Double? = null) {
+    fun openBotChat(
+        bot: Bot,
+        storedSessionId: String,
+        readUpTo: Double? = null,
+        preferLocalRead: Boolean = false,
+    ) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(readUpTo = readUpTo))
+        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(
+            readUpTo = readUpTo, preferLocalRead = preferLocalRead,
+        ))
     }
 
     /**

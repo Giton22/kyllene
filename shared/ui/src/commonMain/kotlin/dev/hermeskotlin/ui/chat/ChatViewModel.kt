@@ -173,6 +173,7 @@ data class ChatTarget(
     val draft: ComposeDraft? = null,
     val cwd: String? = null,
     val readUpTo: Double? = null,
+    val preferLocalRead: Boolean = false,
 ) {
     /**
      * The profile whose last chat this is, which the next launch reads: a bot's chat counts where the Chats
@@ -348,11 +349,18 @@ class ChatViewModel(
                 withTimeoutOrNull(READ_POSITION_WAIT_MS) { sessions.totals(owner.gateway.gatewayUrl, id, owner.profile) as? ApiResult.Success }
             } else null
             val shared = answer?.value?.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
+            // On a desktop bot switch, a positive watermark can lag a read this client already recorded.
+            // Zero is an explicit mark-unread. Only use an actual look at this stored chat, not the default cutoff.
+            val position = if (owner.preferLocalRead && id != null && shared != null && shared > 0) {
+                val local = seen?.seen(owner.gateway.gatewayUrl, owner.profile)?.first()
+                val looked = local?.chats?.get(id)?.takeUnless { it == local.since || id in local.markedUnread }
+                maxOf(shared, looked ?: shared)
+            } else shared?.takeIf { it > 0 } ?: fallback
             if (target != owner) return@launch
             // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
             readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
-            _readPosition.value = ChatReadPosition(owner, shared?.takeIf { it > 0 } ?: fallback)
+            _readPosition.value = ChatReadPosition(owner, position)
         }
     }
 
