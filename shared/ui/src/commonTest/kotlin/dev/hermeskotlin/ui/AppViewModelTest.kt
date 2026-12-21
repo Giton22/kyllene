@@ -30,6 +30,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ClientCertAliases
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
 import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -891,15 +892,20 @@ class AppViewModelTest {
     @Test
     fun launchForgetsAccessTokensOfAddressesNeverSignedInTo() = runTest {
         val token = AccessToken("id.access", "secret")
+        val pangolin = PangolinAccessToken("p-id", "p-secret")
         gateways.save(work)
         signedIn(work)
         access.set(work.gatewayUrl.host, token)
         access.set("typo.example.com", token)
+        access.setPangolin(work.gatewayUrl.host, pangolin)
+        access.setPangolin("typo.example.com", pangolin)
 
         viewModel().awaitChat(work)
 
         assertEquals(token, access.get(work.gatewayUrl.host))
         assertNull(access.get("typo.example.com"))
+        assertEquals(pangolin, access.getPangolin(work.gatewayUrl.host))
+        assertNull(access.getPangolin("typo.example.com"))
     }
 
     @Test
