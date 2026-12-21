@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.SquareCheck
 import com.composables.icons.lucide.SquareTerminal
 import com.composeunstyled.UnstyledButton
 import com.composeunstyled.UnstyledIcon
@@ -105,6 +107,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.withStyle
@@ -226,6 +233,19 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean
             codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, language, style -> CodeBlock(code, language, style) }) },
             paragraph = { HighlightedParagraph(it.content, it.node) },
             orderedList = { ListInItsDirection(it.content, it.node) { MarkdownOrderedList(it.content, it.node, depth = it.listDepth) } },
+            // The default marker prints brackets and treats uppercase [X] as unchecked.
+            checkbox = {
+                val checked = it.node.getTextInNode(it.content).contains("[x]", ignoreCase = true)
+                UnstyledIcon(
+                    if (checked) Lucide.SquareCheck else Lucide.Square,
+                    contentDescription = null,
+                    tint = Theme[colors][if (checked) accentText else textMuted],
+                    modifier = Modifier.size(20.dp).semantics {
+                        role = Role.Checkbox
+                        toggleableState = ToggleableState(checked)
+                    },
+                )
+            },
             unorderedList = { DotList(it.content, it.node, it.listDepth) },
             table = { FittedTable(it.content, it.node, it.typography.table) },
         )
