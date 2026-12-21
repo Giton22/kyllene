@@ -37,6 +37,7 @@ import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Button
+import dev.hermeskotlin.designsystem.components.DiagramRenderer
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.IconButton
 import dev.hermeskotlin.designsystem.components.Spinner
@@ -90,7 +91,9 @@ import java.util.Date
 import java.util.Vector
 
 /** Widgets and plugin pages in the Chromium the JetBrains Runtime carries; see [Jcef]. */
-internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: GatewayRepository) : DesktopWeb {
+internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: GatewayRepository) : DesktopWeb, DiagramRenderer {
+    override suspend fun render(source: String, dark: Boolean) = app()?.renderDiagram(source, dark)
+
     private val cardDrafts = AgentCardDrafts()
 
     private suspend fun app(): CefApp? {
@@ -476,6 +479,12 @@ private object NoFileDialogs : CefDialogHandler {
 private class TextResource(text: String) : CefResourceHandlerAdapter() {
     private val bytes = text.encodeToByteArray()
     private var at = 0
+
+    // The JCEF in packaged JBR 25.0.4.1 still calls processRequest instead of open.
+    override fun processRequest(request: CefRequest, callback: CefCallback): Boolean {
+        callback.Continue()
+        return true
+    }
 
     override fun open(request: CefRequest, handleRequest: BoolRef, callback: CefCallback): Boolean {
         handleRequest.set(true)
