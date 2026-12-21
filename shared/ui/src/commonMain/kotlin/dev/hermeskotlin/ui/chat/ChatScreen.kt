@@ -677,7 +677,7 @@ fun ChatScreen(
     }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
-        LocalModelPillBounds provides modelPillBounds,
+        LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
         LocalAgentScreens provides rememberAgentScreenContext(),
         LocalResultSession provides results,
         LocalDiagramCache provides remember(conversationKey, target.nonce) { DiagramCache() }.takeIf { screenShown },
@@ -1159,8 +1159,7 @@ internal fun ChatView(
                 onNextChat = onNextChat,
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
-            var dockHeight by remember { mutableIntStateOf(0) }
-            val dockInset = with(LocalDensity.current) { dockHeight.toDp() }
+            val dockHeightState = remember { mutableIntStateOf(0) }
             // A desktop's empty chat holds the composer up in the middle, under the greeting, as desktop chat apps
             // open; the first message sends it down to the foot. A phone keeps it under the thumb.
             var paneHeight by remember { mutableIntStateOf(0) }
@@ -1172,13 +1171,19 @@ internal fun ChatView(
             // up over the greeting like a menu and the box being typed in doesn't move.
             // The lists' own height, measured as they open and fade out, is taken off: a composer that grows (lines,
             // attachments) stays centred as a whole.
-            var slashListHeight by remember(composerShown) { mutableIntStateOf(0) }
-            var referenceListsHeight by remember(composerShown) { mutableIntStateOf(0) }
-            val restingDock = (dockHeight - slashListHeight - referenceListsHeight).coerceAtLeast(0)
-            val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
-            val dockTop = lerp(restingTop + restingDock - dockHeight, (paneHeight - dockHeight).toFloat(), toFoot).coerceAtLeast(0f)
-            // Room under the greeting: down to the resting composer's top wherever it sits.
-            val greetingInset = with(LocalDensity.current) { (paneHeight - lerp(restingTop, (paneHeight - dockHeight).toFloat(), toFoot)).coerceAtLeast(0f).toDp() }
+            val slashListHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            val referenceListsHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            fun restingTopPx(): Float {
+                val restingDock = (dockHeightState.intValue - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                return (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+            }
+            fun dockTopPx(): Float {
+                val dock = dockHeightState.intValue
+                val restingDock = (dock - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+                return lerp(restingTop + restingDock - dock, (paneHeight - dock).toFloat(), toFoot).coerceAtLeast(0f)
+            }
+            val controlsInsetPx = remember { { dockHeightState.intValue } }
             // Reading back up the chat folds the composer to one line; nearing the end opens it again.
             val composerFold = remember { ComposerFold() }
             // Ctrl+F: the matches for what's typed, from the newest back, each brought on screen and marked.
@@ -1239,8 +1244,9 @@ internal fun ChatView(
             }
             // The list keeps the open composer's height below the last message, so folding it doesn't move the end
             // and undo the fold; only the jump button and the pet follow the composer's real height.
-            var composerShrink by remember { mutableIntStateOf(0) }
-            val listInset = with(LocalDensity.current) { (dockHeight + composerShrink).toDp() }
+            val composerShrinkState = remember { mutableIntStateOf(0) }
+            val openDockHeight by remember { derivedStateOf { dockHeightState.intValue + composerShrinkState.intValue } }
+            val listInset = with(LocalDensity.current) { openDockHeight.toDp() }
             val hazeState = rememberHazeState()
             val controlHaze = if (isDesktop) null else rememberHazeState()
             // Comments wait in the composer, so the selection menus offer them only while it shows.
@@ -1407,7 +1413,7 @@ internal fun ChatView(
                                     loadingOlder = state.loadingOlder,
                                     savedCopy = state.savedCopyAt != null,
                                     bottomInset = listInset,
-                                    controlsInset = dockInset,
+                                    controlsInsetPx = controlsInsetPx,
                                     controlHaze = controlHaze,
                                     fold = composerFold,
                                     actions = actions,
@@ -1428,29 +1434,38 @@ internal fun ChatView(
                                 )
                             }
                         }
-                    } else Box(
-                        Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
-                            .padding(bottom = if (isDesktop) greetingInset else dockInset),
-                    ) {
-                        when {
-                            !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
-                            state.historyError != null ->
-                                EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
-                                    Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
-                                }
-                            else -> Greeting(
-                                onAttach = onAttach,
-                                onDictate = onDictate,
-                                onVoiceChat = onVoiceChat,
-                                connected = connected,
-                                dictation = dictation,
-                                canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
-                                place = place,
-                                profile = profile,
-                                places = places,
-                                cwd = cwd,
-                                overComposer = centred,
-                            )
+                    } else {
+                        val emptyBottomInset = with(density) {
+                            if (isDesktop) {
+                                (paneHeight - lerp(restingTopPx(), (paneHeight - dockHeightState.intValue).toFloat(), toFoot)).coerceAtLeast(0f).toDp()
+                            } else {
+                                dockHeightState.intValue.toDp()
+                            }
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
+                                .padding(bottom = emptyBottomInset),
+                        ) {
+                            when {
+                                !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
+                                state.historyError != null ->
+                                    EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
+                                        Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
+                                    }
+                                else -> Greeting(
+                                    onAttach = onAttach,
+                                    onDictate = onDictate,
+                                    onVoiceChat = onVoiceChat,
+                                    connected = connected,
+                                    dictation = dictation,
+                                    canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
+                                    place = place,
+                                    profile = profile,
+                                    places = places,
+                                    cwd = cwd,
+                                    overComposer = centred,
+                                )
+                            }
                         }
                     }
                 }
@@ -1505,10 +1520,10 @@ internal fun ChatView(
                 }
                 Column(
                     Modifier
-                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTop.roundToInt()) } else Modifier.align(Alignment.BottomCenter))
+                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTopPx().roundToInt()) } else Modifier.align(Alignment.BottomCenter))
                         .widthIn(max = READING_WIDTH)
                         .fillMaxWidth()
-                        .onSizeChanged { dockHeight = it.height },
+                        .onSizeChanged { dockHeightState.intValue = it.height },
                 ) {
                     Dock(
                         hazeState = hazeState,
@@ -1539,10 +1554,10 @@ internal fun ChatView(
                         onCommentFocused = { focusComment = null },
                         composerFocus = composerFocus,
                         composerFold = composerFold,
-                        onComposerShrink = { composerShrink = it },
+                        onComposerShrink = { composerShrinkState.intValue = it },
                         composerShown = composerShown,
-                        onSlashListHeight = { slashListHeight = it },
-                        onReferenceListsHeight = { referenceListsHeight = it },
+                        onSlashListHeight = { slashListHeightState.intValue = it },
+                        onReferenceListsHeight = { referenceListsHeightState.intValue = it },
                         onOpenModels = onOpenModels,
                         onAttach = onAttach,
                         onDictate = onDictate,
@@ -1561,11 +1576,16 @@ internal fun ChatView(
                         state = rememberPetState(state),
                         onClick = onOpenPets,
                         // On the desktop the composer may be held up in the middle; the pet sits on it there too.
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(
-                            // At the composer's end, which keeps to the reading width in a wide window.
-                            end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
-                            bottom = ((if (isDesktop) with(LocalDensity.current) { (paneHeight - dockTop).toDp() } else dockInset) - 6.dp).coerceAtLeast(0.dp),
-                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                // At the composer's end, which keeps to the reading width in a wide window.
+                                end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
+                            )
+                            .offset {
+                                val edge = if (isDesktop) (paneHeight - dockTopPx()).roundToInt() else dockHeightState.intValue
+                                IntOffset(0, -(edge - 6.dp.roundToPx()).coerceAtLeast(0))
+                            },
                     )
                 }
             }
@@ -2252,8 +2272,8 @@ private fun Messages(
     /** Replaced by current history when the gateway answers; its unread position is provisional. */
     savedCopy: Boolean,
     bottomInset: Dp,
-    /** How high the dock really stands, for what floats just above it. */
-    controlsInset: Dp,
+    /** How high the dock really stands in px, read during placement for what floats just above it. */
+    controlsInsetPx: () -> Int,
     controlHaze: HazeState?,
     /** Folds the composer by how near the reader is to the end. */
     fold: ComposerFold,
@@ -2571,7 +2591,8 @@ private fun Messages(
             openingReplies = reveals.keys
         }
         val gap = if (isDesktop) 16.dp else 20.dp
-        val inlineBudget = transcriptInlineBudget(maxHeight - controlsInset)
+        val inlineBudget = transcriptInlineBudget(maxHeight - bottomInset)
+        val contentWidth = (maxWidth - side * 2).coerceAtLeast(0.dp)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
@@ -2651,7 +2672,10 @@ private fun Messages(
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
                         )
-                        is ChatMessage.Assistant -> CompositionLocalProvider(LocalTranscriptInlineBudget provides inlineBudget) {
+                        is ChatMessage.Assistant -> CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,
@@ -2681,7 +2705,10 @@ private fun Messages(
                             val to = message.repliedTo
                             if (to != null && !message.streaming) RepliedToFold(to, message.text, reply) else reply()
                         }
-                        is ChatMessage.Event -> CompositionLocalProvider(LocalTranscriptInlineBudget provides inlineBudget) {
+                        is ChatMessage.Event -> CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
                             TranscriptEventRow(message.event)
                         }
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
@@ -2714,7 +2741,10 @@ private fun Messages(
             enter = if (reduceMotion) EnterTransition.None else fadeIn() + scaleIn(),
             exit = if (reduceMotion) ExitTransition.None else fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp + controlsInset - if (controlHaze != null) TranscriptControlRim else 0.dp),
+                .offset {
+                    val bottomPx = (12.dp.roundToPx() + controlsInsetPx() - if (controlHaze != null) TranscriptControlRim.roundToPx() else 0).coerceAtLeast(0)
+                    IntOffset(0, -bottomPx)
+                },
         ) {
             val shape = RoundedCornerShape(Theme[radii][radiusMedium])
             // A pointer-sized button on the desktop, named on a rest over it.
@@ -4340,13 +4370,21 @@ internal fun Disclosure(
 /** The reply's reasoning, folded; live progress is the dock's to show. Opened, it stays open when the activity is made again. */
 @Composable
 internal fun Reasoning(text: String, streaming: Boolean, messageKey: String? = null) {
+    val style = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary])
+    val budget = LocalTranscriptInlineBudget.current
+    val contentWidth = LocalTranscriptContentWidth.current
+    val density = LocalDensity.current
+    val obviouslyOverBudget = remember(text, budget, contentWidth, style.lineHeight, style.fontSize, density) {
+        obviouslyExceedsInlineBudget(text, budget, contentWidth, style.lineHeight, style.fontSize, density)
+    }
     AdaptiveTranscriptDisclosure(
         icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_usage_reasoning),
         disclosureKey = messageKey,
+        obviouslyOverBudget = obviouslyOverBudget,
     ) {
         PlatformCommentableSelection(onAction = null) {
-            MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
+            MarkdownText(text.trim(), streaming = streaming, textStyle = style)
         }
     }
 }
