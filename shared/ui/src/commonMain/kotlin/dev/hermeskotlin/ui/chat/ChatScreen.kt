@@ -30,6 +30,8 @@ import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginResult
+import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
@@ -46,6 +48,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.core.media.GatewayFileKind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.requiredSize
@@ -56,6 +59,8 @@ import com.composables.icons.lucide.Folder
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -157,7 +162,10 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -189,11 +197,15 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -203,6 +215,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
@@ -295,6 +308,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.TranscriptRows
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.GatewayNotice
@@ -347,6 +361,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Paperclip
@@ -420,7 +436,9 @@ import dev.hermeskotlin.ui.components.uses24HourClock
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.SessionsBadge
@@ -464,8 +482,8 @@ fun ChatScreen(
     val gatewayScreenOwner by viewModel.gatewayScreenOwner.collectAsStateWithLifecycle()
     // The same chat reopened with a new position (a notification for it) keeps the last one until the new one is read.
     val readPosition = viewModel.readPosition.collectAsStateWithLifecycle().value
-        ?.takeIf { it.target.copy(readUpTo = null) == target.copy(readUpTo = null) }
-    val ownsTranscript = transcript.owner?.copy(readUpTo = null) == target.copy(readUpTo = null)
+        ?.takeIf { it.target.sameChatIdentity() == target.sameChatIdentity() }
+    val ownsTranscript = transcript.owner?.sameChatIdentity() == target.sameChatIdentity()
     // Keep this small lifecycle signal observable through stop/start, when transcript collection is paused.
     val screenShown = viewModel.screenShown.collectAsState().value
     val picker = viewModel.picker.collectAsStateWithLifecycle().value
@@ -637,6 +655,19 @@ fun ChatScreen(
     // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
     val drawnState by rememberUpdatedState(state)
     val cardChat = transcript.session?.takeIf { ownsTranscript }
+    // Dismissals survive a stop. Observations and media belong only to the visible attachment.
+    val dismissed = remember(cardChat, target.nonce) { mutableStateSetOf<PluginResultRef>() }
+    val link = connection as? ConnectionState.Connected
+    val ownerVersion by viewModel.chatOwnerVersion.collectAsStateWithLifecycle()
+    val results = if (screenShown && cardChat != null && cardChat === gatewayScreenOwner &&
+        cardChat.ownerVersion == ownerVersion && link?.gateway == cardChat.gateway && state.attachment is Attachment.Attached
+    ) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        key(cardChat, target.nonce, link.client, state.attachment, state.storedSessionId, lifecycle) {
+            val scope = rememberCoroutineScope()
+            remember { ResultSession(cardChat, scope, lifecycle, dismissed) }
+        }
+    } else null
     val onCardAnswer = remember(viewModel, cardChat) {
         cardChat?.let { chat ->
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
@@ -644,8 +675,9 @@ fun ChatScreen(
     }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
-        LocalModelPillBounds provides modelPillBounds,
+        LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
         LocalAgentScreens provides rememberAgentScreenContext(),
+        LocalResultSession provides results,
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -1006,10 +1038,13 @@ internal fun ChatView(
     LaunchedEffect(rail != null, inspectedTools != null) {
         if (rail != null || inspectedTools == null) toolSelection = null
     }
-    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null
+    var transcriptPreview by remember(conversationKey) { mutableStateOf<TranscriptPreview?>(null) }
+    val preview = transcriptPreview
+    val previewInRail = isDesktop && rail == null && preview != null
+    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null && preview == null
     val inspectorInRail = isDesktop && rail == null && subagentInspector != null
     val desktopRail = if (inspectorInRail) subagentInspector else rail
-    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null)
+    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null || previewInRail)
     val savedRailWidth = LocalAppSettings.current.detailRailWidth
     var preferredRailWidth by remember(savedRailWidth) { mutableStateOf(savedRailWidth?.dp) }
     var draggedRailWidth by remember(desktopDetailsOpen) { mutableStateOf<Dp?>(null) }
@@ -1018,8 +1053,11 @@ internal fun ChatView(
     val railWidth = if (desktopDetailsOpen) {
         (draggedRailWidth ?: preferredRailWidth ?: defaultRailWidth).coerceIn(railLimits)
     } else 0.dp
-    val fullTranscriptOpen = !isDesktop && subagentInspector != null
-    if (fullTranscriptOpen) {
+    val fullTranscriptOpen = !isDesktop && (subagentInspector != null || preview != null)
+    if (!isDesktop && preview != null) key(preview) {
+        TranscriptPreviewViewer(preview, docked = false, onOpenFile = onOpenFile) { transcriptPreview = null }
+    }
+    if (!isDesktop && subagentInspector != null) {
         WindowDialog(onDismissRequest = ::closeSubagents, properties = fullScreenDialogProperties()) {
             val backgroundColor = Theme[colors][background]
             DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
@@ -1066,12 +1104,15 @@ internal fun ChatView(
             if (state.historyLoaded && state.messages.none { it.key == key }) actions.stopReading()
         }
         // The rail takes the right of the screen; the conversation centres in what's left.
-        if (desktopRail != null || showToolDetails) {
+        if (desktopRail != null || showToolDetails || previewInRail) {
             Box(
                 Modifier.align(Alignment.TopEnd).width(railWidth).fillMaxHeight()
                     .background(Theme[colors][background]).border(1.dp, Theme[colors][stroke]),
             ) {
                 if (desktopRail != null) desktopRail()
+                else if (previewInRail && preview != null) key(preview) {
+                    TranscriptPreviewViewer(preview, docked = true, onOpenFile = onOpenFile) { transcriptPreview = null }
+                }
                 else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
                     CompositionLocalProvider(LocalCommentHost provides commentHost) {
                         ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = isDesktop) {
@@ -1115,8 +1156,7 @@ internal fun ChatView(
                 onNextChat = onNextChat,
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
-            var dockHeight by remember { mutableIntStateOf(0) }
-            val dockInset = with(LocalDensity.current) { dockHeight.toDp() }
+            val dockHeightState = remember { mutableIntStateOf(0) }
             // A desktop's empty chat holds the composer up in the middle, under the greeting, as desktop chat apps
             // open; the first message sends it down to the foot. A phone keeps it under the thumb.
             var paneHeight by remember { mutableIntStateOf(0) }
@@ -1128,13 +1168,19 @@ internal fun ChatView(
             // up over the greeting like a menu and the box being typed in doesn't move.
             // The lists' own height, measured as they open and fade out, is taken off: a composer that grows (lines,
             // attachments) stays centred as a whole.
-            var slashListHeight by remember(composerShown) { mutableIntStateOf(0) }
-            var referenceListsHeight by remember(composerShown) { mutableIntStateOf(0) }
-            val restingDock = (dockHeight - slashListHeight - referenceListsHeight).coerceAtLeast(0)
-            val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
-            val dockTop = lerp(restingTop + restingDock - dockHeight, (paneHeight - dockHeight).toFloat(), toFoot).coerceAtLeast(0f)
-            // Room under the greeting: down to the resting composer's top wherever it sits.
-            val greetingInset = with(LocalDensity.current) { (paneHeight - lerp(restingTop, (paneHeight - dockHeight).toFloat(), toFoot)).coerceAtLeast(0f).toDp() }
+            val slashListHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            val referenceListsHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            fun restingTopPx(): Float {
+                val restingDock = (dockHeightState.intValue - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                return (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+            }
+            fun dockTopPx(): Float {
+                val dock = dockHeightState.intValue
+                val restingDock = (dock - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+                return lerp(restingTop + restingDock - dock, (paneHeight - dock).toFloat(), toFoot).coerceAtLeast(0f)
+            }
+            val controlsInsetPx = remember { { dockHeightState.intValue } }
             // Reading back up the chat folds the composer to one line; nearing the end opens it again.
             val composerFold = remember { ComposerFold() }
             // Ctrl+F: the matches for what's typed, from the newest back, each brought on screen and marked.
@@ -1150,7 +1196,15 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
+            val showTools = LocalAppSettings.current.showToolActivity
+            val showUsage = LocalAppSettings.current.showUsage
+            val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
+                gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
+            }
+            val listed = remember(state.messages, showReasoning, showTools, showUsage, gatewayCards) {
+                val anchors = gatewayCards.mapNotNull { it.anchor?.replyKey(state.messages) }
+                state.messages.withoutBlankReplies(showReasoning, showTools, anchors, showUsage)
+            }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
             val settled = listed.takeIf { findOpen && !state.running }
@@ -1187,8 +1241,9 @@ internal fun ChatView(
             }
             // The list keeps the open composer's height below the last message, so folding it doesn't move the end
             // and undo the fold; only the jump button and the pet follow the composer's real height.
-            var composerShrink by remember { mutableIntStateOf(0) }
-            val listInset = with(LocalDensity.current) { (dockHeight + composerShrink).toDp() }
+            val composerShrinkState = remember { mutableIntStateOf(0) }
+            val openDockHeight by remember { derivedStateOf { dockHeightState.intValue + composerShrinkState.intValue } }
+            val listInset = with(LocalDensity.current) { openDockHeight.toDp() }
             val hazeState = rememberHazeState()
             val controlHaze = if (isDesktop) null else rememberHazeState()
             // Comments wait in the composer, so the selection menus offer them only while it shows.
@@ -1275,7 +1330,14 @@ internal fun ChatView(
             }
             // A new loader each time the link comes back, so cards that failed offline try again; good ones come from the cache.
             val linkPreviewLoader = remember<suspend (String) -> LinkPreview?>(actions, connected) { { url -> actions.loadLinkPreview(url) } }
-            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
+            val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+            var galleryPaneHeight by remember { mutableIntStateOf(0) }
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged {
+                paneHeight = it.height
+                paneWidth = it.width
+                // Sample both in the same layout pass, including when returning with the keyboard open.
+                galleryPaneHeight = it.height + keyboard.getBottom(density)
+            }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                     if (wallpaper != null) {
                         // Under the transcript in the blur around the jump button and the reconnect banner too.
@@ -1285,12 +1347,12 @@ internal fun ChatView(
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
                     }
-                    val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
-                        gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
-                    }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
+                        val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalGalleryViewport provides viewport,
                             LocalMediaLoader provides actions::loadMedia,
+                            LocalCachedMedia provides actions::cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
@@ -1301,6 +1363,7 @@ internal fun ChatView(
                                 onStop = (actions::stopSubagent).takeIf { connected && state.runtimeSessionId != null },
                             ) { reply, selected ->
                                 toolSelection = null
+                                transcriptPreview = null
                                 onOpenSubagentTranscript()
                                 selectedDelegationReply = reply
                                 selectedSubagentKey = selected
@@ -1325,8 +1388,15 @@ internal fun ChatView(
                             LocalCommentHost provides commentHost,
                             LocalOpenToolDetails provides { replyKey, toolId ->
                                 closeSubagents()
+                                transcriptPreview = null
                                 onOpenToolDetails()
                                 toolSelection = replyKey to toolId
+                            },
+                            LocalOpenTranscriptPreview provides { selected ->
+                                closeSubagents()
+                                toolSelection = null
+                                onOpenToolDetails()
+                                transcriptPreview = selected
                             },
                         ) {
                             key(conversationKey) {
@@ -1340,7 +1410,7 @@ internal fun ChatView(
                                     loadingOlder = state.loadingOlder,
                                     savedCopy = state.savedCopyAt != null,
                                     bottomInset = listInset,
-                                    controlsInset = dockInset,
+                                    controlsInsetPx = controlsInsetPx,
                                     controlHaze = controlHaze,
                                     fold = composerFold,
                                     actions = actions,
@@ -1361,29 +1431,38 @@ internal fun ChatView(
                                 )
                             }
                         }
-                    } else Box(
-                        Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
-                            .padding(bottom = if (isDesktop) greetingInset else dockInset),
-                    ) {
-                        when {
-                            !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
-                            state.historyError != null ->
-                                EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
-                                    Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
-                                }
-                            else -> Greeting(
-                                onAttach = onAttach,
-                                onDictate = onDictate,
-                                onVoiceChat = onVoiceChat,
-                                connected = connected,
-                                dictation = dictation,
-                                canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
-                                place = place,
-                                profile = profile,
-                                places = places,
-                                cwd = cwd,
-                                overComposer = centred,
-                            )
+                    } else {
+                        val emptyBottomInset = with(density) {
+                            if (isDesktop) {
+                                (paneHeight - lerp(restingTopPx(), (paneHeight - dockHeightState.intValue).toFloat(), toFoot)).coerceAtLeast(0f).toDp()
+                            } else {
+                                dockHeightState.intValue.toDp()
+                            }
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
+                                .padding(bottom = emptyBottomInset),
+                        ) {
+                            when {
+                                !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
+                                state.historyError != null ->
+                                    EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
+                                        Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
+                                    }
+                                else -> Greeting(
+                                    onAttach = onAttach,
+                                    onDictate = onDictate,
+                                    onVoiceChat = onVoiceChat,
+                                    connected = connected,
+                                    dictation = dictation,
+                                    canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
+                                    place = place,
+                                    profile = profile,
+                                    places = places,
+                                    cwd = cwd,
+                                    overComposer = centred,
+                                )
+                            }
                         }
                     }
                 }
@@ -1438,10 +1517,10 @@ internal fun ChatView(
                 }
                 Column(
                     Modifier
-                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTop.roundToInt()) } else Modifier.align(Alignment.BottomCenter))
+                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTopPx().roundToInt()) } else Modifier.align(Alignment.BottomCenter))
                         .widthIn(max = READING_WIDTH)
                         .fillMaxWidth()
-                        .onSizeChanged { dockHeight = it.height },
+                        .onSizeChanged { dockHeightState.intValue = it.height },
                 ) {
                     Dock(
                         hazeState = hazeState,
@@ -1472,10 +1551,10 @@ internal fun ChatView(
                         onCommentFocused = { focusComment = null },
                         composerFocus = composerFocus,
                         composerFold = composerFold,
-                        onComposerShrink = { composerShrink = it },
+                        onComposerShrink = { composerShrinkState.intValue = it },
                         composerShown = composerShown,
-                        onSlashListHeight = { slashListHeight = it },
-                        onReferenceListsHeight = { referenceListsHeight = it },
+                        onSlashListHeight = { slashListHeightState.intValue = it },
+                        onReferenceListsHeight = { referenceListsHeightState.intValue = it },
                         onOpenModels = onOpenModels,
                         onAttach = onAttach,
                         onDictate = onDictate,
@@ -1494,11 +1573,16 @@ internal fun ChatView(
                         state = rememberPetState(state),
                         onClick = onOpenPets,
                         // On the desktop the composer may be held up in the middle; the pet sits on it there too.
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(
-                            // At the composer's end, which keeps to the reading width in a wide window.
-                            end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
-                            bottom = ((if (isDesktop) with(LocalDensity.current) { (paneHeight - dockTop).toDp() } else dockInset) - 6.dp).coerceAtLeast(0.dp),
-                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                // At the composer's end, which keeps to the reading width in a wide window.
+                                end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
+                            )
+                            .offset {
+                                val edge = if (isDesktop) (paneHeight - dockTopPx()).roundToInt() else dockHeightState.intValue
+                                IntOffset(0, -(edge - 6.dp.roundToPx()).coerceAtLeast(0))
+                            },
                     )
                 }
             }
@@ -1678,7 +1762,11 @@ private fun ColumnScope.Dock(
     ComposerBackdrop(opaqueHaze) {
         reconnectBanner?.invoke()
         // One place says what's happening: the current action, with the status text and plan folded beneath.
-        AnimatedVisibility(visible = state.running, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            visible = state.running,
+            enter = expandVertically(tween(440), Alignment.Bottom) + fadeIn(tween(300)),
+            exit = shrinkVertically(tween(350), Alignment.Bottom) + fadeOut(tween(220)),
+        ) {
             ProgressPanel(
                 step = currentStep(state),
                 status = state.status,
@@ -2181,8 +2269,8 @@ private fun Messages(
     /** Replaced by current history when the gateway answers; its unread position is provisional. */
     savedCopy: Boolean,
     bottomInset: Dp,
-    /** How high the dock really stands, for what floats just above it. */
-    controlsInset: Dp,
+    /** How high the dock really stands in px, read during placement for what floats just above it. */
+    controlsInsetPx: () -> Int,
     controlHaze: HazeState?,
     /** Folds the composer by how near the reader is to the end. */
     fold: ComposerFold,
@@ -2241,6 +2329,12 @@ private fun Messages(
     val awayFromBottom by remember { derivedStateOf { listState.layoutInfo.hiddenBelow() > 600 } }
     // Following while the reader sits right at the end; where they drag to decides whether it carries on.
     var pinned by remember { mutableStateOf(opening.pinned) }
+    val previews = remember { saved?.previews ?: mutableMapOf() }
+    val showPreviews = LocalAppSettings.current.showLinkPreviews
+    LaunchedEffect(messages, showPreviews) {
+        if (!showPreviews) previews.clear()
+        else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
+    }
     var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
     var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
@@ -2339,6 +2433,7 @@ private fun Messages(
             positioned = positioned,
             unreadFrom = unreadFrom,
             unreadPagesLoaded = unreadPagesLoaded,
+            previews = previews,
         )
     }
     val saveViewport by rememberUpdatedState(onSaveViewport)
@@ -2423,12 +2518,84 @@ private fun Messages(
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
+        fun anchor(index: Int, growth: Int = 0) {
+            if (listState.isScrollInProgress) return
+            if (pinned) {
+                listState.requestScrollToItem(messages.lastIndex, LIST_END)
+            } else {
+                val next = messages.getOrNull(index + 1)
+                val below = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }
+                if (below != null) {
+                    listState.requestScrollToItem(index + 1, -below.offset)
+                } else if (growth > 0) {
+                    // A visible preview can open above the composer without a following prompt to hold.
+                    listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + growth)
+                }
+            }
+        }
+        // History replaces the live row under a different key. Fold from its last visible height
+        // only when the same tool activity is still on screen, never on a fresh history load.
+        val settled = (messages.lastOrNull() as? ChatMessage.Assistant)?.takeIf { it.silentBackground }
+        val fold = if (settled == null) Modifier else key(settled.key) {
+            val start = remember {
+                val live = previousReplyMessages.lastOrNull() as? ChatMessage.Assistant
+                if (live == null || live.silentBackground || live.tools.lastOrNull()?.id != settled.tools.lastOrNull()?.id) null
+                else listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key == live.key }?.size
+            }
+            val progress = if (start == null) null else revealProgress { anchor(messages.lastIndex) }
+            if (start == null || progress == null) Modifier else Modifier.layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width, lerp(maxOf(start, child.height), child.height, progress.value)) {
+                    child.placeRelative(0, 0)
+                }
+            }
+        }
+        // Open a new live row at the foot, or a finished reply inserted between visible messages.
+        // Paging, scrolling back and restoring the conversation must not replay an entrance.
+        var openingReplies by remember { mutableStateOf(emptySet<String>()) }
+        val inserted = remember(messages.size) {
+            if (messages.size != previousReplyMessages.size + 1) null else {
+                val last = messages.lastOrNull() as? ChatMessage.Assistant
+                if (pinned && last?.streaming == true && last.text.isBlank() &&
+                    messages.getOrNull(messages.lastIndex - 1)?.key == previousReplyMessages.lastOrNull()?.key
+                ) return@remember last.key
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
+                val index = next?.index ?: -1
+                val row = messages.getOrNull(index) as? ChatMessage.Assistant
+                row?.key?.takeIf {
+                    !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
+                        messages.getOrNull(index + 1)?.key == next?.key &&
+                        previousReplyMessages.none { it.key == row.key }
+                }
+            }
+        }
+        // A new turn or another insertion must not cut an opening short.
+        val opening = if (inserted == null) openingReplies else openingReplies + inserted
+        val reveals = mutableMapOf<String, State<Float>>()
+        for (id in opening) key(id) {
+            val progress = revealProgress {
+                // Anchor below the last opening even when the newer insertion came first in the list.
+                listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key in opening }?.let { anchor(it.index) }
+            }
+            if (progress != null) reveals[id] = progress
+        }
+        SideEffect {
+            // The previous frame may have requested the following prompt at its old index.
+            if (inserted in reveals && inserted !in openingReplies && openingReplies.isNotEmpty()) {
+                anchor(messages.indexOfLast { it.key in reveals })
+            }
+            openingReplies = reveals.keys
+        }
+        val gap = if (isDesktop) 16.dp else 20.dp
+        val inlineBudget = transcriptInlineBudget(maxHeight - bottomInset)
+        val contentWidth = (maxWidth - side * 2).coerceAtLeast(0.dp)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(if (isDesktop) 16.dp else 20.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2440,7 +2607,11 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                Column {
+                // During insertion the gap opens with the row. Keep the list's normal spacing
+                // for scrolling, so a large wheel movement keeps the same item boundaries.
+                val entrance = replyReveal(0, reveals[message.key], outer = true)
+                val row = if (reveals.isNotEmpty() && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
+                Column(if (message === settled) row.then(fold) else row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -2498,7 +2669,10 @@ private fun Messages(
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
                         )
-                        is ChatMessage.Assistant -> {
+                        is ChatMessage.Assistant -> CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,
@@ -2507,6 +2681,11 @@ private fun Messages(
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
                                     },
                                     last = message.key == lastReply,
+                                    galleryAtEnd = index == messages.lastIndex,
+                                    previews = previews,
+                                    following = { pinned },
+                                    onPreviewFrame = { anchor(index, it) },
+                                    onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
@@ -2523,7 +2702,12 @@ private fun Messages(
                             val to = message.repliedTo
                             if (to != null && !message.streaming) RepliedToFold(to, message.text, reply) else reply()
                         }
-                        is ChatMessage.Event -> TranscriptEventRow(message.event)
+                        is ChatMessage.Event -> CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
+                            TranscriptEventRow(message.event)
+                        }
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
@@ -2554,7 +2738,10 @@ private fun Messages(
             enter = if (reduceMotion) EnterTransition.None else fadeIn() + scaleIn(),
             exit = if (reduceMotion) ExitTransition.None else fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp + controlsInset - if (controlHaze != null) TranscriptControlRim else 0.dp),
+                .offset {
+                    val bottomPx = (12.dp.roundToPx() + controlsInsetPx() - if (controlHaze != null) TranscriptControlRim.roundToPx() else 0).coerceAtLeast(0)
+                    IntOffset(0, -bottomPx)
+                },
         ) {
             val shape = RoundedCornerShape(Theme[radii][radiusMedium])
             // A pointer-sized button on the desktop, named on a rest over it.
@@ -3304,6 +3491,106 @@ private fun ConfirmChange(
     )
 }
 
+private val ReplyGap = 10.dp
+
+private class ReplyGrowth(
+    val row: Modifier = Modifier,
+    val paragraph: Modifier = Modifier,
+    val followingMedia: Modifier = Modifier,
+)
+
+/** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
+@Composable
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): ReplyGrowth {
+    if (streaming) return ReplyGrowth()
+    var previous by remember { mutableStateOf(text) }
+    var textHeight by remember { mutableIntStateOf(0) }
+    var emptyHeight by remember { mutableIntStateOf(0) }
+    val start = remember(text) {
+        if (text.length > previous.length && text.startsWith(previous)) {
+            if (previous.isBlank()) 0.takeIf { emptyHeight > 0 } else textHeight.takeIf { it > 0 }
+        } else null
+    }
+    SideEffect { previous = text }
+    if (text.isBlank()) return ReplyGrowth(row = Modifier.onSizeChanged { emptyHeight = it.height })
+
+    // Open the text itself so the existing picture and actions stay visible. A first caption
+    // also adds spacing and reply controls, so bring those in on the same clock.
+    val progress = if (start == null) null else key(text) { revealProgress { onFrame() } }
+    val measured = Modifier.onSizeChanged { textHeight = it.height }
+    if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
+    val paragraph = measured.then(replyReveal(start, progress))
+    if (start > 0) return ReplyGrowth(paragraph = paragraph)
+
+    // The paragraph already reports its animated height. Only interpolate the remaining growth.
+    val row = replyReveal(emptyHeight, progress) { textHeight }
+    val followingMedia = Modifier.offset {
+        IntOffset(0, -lerp(ReplyGap.roundToPx(), 0, progress.value))
+    }
+    return ReplyGrowth(row, paragraph, followingMedia)
+}
+
+@Composable
+internal fun revealProgress(onFrame: (Float) -> Unit): State<Float>? {
+    val progress = remember { Animatable(0f) }
+    val anchor by rememberUpdatedState(onFrame)
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(440)) { anchor(value) }
+    }
+    val finished by remember { derivedStateOf { progress.value == 1f } }
+    return if (finished) null else progress.asState()
+}
+
+internal fun replyReveal(
+    start: Int,
+    progress: State<Float>?,
+    outer: Boolean = false,
+    fromBottom: Boolean = false,
+    revealed: () -> Int = { 0 },
+): Modifier {
+    if (progress == null) return Modifier
+    // The exchange rail and search outline extend into the side margins.
+    val clip = if (!outer) Modifier.clipToBounds() else Modifier.drawWithContent {
+        val margin = 16.dp.toPx()
+        clipRect(left = -margin, right = size.width + margin) { this@drawWithContent.drawContent() }
+    }
+    return clip.layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
+        layout(child.width, visible) {
+            child.placeRelativeWithLayer(0, if (fromBottom) visible - child.height else 0) {
+                if (start == 0) alpha = progress.value
+            }
+        }
+    }
+}
+
+private val ToolActivity.eligiblePluginResult: PluginResultRef?
+    get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
+
+@Composable
+private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
+    if (ref in session.dismissed) return
+    val row = remember { Any() }
+    DisposableEffect(session, ref) {
+        session.attach(ref, tool, row)
+        onDispose { session.detach(ref, row) }
+    }
+    val entry = session.visible[ref] ?: return
+    if (entry.rows.isNotEmpty() && entry.rows.first() !== row) return
+    val snapshot = entry.snapshot ?: return
+    if (snapshot.text.isBlank() && snapshot.media.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { session.dismissed.add(ref) })
+        }
+        // Literal text cannot open a widget or ask the gateway for a file.
+        if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media, imageState = entry.gallery)
+    }
+}
+
 @Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
@@ -3325,16 +3612,23 @@ internal fun AssistantReply(
     onReact: ((ReplyReaction) -> Unit)? = null,
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
+    galleryAtEnd: Boolean = last,
+    previews: MutableMap<String, ReplyPreviews>? = null,
+    following: () -> Boolean = { last },
+    onPreviewFrame: (Int) -> Unit = {},
+    onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
     // Messages to other bots get their own line below, so they aren't listed again among the tools.
     val listedTools = message.tools.filter { it.name != MESSAGE_AGENT_TOOL }
     val showTools = settings.showToolActivity && listedTools.isNotEmpty()
+    val routine = message.silentRoutine?.event as? TranscriptEvent.Routine
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
     val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
-    val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
+    val visibleText = if (message.streaming && TranscriptRows.mayBeSilence(message.text)) "" else message.text
+    val (text, media) = remember(visibleText, generated, unservable) { extractReplyMedia(visibleText, generated + unservable) }
     val widgetFiles = LocalWidgetFiles.current
     val loadGenUi = widgetFiles?.loadGenUi
     val showGenUi = loadGenUi != null && !message.streaming
@@ -3347,6 +3641,7 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
+    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3382,21 +3677,40 @@ internal fun AssistantReply(
             )
         }
     }
+    val growth = lateParagraph(text, message.streaming, onRevealFrame)
+    // Start at the header so the first tool opens as gently as subsequent steps.
+    val liveSteps = remember(message.key) { message.streaming }
+    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generated.isEmpty())
     Column(
         Modifier.fillMaxWidth()
+            .then(if (easeTools) Modifier.animateContentSize(tween(320)) else Modifier)
+            .then(growth.row)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(ReplyGap),
     ) {
-        ReplyHeader(message.timestamp.takeUnless { message.streaming })
+        if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        if (showReasoning && (!showTools || message.streaming || routine == null)) Reasoning(message.reasoning, message.streaming, message.key)
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
         // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
-        if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key)
+        if (showTools) {
+            if (message.streaming) LiveSteps(listedTools, message.key)
+            else Tools(
+                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                reasoning = message.reasoning.takeIf { routine != null && showReasoning },
+            )
+        }
+        LocalResultSession.current?.let { session ->
+            message.tools.forEach { tool ->
+                tool.eligiblePluginResult?.let { ref ->
+                    key(session, tool.id, ref) { PluginResultView(session, tool, ref) }
+                }
+            }
+        }
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3414,7 +3728,7 @@ internal fun AssistantReply(
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
                 MarkdownText(
                     remember(displayText) { linkFileUris(displayText) },
-                    modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
+                    modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
                     streaming = message.streaming,
                 )
             }
@@ -3426,8 +3740,13 @@ internal fun AssistantReply(
                 key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
             }
         }
-        if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState, messageKey = message.key)
+        if (settings.showLinkPreviews && !message.streaming) {
+            LinkPreviewCards(text, message.key, previews, following, onPreviewFrame)
+        }
+        if (media.isNotEmpty()) ReplyMediaList(
+            media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
+            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+        )
         if (loadGenUi != null) {
             boards.forEach { boardId ->
                 key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
@@ -3613,13 +3932,31 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
  * Hide generated follow-ups unless their delivery needs attention, and omit finished replies whose only
  * content is reasoning when the reasoning setting is off.
  */
-internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
-    filterNot {
-        if (it is ChatMessage.User) {
-            return@filterNot it.hidden && it.check == null
+internal fun List<ChatMessage>.withoutBlankReplies(
+    showReasoning: Boolean,
+    showTools: Boolean = true,
+    cardAnchors: List<String> = emptyList(),
+    showUsage: Boolean = true,
+): List<ChatMessage> =
+    filterIndexed { index, it ->
+        if (it is ChatMessage.User) return@filterIndexed !it.hidden || it.check != null
+        if (showTools && it is ChatMessage.Event && it.event is TranscriptEvent.Routine) {
+            val next = getOrNull(index + 1) as? ChatMessage.Assistant
+            if (next?.silentRoutine == it && next.tools.any { tool -> tool.name != MESSAGE_AGENT_TOOL }) {
+                return@filterIndexed false
+            }
         }
-        !showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
-            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
+        // With tools hidden the progress panel is enough until there is something to read.
+        if (!showTools && it is ChatMessage.Assistant && it.key !in cardAnchors && it.commentary.isEmpty() &&
+            (!showUsage || it.usage == null) && it.reactionRowId == null && it.userReaction == null &&
+            (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
+            (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
+            it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
+                tool.agentScreen != null || tool.generatedImage != null || tool.eligiblePluginResult != null ||
+                    tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
+            }) return@filterIndexed false
+        !(!showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
+            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted)
     }
 
 /**
@@ -4011,7 +4348,8 @@ internal fun Disclosure(
     label: String,
     expanded: Boolean,
     onToggle: () -> Unit,
-    content: @Composable () -> Unit,
+    opensPreview: Boolean = false,
+    content: (@Composable () -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -4022,13 +4360,21 @@ internal fun Disclosure(
             icon()
             Text(label, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary], maxLines = 1, overflow = TextOverflow.Ellipsis)
             UnstyledIcon(
-                if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
-                contentDescription = stringResource(if (expanded) Res.string.chat_collapse else Res.string.chat_expand),
+                when {
+                    opensPreview -> Lucide.FileText
+                    expanded -> Lucide.ChevronDown
+                    else -> Lucide.ChevronRight
+                },
+                contentDescription = stringResource(when {
+                    opensPreview -> Res.string.chat_show_details
+                    expanded -> Res.string.chat_collapse
+                    else -> Res.string.chat_expand
+                }),
                 tint = Theme[colors][textTertiary],
                 modifier = Modifier.size(14.dp),
             )
         }
-        if (expanded) {
+        if (expanded && content != null) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -4042,16 +4388,22 @@ internal fun Disclosure(
 
 /** The reply's reasoning, folded; live progress is the dock's to show. Opened, it stays open when the activity is made again. */
 @Composable
-internal fun Reasoning(text: String, streaming: Boolean) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    Disclosure(
+internal fun Reasoning(text: String, streaming: Boolean, messageKey: String? = null) {
+    val style = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary])
+    val budget = LocalTranscriptInlineBudget.current
+    val contentWidth = LocalTranscriptContentWidth.current
+    val density = LocalDensity.current
+    val obviouslyOverBudget = remember(text, budget, contentWidth, style.lineHeight, style.fontSize, density) {
+        obviouslyExceedsInlineBudget(text, budget, contentWidth, style.lineHeight, style.fontSize, density)
+    }
+    AdaptiveTranscriptDisclosure(
         icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_usage_reasoning),
-        expanded = expanded,
-        onToggle = { expanded = !expanded },
+        disclosureKey = messageKey,
+        obviouslyOverBudget = obviouslyOverBudget,
     ) {
         PlatformCommentableSelection(onAction = null) {
-            MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
+            MarkdownText(text.trim(), streaming = streaming, textStyle = style)
         }
     }
 }
@@ -4854,6 +5206,46 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
         )
     }
 }
+
+private class ResultSession(
+    private val chat: ChatSession,
+    private val scope: CoroutineScope,
+    private val lifecycle: Lifecycle,
+    val dismissed: MutableSet<PluginResultRef>,
+) {
+    inner class Entry(tool: ToolActivity) {
+        val rows = mutableStateListOf<Any>()
+        val gallery = ReplyImageGalleryState()
+        var snapshot by mutableStateOf<PluginResult?>(null)
+        val observation = scope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chat.pluginResults(tool).collect { snapshot = it }
+            }
+        }
+    }
+
+    val visible = mutableStateMapOf<PluginResultRef, Entry>()
+
+    fun attach(ref: PluginResultRef, tool: ToolActivity, row: Any) {
+        visible.getOrPut(ref) { Entry(tool) }.rows.add(row)
+    }
+
+    fun detach(ref: PluginResultRef, row: Any) {
+        val entry = visible[ref] ?: return
+        entry.rows.remove(row)
+        if (entry.rows.isNotEmpty()) return
+        // A history replacement can dispose the live row before attaching its successor.
+        scope.launch {
+            yield()
+            if (entry.rows.isEmpty() && visible[ref] === entry) {
+                visible.remove(ref)
+                entry.observation.cancel()
+            }
+        }
+    }
+}
+
+private val LocalResultSession = staticCompositionLocalOf<ResultSession?> { null }
 
 /** Where the composer's model pill is in the window, for the desktop's model picker to open over. */
 private val LocalModelPillBounds = staticCompositionLocalOf<MutableState<Rect?>?> { null }

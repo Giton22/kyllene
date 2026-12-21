@@ -597,6 +597,14 @@
     <string name="chat_done_delegated_with">Delegálva ezzel: %1$s</string>
     <string name="chat_done_messaged_with">Üzenet ezzel: %1$s</string>
     <string name="chat_done_used">Használva: %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">Nincs riasztás · %1$d eszköz</item>
+        <item quantity="other">Nincs riasztás · %1$d eszköz</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="one">Lefutott a(z) „%1$s” rutin · Nincs riasztás · %2$d eszköz</item>
+        <item quantity="other">Lefutott a(z) „%1$s” rutin · Nincs riasztás · %2$d eszköz</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">%1$d eszköz futott</item>
         <item quantity="other">%1$d eszköz futott</item>

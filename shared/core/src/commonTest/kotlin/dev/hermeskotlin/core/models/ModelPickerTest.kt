@@ -101,6 +101,19 @@ class ModelPickerTest {
     }
 
     @Test
+    fun aProviderSearchResultPicksTheNamedProvider() {
+        val catalog = ModelCatalog(listOf(
+            provider("nous", "Nous Portal", "anthropic/claude-opus-5.5"),
+            provider("openrouter", "Other Portal", "anthropic/claude-opus-5.5"),
+        ))
+        val sections = catalog.pickerSections("portal", PickerScope.All)
+        val opus = sections.first().models.single()
+        val stars = listOf("nous/anthropic/claude-opus-5.5")
+        assertEquals("nous", opus.preferred("openrouter", "deepseek/deepseek-v4", stars, emptyList()).provider)
+        assertEquals(listOf("nous", "openrouter"), sections.map { it.models.single().variants.single().provider })
+    }
+
+    @Test
     fun searchStaysInsideAProviderScope() {
         val sections = catalog.pickerSections("opus", PickerScope.Provider("anthropic"))
         assertEquals(listOf("anthropic"), sections.single().models.single().variants.map { it.provider })
@@ -114,6 +127,30 @@ class ModelPickerTest {
         assertEquals("anthropic", opus.preferred(null, null, listOf("anthropic/claude-opus-5-5"), emptyList()).provider)
         assertEquals("openrouter", opus.preferred(null, null, emptyList(), listOf("openrouter/anthropic/claude-opus-5.5")).provider)
         assertEquals("nous", opus.preferred(null, null, emptyList(), emptyList()).provider)
+    }
+
+    @Test
+    fun aTapPrefersTheCurrentProviderWhenTheModelIsNotTheCurrentOne() {
+        val opus = catalog.pickerModels().first()
+        // The current model is a different model on OpenRouter; nothing starred or recent matches this row.
+        val pick = opus.preferred("openrouter", "openrouter/deepseek/deepseek-v4", emptyList(), emptyList())
+        assertEquals("openrouter", pick.provider)
+        assertEquals("openrouter/anthropic/claude-opus-5.5", pick.starKey)
+    }
+
+    @Test
+    fun aStarOnAnotherProviderDoesNotSwitchTheProviderInUse() {
+        val opus = catalog.pickerModels().first()
+        val stars = listOf("nous/anthropic/claude-opus-5.5")
+        assertEquals("openrouter", opus.preferred("openrouter", "deepseek/deepseek-v4", stars, emptyList()).provider)
+    }
+
+    @Test
+    fun starringAgainUsesTheCurrentProviderDespiteARecentPickElsewhere() {
+        val opus = catalog.pickerModels().first()
+        val recent = listOf("nous/anthropic/claude-opus-5.5")
+        val pick = opus.preferred("openrouter", "deepseek/deepseek-v4", emptyList(), recent)
+        assertEquals(listOf("openrouter/anthropic/claude-opus-5.5"), emptyList<String>().toggleStar(opus, pick))
     }
 
     @Test

@@ -581,6 +581,12 @@
     <string name="chat_done_delegated_with">已用 %1$s 委派</string>
     <string name="chat_done_messaged_with">已用 %1$s 发消息</string>
     <string name="chat_done_used">已使用 %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="other">无提醒 · %1$d 个工具</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="other">已运行例程“%1$s” · 无提醒 · %2$d 个工具</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="other">运行了 %1$d 个工具</item>
     </plurals>

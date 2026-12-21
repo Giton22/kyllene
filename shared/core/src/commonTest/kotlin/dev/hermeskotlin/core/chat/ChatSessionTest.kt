@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
 import dev.hermeskotlin.core.cache.SavedTranscript
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -25,11 +26,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -53,6 +56,263 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChatSessionTest {
+    @Test
+    fun pluginResultUsesOnlyTheCanonicalConversationConfirmedByResume() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"root","stored_session_id":"root","running":false}""",
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+            method to """{"id":"job","revision":1,"text":"Lake"}""",
+        ), AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope, profile = "work")
+        chat.start()
+        chat.state.first { it.historyLoaded && it.runtimeSessionId == "root" }
+        val tool = ToolActivity("c", "paint", completed = true, pluginResult = PluginResultRef("paint", "job"))
+        val seen = mutableListOf<String>()
+        for (row in listOf(tool.copy(earlier = true), tool.copy(failed = true),
+            tool.copy(completed = false), tool.copy(risk = ToolRisk(listOf("warning"))), tool)) {
+            backgroundScope.launch { chat.pluginResults(row, StandardTestDispatcher(testScheduler)).collect { seen.add(it.text) } }
+        }
+        testScheduler.runCurrent()
+        assertEquals("stored-1", chat.state.value.storedSessionId)
+        assertEquals("stored-1", transport.sent.value.single { it.isCall("session.resume") }.param("session_id"))
+        assertEquals(listOf("Lake"), seen)
+        val read = transport.sent.value.single { it.isCall(method) }
+        assertEquals("root", read.param("session_id"))
+        assertEquals("work", read.param("profile"))
+    }
+
+    @Test
+    fun pluginResultRejectsUnconfirmedResumeAndAmbiguousOwner() = runTest {
+        val tool = ToolActivity("c", "paint", completed = true, pluginResult = PluginResultRef("paint", "job"))
+        val owner = """{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}"""
+        val other = owner.replace("studio", "other")
+        for (id in listOf("unconfirmed", "stored-1")) {
+            val (connection, transport) = setup(backgroundScope, mapOf(
+                "session.resume" to """{"session_id":"$id","stored_session_id":"stored-1","running":false}""",
+                "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+                "plugins.manage" to """{"plugins":[$owner,$other]}""",
+            ), AUTHORITY_READY)
+            val chat = ChatSession(url, "stored-1", null, connection, SessionsApi(client()), backgroundScope)
+            chat.start()
+            chat.state.first { it.historyLoaded && it.runtimeSessionId == id }
+            backgroundScope.launch { chat.pluginResults(tool).collect { error("Unowned result") } }
+            testScheduler.runCurrent()
+            assertEquals(id == "stored-1", transport.sent.value.any { it.isCall("plugins.manage") })
+            assertFalse(transport.sent.value.any { it.isCall("plugin.studio.chat_result.v1") || it.isCall("plugin.other.chat_result.v1") })
+            connection.stop()
+        }
+    }
+
+    @Test
+    fun pluginResultDropsAReadThatLostItsConnectionDuringParsing() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+            method to """{"id":"job","revision":1,"text":"Late"}""",
+        )) { null }
+        val tool = ToolActivity("c", "paint", completed = true, pluginResult = PluginResultRef("paint", "job"))
+        var pending: Runnable? = null
+        val parsing = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) { pending = block }
+        }
+        val seen = mutableListOf<PluginResult>()
+        backgroundScope.launch { chat.pluginResults(tool, parsing).collect { seen.add(it) } }
+        testScheduler.runCurrent()
+        assertEquals(1, transport.sent.value.count { it.isCall(method) })
+        assertTrue(seen.isEmpty())
+        val parse = assertNotNull(pending)
+        gateway.connection.stop()
+        parse.run()
+        testScheduler.runCurrent()
+        assertTrue(seen.isEmpty())
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pluginResultEmptyFinalClearsProgressAndEndsReads() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+            method to """{"id":"job","revision":1,"text":"Rendering"}""",
+        )) { null }
+        val tool = ToolActivity("c", "paint", completed = true, pluginResult = PluginResultRef("paint", "job"))
+        val seen = mutableListOf<PluginResult>()
+        backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { seen.add(it) } }
+        testScheduler.runCurrent()
+        val canned = gateway.answer
+        for (revision in 2..4) {
+            gateway.answer = { call -> if (call.method != method) canned(call) else
+                """{"id":"job","revision":$revision,"final":${revision == 3},"files":[{"name":"../bad","base64":"YQ=="}]}""" }
+            transport.push(authorityEvent(method, "a", """{"id":"job","revision":$revision}"""))
+            testScheduler.advanceTimeBy(300)
+        }
+        assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        assertTrue(seen.last().final && seen.last().media.isEmpty() && seen.last().text.isEmpty())
+        assertEquals(3, transport.sent.value.count { it.isCall(method) })
+        fun parse(fields: String) = HermesJson.parseToJsonElement("""{"id":"job",$fields}""").jsonObject.snapshot("studio", "job")
+        assertTrue(assertNotNull(parse(""""revision":1,"final":true""")).final)
+        assertNull(parse(""""revision":0,"final":true"""))
+        assertNull(parse(""""revision":1,"final":"true""""))
+    }
+
+    @Test
+    fun pluginResultReopensFromStoredToolOnlyWithRegisteredOwnership() = runTest {
+        history = """{"session_id":"stored-1","messages":[
+            {"id":1,"role":"assistant","content":"","tool_calls":[{"id":"c","function":{"name":"tool_call","arguments":"{\"calls\":[{\"name\":\"paint\",\"arguments\":{}}]}"}}]},
+            {"id":2,"role":"tool","tool_call_id":"c","content":"{\"kyllene_result_v1\":\"job\"}"},
+            {"id":3,"role":"assistant","content":"Finished"}]}"""
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        val tool = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().single().tools.single()
+        assertEquals(PluginResultRef("paint", "job"), tool.pluginResult)
+        val seen = mutableListOf<PluginResult>()
+        fun observe() = backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { seen.add(it) } }
+        val unsupported = observe()
+        testScheduler.runCurrent()
+        unsupported.cancel()
+        assertFalse(transport.sent.value.any { it.isCall("plugins.manage") })
+        var registered = "other"
+        val canned = gateway.answer
+        gateway.answer = { call ->
+            when (call.method) {
+                "runtime.describe" -> """{"capabilities":["plugin-rpc-v1"]}"""
+                "plugins.manage" -> """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["$registered"]}]}"""
+                "plugin.studio.chat_result.v1" -> """{"id":"job","revision":4,"text":"Finished","final":true}"""
+                else -> canned(call)
+            }
+        }
+        val unowned = observe()
+        testScheduler.runCurrent()
+        unowned.cancel()
+        assertTrue(seen.isEmpty())
+        registered = "paint"
+        observe()
+        testScheduler.runCurrent()
+        assertEquals("Finished", seen.single().text)
+        assertEquals(1, transport.sent.value.count { it.isCall("plugin.studio.chat_result.v1") })
+        assertFalse(transport.sent.value.any { it.isCall("prompt.submit") })
+    }
+
+    @Test
+    fun pluginResultKeepsDifferentNamesForIdenticalBytesInOrder() {
+        val snapshot = HermesJson.parseToJsonElement("""{"id":"job","revision":1,"files":[
+            {"name":"primary.txt","base64":"SGk="},
+            {"name":"secondary.txt","base64":"SGk="},
+            {"name":"primary.txt","base64":"SGk="},
+            {"name":"status.txt","base64":"T0s="}
+        ]}""").jsonObject.snapshot("studio", "job")
+        val files = assertNotNull(snapshot).media
+        assertEquals(listOf("primary.txt", "secondary.txt", "status.txt"), files.map { it.name })
+        assertEquals(listOf("SGk=", "SGk=", "T0s="), files.map { it.source.substringAfter("base64,") })
+    }
+
+    @Test
+    fun pluginResultRejectsUnknownOrUnsafeContentWithoutLosingOrdinaryText() {
+        fun snapshot(fields: String) =
+            HermesJson.parseToJsonElement("""{"id":"job","revision":1,$fields}""").jsonObject.snapshot("studio", "job")
+        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v2":"job"}""")))
+        assertNull(pluginResultId(JsonPrimitive("""{"kyllene_result_v1":"../../other"}""")))
+        assertNull(snapshot(""""files":[{"name":"path","url":"https://example.org"},{"name":"bad.png","base64":"???"}]"""))
+        val literal = """MEDIA:/private ::preview{file="demo.html"}"""
+        val result = assertNotNull(snapshot(""""text":${JsonPrimitive(literal)},"files":[{"name":"movie.mp4","base64":"YQ=="},{"name":"recording.wav","base64":"Yg=="}]"""))
+        assertEquals(literal, result.text)
+        assertTrue(result.media.all { !it.isImage && !it.preview && !it.onGateway })
+        assertEquals(listOf("movie.mp4", "recording.wav"), result.media.map { it.name })
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pluginResultUpdatesAfterToolCompletionOnlyFromItsOwner() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+            method to """{"id":"job","revision":1,"text":"Rendering"}""",
+        )) { null }
+        transport.push(authorityEvent("tool.start", "a", """{"tool_id":"c","name":"paint"}"""))
+        transport.push(authorityEvent("tool.complete", "a", """{"tool_id":"c","result":{"kyllene_result_v1":"job"}}"""))
+        transport.push(authorityEvent("message.complete", "a", """{"text":"Done"}"""))
+        testScheduler.runCurrent()
+        val reply = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last()
+        val tool = reply.tools.single()
+        val seen = mutableListOf<PluginResult>()
+        backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { seen.add(it) } }
+        testScheduler.runCurrent()
+        assertEquals("Rendering", seen.single().text)
+        assertEquals("stored-1", transport.sent.value.single { it.isCall(method) }.param("session_id"))
+        val canned = gateway.answer
+        var failRead = true
+        gateway.answer = { call ->
+            if (call.method != method) canned(call) else if (failRead) call.error(4001, "plugin_rpc_failed") else
+                """{"id":"job","revision":3,"final":true,"files":[{"name":"a.png","base64":"YQ=="},{"name":"../bad","base64":"Yg=="},{"name":"b.png","base64":"Yw=="},{"name":"report.pdf","base64":"ZA=="}]}"""
+        }
+        fun hint(owner: String = "studio", session: String = "stored-1", revision: Int = 2) {
+            transport.push(authorityEvent("plugin.$owner.chat_result.v1", "a", """{"id":"job","revision":$revision}""").replace("stored-1", session))
+        }
+        hint("other")
+        hint(session = "another")
+        hint(revision = 1)
+        testScheduler.advanceTimeBy(300)
+        assertEquals(1, transport.sent.value.count { it.isCall(method) })
+        hint()
+        testScheduler.advanceTimeBy(50)
+        assertEquals("Rendering", seen.single().text)
+        failRead = false
+        hint(revision = 3)
+        hint(revision = 1) // Replay arrives while the read is throttled.
+        testScheduler.advanceTimeBy(300)
+        assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        hint(revision = 4)
+        testScheduler.advanceTimeBy(300)
+        assertEquals(listOf(1L, 3L), seen.map { it.revision })
+        assertEquals(listOf("a.png", "b.png", "report.pdf"), seen.last().media.map { it.name })
+        assertEquals(listOf(true, true, false), seen.last().media.map { it.isImage })
+        assertEquals(3, transport.sent.value.count { it.isCall(method) })
+        assertEquals("Done", reply.text)
+        assertFalse(chat.state.value.running)
+    }
+
+    @Test
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun pluginResultKeepsNewestHintDuringInitialAndSubsequentReads() = runTest {
+        val method = "plugin.studio.chat_result.v1"
+        val (chat, transport) = authorityChat(backgroundScope, mapOf(
+            "runtime.describe" to """{"capabilities":["plugin-rpc-v1"]}""",
+            "plugins.manage" to """{"plugins":[{"key":"studio","name":"studio","status":"enabled","tools":["paint"]}]}""",
+        )) { null }
+        val reads = mutableListOf<FakeGateway.Call>()
+        val canned = gateway.answer
+        gateway.answer = { call -> if (call.method == method) { reads.add(call); null } else canned(call) }
+        transport.push(authorityEvent("tool.start", "a", """{"tool_id":"c","name":"paint"}"""))
+        transport.push(authorityEvent("tool.complete", "a", """{"tool_id":"c","result":{"kyllene_result_v1":"job"}}"""))
+        testScheduler.runCurrent()
+        val tool = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().last().tools.single()
+        val seen = mutableListOf<Long>()
+        backgroundScope.launch { chat.pluginResults(tool, StandardTestDispatcher(testScheduler)).collect { seen.add(it.revision) } }
+        testScheduler.runCurrent()
+        fun hint(revision: Int) {
+            transport.push(authorityEvent(method, "a", """{"id":"job","revision":$revision}"""))
+        }
+        fun answer(revision: Int) {
+            transport.push(reads.last().reply("""{"id":"job","revision":$revision,"text":"Ready"}"""))
+            testScheduler.advanceTimeBy(300)
+        }
+        assertEquals(1, reads.size)
+        hint(3)
+        hint(1)
+        answer(1)
+        assertEquals(2, reads.size)
+        hint(5)
+        hint(3)
+        answer(3)
+        assertEquals(3, reads.size)
+        answer(5)
+        assertEquals(listOf(1L, 3L, 5L), seen)
+        assertEquals(3, reads.size)
+    }
 
     private val url = FakeGateway.URL
 
@@ -2135,6 +2395,344 @@ class ChatSessionTest {
         val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
         assertEquals(70L, users.single { it.text == "go now" }.rowId)
         assertEquals(1, users.count { it.text == "go" })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aQueuedImageHandsOffToHistoryWithoutSubmissionMetadata() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf(
+                "image.attach_bytes" to """{"attached":true,"path":"/staged/cat.png","mime":"image/png"}""",
+                "prompt.submit" to """{"admission_id":"a2","status":"queued"}""",
+            ),
+        ) { null }
+        transport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        val image = OutgoingAttachment("photo", "cat.png", "image/png", byteArrayOf(1))
+        assertEquals(SendOutcome.Sent, chat.submit("Describe", listOf(image), queue = true))
+        val submit = transport.sent.value.single { it.isCall("prompt.submit") }
+        assertEquals(1, submit["params"]!!.jsonObject["attachments"]!!.jsonArray.size)
+        val release = CompletableDeferred<Unit>()
+        gateway.http = {
+            release.await()
+            json("""{"session_id":"stored-1","messages":[{"id":3,"role":"user","content":[
+                {"type":"text","text":"Describe"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AQ=="}}
+            ]}]}""")
+        }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Done"}"""))
+        runCurrent()
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf(3L), users.map { it.rowId })
+        assertEquals(AttachmentKind.Image, users.single().attachments.single().kind)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aLaterTurnCannotBringBackAQueuedPromptOutsideThePage() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a2","status":"queued"}"""),
+        ) { null }
+        transport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        assertTrue(chat.send("next", queue = true))
+        val id = transport.sent.value.single { it.isCall("prompt.submit") }.param("submission_id")
+        val release = CompletableDeferred<Unit>()
+        gateway.http = { release.await(); json(history) }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        runCurrent()
+        transport.push(authorityEvent("message.start", "a2"))
+        transport.push(authorityEvent("message.complete", "a2",
+            """{"text":"Ok","persisted_turn":{"submission_id":"$id","user_row_id":3}}"""))
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        assertTrue(chat.state.value.messages.any { it is ChatMessage.User && it.rowId == 3L })
+        history = """{"session_id":"stored-1","messages":[{"id":8,"role":"user","content":"replacement"}]}"""
+        transport.push(authorityEvent("message.start", "a3"))
+        runCurrent()
+        assertEquals(listOf("replacement"), chat.state.value.messages.filterIsInstance<ChatMessage.User>().map { it.text })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun anotherViewerCanCancelALocalQueuedPrompt() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a2","status":"queued"}"""),
+        ) { null }
+        transport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        assertTrue(chat.send("next", queue = true))
+        assertTrue(chat.state.value.messages.any { it is ChatMessage.User && it.queued })
+        transport.push(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"stored-1",""" +
+                """"authority_epoch":1,"admission_id":"a2","payload":{"outcome":"cancelled"}}}""",
+        )
+        runCurrent()
+        assertTrue(chat.state.value.running)
+        assertTrue(chat.state.value.messages.none { it is ChatMessage.User && it.text == "next" })
+    }
+
+    @Test
+    fun reconnectReconcilesRestoredPromptsWithTheCurrentQueue() = runTest {
+        fun resume(vararg ids: String): String {
+            val rows = ids.joinToString(",") { id ->
+                """{"admission_id":"$id","input_id":"input-$id","status":"queued","text":"$id","controls":["steer","replace"]}"""
+            }
+            return """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,"pending":[$rows]}"""
+        }
+        val results = mutableMapOf("session.resume" to resume("cancelled", "original", "waiting"))
+        val (connection, sockets) = reconnectingSetup(backgroundScope, results, ready = AUTHORITY_READY)
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        fun queued() = chat.state.value.messages.filterIsInstance<ChatMessage.User>().filter { it.queued }.map { it.text }
+        chat.state.first { it.runtimeSessionId != null && it.historyLoaded }
+        assertEquals(listOf("cancelled", "original", "waiting"), queued())
+
+        // No replay. Another viewer cancelled one, replaced another at the tail, and queued a new prompt.
+        suspend fun reconnect(vararg ids: String, snapshot: String = resume(*ids)) {
+            val dropped = sockets.last()
+            results["session.resume"] = snapshot
+            dropped.serverClose(1006)
+            chat.state.first { sockets.last() !== dropped && it.runtimeSessionId != null && it.replaceableAdmissions == ids.toSet() }
+            assertEquals(ids.toList(), queued())
+            assertTrue(chat.state.value.running)
+        }
+        reconnect("waiting", "edited", "new")
+        history = """{"session_id":"stored-1","messages":[{"id":3,"role":"user","content":"waiting",
+            "display_metadata":{"submission_id":"input-waiting"}}]}"""
+        reconnect("edited", "new", snapshot = resume("waiting", "edited", "new").replaceFirst("queued", "started"))
+        assertEquals(1, chat.state.value.messages.count { it is ChatMessage.User && it.text == "waiting" })
+        sockets.last().push(authorityEvent("message.complete", "waiting", """{"text":"Done"}"""))
+        chat.state.first { !it.running }
+        // The next start was missed, and history still ends at the previous turn.
+        reconnect("new", snapshot = resume("edited", "new").replaceFirst("queued", "started"))
+        assertEquals(1, chat.state.value.messages.count { it is ChatMessage.User && it.text == "edited" && !it.queued })
+        reconnect()
+        assertTrue(sockets.all { socket -> socket.sent.value.none { it.isCall("prompt.submit") } })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun anOlderIdenticalPromptFirstSeenAfterQueueReleaseDoesNotConsumeIt() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,
+                "pending":[{"admission_id":"a2","input_id":"i2","status":"queued","text":"hello","controls":["replace"]}]}"""),
+        ) { null }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        runCurrent()
+        // The previous prompt was not yet stored at release.
+        history = """{"session_id":"stored-1","messages":[{"id":3,"role":"user","content":"hello"},
+            {"id":4,"role":"assistant","content":"Hi!","tool_calls":[]}]}"""
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf(3L, null), users.map { it.rowId })
+        assertEquals("a2", users.last().admissionId)
+        assertFalse(users.last().queued)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun theFirstStoredPromptCanBeTheJustReleasedQueueEntry() = runTest {
+        history = """{"session_id":"stored-1","messages":[]}"""
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,
+                "pending":[{"admission_id":"a2","input_id":"i2","status":"queued","text":"hello","controls":["replace"]}]}"""),
+        ) { null }
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        gateway.http = {
+            reading.complete(Unit)
+            release.await()
+            json(history)
+        }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Done"}"""))
+        reading.await()
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        // The server takes the snapshot after the new turn writes its prompt.
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"hello"}]}"""
+        release.complete(Unit)
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf(1L), users.map { it.rowId })
+        assertEquals("hello", users.single().text)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun anEarlierIdenticalPromptFromTheFirstReadDoesNotConsumeTheNextQueuedPrompt() = runTest {
+        val (connection, transport) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,"pending":[
+                {"admission_id":"a2","input_id":"i2","status":"queued","text":"hello","controls":["replace"]}]}"""
+        ), ready = AUTHORITY_READY)
+        val release = CompletableDeferred<Unit>()
+        val reading = CompletableDeferred<Unit>()
+        gateway.http = {
+            val snapshot = history
+            reading.complete(Unit)
+            release.await()
+            json(snapshot)
+        }
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        reading.await()
+        chat.state.first { it.runtimeSessionId != null && it.running }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("hello", "hello"), chat.state.value.messages.filterIsInstance<ChatMessage.User>().map { it.text })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aRestoredFilePromptHandsOffToHistoryWithoutSubmissionMetadata() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,"pending":[
+                {"admission_id":"a2","input_id":"i2","status":"queued","text":"@file:doc.pdf\n\nRead","controls":["replace"]}
+            ]}"""),
+        ) { null }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Done"}"""))
+        runCurrent()
+        history = """{"session_id":"stored-1","messages":[{"id":3,"role":"user","content":"@file:doc.pdf\n\nRead"}]}"""
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf(3L), users.map { it.rowId })
+        assertEquals("doc.pdf", users.single().attachments.single().name)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aRestoredFilePromptCanBeCancelledElsewhereWithoutEndingTheRunningReply() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,"pending":[
+                {"admission_id":"a2","input_id":"i2","status":"queued","text":"ignore","controls":[]},
+                {"admission_id":"a2","input_id":"i2","status":"queued","text":"@file:doc.pdf\n\nRead","controls":["replace"]}
+            ]}"""),
+        ) { null }
+        val prompt = chat.state.value.messages.filterIsInstance<ChatMessage.User>().single { it.queued }
+        assertEquals("Read", prompt.text)
+        assertEquals("doc.pdf", prompt.attachments.single().name)
+        assertFalse(chat.state.value.canEditQueued(prompt.key))
+        transport.push(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"stored-1",""" +
+                """"authority_epoch":1,"admission_id":"a2","payload":{"outcome":"cancelled"}}}""",
+        )
+        runCurrent()
+        assertTrue(chat.state.value.running)
+        assertTrue(chat.state.value.messages.none { it.key == prompt.key })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aQuickQueuedStartKeepsItsOwnCopyUntilTheMatchingRowArrives() = runTest {
+        val (chat, transport) = authorityChat(backgroundScope) { null }
+        val canned = gateway.answer
+        gateway.answer = { call -> if (call.method == "prompt.submit") null else canned(call) }
+        transport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        val send = backgroundScope.async { chat.submit("again", queue = true) }
+        val submit = transport.awaitSent { it.isCall("prompt.submit") }
+        val id = submit.param("submission_id")
+        val release = CompletableDeferred<Unit>()
+        val reading = CompletableDeferred<Unit>()
+        gateway.http = {
+            val snapshot = history
+            reading.complete(Unit)
+            release.await()
+            json(snapshot)
+        }
+        history = """{"session_id":"stored-1","messages":[
+            {"id":3,"role":"user","content":"again","display_metadata":{"submission_id":"other"}}]}"""
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Done"}"""))
+        reading.await()
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        transport.push("""{"jsonrpc":"2.0","id":${submit["id"]},"result":{"admission_id":"a2","status":"queued"}}""")
+        assertEquals(SendOutcome.Sent, send.await())
+        release.complete(Unit)
+        runCurrent()
+        fun prompts() = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf("again", "again"), prompts().map { it.text })
+        history = """{"session_id":"stored-1","messages":[
+            {"id":3,"role":"user","content":"again","display_metadata":{"submission_id":"other"}},
+            {"id":4,"role":"user","content":"again","active":false,"display_metadata":{"submission_id":"$id"}}]}"""
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        assertEquals(listOf(3L, 4L), prompts().map { it.agentReactionRowId })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun reopeningRestoresOnlyWaitingPlainPromptsUntilTheirTurnsStart() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"stored-1","running":true,"revision":4,"execution_generation":2,"pending":[
+                {"admission_id":"a1","input_id":"i1","status":"started","text":"hello"},
+                {"admission_id":"a2","input_id":"i2","status":"queued","text":"hello","controls":["replace"]},
+                {"admission_id":"bad","input_id":"bad","status":"queued","text":{},"controls":["replace"]},
+                {"admission_id":"hidden","input_id":"r","status":"queued","text":"private","controls":[]},
+                {"admission_id":"a3","input_id":"i3","status":"queued","text":"hello","controls":["replace"]}
+            ]}"""),
+        ) { null }
+        fun prompts() = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf(null, "a2", "a3"), prompts().map { it.admissionId })
+        assertTrue(chat.state.value.canEditQueued(prompts()[1].key))
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        runCurrent()
+        transport.push(authorityEvent("message.start", "a2"))
+        runCurrent()
+        assertEquals(listOf(false, false, true), prompts().map { it.queued })
+        history = """{"session_id":"stored-1","messages":[{"id":1,"role":"user","content":"hello"},
+            {"id":2,"role":"assistant","content":"Hi!"},{"id":3,"role":"user","content":"hello"}]}"""
+        transport.push(authorityEvent("message.complete", "a2", """{"text":"Ok","persisted_turn":{"submission_id":"i2","user_row_id":3}}"""))
+        runCurrent()
+        assertEquals(listOf(1L, 3L, null), prompts().map { it.rowId })
+        assertEquals("a3", prompts().last().admissionId)
+        assertTrue(transport.sent.value.none { it.isCall("prompt.submit") })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun queuedPromptSurvivesThePreviousTurnsLateHistory() = runTest {
+        val (chat, transport) = authorityChat(
+            backgroundScope, mapOf("prompt.submit" to """{"admission_id":"a2","status":"queued"}"""),
+        ) { null }
+        transport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        assertEquals(SendOutcome.Sent, chat.submit("hello", queue = true))
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        gateway.http = {
+            val snapshot = history
+            reading.complete(Unit)
+            release.await()
+            json(snapshot)
+        }
+        transport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        reading.await()
+        transport.push(authorityEvent("message.start", "a2"))
+        transport.push(authorityEvent("message.delta", "a2", """{"text":"Next"}"""))
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(listOf("hello", "hello"), users.map { it.text })
+        assertFalse(users.last().queued)
+        assertEquals("Next", chat.state.value.messages.last().textOf())
+        assertEquals(1, transport.sent.value.count { it.isCall("prompt.submit") })
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -4688,9 +5286,29 @@ class ChatSessionTest {
 
         assertEquals("local-2" to null, chat.branchFrom(chat.state.value.messages.last { it is ChatMessage.Assistant }.key))
         assertEquals("23", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
+        // A background turn can land before the next history refresh. Branch only through our reply.
+        storedSessions["local-1"] = """{"session_id":"local-1","messages":[
+            {"id":21,"role":"user","content":"Keep replies short.","display_kind":"hidden"},
+            {"id":22,"role":"user","content":"hi"},{"id":23,"role":"assistant","content":"Done."},
+            {"id":24,"role":"user","content":"background","display_kind":"hidden","display_metadata":{"submission_id":"notice"}},
+            {"id":25,"role":"assistant","content":"Update."}]}"""
+        assertEquals("local-2" to null, chat.branchFrom(chat.state.value.messages.last { it is ChatMessage.Assistant }.key))
+        assertEquals("23", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
         // Its prompt, which the authority's submit names no row for: the newest prompt shown, not its reply.
         chat.branchFrom(chat.state.value.messages.first { it is ChatMessage.User }.key)
         assertEquals("22", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
+
+        // The background reply itself is selectable if its completion arrives before history catches up.
+        val saved = gateway.http
+        gateway.http = { json("{}", HttpStatusCode.ServiceUnavailable) }
+        transport.push(event("message.start", "local-1"))
+        transport.push(event("message.complete", "local-1",
+            """{"text":"Update.","status":"complete","persisted_turn":{"final_assistant_row_id":25}}"""))
+        runCurrent()
+        gateway.http = saved
+        val update = chat.state.value.messages.filterIsInstance<ChatMessage.Assistant>().single { it.text == "Update." }
+        assertEquals("local-2" to null, chat.branchFrom(update.key))
+        assertEquals("25", transport.sent.value.last { it.isCall("session.mutate") }.mutatePayload()["through_message_id"].toString())
     }
 
     @Test

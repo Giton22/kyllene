@@ -597,6 +597,14 @@
     <string name="chat_done_delegated_with">Délégué avec %1$s</string>
     <string name="chat_done_messaged_with">Écrit avec %1$s</string>
     <string name="chat_done_used">%1$s utilisé</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">Aucune alerte · %1$d outil</item>
+        <item quantity="other">Aucune alerte · %1$d outils</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="one">Routine « %1$s » exécutée · Aucune alerte · %2$d outil</item>
+        <item quantity="other">Routine « %1$s » exécutée · Aucune alerte · %2$d outils</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">%1$d outil exécuté</item>
         <item quantity="other">%1$d outils exécutés</item>
