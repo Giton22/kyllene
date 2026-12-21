@@ -1655,4 +1655,40 @@ class SessionsViewModelTest {
         assertEquals(RowStatus(unread = true), status)
         assertTrue(status.newReply)
     }
+
+    @Test
+    fun leavingAfterANewReplyBeforeTheListRefreshesDoesNotShowNewReply() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+        var lastActive = 1200.0
+        var messageCount = 6
+        val vm = viewModel(
+            seen = seen,
+            socket = LiveGateway(emptyMap()),
+            rowsNow = {
+                """{"id":"a","title":"Alpha","source":"desktop","last_active":$lastActive,"message_count":$messageCount,"last_read_at":null}"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+
+        // User reads a live reply at 1210.0 while the list still holds the pre-turn row (1200.0, 6).
+        seen.markLooked(gateway.gatewayUrl, "a", 1210.0)
+        seen.setCaughtUp(CaughtUp(gateway.gatewayUrl, null, "a"))
+        runCurrent()
+
+        // User leaves the chat before the debounced list refresh completes.
+        seen.setCaughtUp(null)
+        seen.markLooked(gateway.gatewayUrl, "a", 1210.0, read = false)
+        runCurrent()
+
+        // The list refresh arrives with the reply the user already read: must not show New reply.
+        lastActive = 1210.0
+        messageCount = 8
+        vm.refresh()
+        vm.state.first { s -> s.sessions.firstOrNull { it.id == "a" }?.messageCount == 8 }
+        runCurrent()
+        assertEquals(emptyMap(), vm.statuses.value)
+    }
 }

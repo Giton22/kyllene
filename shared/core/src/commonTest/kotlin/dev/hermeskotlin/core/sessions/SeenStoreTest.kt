@@ -468,4 +468,59 @@ class SeenStoreTest {
         assertTrue(store.seen(home).first().isUnread(tg.copy(lastActive = 1_320.0, messageCount = 5)))
     }
 
+    @Test
+    fun aStaleRowDoesNotPoisonMessageCountAfterANewerLook() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        // User reads a live reply at 1210.0 from the open transcript (no message count yet).
+        store.markLooked(home, "s1", at = 1_210.0)
+        // A stale list row from before the turn arrives before the list refreshes.
+        store.markSeen(home, SessionSummary("s1", source = "desktop", lastActive = 1_200.0, messageCount = 6))
+
+        // When the refreshed row arrives at 1210.0 with 8 messages, the chat must stay read.
+        val refreshed = SessionSummary("s1", source = "desktop", lastActive = 1_210.0, messageCount = 8)
+        assertFalse(store.seen(home).first().isUnread(refreshed))
+
+        // Within clock rounding slack, a fresh row still records its message count so later heartbeats stay read.
+        store.markLooked(home, "s2", at = 1_210.4)
+        store.markSeen(home, SessionSummary("s2", source = "desktop", lastActive = 1_210.0, messageCount = 8))
+        assertFalse(store.seen(home).first().isUnread(SessionSummary("s2", source = "desktop", lastActive = 1_270.0, messageCount = 8)))
+    }
+
+    @Test
+    fun aMessageCountRecordedWithoutActivitySurvivesOtherLooks() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { clock }
+        store.markSeen(home, SessionSummary("s2", source = "desktop", messageCount = 5))
+        // Looking at another chat must not evict s2's recorded message count.
+        store.markLooked(home, "s1", at = 1_200.0)
+
+        assertFalse(store.seen(home).first().isUnread(SessionSummary("s2", source = "desktop", lastActive = 1_260.0, messageCount = 5)))
+        assertTrue(store.seen(home).first().isUnread(SessionSummary("s2", source = "desktop", lastActive = 1_260.0, messageCount = 6)))
+    }
+
+    @Test
+    fun aCompressedChatUsesTheHighestCurrentMessageCountAcrossStableAndResolvedIds() {
+        val row = SessionSummary("stable", source = "local", lastActive = 1_300.0, messageCount = 6)
+
+        // When both ids hold counts without a newer look, the higher count wins.
+        val both = SeenChats(since = 1_000.0, messageCounts = mapOf("tip" to 4, "stable" to 6))
+        assertFalse(both.isUnread(row, resolvedId = "tip"))
+
+        // A newer look on the resolved id without a count invalidates the older count on the stable id.
+        val newerLookNoCount = SeenChats(
+            since = 1_000.0,
+            chats = mapOf("stable" to 1_200.0, "tip" to 1_300.0),
+            messageCounts = mapOf("stable" to 4),
+        )
+        assertFalse(newerLookNoCount.isUnread(row, resolvedId = "tip"))
+
+        // After compression, the newer tip's count replaces the older pre-compression count on the stable id.
+        val compressed = SeenChats(
+            since = 1_000.0,
+            chats = mapOf("stable" to 1_200.0, "tip" to 1_300.0),
+            messageCounts = mapOf("stable" to 50, "tip" to 2),
+        )
+        assertFalse(compressed.isUnread(row.copy(lastActive = 1_360.0, messageCount = 2), resolvedId = "tip"))
+        assertTrue(compressed.isUnread(row.copy(lastActive = 1_360.0, messageCount = 3), resolvedId = "tip"))
+    }
+
 }
