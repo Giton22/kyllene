@@ -1349,14 +1349,24 @@ private object Readings {
  * the speaker's call routing and the call service are one for all. Each is kept by its job, so one ending doesn't
  * speak for another. All on the main thread, as the voice chat is.
  */
+/** True while any voice chat across the app is running, connecting, or awaiting connection to start. */
+fun isVoiceChatActiveOrStarting(): Boolean = VoiceChats.activeOrStarting
+
 internal object VoiceChats {
     private class Chat(val job: Job, val owner: Any, val stop: () -> Unit)
 
     private val running = MutableStateFlow(emptyList<Chat>())
+    private val pendingStarts = MutableStateFlow(emptyList<Job>())
 
     fun started(job: Job, owner: Any, stop: () -> Unit) = running.update { it + Chat(job, owner, stop) }
 
     fun ended(job: Job) = running.update { chats -> chats.filterNot { it.job === job } }
+
+    /** Registers [job] while a fresh voice launch is waiting for connection/visibility before [started]. */
+    fun starting(job: Job) = pendingStarts.update { it + job }
+
+    /** Unregisters [job] once the pending voice launch hands off to [started], fails, or is cancelled. */
+    fun endedStarting(job: Job) = pendingStarts.update { jobs -> jobs.filterNot { it === job } }
 
     /** Chats that didn't let go in time: stuck, so no later chat waits on them. */
     fun forget(jobs: List<Job>) = running.update { chats -> chats.filterNot { chat -> !chat.job.isCompleted && jobs.any { it === chat.job } } }
@@ -1380,6 +1390,10 @@ internal object VoiceChats {
      * up for good.
      */
     val on: Boolean get() = running.value.any { !it.job.isCancelled && !it.job.isCompleted }
+
+    /** True while any voice chat is running, connecting, or awaiting connection/visibility to start. */
+    val activeOrStarting: Boolean
+        get() = on || pendingStarts.value.any { !it.isCancelled && !it.isCompleted }
 
     /**
      * Ends every chat [owner] doesn't run ([stop]) and quiets the other screens' dictation and Read aloud ([quietWith]),

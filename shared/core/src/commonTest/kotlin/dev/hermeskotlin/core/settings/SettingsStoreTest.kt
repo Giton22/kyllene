@@ -344,4 +344,20 @@ class SettingsStoreTest {
         assertTrue(on.showsSidebarPage("Scheduled"))
         assertFalse(on.showsSidebarPage("Insights"))
     }
+
+    @Test
+    fun assistantLaunchDefaultsToPanelAndRemembersVoiceChat() = runTest {
+        val disk = InMemoryKeyValueStore()
+        // Settings saved before the option existed keep the assistant panel.
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val first = SettingsStore(disk, backgroundScope)
+        assertEquals(AssistantLaunch.Panel, first.settings.filterNotNull().first().assistantLaunch)
+
+        first.update { it.copy(assistantLaunch = AssistantLaunch.VoiceChat) }
+        advanceUntilIdle()
+
+        val restored = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertEquals(AssistantLaunch.VoiceChat, restored.assistantLaunch)
+        assertEquals(ThemeMode.Dark, restored.theme)
+    }
 }

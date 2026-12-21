@@ -42,6 +42,7 @@ class PhoneCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstances++
         // Stays over the lock screen once on, as a call does when the screen locks mid-call.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -117,5 +118,18 @@ class PhoneCallActivity : ComponentActivity() {
         super.onStop()
         // Out of sight, the call goes on while Android holds the microphone for it, like any call.
         if (!isChangingConfigurations) model.voice.onBackground()
+    }
+
+    override fun onDestroy() {
+        activeInstances = (activeInstances - 1).coerceAtLeast(0)
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var activeInstances: Int = 0
+
+        /** True while a [PhoneCallActivity] instance is alive (including across configuration changes). */
+        val isActive: Boolean get() = activeInstances > 0
     }
 }
