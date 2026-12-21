@@ -168,4 +168,23 @@
     <string name="bots_change_failed">无法更改 %1$s。</string>
     <string name="bots_dismiss_routine_failure">关闭例程失败提醒</string>
     <string name="bots_routine_dismiss_failed">无法关闭例程失败提醒。</string>
+    <string name="rooms_model_name_one">请指定一个成员：/model @名字</string>
+    <string name="rooms_model_no_bot">%1$s 的机器人已不在这个网关上。</string>
+    <string name="rooms_status_title">状态</string>
+    <string name="rooms_status_close">关闭状态</string>
+    <string name="rooms_status_replying">正在回复</string>
+    <string name="rooms_status_queued">排队中，前面还有 %1$d 个</string>
+    <string name="rooms_status_idle">不在回合中</string>
+    <string name="rooms_status_waiting_on_you">在等你</string>
+    <string name="rooms_status_last_failed">上一回合没有完成：%1$s</string>
+    <string name="rooms_status_tokens">输入 %1$s · 输出 %2$s · 缓存 %3$s</string>
+    <string name="rooms_status_cost_estimate">约 %1$s</string>
+    <string name="rooms_status_no_turns">这里还没有回合</string>
+    <string name="rooms_status_reading">正在读取回合…</string>
+    <string name="rooms_status_usage_failed">无法读取它的回合用量。</string>
+    <string name="rooms_slash_status">每个成员的模型、token 和回合</string>
+    <string name="rooms_slash_model">更改成员的模型</string>
+    <string name="rooms_new_no_roster">这个房间有成员缺少机器人或标识，无法重新创建。</string>
+    <string name="rooms_slash_new">重新开始：用相同成员新建房间</string>
+    <string name="rooms_status_context">上下文约 %1$s（仅消息）</string>
 </resources>

@@ -4290,11 +4290,14 @@ private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
     }
 }
 
-/** The `/` list over the composer: commands, skills and argument choices, best match first. */
+/**
+ * The `/` list over a composer: commands, skills and argument choices, best match first. Frosted over [hazeState]'s
+ * content when there is one, else on a plain elevated surface.
+ */
 @Composable
-private fun SlashSuggestions(
+internal fun SlashSuggestions(
     suggestions: List<SlashSuggestion>,
-    hazeState: HazeState,
+    hazeState: HazeState?,
     marked: Int,
     onPick: (SlashSuggestion) -> Unit,
     onMark: ((Int) -> Unit)? = null,
@@ -4326,7 +4329,12 @@ private fun SlashSuggestions(
         Modifier
             .fillMaxWidth()
             .heightIn(max = 280.dp)
-            .frostedPanel(shape, Theme[colors][surfaceElevated].copy(alpha = 0.85f), Theme[colors][strokeStrong], Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = frosted)),
+            .frostedPanel(
+                shape,
+                Theme[colors][surfaceElevated].copy(alpha = if (hazeState != null) 0.85f else 1f),
+                Theme[colors][strokeStrong],
+                if (hazeState != null) Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = frosted) else Modifier,
+            ),
         state = list,
         contentPadding = PaddingValues(vertical = 6.dp),
     ) {
