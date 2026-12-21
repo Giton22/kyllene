@@ -141,7 +141,10 @@ data class ProcessesState(
  * The open chat's background processes, polled while the sheet is open, as Desktop's status stack
  * does; `process.list` is cheap and the output tail moves faster than any change event.
  */
-class ProcessesController(private val scope: CoroutineScope) {
+class ProcessesController(
+    private val scope: CoroutineScope,
+    private val idle: StateFlow<Boolean> = MutableStateFlow(false),
+) {
 
     private val _state = MutableStateFlow(ProcessesState())
     val state: StateFlow<ProcessesState> = _state.asStateFlow()
@@ -156,18 +159,21 @@ class ProcessesController(private val scope: CoroutineScope) {
             chats.collectLatest { chat ->
                 shownChat = chat
                 _state.value = ProcessesState()
-                coroutineScope {
-                    launch {
+                idle.collectLatest { isIdle ->
+                    if (isIdle) return@collectLatest
+                    coroutineScope {
+                        launch {
+                            while (isActive) {
+                                val processes = chat?.processes()
+                                if (chats.value === chat) _state.update { it.withProcesses(processes) }
+                                delay(POLL_MILLIS)
+                            }
+                        }
                         while (isActive) {
-                            val processes = chat?.processes()
-                            if (chats.value === chat) _state.update { it.withProcesses(processes) }
+                            val subagents = chat?.activeSubagents()
+                            if (chats.value === chat) _state.update { it.withSubagents(subagents) }
                             delay(POLL_MILLIS)
                         }
-                    }
-                    while (isActive) {
-                        val subagents = chat?.activeSubagents()
-                        if (chats.value === chat) _state.update { it.withSubagents(subagents) }
-                        delay(POLL_MILLIS)
                     }
                 }
             }

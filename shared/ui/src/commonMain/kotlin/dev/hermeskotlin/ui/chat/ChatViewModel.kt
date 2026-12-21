@@ -289,7 +289,7 @@ class ChatViewModel(
     val usage = UsageController(sessions, viewModelScope)
 
     /** Background processes the agent started in the open chat. */
-    val processes = ProcessesController(viewModelScope)
+    val processes = ProcessesController(viewModelScope, connection.idle)
 
     /** The folder snapshots Hermes took before the agent changed files in the open chat. */
     val checkpoints = CheckpointsController(viewModelScope)
@@ -302,6 +302,7 @@ class ChatViewModel(
 
     override val composer = TextFieldState()
     val connectionState: StateFlow<ConnectionState> = connection.state
+    val connectionIdle: StateFlow<Boolean> = connection.idle
 
     override val runningSend: StateFlow<RunningSend> = settings.settings
         .map { it?.runningSend ?: RunningSend.Steer }

@@ -326,4 +326,35 @@ class ActiveSessionsTest {
         assertTrue(requestedProfiles.isNotEmpty())
         assertTrue(requestedProfiles.all { it == null }, "legacy gateway must not receive profile params: $requestedProfiles")
     }
+
+    @Test
+    fun idleBacksOffActiveListPollingAndWakesImmediatelyOnReturn() = runTest {
+        val gateway = connect(backgroundScope)
+        val active = active(gateway)
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.askedAtMillis > 0 }
+        runCurrent()
+        val beforeIdle = gateway.asked
+
+        gateway.connection.setIdle(true)
+        runCurrent()
+        // Going idle extends the wait without firing an extra poll; stays quiet for 115 s (vs 10 s / 30 s).
+        advanceTimeBy(115_000)
+        runCurrent()
+        assertEquals(beforeIdle, gateway.asked)
+
+        // Fires once after the 120 s idle interval.
+        advanceTimeBy(6_000)
+        runCurrent()
+        assertEquals(beforeIdle + 1, gateway.asked)
+
+        // Returning from idle asks immediately and restores the 10 s cadence.
+        val beforeWake = gateway.asked
+        gateway.connection.setIdle(false)
+        runCurrent()
+        assertEquals(beforeWake + 1, gateway.asked)
+        advanceTimeBy(10_001)
+        runCurrent()
+        assertEquals(beforeWake + 2, gateway.asked)
+    }
 }

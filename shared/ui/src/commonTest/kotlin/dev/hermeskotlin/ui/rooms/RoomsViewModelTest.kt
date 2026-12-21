@@ -115,7 +115,11 @@ class RoomsViewModelTest {
     private val seenStore = RoomSeenStore(InMemoryKeyValueStore())
 
     /** A view model on [socket]; [rest] answers the gateway's REST routes it knows (the sessions'), by URL. */
-    private suspend fun viewModel(socket: RoomsGateway, rest: (Url) -> String? = { null }): RoomsViewModel {
+    private suspend fun viewModel(
+        socket: RoomsGateway,
+        rest: (Url) -> String? = { null },
+        onConnection: (GatewayConnection) -> Unit = {},
+    ): RoomsViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
@@ -131,6 +135,7 @@ class RoomsViewModelTest {
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, CoroutineScope(dispatcher))
         connection.start(gateway.gatewayUrl)
         connection.state.first { it is ConnectionState.Connected }
+        onConnection(connection)
         return RoomsViewModel(RoomsApi(connection), connection, seenStore, SessionsApi(client))
     }
 
@@ -1484,6 +1489,50 @@ class RoomsViewModelTest {
             gate.complete(Unit)
             runCurrent()
             assertEquals(null, vm.opened.value?.status)
+        } finally { vm.close(); vm.setVisible(false) }
+    }
+
+    @Test
+    fun sidebarAndOpenRoomPollsPauseWhileIdleAndRefreshOnReturn() = runTest(dispatcher) {
+        val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p ->
+            when (m) {
+                "groups.capabilities" -> """{"driver":true,"methods":["groups.send"]}"""
+                "groups.list" -> """{"rooms":[{"room_id":"a","name":"Room A","members":[],"latest_seq":0}]}"""
+                else -> quietRoom(m, p) ?: "{}"
+            }
+        }
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket, onConnection = { connection = it })
+        try {
+            vm.bind(gateway.gatewayUrl)
+            vm.setVisible(true)
+            vm.state.first { !it.loading }
+            vm.open(roomA)
+            vm.opened.first { it?.loading == false }
+            runCurrent()
+
+            connection.setIdle(true)
+            runCurrent()
+            val listAtIdle = socket.sent("groups.list").size
+            val stateAtIdle = socket.sent("groups.state").size
+            val logAtIdle = socket.sent("groups.log").size
+
+            advanceTimeBy(120_000)
+            runCurrent()
+            assertEquals(listAtIdle, socket.sent("groups.list").size)
+            assertEquals(stateAtIdle, socket.sent("groups.state").size)
+            assertEquals(logAtIdle, socket.sent("groups.log").size)
+
+            // Leaving idle refreshes both sidebar and open room immediately and resumes polling.
+            connection.setIdle(false)
+            runCurrent()
+            assertEquals(listAtIdle + 1, socket.sent("groups.list").size)
+            assertEquals(stateAtIdle + 1, socket.sent("groups.state").size)
+            assertEquals(logAtIdle + 1, socket.sent("groups.log").size)
+
+            advanceTimeBy(11_000)
+            runCurrent()
+            assertEquals(stateAtIdle + 2, socket.sent("groups.state").size)
         } finally { vm.close(); vm.setVisible(false) }
     }
 }

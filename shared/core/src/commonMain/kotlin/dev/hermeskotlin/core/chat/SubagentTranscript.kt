@@ -2,7 +2,10 @@ package dev.hermeskotlin.core.chat
 
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.sessions.SessionMessage
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -28,12 +31,14 @@ data class SubagentTranscriptPage(
 suspend fun pollSubagentTranscript(
     load: suspend (String?) -> SubagentTranscriptRead?,
     isChildLive: () -> Boolean,
+    idle: StateFlow<Boolean> = MutableStateFlow(false),
     onUpdate: (available: Boolean, rows: List<SessionMessage>) -> Unit,
 ) {
     var cursor: String? = null
     var rows = emptyList<SessionMessage>()
     var running = false
     while (true) {
+        if (idle.value) idle.first { !it }
         when (val read = load(cursor)) {
             null, SubagentTranscriptRead.Unsupported -> {
                 onUpdate(false, rows)
@@ -59,7 +64,8 @@ suspend fun pollSubagentTranscript(
                 if (!running) return
             }
         }
-        delay(2_000)
+        val wentIdle = withTimeoutOrNull(2_000) { idle.first { it } } != null
+        if (wentIdle) idle.first { !it }
     }
 }
 

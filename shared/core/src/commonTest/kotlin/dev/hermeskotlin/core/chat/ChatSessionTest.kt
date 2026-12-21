@@ -4996,6 +4996,40 @@ class ChatSessionTest {
     }
 
     @Test
+    fun backgroundTaskPollPausesWhileIdleAndChecksImmediatelyOnReturn() = runTest {
+        val (connection, _) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false,"info":{}}""",
+            "prompt.background" to """{"task_id":"bg_idle"}""",
+        ))
+        storedSessions["bg_idle"] = """{"session_id":"bg_idle","messages":[]}"""
+        var bgPolls = 0
+        val baseHttp = gateway.http
+        gateway.http = { request ->
+            if (request.url.encodedPath == "/api/sessions/bg_idle/messages") bgPolls++
+            baseHttp(request)
+        }
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.historyLoaded && it.runtimeSessionId == "rt1" }
+
+        chat.runInBackground("long job")
+        connection.setIdle(true)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(0, bgPolls)
+
+        // The task finishes while idle: returning from idle checks immediately without waiting 15 s.
+        storedSessions["bg_idle"] = """{"session_id":"bg_idle","messages":[{"id":1,"role":"assistant","content":"Done while idle."}]}"""
+        connection.setIdle(false)
+        runCurrent()
+        val card = chat.state.first { s ->
+            s.messages.filterIsInstance<ChatMessage.Command>().any { it.taskId == "bg_idle" && !it.running }
+        }.messages.filterIsInstance<ChatMessage.Command>().single { it.taskId == "bg_idle" }
+        assertEquals("Done while idle.", card.output)
+        assertEquals(1, bgPolls)
+    }
+
+    @Test
     fun yoloTogglesForThisChatOnly() = runTest {
         val (chat, transport) = newChat(backgroundScope, mapOf("config.set" to """{"key":"yolo","value":"1"}"""))
 
