@@ -52,4 +52,10 @@ class FramelessLiveTest {
         assertEquals("commentary", frames(LiveCommands.thinking("t", "d", "Working")).single()["channel"]!!.jsonPrimitive.content)
         assertEquals(listOf(LiveCommands.close()), framelessEvents(LiveCommands.close()))
     }
+
+    @Test
+    fun malformedOrNonObjectCommandsPassThroughWithoutThrowing() {
+        assertEquals(listOf("not json"), framelessEvents("not json"))
+        assertEquals(listOf("[1,2]"), framelessEvents("[1,2]"))
+    }
 }

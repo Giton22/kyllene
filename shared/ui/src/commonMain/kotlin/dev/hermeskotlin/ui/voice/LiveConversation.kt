@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.hermeskotlin.ui.resources.*
+import kotlin.concurrent.Volatile
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -59,7 +60,9 @@ internal class LiveConversation(
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
 ) {
-    private var frameless = false
+    @Volatile private var frameless = false
+    @Volatile private var muted = false
+    @Volatile private var mutePending = false
 
     /** Select the wire format before the WebRTC peer can open its event channel. */
     fun accept(answer: LiveAnswer): String {
@@ -152,7 +155,7 @@ internal class LiveConversation(
             var settle: Job? = null
             // A frameless handoff can arrive on either side of the user's last word. Pair it
             // with one settled utterance, never with the last user turn in the chat history.
-            var eligible = true
+            var request = StringBuilder()
             var ready: String? = null
             var pending: String? = null
             var deadline: Job? = null
@@ -167,13 +170,31 @@ internal class LiveConversation(
                 }
             }
             fun waitForWords(id: String) {
-                // The latest handoff wins, but it doesn't extend the deadline.
+                // Each new handoff gets its own wait window; once it expires, flush any words
+                // already being spoken instead of discarding a long request.
                 pending = id
-                if (deadline?.isActive == true) return
+                deadline?.cancel()
+                val waitMs = if (answeredUpTo != null) NEW_WORDS_WAIT_MS else HANDOFF_WAIT_MS
                 deadline = launch {
-                    delay(HANDOFF_WAIT_MS)
+                    delay(waitMs)
                     val expired = pending ?: return@launch
                     pending = null
+                    if (ended.isCompleted || asking != null || session.state.value.inputRequests.isNotEmpty()) {
+                        return@launch
+                    }
+                    val words = request.toString().trim().replace(WHITESPACE, " ")
+                    if (words.isNotEmpty() && answeredUpTo == null) {
+                        settle?.cancel()
+                        val said = utterance.toString()
+                        utterance = StringBuilder()
+                        request = StringBuilder()
+                        if (isVoiceStopCommand(said)) {
+                            ended.complete(null)
+                        } else {
+                            handOver(expired, words)
+                        }
+                        return@launch
+                    }
                     val message = if (answeredUpTo != null) ALREADY_ANSWERED else REPEAT_REQUEST
                     send(LiveCommands.commentary(nextId("say"), expired, message))
                 }
@@ -196,24 +217,25 @@ internal class LiveConversation(
                         }
                         // The voice answers a bare "stop" itself and never hands it over, so the whole utterance is
                         // judged once it settles: "stop" ends the call, "stop the container" is a request.
+                        if (frameless && fragment.text.isBlank()) continue
                         ready = null
-                        if (frameless && (asking != null || session.state.value.inputRequests.isNotEmpty() || answeredUpTo != null)) {
-                            eligible = false
+                        if (frameless && asking == null && session.state.value.inputRequests.isEmpty() && answeredUpTo == null) {
+                            request.append(fragment.text)
                         }
                         utterance.append(event.fragment.text)
                         settle?.cancel()
                         settle = launch {
                             delay(UTTERANCE_SETTLE_MS)
-                            val canDelegate = eligible
-                            eligible = true
                             val said = utterance.toString()
                             utterance = StringBuilder()
+                            val delegated = request.toString()
+                            request = StringBuilder()
                             if (isVoiceStopCommand(said)) {
                                 ended.complete(null)
                                 return@launch
                             }
-                            if (frameless && said.isNotBlank() && canDelegate && answeredUpTo == null) {
-                                val words = said.trim().replace(WHITESPACE, " ")
+                            if (frameless && delegated.isNotBlank() && answeredUpTo == null) {
+                                val words = delegated.trim().replace(WHITESPACE, " ")
                                 val id = pending
                                 if (id != null) {
                                     handOver(id, words)
@@ -286,6 +308,11 @@ internal class LiveConversation(
                     }
                     LiveEvent.Started -> {
                         onConnectionResult()
+                        if (mutePending && muted) {
+                            mutePending = !trySend(LiveCommands.mute(nextId("mute"), true))
+                        } else {
+                            mutePending = false
+                        }
                         started.complete(Unit)
                     }
                     null -> Unit
@@ -328,8 +355,9 @@ internal class LiveConversation(
     }
 
     fun setMuted(muted: Boolean) {
+        this.muted = muted
         call.setMuted(muted)
-        send(LiveCommands.mute(nextId(if (muted) "mute" else "unmute"), muted))
+        mutePending = !trySend(LiveCommands.mute(nextId(if (muted) "mute" else "unmute"), muted))
     }
 
     /** Shows [fragment] as captions: the speaker's words so far, or theirs anew once the other one spoke. */
@@ -599,8 +627,11 @@ internal class LiveConversation(
     }
 
     private fun send(event: String) {
-        if (frameless) framelessEvents(event).forEach { call.send(it) } else call.send(event)
+        trySend(event)
     }
+
+    private fun trySend(event: String): Boolean =
+        if (frameless) framelessEvents(event).fold(true) { ok, frame -> call.send(frame) && ok } else call.send(event)
 
     private fun nextId(prefix: String) = "${prefix}_${++eventSeq}"
 

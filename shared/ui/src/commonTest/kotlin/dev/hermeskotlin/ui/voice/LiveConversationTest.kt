@@ -2,8 +2,10 @@ package dev.hermeskotlin.ui.voice
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
+import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -130,7 +133,11 @@ class LiveConversationTest {
         /** What the voice says when it's handed a question; null: as a real voice asks it. */
         var asks: String? = null
 
+        /** False while the data channel has not opened yet, matching real WebRTC calls. */
+        var channelOpen: Boolean = true
+
         override fun send(event: String): Boolean {
+            if (!channelOpen) return false
             val sent = Json.parseToJsonElement(event).jsonObject
             this.sent.update { it + sent }
             // The voice asks what Hermes asks: its words come back as the call's transcript.
@@ -271,7 +278,7 @@ class LiveConversationTest {
         voice.stopChat()
     }
 
-    private suspend fun TestScope.framelessCall(): Queued {
+    private suspend fun TestScope.framelessCall(call: FakeCall = FakeCall()): Queued {
         val client = http("gpt-live", mutableListOf(), frameless = true)
         val socket = Socket()
         val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> socket }, backgroundScope)
@@ -279,11 +286,129 @@ class LiveConversationTest {
         connection.state.first { it is ConnectionState.Connected }
         val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
         session.start()
-        val call = FakeCall()
         val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope) { call }
         voice.startChat(session, gateway, "work")
         voice.chat.first { it.live && it.phase == VoicePhase.Listening }
         return Queued(socket, session, call, voice)
+    }
+
+    private fun framelessText(frame: JsonObject): String =
+        (frame["content"] as? JsonArray)?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+    private suspend fun TestScope.framelessCallWithATurn(): Queued {
+        val queued = framelessCall()
+        val (socket, session, call, _) = queued
+        call.receive("""{"type":"session.started","session":{"id":"live-1"}}""")
+        call.receive("""{"type":"input_transcript.added","item":{"text":"Clean the build"},"start_ms":0,"end_ms":900}""")
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d0"}}""")
+        socket.submits.first { it.size == 1 }
+        socket.event("message.start")
+        session.state.first { it.running }
+        return queued
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aLongFramelessRequestIsSubmittedWhenTheHandoffDeadlineHits() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        for (part in listOf("Check", " my", " calendar", " for", " Tuesday", " morning", " team", " meetings")) {
+            call.receive("""{"type":"input_transcript.added","item":{"text":"$part"}}""")
+            advanceTimeBy(1_000)
+        }
+        advanceTimeBy(200)
+        runCurrent()
+        val submit = socket.submits.value.singleOrNull()?.get("params")?.jsonObject
+        assertEquals("Check my calendar for Tuesday morning team meetings", submit?.get("text")?.jsonPrimitive?.content)
+        assertTrue(call.sent.value.none { "repeat" in framelessText(it) })
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aSecondFramelessHandoffGetsAFreshWaitWindow() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        advanceTimeBy(7_000)
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d2"}}""")
+        advanceTimeBy(100)
+        call.receive("""{"type":"input_transcript.added","item":{"text":"Check my calendar"}}""")
+        advanceTimeBy(2_000)
+        runCurrent()
+        val submit = socket.submits.value.singleOrNull()?.get("params")?.jsonObject
+        assertEquals("Check my calendar", submit?.get("text")?.jsonPrimitive?.content)
+        assertTrue(call.sent.value.none { "repeat" in framelessText(it) })
+        socket.event("message.start")
+        socket.event("message.complete", """{"text":"Clear day.","status":"complete"}""")
+        val reply = call.sent.first { frames -> frames.any { it["channel"]?.jsonPrimitive?.content == "speakable" } }
+            .first { it["channel"]?.jsonPrimitive?.content == "speakable" }
+        assertEquals("d2", reply["delegation_item_id"]!!.jsonPrimitive.content)
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFramelessRequestRightAfterAnApprovalResolvesIsNotDropped() = runTest {
+        val (socket, session, call, voice) = framelessCallWithATurn()
+        socket.push("""{"jsonrpc":"2.0","id":"srq-1","method":"approval","params":{"session_id":"rt9","command":"rm -rf build","choices":["once","deny"]}}""")
+        val pending = session.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single()
+        call.sent.first { frames -> frames.any { framelessText(it).startsWith("Hermes needs an answer") } }
+        call.receive("""{"type":"input_transcript.added","item":{"text":"Hold on"}}""")
+        advanceTimeBy(500)
+        session.answer(pending, InputAnswers.approval(ApprovalChoice.Once))
+        socket.event("message.complete", """{"text":"Done.","status":"complete"}""")
+        session.state.first { it.inputRequests.isEmpty() && !it.running }
+        runCurrent()
+        call.receive("""{"type":"input_transcript.added","item":{"text":"Check the deploy status"}}""")
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(2, socket.submits.value.size)
+        assertEquals("Check the deploy status", socket.submits.value.last()["params"]!!.jsonObject["text"]!!.jsonPrimitive.content)
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aBlankFramelessTranscriptDoesNotEraseASettledRequest() = runTest {
+        val (socket, _, call, voice) = framelessCall()
+        call.receive("""{"type":"input_transcript.added","item":{"text":"My agenda"}}""")
+        advanceTimeBy(1_600)
+        runCurrent()
+        call.receive("""{"type":"input_transcript.added","item":{"text":" "}}""")
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        runCurrent()
+        val submit = socket.submits.value.singleOrNull()?.get("params")?.jsonObject
+        assertEquals("My agenda", submit?.get("text")?.jsonPrimitive?.content)
+        voice.stopChat()
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPendingFramelessDeadlineDoesNotInterruptAnActiveApproval() = runTest {
+        val (socket, _, call, voice) = framelessCallWithATurn()
+        call.receive("""{"type":"delegation.created","item":{"type":"delegation","target":"client","id":"d1"}}""")
+        advanceTimeBy(1_000)
+        socket.push("""{"jsonrpc":"2.0","id":"srq-1","method":"approval","params":{"session_id":"rt9","command":"rm -rf build","choices":["once","deny"]}}""")
+        call.sent.first { frames -> frames.any { framelessText(it).startsWith("Hermes needs an answer") } }
+        advanceTimeBy(8_500)
+        runCurrent()
+        assertTrue(call.sent.value.none { "repeat" in framelessText(it) })
+        voice.stopChat()
+    }
+
+    @Test
+    fun mutingBeforeTheFramelessChannelOpensSendsPauseOnceStarted() = runTest {
+        val call = FakeCall().apply { channelOpen = false }
+        val (_, _, _, voice) = framelessCall(call)
+        voice.toggleMute()
+        assertTrue(voice.chat.value.muted)
+        assertTrue(call.sent.value.isEmpty())
+        call.channelOpen = true
+        call.receive("""{"type":"session.started","session":{"id":"live-1"}}""")
+        call.sent.first { frames -> frames.any { it["type"]?.jsonPrimitive?.contentOrNull == "input_audio.pause" } }
+        assertEquals(listOf("input_audio.pause"), call.sent.value.map { it["type"]!!.jsonPrimitive.content })
+        voice.stopChat()
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

@@ -11,7 +11,7 @@ import kotlinx.serialization.json.addJsonObject
 
 /** Translate Kyllene's own LiveCommands for ChatGPT sign-in. See Hermes Desktop voice-live-wire.ts. */
 fun framelessEvents(command: String): List<String> {
-    val event = Json.parseToJsonElement(command).jsonObject
+    val event = runCatching { Json.parseToJsonElement(command).jsonObject }.getOrNull() ?: return listOf(command)
     fun field(key: String) = (event[key] as? JsonPrimitive)?.contentOrNull
     val id = field("event_id") ?: return listOf(command)
     val channel = when (val type = field("type")) {
