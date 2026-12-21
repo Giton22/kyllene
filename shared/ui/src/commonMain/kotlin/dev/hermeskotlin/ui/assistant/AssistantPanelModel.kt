@@ -147,6 +147,14 @@ class AssistantPanelModel(
     private val _circledPart = MutableStateFlow<ScreenContext?>(null)
     val circledPart: StateFlow<ScreenContext?> = _circledPart.asStateFlow()
 
+    private val _sending = MutableStateFlow(0)
+
+    /**
+     * How many questions are on their way: from the send until the gateway takes the prompt, through the wait for a
+     * circled part's cut or the screenshot. Nothing else says the panel is busy then, after dictation and before the turn.
+     */
+    val sending: StateFlow<Int> = _sending.asStateFlow()
+
     /** Counts call-ups, so what happens on each one (listening) happens again on the next. */
     private val _shows = MutableStateFlow(0)
     val shows: StateFlow<Int> = _shows.asStateFlow()
@@ -324,22 +332,32 @@ class AssistantPanelModel(
         voice.dismissDictationError()
         // Sent before its picture was cut: the question waits for the cut rather than going without it.
         val cutting = circledFull?.takeIf { it.first === circled }?.second
-        scope.launch {
-            val part = cutting?.await() ?: circled
-            val attachments = when {
-                part != null -> part.toAttachments()
-                wholeScreen -> awaitScreen().toAttachments()
-                else -> emptyList()
-            }
-            // What was shown alone still asks something.
-            val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return@launch }
-            val sent = session.send(prompt, attachments)
-            // Not sent: the words go back where they were typed, and what was shown stays for the retry.
-            if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
-            if (sent) {
-                _includeScreen.value = false
-                if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
-            }
+        _sending.update { it + 1 }
+        // On completion rather than in a finally: a launch cancelled before it starts runs no finally.
+        scope.launch { sendNow(session, text, circled, wholeScreen, cutting) }.invokeOnCompletion { _sending.update { it - 1 } }
+    }
+
+    private suspend fun sendNow(
+        session: ChatSession,
+        text: String,
+        circled: ScreenContext?,
+        wholeScreen: Boolean,
+        cutting: Deferred<ScreenContext>?,
+    ) {
+        val part = cutting?.await() ?: circled
+        val attachments = when {
+            part != null -> part.toAttachments()
+            wholeScreen -> awaitScreen().toAttachments()
+            else -> emptyList()
+        }
+        // What was shown alone still asks something.
+        val prompt = text.ifEmpty { if (circled != null) CIRCLED_PROMPT else if (attachments.isNotEmpty()) SCREEN_ONLY_PROMPT else return }
+        val sent = session.send(prompt, attachments)
+        // Not sent: the words go back where they were typed, and what was shown stays for the retry.
+        if (!sent && composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
+        if (sent) {
+            _includeScreen.value = false
+            if (_circledPart.value.let { it === circled || it === part }) _circledPart.value = null
         }
     }
 
