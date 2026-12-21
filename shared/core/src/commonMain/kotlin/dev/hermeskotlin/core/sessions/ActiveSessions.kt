@@ -76,7 +76,8 @@ enum class LiveStatus {
 /**
  * One live session: its runtime id on the gateway, what it's doing, its title (blank before it has one),
  * the profile it lives in (null for the launch profile), and when that profile was last asked (epoch ms;
- * 0 uses the enclosing [LiveSessions.askedAtMillis]).
+ * 0 uses the enclosing [LiveSessions.askedAtMillis]). [source] is what started it (`cron` for a scheduled
+ * job's run); null where the gateway doesn't say, as the legacy active list doesn't.
  */
 data class LiveSession(
     val runtimeId: String,
@@ -84,6 +85,7 @@ data class LiveSession(
     val title: String = "",
     val profile: String? = null,
     val askedAtMillis: Long = 0,
+    val source: String? = null,
 )
 
 /**
@@ -297,6 +299,7 @@ class ActiveSessions(
                 title = obj.string("title").orEmpty(),
                 profile = profile,
                 askedAtMillis = askedAtMillis,
+                source = obj.string("source")?.takeIf { it.isNotBlank() },
             )
         }.toMap()
 
