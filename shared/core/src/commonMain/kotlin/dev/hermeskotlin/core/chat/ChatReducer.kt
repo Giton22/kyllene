@@ -193,6 +193,28 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
         "session.control.update" -> (payload?.get("control") as? JsonObject)?.let { withControl(SessionControl.parse(it)) } ?: this
         "subagent.spawn_requested", "subagent.start", "subagent.progress", "subagent.thinking", "subagent.tool", "subagent.complete" ->
             withSubagentEvent(event.type, payload)
+        "plugin.card" -> {
+            val text = payload.string("text")?.trim()?.takeIf { it.isNotEmpty() } ?: return this
+            val pluginId = payload.string("plugin_id")?.trim()?.takeIf { it.isNotEmpty() }
+            val cardId = payload.string("card_id")?.trim()?.takeIf { it.isNotEmpty() }
+            val key = if (pluginId != null && cardId != null) "plugin-card-$pluginId-$cardId" else "plugin-card-$keySeq"
+            val duplicate = messages.any { message ->
+                message.key == key ||
+                    (pluginId != null && cardId != null &&
+                        ((message as? ChatMessage.Event)?.event as? TranscriptEvent.PluginCard)?.let {
+                            it.pluginId == pluginId && it.cardId == cardId
+                        } == true)
+            }
+            if (duplicate) return this
+            copy(
+                messages = messages + ChatMessage.Event(
+                    key = key,
+                    event = TranscriptEvent.PluginCard(text = text, pluginId = pluginId, cardId = cardId),
+                    timestamp = now,
+                ),
+                keySeq = if (pluginId != null && cardId != null) keySeq else keySeq + 1,
+            )
+        }
         else -> this
     }
 }

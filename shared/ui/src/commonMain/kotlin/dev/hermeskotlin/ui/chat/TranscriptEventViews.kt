@@ -42,6 +42,7 @@ import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MessageCircle
 import com.composables.icons.lucide.MessageCircleOff
+import com.composables.icons.lucide.Puzzle
 import com.composables.icons.lucide.SquareTerminal
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
@@ -116,6 +117,23 @@ internal fun TranscriptEventRow(event: TranscriptEvent) {
         is TranscriptEvent.Label -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(event.text, style = Theme[typography][caption], color = Theme[colors][textTertiary])
         }
+        is TranscriptEvent.PluginCard -> PluginCardDisclosure(event)
+    }
+}
+
+@Composable
+private fun PluginCardDisclosure(event: TranscriptEvent.PluginCard) {
+    val title = event.pluginId?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.sessions_nav_plugins)
+    val tint = Theme[colors][textTertiary]
+    if (event.text.isBlank()) {
+        FoldedLine(Lucide.Puzzle, title, tint, body = null)
+    } else {
+        AdaptiveTranscriptDisclosure(
+            icon = { UnstyledIcon(Lucide.Puzzle, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp)) },
+            label = title,
+            disclosureKey = event.cardId?.let { "plugin-card-${event.pluginId.orEmpty()}-$it" },
+            initiallyOpen = true,
+        ) { CopyableOnDesktop { MarkdownText(event.text) } }
     }
 }
 
