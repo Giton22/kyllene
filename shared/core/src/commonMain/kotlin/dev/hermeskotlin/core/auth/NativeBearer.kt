@@ -1,6 +1,8 @@
 package dev.hermeskotlin.core.auth
 
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
+import dev.hermeskotlin.core.gateway.isPangolinApiRefusal
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.api.Send
@@ -8,6 +10,7 @@ import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.request
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -46,6 +49,10 @@ fun nativeBearer(tokens: NativeTokens, clock: () -> Long = { getTimeMillis() }) 
         request.headers[HttpHeaders.Authorization] = "Bearer ${session.accessToken}"
         val call = proceed(request)
         if (call.response.status != HttpStatusCode.Unauthorized) return@on call
+        val isJson = call.response.contentType()?.match(ContentType.Application.Json) == true
+        if (isPangolinApiRefusal(call.response.status.value, isJson, call.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null)) {
+            return@on call
+        }
         when (val refresh = refresher.refresh(session)) {
             is Refresh.Done -> {
                 val retry = HttpRequestBuilder().takeFrom(request)
@@ -89,8 +96,11 @@ private class NativeRefresher(private val client: HttpClient, private val tokens
                 contentType(ContentType.Application.Json)
                 setBody(NativeRefreshBody(current.refreshToken, current.provider.orEmpty()))
             }
+            val isJson = response.contentType()?.match(ContentType.Application.Json) == true
+            val pangolinRefused = isPangolinApiRefusal(response.status.value, isJson, response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null)
             when {
                 response.status.isSuccess() -> Refresh.Done(response.body<NativeSession>().also { tokens.set(gateway, it) })
+                pangolinRefused -> Refresh.Unreachable
                 response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.BadRequest -> {
                     tokens.set(gateway, null)
                     Refresh.Rejected

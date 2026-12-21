@@ -170,4 +170,23 @@
     <string name="bots_change_failed">Nem sikerült módosítani: %1$s.</string>
     <string name="bots_dismiss_routine_failure">Rutinhiba elvetése</string>
     <string name="bots_routine_dismiss_failed">Nem sikerült elvetni a rutin hibajelzését.</string>
+    <string name="rooms_model_name_one">Nevezz meg egy tagot: /model @név</string>
+    <string name="rooms_model_no_bot">%1$s botja már nincs ezen a Gatewayen.</string>
+    <string name="rooms_status_title">Állapot</string>
+    <string name="rooms_status_close">Állapot bezárása</string>
+    <string name="rooms_status_replying">Most válaszol</string>
+    <string name="rooms_status_queued">Sorban, %1$d van előtte</string>
+    <string name="rooms_status_idle">Nincs soron</string>
+    <string name="rooms_status_waiting_on_you">Rád vár</string>
+    <string name="rooms_status_last_failed">Az utolsó köre nem sikerült: %1$s</string>
+    <string name="rooms_status_tokens">%1$s be · %2$s ki · %3$s gyorsítótárból</string>
+    <string name="rooms_status_cost_estimate">kb. %1$s</string>
+    <string name="rooms_status_no_turns">Itt még nem volt köre</string>
+    <string name="rooms_status_reading">Körök olvasása…</string>
+    <string name="rooms_status_usage_failed">Nem sikerült kiolvasni a körei fogyasztását.</string>
+    <string name="rooms_slash_status">Minden tag modellje, tokenjei és köre</string>
+    <string name="rooms_slash_model">Egy tag modelljének módosítása</string>
+    <string name="rooms_new_no_roster">A szoba egyik tagjának hiányzik a botja vagy az azonosítója, ezért nem hozható létre újra.</string>
+    <string name="rooms_slash_new">Újrakezdés: új szoba ugyanazokkal a tagokkal</string>
+    <string name="rooms_status_context">≈ %1$s a kontextusban (csak üzenetek)</string>
 </resources>

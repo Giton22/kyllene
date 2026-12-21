@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import com.composables.icons.lucide.Square
+import com.composables.icons.lucide.SquareCheck
 import com.composables.icons.lucide.SquareTerminal
 import com.composeunstyled.UnstyledButton
 import com.composeunstyled.UnstyledIcon
@@ -105,6 +107,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.withStyle
@@ -226,6 +233,10 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, streaming: Boolean
             codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, language, style -> CodeBlock(code, language, style) }) },
             paragraph = { HighlightedParagraph(it.content, it.node) },
             orderedList = { ListInItsDirection(it.content, it.node) { MarkdownOrderedList(it.content, it.node, depth = it.listDepth) } },
+            // The default marker prints brackets and treats uppercase [X] as unchecked.
+            checkbox = {
+                TaskCheckbox(it.node.getTextInNode(it.content).contains("[x]", ignoreCase = true))
+            },
             unorderedList = { DotList(it.content, it.node, it.listDepth) },
             table = { FittedTable(it.content, it.node, it.typography.table) },
         )
@@ -446,18 +457,44 @@ private fun HighlightedParagraph(content: String, node: ASTNode) {
     }
 }
 
+/**
+ * Read-only task marker sized to the list's line height and centered on its first line, with the same horizontal
+ * gutter as [DotList] so ordered and unordered task lists align alike.
+ */
+@Composable
+private fun TaskCheckbox(checked: Boolean) {
+    // Only an sp line height converts to dp; any other falls back to the body's.
+    val lineHeight = LocalMarkdownTypography.current.list.lineHeight.takeIf { it.isSp } ?: Theme[typography][body].lineHeight
+    val (size, top) = with(LocalDensity.current) {
+        val lineHeightDp = lineHeight.toDp()
+        val box = (lineHeightDp * TASK_BOX_SCALE).coerceIn(TASK_BOX_MIN, TASK_BOX_MAX).coerceAtMost(lineHeightDp)
+        box to ((lineHeightDp - box) / 2).coerceAtLeast(0.dp)
+    }
+    UnstyledIcon(
+        if (checked) Lucide.SquareCheck else Lucide.Square,
+        contentDescription = null,
+        tint = Theme[colors][if (checked) accentText else textMuted],
+        modifier = Modifier
+            .padding(start = LIST_MARKER_START, end = LIST_MARKER_END, top = top)
+            .size(size)
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = ToggleableState(checked)
+            },
+    )
+}
+
 /** A bullet list whose markers are small accent dots, centered on the first line; nested lists get muted ones. */
 @Composable
 private fun DotList(content: String, node: ASTNode, depth: Int) {
     val dot = Theme[colors][if (depth == 0) accentText else textMuted]
-    // Centers the dot on the first line of the item's text. Only the dot is pushed down: a task item's
-    // checkbox takes the same marker slot and sits on the line as it is.
+    // Centers the dot on the first line of the item's text; task checkboxes apply their own gutter and centering.
     // Only an sp line height converts to dp; any other falls back to the body's.
     val lineHeight = LocalMarkdownTypography.current.list.lineHeight.takeIf { it.isSp } ?: Theme[typography][body].lineHeight
-    val top = with(LocalDensity.current) { ((lineHeight.toDp() - BULLET_DOT) / 2) }
+    val top = with(LocalDensity.current) { ((lineHeight.toDp() - BULLET_DOT) / 2).coerceAtLeast(0.dp) }
     ListInItsDirection(content, node) {
-        MarkdownListItems(content, node, depth, markerModifier = { Modifier.padding(start = 2.dp, end = 10.dp) }) { _, _, _ ->
-            Box(Modifier.padding(top = top).size(BULLET_DOT).background(dot, CircleShape))
+        MarkdownListItems(content, node, depth) { _, _, _ ->
+            Box(Modifier.padding(start = LIST_MARKER_START, end = LIST_MARKER_END, top = top).size(BULLET_DOT).background(dot, CircleShape))
         }
     }
 }
@@ -477,6 +514,11 @@ private fun ListInItsDirection(content: String, node: ASTNode, list: @Composable
 }
 
 private val BULLET_DOT = 5.dp
+private val LIST_MARKER_START = 2.dp
+private val LIST_MARKER_END = 10.dp
+private const val TASK_BOX_SCALE = 0.88f
+private val TASK_BOX_MIN = 14.dp
+private val TASK_BOX_MAX = 28.dp
 
 /** The highlighter under text a comment is about: the accent, a little stronger than its soft tint so it stands out. */
 @Composable
