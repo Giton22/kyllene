@@ -30,6 +30,7 @@ internal val PDF_DESKTOP_LIMIT: FileProblem = FileProblem.PdfDesktopLimit
 internal suspend fun openDesktopPdf(
     bytes: ByteArray,
     timeoutMillis: Long = 15_000,
+    openTimeoutMillis: Long = timeoutMillis,
     start: () -> Process = ::startPdfWorker,
 ): PdfOpen {
     var worker: DesktopPdfPages? = null
@@ -39,7 +40,7 @@ internal suspend fun openDesktopPdf(
             if (bytes.isEmpty()) return@withContext PdfOpen.Failed(PDF_BROKEN)
             if (bytes.size > PdfWire.MAX_BYTES) return@withContext PdfOpen.Failed(PDF_DESKTOP_LIMIT)
             val pages = try {
-                DesktopPdfPages(bytes, start, timeoutMillis).also { worker = it }
+                DesktopPdfPages(bytes, start, timeoutMillis, openTimeoutMillis).also { worker = it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -85,6 +86,7 @@ private class DesktopPdfPages(
     private val bytes: ByteArray,
     private val start: () -> Process,
     private val timeoutMillis: Long,
+    private val openTimeoutMillis: Long = timeoutMillis,
 ) : PdfPages {
     private val connection = AtomicReference<PdfConnection?>(null)
     private val closed = AtomicBoolean(false)
@@ -93,7 +95,7 @@ private class DesktopPdfPages(
         private set
 
     suspend fun open(): PdfOpen {
-        val status = transaction { worker ->
+        val status = transaction(openTimeoutMillis) { worker ->
             worker.open(bytes).also { if (it == PdfWire.READY) aspects = worker.aspects }
         }
         return when (status) {
@@ -106,7 +108,7 @@ private class DesktopPdfPages(
 
     override suspend fun render(index: Int, width: Int, height: Int): ImageBitmap? {
         if (index !in aspects.indices || !PdfWire.dimensions(width, height)) return null
-        return transaction { worker ->
+        return transaction(timeoutMillis) { worker ->
             // A zoom or scrolled-away page may cancel a render. Its replacement opens the same bytes lazily.
             if (!worker.opened) require(worker.open(bytes) == PdfWire.READY && worker.aspects == aspects)
             worker.output.writeInt(index)
@@ -120,10 +122,10 @@ private class DesktopPdfPages(
         }
     }
 
-    private suspend fun <T> transaction(block: (PdfConnection) -> T): T? = mutex.withLock {
+    private suspend fun <T> transaction(deadlineMillis: Long, block: (PdfConnection) -> T): T? = mutex.withLock {
         if (closed.get()) return@withLock null
         try {
-            withTimeoutOrNull(timeoutMillis) {
+            withTimeoutOrNull(deadlineMillis) {
                 coroutineScope {
                     val finished = AtomicBoolean(false)
                     val aborted = AtomicBoolean(false)
