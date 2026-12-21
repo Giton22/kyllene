@@ -1,7 +1,12 @@
 package dev.hermeskotlin.core.auth
 
+import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
+import dev.hermeskotlin.core.gateway.cloudflareAccess
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.GatewayFailure
+import dev.hermeskotlin.core.network.PANGOLIN_ACCESS_BLOCKED
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
@@ -195,6 +200,30 @@ class NativeBearerTest {
         val api = clientWith { respond("""{"ok":true,"next":"/"}""", HttpStatusCode.OK, json) }
         assertIs<ApiResult.Success<Unit>>(api.signIn(url, "basic", "me", "pw"))
         assertNull(tokens.get(url))
+    }
+
+    @Test
+    fun aNonJson401FromPangolinDoesNotWipeBrowserTokens() = runTest {
+        val httpsUrl = GatewayUrl.parse("https://hermes.example.com")
+        signedIn(httpsUrl, "AT1")
+        val access = AccessTokens(store)
+        access.setPangolin(httpsUrl.host, PangolinAccessToken("p-id", "p-secret"))
+        var refreshes = 0
+        val client = createHttpClient(
+            MockEngine { request ->
+                if (request.url.encodedPath == "/auth/native/refresh") refreshes++
+                respond("Unauthorized", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType, "text/plain"))
+            },
+            cookies = cookies,
+            access = access,
+        ).config { install(nativeBearer(tokens) { clock }) }
+        val api = AuthApi(client, cookies, tokens)
+
+        val result = assertIs<ApiResult.Failed>(api.me(httpsUrl))
+        assertEquals(PANGOLIN_ACCESS_BLOCKED, result.message)
+        assertEquals(GatewayFailure.PangolinAccessBlocked(401), result.failure)
+        assertEquals(0, refreshes)
+        assertEquals("AT1", tokens.get(httpsUrl)?.accessToken)
     }
 
     @Test

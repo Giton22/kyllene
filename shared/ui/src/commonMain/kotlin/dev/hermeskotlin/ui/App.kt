@@ -558,6 +558,17 @@ private fun Home(
     val roster by bots.state.collectAsStateWithLifecycle()
     val pictures by bots.avatars.collectAsStateWithLifecycle()
     val faces = remember(roster.all, pictures) { BotFaces(roster.all, pictures) }
+    // The bot whose model `/model @member` in a room is picking, keyed to gateway and open room so switching
+    // either clears it, and saved across rotation. Kept through the close animation so ModelSheet records Recent.
+    val roomModelKey = openRoom?.room?.roomId
+    var roomModelProfile by rememberSaveable(route.gateway.url, roomModelKey) { mutableStateOf<String?>(null) }
+    var roomModelLabel by rememberSaveable(route.gateway.url, roomModelKey) { mutableStateOf<String?>(null) }
+    var lastRoomModelBot by remember(route.gateway.url, roomModelKey) { mutableStateOf<Bot?>(null) }
+    val activeRoomModelBot = roomModelProfile?.let { name ->
+        roster.all.firstOrNull { it.name == name } ?: Bot(name = name, displayName = roomModelLabel)
+    }
+    if (activeRoomModelBot != null) lastRoomModelBot = activeRoomModelBot
+    LaunchedEffect(route.gateway.url, roomModelKey) { bots.dismissModelConfirm() }
     // A Desktop room open from the sidebar's "On Desktop" group: read-only, so it is only local state.
     var openDesktopRoom by rememberSaveable { mutableStateOf<String?>(null) }
     val desktopRoom = openDesktopRoom?.let { key -> roster.desktopRooms.firstOrNull { it.key == key } }
@@ -963,7 +974,21 @@ private fun Home(
                     onOpenSidebar = { scope.launch { sidebar.toggle() } },
                     onBack = rooms::close,
                     onOpenFile = openRoomFile,
-                    keysEnabled = !settingsOpen && pluginUrl == null && editing == null,
+                    onPickModel = { member ->
+                        val profile = member.profile ?: member.memberId
+                        if (profile.isNullOrBlank()) {
+                            rooms.noBotFor(member)
+                        } else {
+                            val bot = roster.all.firstOrNull { it.name == profile }
+                            if (bot != null || roster.loading || roster.error != null) {
+                                roomModelProfile = profile
+                                roomModelLabel = bot?.label ?: member.label
+                            } else {
+                                rooms.noBotFor(member)
+                            }
+                        }
+                    },
+                    keysEnabled = !settingsOpen && pluginUrl == null && editing == null && roomModelProfile == null,
                 )
                 desktopRoom != null -> DesktopRoomScreen(
                     room = desktopRoom,
@@ -1218,6 +1243,34 @@ private fun Home(
                     }
                 }
             }
+        }
+    }
+
+    lastRoomModelBot?.let { picked ->
+        key(picked.name) {
+            val modelPicker by bots.modelPicker.collectAsStateWithLifecycle()
+            val bot = roster.all.firstOrNull { it.name == picked.name } ?: picked
+            val sheetOpen = roomModelProfile == picked.name
+            ModelSheet(
+                visible = sheetOpen,
+                onDismiss = {
+                    roomModelProfile = null
+                    bots.dismissModelConfirm()
+                },
+                state = ChatState(model = bot.model, provider = bot.provider),
+                picker = modelPicker,
+                onRefresh = { bots.loadModels(bot) },
+                onSelectModel = { model -> bots.setModel(bot, model) { roomModelProfile = null } },
+                onSelectEffort = {},
+                onFast = {},
+                modelOnly = true,
+                note = stringResource(Res.string.app_bot_model_note, bot.label),
+            )
+            ModelConfirmDialog(
+                modelPicker.confirm.takeIf { sheetOpen },
+                onConfirm = { model -> bots.setModel(bot, model, confirmed = true) { roomModelProfile = null } },
+                onDismiss = bots::dismissModelConfirm,
+            )
         }
     }
 

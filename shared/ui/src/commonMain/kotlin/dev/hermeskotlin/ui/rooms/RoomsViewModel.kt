@@ -21,6 +21,17 @@ import dev.hermeskotlin.core.rooms.RoomMemberInput
 import dev.hermeskotlin.core.rooms.RoomPendingAction
 import dev.hermeskotlin.core.rooms.RoomSeenStore
 import dev.hermeskotlin.core.rooms.RoomsApi
+import dev.hermeskotlin.core.rooms.RoomCommand
+import dev.hermeskotlin.core.rooms.RoomLastTurn
+import dev.hermeskotlin.core.rooms.RoomTurn
+import dev.hermeskotlin.core.rooms.RoomUsage
+import dev.hermeskotlin.core.rooms.lastTurn
+import dev.hermeskotlin.core.rooms.roomTurn
+import dev.hermeskotlin.core.rooms.rosterOf
+import dev.hermeskotlin.core.rooms.estimateContextTokens
+import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.errorMessage
+import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.rooms.isUnread
 import dev.hermeskotlin.core.rooms.mergeRoomEvents
 import dev.hermeskotlin.core.rooms.messageText
@@ -103,6 +114,26 @@ data class OpenRoom(
     val loadingEarlier: Boolean = false,
     /** The members still to answer the user's newest message, in turn order ([waitingFor]). */
     val waiting: List<RoomMember> = emptyList(),
+    /** What `/status` found, over the composer until it's closed. */
+    val status: List<RoomMemberStatus>? = null,
+    /** `/model` named this member: the screen opens its bot's model picker, then says so with [RoomActions.modelPickerShown]. */
+    val pickModelFor: RoomMember? = null,
+)
+
+/** One member's row in `/status`: where it stands, how its last turn went, and what its turns have used. */
+data class RoomMemberStatus(
+    val member: RoomMember,
+    val turn: RoomTurn = RoomTurn.Idle,
+    /** Approvals and retries waiting on the user for it. */
+    val waitingOnYou: Int = 0,
+    val lastTurn: RoomLastTurn? = null,
+    /** What its room session has used; null while it's read, when it has none yet, or when the read failed. */
+    val usage: RoomUsage? = null,
+    /** About how many tokens its room session's messages take in its context now ([estimateContextTokens]); null when unknown. */
+    val contextEstimate: Long? = null,
+    val usageLoading: Boolean = true,
+    /** Why its room session couldn't be read. */
+    val usageError: Words? = null,
 )
 
 /**
@@ -117,6 +148,7 @@ class RoomsViewModel(
     private val api: RoomsApi,
     private val connection: GatewayConnection,
     private val seen: RoomSeenStore,
+    private val sessions: SessionsApi,
 ) : ViewModel(), RoomActions {
 
     private val _state = MutableStateFlow(RoomsUiState())
@@ -140,6 +172,7 @@ class RoomsViewModel(
 
     private var roomJob: Job? = null
     private var fileSendJob: Job? = null
+    private var statusJob: Job? = null
 
     /** Serializes reads, so a catch-up right after an action can't race the loop. */
     private val readMutex = Mutex()
@@ -281,6 +314,8 @@ class RoomsViewModel(
         }
         fileSendJob?.cancel()
         fileSendJob = null
+        statusJob?.cancel()
+        statusJob = null
         roomJob?.cancel()
         roomJob = null
         _opened.value = null
@@ -342,7 +377,7 @@ class RoomsViewModel(
                             lines = roomLines(openEvents, it.room.members),
                             waiting = waitingFor(openEvents, it.room.members),
                             canLoadEarlier = from > 0,
-                        )
+                        ).withStatus()
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -386,12 +421,37 @@ class RoomsViewModel(
         _opened.update { open -> if (open?.draftKey == draftKey) open.copy(notice = message) else open }
     }
 
-    /** Uploads the selected files, then posts one idempotent room event. */
+    /** Uploads the selected files, then posts one idempotent room event; a room command ([RoomCommand]) is answered here instead. */
     override fun send() {
         val open = _opened.value ?: return
         if (open.sending) return
         val text = composerText()
         if (text.isEmpty() && open.attachments.isEmpty()) return
+        if (open.attachments.isEmpty() && !open.attachmentRetry) {
+            when (val command = RoomCommand.parse(text, open.room.members)) {
+                is RoomCommand.Status -> {
+                    if (command.members.isEmpty()) {
+                        _opened.update { it?.copy(notice = words(Res.string.rooms_no_members)) }
+                    } else {
+                        composer.clearText()
+                        showStatus(command.members)
+                    }
+                    return
+                }
+                is RoomCommand.Model -> {
+                    val member = command.member
+                    if (member == null) {
+                        _opened.update { it?.copy(notice = words(Res.string.rooms_model_name_one)) }
+                    } else {
+                        composer.clearText()
+                        _opened.update { it?.copy(pickModelFor = member, notice = null) }
+                    }
+                    return
+                }
+                RoomCommand.New -> return startOver(open.room)
+                null -> Unit
+            }
+        }
         if (open.attachments.isNotEmpty() && !open.attachmentsSupported) return
         val roomId = open.room.roomId
         val url = gateway.value
@@ -443,7 +503,7 @@ class RoomsViewModel(
                 _opened.update {
                     val left = it?.attachments.orEmpty().filterNot { file -> file in attempt.files }
                     it?.copy(attachments = left, attachmentRetry = it.attachmentRetry && left.isNotEmpty(),
-                        lines = roomLines(openEvents, it.room.members), waiting = waitingFor(openEvents, it.room.members))
+                        lines = roomLines(openEvents, it.room.members), waiting = waitingFor(openEvents, it.room.members))?.withStatus()
                 }
                 readRoomSoon(roomId)
             } catch (e: CancellationException) {
@@ -466,6 +526,99 @@ class RoomsViewModel(
         }
         if (attempt.files.isNotEmpty()) fileSendJob = job
     }
+
+    override fun modelPickerShown() = _opened.update { it?.copy(pickModelFor = null) }
+
+    /** `/model` named [member], whose bot the gateway's roster no longer has. */
+    fun noBotFor(member: RoomMember) = _opened.update { it?.copy(notice = words(Res.string.rooms_model_no_bot, member.label)) }
+
+    override fun closeStatus() {
+        statusJob?.cancel()
+        statusJob = null
+        _opened.update { it?.copy(status = null) }
+    }
+
+    /**
+     * `/status` for [members]: where each stands and how its last turn went, from the room's log and state, and
+     * what its turns have used, from its room session under its bot's profile ([RoomsApi.memberSession]).
+     */
+    private fun showStatus(members: List<RoomMember>) {
+        val open = _opened.value ?: return
+        val url = gateway.value ?: return
+        val roomId = open.room.roomId
+        val generation = openGeneration
+        fun stillOpen() = gateway.value == url && openGeneration == generation && _opened.value?.room?.roomId == roomId
+        statusJob?.cancel()
+        _opened.update { it?.copy(status = members.map { member -> RoomMemberStatus(member) }, notice = null)?.withStatus() }
+        statusJob = viewModelScope.launch {
+            for (member in members) {
+                val read = try {
+                    Result.success(memberRead(url, roomId, member.profile ?: member.memberId.orEmpty()))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                if (!stillOpen()) return@launch
+                _opened.update { current ->
+                    current?.copy(status = current.status?.map { row ->
+                        if (row.member.memberId != member.memberId) row
+                        else row.copy(usage = read.getOrNull()?.first, contextEstimate = read.getOrNull()?.second, usageLoading = false,
+                            usageError = read.exceptionOrNull()?.let { wordsThen(Res.string.rooms_status_usage_failed, it.message) })
+                    })
+                }
+            }
+        }
+    }
+
+    /**
+     * What [profile]'s turns in [roomId] have used, from its room session's stored row, and about how much of its
+     * context they fill, from the messages it still holds; null before its first turn there. The context is only
+     * an estimate: its live count is in the driver's memory, and attaching to read it could cut a turn short.
+     */
+    private suspend fun memberRead(url: GatewayUrl, roomId: String, profile: String): Pair<RoomUsage?, Long?>? {
+        if (profile.isEmpty()) return null
+        val session = api.memberSession(roomId, profile) ?: return null
+        val usage = RoomUsage.of(sessions.totals(url, session, profile).orThrow())
+        // An estimate that can't be read leaves the totals standing.
+        val context = try {
+            contextEstimate(url, session, profile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        return usage to context
+    }
+
+    /** [estimateContextTokens] over the messages [session] still holds (not what a compression archived), newest first. */
+    private suspend fun contextEstimate(url: GatewayUrl, session: String, profile: String): Long? {
+        val held = mutableListOf<dev.hermeskotlin.core.sessions.SessionMessage>()
+        for (page in 0 until CONTEXT_PAGES) {
+            val rows = sessions.messages(url, session, limit = CONTEXT_PAGE, profile = profile, offset = held.size,
+                inlineImages = false, includeCompacted = false).orThrow().messages
+            held += rows
+            if (rows.size < CONTEXT_PAGE) return estimateContextTokens(held)
+        }
+        // Longer than what's read: too long to say.
+        return null
+    }
+
+    /** The value, or a failure carrying the gateway's own reason when it gave one. */
+    private fun <T> ApiResult<T>.orThrow(): T = when (this) {
+        is ApiResult.Success -> value
+        is ApiResult.Failed -> throw RpcException(status, message)
+        else -> throw RpcException(0, errorMessage.orEmpty())
+    }
+
+    /** [status] brought up to the room as now read: each member's turn, what waits on the user for it, its last turn. */
+    private fun OpenRoom.withStatus(): OpenRoom = copy(status = status?.map { row ->
+        row.copy(
+            turn = roomTurn(row.member, waiting, working),
+            waitingOnYou = pendingActions.count { it.memberId == row.member.memberId },
+            lastTurn = lastTurn(openEvents, row.member),
+        )
+    })
 
     /** Asks the open room to stop what it's doing. */
     override fun stop() {
@@ -589,27 +742,63 @@ class RoomsViewModel(
      * gateway, so it keeps going whether or not any app is watching.
      */
     fun createRoom(name: String, members: List<Bot>, onCreated: (Room) -> Unit) {
-        if (_state.value.busy != null) return
         val roster = members.map { bot ->
             RoomMemberInput(memberId = bot.name, profile = bot.name, handle = bot.name, displayName = bot.label)
         }
-        // Trying the same room again after an unanswered try reuses its id, so the gateway makes it once.
-        val ask = name.trim() to roster
+        makeRoom(name.trim(), roster, onFailed = { message -> _state.update { it.copy(notice = message) } }, onCreated = onCreated)
+    }
+
+    /**
+     * `/new` in [room]: every member starts over in a new room with its name and members, which opens in its place.
+     * [room] stays as it is, in the list. A failure is said in [room], while it's still the one open.
+     */
+    private fun startOver(room: Room) {
+        val roster = rosterOf(room.members)
+        if (roster == null) {
+            _opened.update { it?.copy(notice = words(Res.string.rooms_new_no_roster)) }
+            return
+        }
+        // Another room is being made: the command stays in the composer to send again.
+        if (_state.value.busy != null) return
+        composer.clearText()
+        // Said in the room, where the user is: the sidebar's own "Making the room…" may be out of sight.
+        _opened.update { it?.copy(notice = words(Res.string.rooms_making)) }
+        val url = gateway.value
+        val generation = openGeneration
+        makeRoom(room.name, roster, onFailed = { message ->
+            if (gateway.value == url) say(room.roomId, message)
+        }) { made ->
+            // Opened only while the user is still in the room that asked for /new: not after closing it,
+            // opening another room, or switching gateway.
+            if (gateway.value == url && openGeneration == generation && _opened.value?.room?.roomId == room.roomId) open(made)
+        }
+    }
+
+    /**
+     * Asks the gateway for a room named [name] with [roster], once at a time, and hands it to [onCreated]. Trying
+     * the same room again after an unanswered try reuses its id, so the gateway makes it once.
+     */
+    private fun makeRoom(name: String, roster: List<RoomMemberInput>, onFailed: (Words) -> Unit, onCreated: (Room) -> Unit) {
+        if (_state.value.busy != null) return
+        val url = gateway.value
+        val ask = name to roster
         val roomId = unansweredCreate?.takeIf { it.first == ask }?.second ?: newId("room")
         unansweredCreate = ask to roomId
         _state.update { it.copy(busy = words(Res.string.rooms_making), notice = null) }
         viewModelScope.launch {
             try {
                 val room = api.create(roomId = roomId, name = ask.first, members = roster)
-                unansweredCreate = null
+                if (gateway.value != url) return@launch
+                if (unansweredCreate?.second == roomId) unansweredCreate = null
                 readRooms()
+                if (gateway.value != url) return@launch
                 onCreated(room)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(notice = wordsThen(Res.string.rooms_create_failed, e.message)) }
+                if (gateway.value == url) onFailed(wordsThen(Res.string.rooms_create_failed, e.message))
             } finally {
-                _state.update { it.copy(busy = null) }
+                if (gateway.value == url) _state.update { it.copy(busy = null) }
             }
         }
     }
@@ -741,7 +930,7 @@ class RoomsViewModel(
                     loading = false,
                     error = null,
                     canLoadEarlier = (loadedFrom ?: 0) > 0,
-                )
+                )?.withStatus()
             }
             // On screen, so read: the sidebar's dot and the next notification start after this.
             gateway.value?.let { seen.markSeen(it, roomId, readThrough) }
@@ -793,6 +982,10 @@ class RoomsViewModel(
 
         /** How many pages one read follows before leaving the rest to the next poll. */
         const val MAX_PAGES_PER_READ = 5
+
+        /** Messages per page, and pages, read for a member's context estimate in `/status`. */
+        const val CONTEXT_PAGE = 500
+        const val CONTEXT_PAGES = 4
 
         /** All of an app's messages go on one line of the conversation. */
         const val MAIN_THREAD = "main"

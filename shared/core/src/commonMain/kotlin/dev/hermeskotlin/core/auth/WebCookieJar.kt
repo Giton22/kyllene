@@ -4,6 +4,8 @@ import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
 import io.ktor.http.Url
 import io.ktor.http.isSecure
 import io.ktor.util.date.getTimeMillis
@@ -14,7 +16,7 @@ import kotlinx.coroutines.sync.withLock
 data class WebSession(
     /** `Set-Cookie` values for the view's cookie store. */
     val cookies: List<String>,
-    /** Headers the first load (and a retry) sends beyond cookies. */
+    /** Headers sent on gateway requests beyond cookies (e.g. Cloudflare Access or Pangolin access tokens). */
     val headers: Map<String, String>,
     /** When the lent access token lapses, in epoch ms; the app renews and lends a fresh one then. Null when unknown. */
     val expiresAt: Long?,
@@ -92,12 +94,20 @@ class WebCookieJar(
     }
 
     /**
-     * The host's Cloudflare Access service token, over https only, as every other gateway request sends it.
-     * Access answers with its own cookie, which carries the page's later requests through.
+     * The host's Cloudflare Access service token and/or Pangolin resource access token, over https only, as
+     * every other gateway request sends them.
      */
     private suspend fun accessHeaders(url: Url): Map<String, String> {
         if (!url.protocol.isSecure()) return emptyMap()
-        val token = access.get(url.host) ?: return emptyMap()
-        return mapOf(CF_ACCESS_CLIENT_ID to token.clientId, CF_ACCESS_CLIENT_SECRET to token.clientSecret)
+        return buildMap {
+            access.get(url.host)?.let { token ->
+                put(CF_ACCESS_CLIENT_ID, token.clientId)
+                put(CF_ACCESS_CLIENT_SECRET, token.clientSecret)
+            }
+            access.getPangolin(url.host)?.let { token ->
+                put(PANGOLIN_ACCESS_TOKEN_ID, token.pangolinAccessTokenId)
+                put(PANGOLIN_ACCESS_TOKEN, token.pangolinAccessTokenSecret)
+            }
+        }
     }
 }
