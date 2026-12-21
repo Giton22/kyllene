@@ -171,7 +171,7 @@ internal fun BotReplyThreadPane(
                             savedViewport = { viewport }, onSaveViewport = { viewport = it },
                             olderMessages = false, loadingOlder = false,
                             savedCopy = state.savedCopyAt != null,
-                            bottomInset = 0.dp, controlsInset = 0.dp, controlHaze = null,
+                            bottomInset = 0.dp, controlsInsetPx = { 0 }, controlHaze = null,
                             fold = remember { ComposerFold() }, actions = threadActions, connected = connected,
                             canChange = state.canChangeChat(connected && state.savedCopyAt == null), editing = editing,
                             replaceable = state.replaceableAdmissions - state.replacingAdmissions,
