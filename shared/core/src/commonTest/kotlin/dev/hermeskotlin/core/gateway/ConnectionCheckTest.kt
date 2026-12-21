@@ -70,7 +70,7 @@ class ConnectionCheckTest {
 
     @Test
     fun aSupportedOrUnreadableVersionHasNoNote() = runTest {
-        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "unknown", "garbage")) {
+        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "0.23.5", "unknown", "garbage")) {
             val server = assertIs<StageResult.Passed>(check(version = version).run(url).results[CheckStage.Server], version)
             assertNull(server.warning, version)
         }

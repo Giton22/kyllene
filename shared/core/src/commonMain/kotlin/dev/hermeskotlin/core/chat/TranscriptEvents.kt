@@ -41,6 +41,9 @@ sealed interface TranscriptEvent {
 
     /** A one-line fact about the session, e.g. that the model changed. */
     data class Label(val text: String) : TranscriptEvent
+
+    /** A display-only card posted by a gateway plugin (`ctx.post_card`, Hermes v0.23.5+). */
+    data class PluginCard(val text: String, val pluginId: String? = null, val cardId: String? = null) : TranscriptEvent
 }
 
 sealed interface DeliveryOutcome {
@@ -66,11 +69,13 @@ object TranscriptRows {
      * `display_metadata`, which tells a scheduled job's message apart from the wakes that share its kind.
      */
     fun isNoise(row: String, displayKind: String?, displayMetadata: JsonElement? = null): Boolean =
-        (displayKind == "internal_notification" &&
-            AgentMessage.parse(row, requireEnvelope = true) == null &&
-            routine(row) == null && scheduledResult(row, displayMetadata) == null) ||
-            row.startsWith("[System:") || HEARTBEAT.containsMatchIn(row) ||
-            (isCompactionReminder(row) && (displayKind != "internal_notification" || scheduledResult(row, displayMetadata) == null))
+        displayKind != "plugin_card" && (
+            (displayKind == "internal_notification" &&
+                AgentMessage.parse(row, requireEnvelope = true) == null &&
+                routine(row) == null && scheduledResult(row, displayMetadata) == null) ||
+                row.startsWith("[System:") || HEARTBEAT.containsMatchIn(row) ||
+                (isCompactionReminder(row) && (displayKind != "internal_notification" || scheduledResult(row, displayMetadata) == null))
+            )
 
     /**
      * The restated request (by its header line), the task list (its header and the list's first item, so a prompt
@@ -145,6 +150,7 @@ object TranscriptRows {
         displayMetadata: JsonElement? = null,
     ): List<TranscriptEvent>? {
         val row = text.trim()
+        if (displayKind == "plugin_card") return listOf(pluginCard(row, displayMetadata))
         AgentMessage.parse(row, requireEnvelope = displayKind == "internal_notification")
             ?.let { return listOf(TranscriptEvent.FromBot(it.sender, it.handle, it.body, it.noReplyNeeded)) }
         routine(row)?.let { return listOf(it) }
@@ -285,6 +291,19 @@ object TranscriptRows {
             }
             (identity?.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         }
+    }
+
+    private fun pluginCard(row: String, displayMetadata: JsonElement?): TranscriptEvent.PluginCard {
+        val metadata = displayMetadataObject(displayMetadata)
+        val displayText = metadata?.text("display_text")?.trim()?.takeIf { it.isNotEmpty() }
+        val card = metadata?.get("plugin_card") as? JsonObject
+        val pluginId = card?.text("plugin_id")?.trim()?.takeIf { it.isNotEmpty() }
+        val cardId = card?.text("card_id")?.trim()?.takeIf { it.isNotEmpty() }
+        return TranscriptEvent.PluginCard(
+            text = displayText ?: row,
+            pluginId = pluginId,
+            cardId = cardId,
+        )
     }
 
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
