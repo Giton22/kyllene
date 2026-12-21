@@ -170,4 +170,23 @@
     <string name="bots_change_failed">%1$s konnte nicht geändert werden.</string>
     <string name="bots_dismiss_routine_failure">Routinenfehler ausblenden</string>
     <string name="bots_routine_dismiss_failed">Der Routinenfehler konnte nicht ausgeblendet werden.</string>
+    <string name="rooms_model_name_one">Nenne ein Mitglied, das du ändern willst: /model @name</string>
+    <string name="rooms_model_no_bot">Der Bot von %1$s ist nicht mehr auf diesem Gateway.</string>
+    <string name="rooms_status_title">Status</string>
+    <string name="rooms_status_close">Status schließen</string>
+    <string name="rooms_status_replying">Antwortet gerade</string>
+    <string name="rooms_status_queued">Wartet, %1$d davor</string>
+    <string name="rooms_status_idle">Nicht an der Reihe</string>
+    <string name="rooms_status_waiting_on_you">Wartet auf dich</string>
+    <string name="rooms_status_last_failed">Letzte Runde fehlgeschlagen: %1$s</string>
+    <string name="rooms_status_tokens">%1$s rein · %2$s raus · %3$s aus dem Cache</string>
+    <string name="rooms_status_cost_estimate">etwa %1$s</string>
+    <string name="rooms_status_no_turns">Hier noch keine Runden</string>
+    <string name="rooms_status_reading">Runden werden gelesen…</string>
+    <string name="rooms_status_usage_failed">Der Verbrauch der Runden ließ sich nicht lesen.</string>
+    <string name="rooms_slash_status">Modell, Tokens und Runde jedes Mitglieds</string>
+    <string name="rooms_slash_model">Modell eines Mitglieds ändern</string>
+    <string name="rooms_new_no_roster">Einem Mitglied dieses Raums fehlt sein Bot oder Handle, daher lässt er sich nicht neu anlegen.</string>
+    <string name="rooms_slash_new">Neu anfangen: ein neuer Raum mit denselben Mitgliedern</string>
+    <string name="rooms_status_context">≈ %1$s im Kontext (nur Nachrichten)</string>
 </resources>
