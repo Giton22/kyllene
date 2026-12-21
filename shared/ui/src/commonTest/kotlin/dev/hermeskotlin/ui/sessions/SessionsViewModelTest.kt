@@ -22,6 +22,8 @@ import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
 import kotlin.coroutines.EmptyCoroutineContext
+import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
@@ -111,6 +113,8 @@ class SessionsViewModelTest {
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
         beforeList: suspend () -> Unit = {},
         accountName: suspend (String) -> String = { "Me" },
+        /** The saved filters and order, for the next launch. */
+        listPrefs: ChatListPrefsStore? = null,
     ): SessionsViewModel {
         // On the test dispatcher, so no request is still finishing on another thread when a test ends
         // (and resuming onto Dispatchers.Main while the next test sets it).
@@ -168,6 +172,7 @@ class SessionsViewModelTest {
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
             cache,
             MediaApi(client),
+            listPrefs = listPrefs,
         )
     }
 
@@ -1614,6 +1619,200 @@ class SessionsViewModelTest {
         assertEquals(null, RowStatus().readMark(open = "open" in chatsBeingRead("open", emptySet())))
         assertEquals(setOf("open", "side"), chatsBeingRead("open", setOf("side")))
         assertEquals(emptySet(), chatsBeingRead(null, emptySet()))
+    }
+
+    @Test
+    fun theFiltersAndOrderAreKeptForTheNextLaunch() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val first = viewModel(listPrefs = store)
+        first.bind(gateway)
+        first.setSort(ChatSort.Title)
+        first.setAttentionFilter(AttentionFilter.Pinned)
+        first.setSource("telegram")
+        first.setModel("model-a")
+        first.setHideScheduled(true)
+        first.setPinsFirst(false)
+
+        // The app closed and opened again on the same gateway: the same filters and order come back.
+        val next = viewModel(listPrefs = store)
+        next.bind(gateway)
+        runCurrent()
+
+        val state = next.state.value
+        assertEquals(ChatSort.Title, state.sort)
+        assertEquals("telegram", state.source)
+        assertEquals("model-a", state.model)
+        assertTrue(state.hideScheduled)
+        assertFalse(state.pinsFirst)
+        assertEquals(AttentionFilter.Pinned, next.attentionFilter.value)
+
+        // Back to the defaults, and the next launch has none of them.
+        next.resetListFilters()
+        val third = viewModel(listPrefs = store)
+        third.bind(gateway)
+        runCurrent()
+        assertEquals(ChatSort.Recent, third.state.value.sort)
+        assertNull(third.state.value.source)
+        assertNull(third.state.value.model)
+        assertFalse(third.state.value.hideScheduled)
+        assertTrue(third.state.value.pinsFirst)
+        assertEquals(AttentionFilter.All, third.attentionFilter.value)
+    }
+
+    @Test
+    fun theSourceAndModelAreKeptForEachGateway() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val first = viewModel(listPrefs = store)
+        first.bind(gateway)
+        first.setSource("telegram")
+        first.setModel("model-a")
+
+        // Another gateway has its own sources and models: its saved ones are loaded on its own.
+        val other = SavedGateway("https://other.example.ts.net")
+        val second = viewModel(listPrefs = store)
+        second.bind(other)
+        runCurrent()
+        assertNull(second.state.value.source)
+        assertNull(second.state.value.model)
+
+        val back = viewModel(listPrefs = store)
+        back.bind(gateway)
+        runCurrent()
+        assertEquals("telegram", back.state.value.source)
+        assertEquals("model-a", back.state.value.model)
+    }
+
+    @Test
+    fun theSourceAndModelRestoreWithTrailingSlashUrlAndStayPerProfile() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val trailingSlash = SavedGateway("https://home.example.ts.net/")
+        val first = viewModel(listPrefs = store)
+        first.bind(trailingSlash)
+        first.setSource("telegram")
+        first.setModel("model-a")
+        runCurrent()
+
+        // Same gateway with a trailing slash still restores its saved source and model.
+        val reloaded = viewModel(listPrefs = store)
+        reloaded.bind(trailingSlash)
+        runCurrent()
+        assertEquals("telegram", reloaded.state.value.source)
+        assertEquals("model-a", reloaded.state.value.model)
+
+        // Switching to another profile on the same gateway starts clean and keeps its own picks.
+        reloaded.bind(trailingSlash, profile = "work")
+        runCurrent()
+        assertNull(reloaded.state.value.source)
+        assertNull(reloaded.state.value.model)
+        reloaded.setSource("cli")
+        runCurrent()
+
+        // Returning to the launch profile brings its picks back without leaking work's.
+        reloaded.bind(trailingSlash, profile = null)
+        runCurrent()
+        assertEquals("telegram", reloaded.state.value.source)
+        assertEquals("model-a", reloaded.state.value.model)
+
+        reloaded.bind(trailingSlash, profile = "work")
+        runCurrent()
+        assertEquals("cli", reloaded.state.value.source)
+        assertNull(reloaded.state.value.model)
+    }
+
+    @Test
+    fun changingOnePartOfPrefsBeforeTheOtherRestoresDoesNotClobberSavedValues() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val backing = InMemoryKeyValueStore()
+        val seeded = ChatListPrefsStore(backing)
+        seeded.edit {
+            it.copy(
+                sort = ChatSort.Title.name,
+                filter = AttentionFilter.Pinned.name,
+                pinsFirst = false,
+                byGateway = mapOf(gateway.gatewayUrl.value to ChatListGatewayFilter(source = "telegram", model = "model-a")),
+            )
+        }
+        val gated = object : dev.hermeskotlin.core.storage.KeyValueStore {
+            override suspend fun get(key: String): String? {
+                gate.await()
+                return backing.get(key)
+            }
+            override suspend fun put(key: String, value: String) = backing.put(key, value)
+            override suspend fun remove(key: String) = backing.remove(key)
+        }
+        val vm = viewModel(listPrefs = ChatListPrefsStore(gated))
+        vm.bind(gateway)
+        // User changes sort before the initial disk read resolves: must not wipe saved source/model.
+        vm.setSort(ChatSort.Messages)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(ChatSort.Messages, vm.state.value.sort)
+        assertEquals("telegram", vm.state.value.source)
+        assertEquals("model-a", vm.state.value.model)
+
+        // Fresh launch with a change to source before global prefs restore: must not wipe saved sort/pinsFirst.
+        val gate2 = CompletableDeferred<Unit>()
+        val gated2 = object : dev.hermeskotlin.core.storage.KeyValueStore {
+            override suspend fun get(key: String): String? {
+                gate2.await()
+                return backing.get(key)
+            }
+            override suspend fun put(key: String, value: String) = backing.put(key, value)
+            override suspend fun remove(key: String) = backing.remove(key)
+        }
+        val vm2 = viewModel(listPrefs = ChatListPrefsStore(gated2))
+        vm2.bind(gateway)
+        vm2.setSource("discord")
+        gate2.complete(Unit)
+        runCurrent()
+
+        assertEquals(ChatSort.Messages, vm2.state.value.sort)
+        assertEquals("discord", vm2.state.value.source)
+    }
+
+    @Test
+    fun cronSourceAndHideScheduledStayMutuallyExclusive() = runTest(dispatcher) {
+        val store = ChatListPrefsStore(InMemoryKeyValueStore())
+        val vm = viewModel(listPrefs = store)
+        vm.bind(gateway)
+        vm.setHideScheduled(true)
+        vm.setSource("cron")
+        runCurrent()
+
+        assertEquals("cron", vm.state.value.source)
+        assertFalse(vm.state.value.hideScheduled)
+
+        vm.setHideScheduled(true)
+        runCurrent()
+        assertNull(vm.state.value.source)
+        assertTrue(vm.state.value.hideScheduled)
+
+        // Picking cron before async restore resolves also clears saved hideScheduled on disk for the next launch.
+        val gate = CompletableDeferred<Unit>()
+        val backing = InMemoryKeyValueStore()
+        ChatListPrefsStore(backing).edit { it.copy(hideScheduled = true) }
+        val gated = object : dev.hermeskotlin.core.storage.KeyValueStore {
+            override suspend fun get(key: String): String? {
+                gate.await()
+                return backing.get(key)
+            }
+            override suspend fun put(key: String, value: String) = backing.put(key, value)
+            override suspend fun remove(key: String) = backing.remove(key)
+        }
+        val early = viewModel(listPrefs = ChatListPrefsStore(gated))
+        early.bind(gateway)
+        early.setSource("cron")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("cron", early.state.value.source)
+        assertFalse(early.state.value.hideScheduled)
+
+        val relaunched = viewModel(listPrefs = ChatListPrefsStore(backing))
+        relaunched.bind(gateway)
+        runCurrent()
+        assertEquals("cron", relaunched.state.value.source)
+        assertFalse(relaunched.state.value.hideScheduled)
     }
 
     @Test

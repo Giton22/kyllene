@@ -270,6 +270,7 @@
     <string name="connect_exposed">This address isn’t private and doesn’t use https://, so your password and chats would cross the internet unencrypted. Use https://, Tailscale or your own network instead.</string>
     <string name="connect_which_address">Which address do I use?</string>
     <string name="connect_behind_access">Behind Cloudflare Access?</string>
+    <string name="connect_behind_pangolin">Behind Pangolin?</string>
     <string name="connect_need_cert">Need a client certificate?</string>
     <string name="connect_continue">Continue to sign in</string>
     <string name="connect_back_to_gateway">Back to my gateway</string>
@@ -286,6 +287,11 @@
     <string name="connect_client_secret_detail">Stored encrypted on this phone, and sent only to this address.</string>
     <string name="connect_client_secret_detail_desktop">Stored encrypted on this computer, and sent only to this address.</string>
     <string name="connect_access_half_filled">Enter both the Client ID and the Client Secret, or neither.</string>
+    <string name="connect_pangolin_hint">If Pangolin protects this address, create a resource access token in Pangolin and enter its Token ID and Token Secret here.</string>
+    <string name="connect_pangolin_saved">A Pangolin access token is saved for this address</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Enter both the Token ID and the Token Secret, or neither.</string>
     <string name="connect_cert_demanded">This server asks for a client certificate before it talks. Pick the one it gave you, then test again.</string>
     <string name="connect_cert_hint">If a proxy in front of this address asks for a client certificate, pick it here so the test, the sign-in and the chat all present it.</string>
     <string name="connect_cert_kept">The key itself stays in the system store; only its name is kept, per gateway.</string>
@@ -371,6 +377,7 @@
     <string name="check_not_hermes_status">Something answered at %1$s (HTTP %2$s), but not a Hermes dashboard.</string>
     <string name="check_access_token_refused">Cloudflare Access turned down this gateway’s service token (HTTP %1$s).</string>
     <string name="check_access_blocked">Cloudflare Access stopped the request before it reached Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Invalid Pangolin access token (HTTP %1$s).</string>
     <string name="check_unreachable">Can’t reach %1$s: %2$s</string>
     <string name="check_fix_sign_in_again">Sign in again.</string>
     <string name="check_fix_sign_in_password_or_browser">Sign in again, with the dashboard password or in the browser.</string>
@@ -388,6 +395,7 @@
     <string name="check_fix_dashboard_port">Use the dashboard’s own port, 9119 by default. Behind a proxy, check that it forwards to the dashboard.</string>
     <string name="check_fix_check_access_token">Check the Client ID and Client Secret, and that the Access application has a Service Auth policy that includes this token.</string>
     <string name="check_fix_add_access_token">Add a Cloudflare Access service token for this gateway, and give the Access application a Service Auth policy that includes it.</string>
+    <string name="check_fix_check_pangolin_token">Check the Pangolin Token ID and Token Secret, and that the token allows access to this resource.</string>
     <string name="check_fix_loopback">This address points at this phone, not the server. Use the server’s local network or Tailscale address instead.</string>
     <string name="check_fix_tailscale">Turn on Tailscale on this phone, and check that the server is online in the same tailnet.</string>
     <string name="check_fix_https">Check that the domain points to the server, its certificate is valid, and the proxy forwards to the dashboard.</string>
