@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,11 +31,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.window.Dialog
+import kotlin.math.ceil
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
@@ -64,9 +69,130 @@ import org.jetbrains.compose.resources.stringResource
 internal class TranscriptPreview(val title: String, val content: @Composable () -> Unit)
 
 internal val LocalOpenTranscriptPreview = staticCompositionLocalOf<((TranscriptPreview) -> Unit)?> { null }
-internal val LocalTranscriptInlineBudget = staticCompositionLocalOf { 0.dp }
+internal val LocalTranscriptInlineBudget = compositionLocalOf { 0.dp }
+internal val LocalTranscriptContentWidth = compositionLocalOf { 0.dp }
 
 internal fun transcriptInlineBudget(viewport: Dp): Dp = viewport.coerceAtLeast(0.dp) * 0.4f
+
+/**
+ * Conservative lower bound on whether Markdown [text] rendered at [lineHeight]/[fontSize] inside
+ * [contentWidth] is guaranteed to exceed [budget]. Used to skip subcomposing and parsing obviously
+ * huge collapsed reasoning blocks while leaving short and borderline blocks to exact measurement.
+ */
+internal fun obviouslyExceedsInlineBudget(
+    text: String,
+    budget: Dp,
+    contentWidth: Dp,
+    lineHeight: TextUnit,
+    fontSize: TextUnit,
+    density: Density,
+): Boolean {
+    if (budget <= 0.dp || !lineHeight.isSpecified || !fontSize.isSpecified) return false
+    val lineHeightDp = with(density) { lineHeight.toDp() }
+    val fontSizeDp = with(density) { fontSize.toDp() }
+    if (lineHeightDp <= 0.dp || fontSizeDp <= 0.dp) return false
+    if (text.contains("<!--")) return false
+
+    // Match AdaptiveTranscriptDisclosure's 8 dp gap and 12 dp vertical box padding.
+    val bodyBudgetDp = (budget - 32.dp).coerceAtLeast(0.dp)
+    val neededLines = (bodyBudgetDp / lineHeightDp).toInt() + 1
+    // Require a 1.5x + 2-line safety margin so borderline blocks still measure exactly.
+    val safeLines = (neededLines * 3) / 2 + 2
+    val innerWidthDp = ((if (contentWidth > 0.dp) contentWidth else READING_WIDTH) - 24.dp).coerceAtLeast(1.dp)
+    // 0.25 em per visible letter/digit is far narrower than real glyphs and ignores spaces.
+    val maxCharsPerLine = ceil(innerWidthDp / (fontSizeDp * 0.25f)).toInt().coerceAtLeast(1)
+
+    var guaranteedLines = 0
+    var paraVisibleChars = 0
+    var inFence: Char? = null
+
+    fun flushParagraph() {
+        if (paraVisibleChars > 0) {
+            guaranteedLines += (paraVisibleChars - 1) / maxCharsPerLine + 1
+            paraVisibleChars = 0
+        }
+    }
+
+    for (line in text.lineSequence()) {
+        val trimmed = line.trim()
+        if (inFence == null) {
+            val fenceChar = when {
+                trimmed.startsWith("```") -> '`'
+                trimmed.startsWith("~~~") -> '~'
+                else -> null
+            }
+            if (fenceChar != null) {
+                flushParagraph()
+                if (guaranteedLines >= safeLines) return true
+                inFence = fenceChar
+                continue
+            }
+        } else {
+            if (trimmed.length >= 3 && trimmed.all { it == inFence }) {
+                inFence = null
+            } else {
+                // Code fences scroll horizontally by default, so each line guarantees 1 vertical line.
+                guaranteedLines++
+                if (guaranteedLines >= safeLines) return true
+            }
+            continue
+        }
+
+        if (trimmed.isEmpty()) {
+            flushParagraph()
+            if (guaranteedLines >= safeLines) return true
+            continue
+        }
+        // Reference link definitions and tables are left to exact measurement.
+        if ((trimmed.startsWith("[") && trimmed.contains("]:")) || trimmed.startsWith("|")) {
+            flushParagraph()
+            if (guaranteedLines >= safeLines) return true
+            continue
+        }
+        if (startsMarkdownBlock(trimmed)) {
+            flushParagraph()
+            if (guaranteedLines >= safeLines) return true
+        }
+        paraVisibleChars += countVisibleProseChars(trimmed)
+        val pendingLines = if (paraVisibleChars > 0) (paraVisibleChars - 1) / maxCharsPerLine + 1 else 0
+        if (guaranteedLines + pendingLines >= safeLines) return true
+    }
+    flushParagraph()
+    return guaranteedLines >= safeLines
+}
+
+private fun startsMarkdownBlock(trimmed: String): Boolean {
+    if (trimmed.startsWith("#")) return true
+    if (trimmed.length >= 2 && (trimmed[0] == '-' || trimmed[0] == '*' || trimmed[0] == '+') && trimmed[1] == ' ') return true
+    var i = 0
+    while (i < trimmed.length && trimmed[i].isDigit()) i++
+    return i > 0 && i + 1 < trimmed.length && (trimmed[i] == '.' || trimmed[i] == ')') && trimmed[i + 1] == ' '
+}
+
+/** Counts letters and digits outside markdown link destinations `](...)` and inline/display math `$...$`. */
+private fun countVisibleProseChars(line: String): Int {
+    var count = 0
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        if (ch == ']' && i + 1 < line.length && line[i + 1] == '(') {
+            val close = line.indexOf(')', i + 2)
+            if (close == -1) break
+            i = close + 1
+            continue
+        }
+        if (ch == '$') {
+            val double = i + 1 < line.length && line[i + 1] == '$'
+            val next = if (double) line.indexOf("$$", i + 2) else line.indexOf('$', i + 1)
+            if (next == -1) break
+            i = next + if (double) 2 else 1
+            continue
+        }
+        if (ch.isLetterOrDigit()) count++
+        i++
+    }
+    return count
+}
 
 @Composable
 internal fun AdaptiveTranscriptDisclosure(
@@ -74,11 +200,12 @@ internal fun AdaptiveTranscriptDisclosure(
     label: String,
     disclosureKey: String? = null,
     initiallyOpen: Boolean = false,
+    obviouslyOverBudget: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val openPreview = LocalOpenTranscriptPreview.current
     val budget = LocalTranscriptInlineBudget.current
-    var inline by rememberSaveable(disclosureKey) { mutableStateOf<Boolean?>(null) }
+    var inline by rememberSaveable(disclosureKey) { mutableStateOf<Boolean?>(if (initiallyOpen) null else false) }
     if (openPreview == null || budget <= 0.dp) {
         val expanded = inline ?: initiallyOpen
         Disclosure(icon, label, expanded, { inline = !expanded }, content = content)
@@ -86,6 +213,16 @@ internal fun AdaptiveTranscriptDisclosure(
     }
 
     val previewBody by rememberUpdatedState(content)
+    if (inline == false && obviouslyOverBudget) {
+        Disclosure(
+            icon,
+            label,
+            expanded = false,
+            onToggle = { openPreview(TranscriptPreview(label) { previewBody() }) },
+            opensPreview = true,
+        )
+        return
+    }
     SubcomposeLayout { constraints ->
         val gap = 8.dp.roundToPx()
         val threshold = budget.roundToPx()
