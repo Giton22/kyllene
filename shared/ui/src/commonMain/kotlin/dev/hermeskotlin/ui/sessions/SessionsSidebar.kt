@@ -1243,7 +1243,7 @@ fun SessionsSidebar(
                                     )
                                 }
                                 state.project != null && state.projectSessions == null -> item(key = "project-loading") { ListSkeleton() }
-                                state.listed.isEmpty() && shownThreads.isEmpty() -> item(key = "empty") {
+                                state.listed.isEmpty() && sections.threads.isEmpty() -> item(key = "empty") {
                                     ListNotice(
                                         stringResource(if (state.project != null) Res.string.sessions_empty_project else Res.string.sessions_empty),
                                     )
@@ -1851,7 +1851,7 @@ internal fun MainHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    BoxWithConstraints {
                         val profileMax = (maxWidth - 84.dp).coerceIn(36.dp, PROFILE_NAME_MAX_WIDTH)
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))

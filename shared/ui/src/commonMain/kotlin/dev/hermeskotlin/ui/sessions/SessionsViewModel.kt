@@ -273,14 +273,12 @@ class SessionsViewModel(
 
     fun setSource(source: String?) {
         editedSource = true
-        var clearedHideScheduled = false
+        val pickingCron = source == CRON_SOURCE
+        if (pickingCron) editedHideScheduled = true
         _state.update {
-            val clearHide = source == CRON_SOURCE && it.hideScheduled
-            clearedHideScheduled = clearHide
-            it.copy(source = source, hideScheduled = if (clearHide) false else it.hideScheduled)
+            it.copy(source = source, hideScheduled = if (pickingCron) false else it.hideScheduled)
         }
-        if (clearedHideScheduled) editedHideScheduled = true
-        saveListPrefs(saveHideScheduled = clearedHideScheduled, saveSource = true)
+        saveListPrefs(saveHideScheduled = pickingCron, saveSource = true)
     }
 
     fun setModel(model: String?) {

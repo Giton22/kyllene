@@ -1787,6 +1787,32 @@ class SessionsViewModelTest {
         runCurrent()
         assertNull(vm.state.value.source)
         assertTrue(vm.state.value.hideScheduled)
+
+        // Picking cron before async restore resolves also clears saved hideScheduled on disk for the next launch.
+        val gate = CompletableDeferred<Unit>()
+        val backing = InMemoryKeyValueStore()
+        ChatListPrefsStore(backing).edit { it.copy(hideScheduled = true) }
+        val gated = object : dev.hermeskotlin.core.storage.KeyValueStore {
+            override suspend fun get(key: String): String? {
+                gate.await()
+                return backing.get(key)
+            }
+            override suspend fun put(key: String, value: String) = backing.put(key, value)
+            override suspend fun remove(key: String) = backing.remove(key)
+        }
+        val early = viewModel(listPrefs = ChatListPrefsStore(gated))
+        early.bind(gateway)
+        early.setSource("cron")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("cron", early.state.value.source)
+        assertFalse(early.state.value.hideScheduled)
+
+        val relaunched = viewModel(listPrefs = ChatListPrefsStore(backing))
+        relaunched.bind(gateway)
+        runCurrent()
+        assertEquals("cron", relaunched.state.value.source)
+        assertFalse(relaunched.state.value.hideScheduled)
     }
 
     @Test
