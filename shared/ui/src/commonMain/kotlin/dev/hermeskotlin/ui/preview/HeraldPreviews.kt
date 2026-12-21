@@ -26,6 +26,7 @@ import dev.hermeskotlin.ui.connect.ClientCert
 import dev.hermeskotlin.ui.connect.ConnectUiState
 import dev.hermeskotlin.ui.connect.ConnectView
 import dev.hermeskotlin.ui.connect.ConnectionChecklist
+import dev.hermeskotlin.ui.connect.PangolinToken
 import dev.hermeskotlin.ui.signin.SignInMethods
 import dev.hermeskotlin.ui.signin.SignInUiState
 import dev.hermeskotlin.ui.signin.SignInView
@@ -1254,6 +1255,7 @@ private fun SampleConnect(result: ProbeResult, address: String = "hermes.example
         url = remember { TextFieldState(address) },
         state = ConnectUiState(result = result),
         access = AccessToken(remember { TextFieldState() }, remember { TextFieldState() }, saved = false, onForget = {}),
+        pangolin = PangolinToken(remember { TextFieldState() }, remember { TextFieldState() }, saved = false, onForget = {}),
         cert = ClientCert(alias = null, onPick = {}, onClear = {}),
         onTest = {},
         onContinue = {},

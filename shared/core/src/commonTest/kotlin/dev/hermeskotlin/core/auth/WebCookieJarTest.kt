@@ -5,6 +5,9 @@ import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
 import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN
+import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.client.engine.mock.MockEngine
@@ -98,6 +101,15 @@ class WebCookieJarTest {
         access.set("hermes.example.ts.net", AccessToken("id", "secret"))
 
         assertEquals(mapOf(CF_ACCESS_CLIENT_ID to "id", CF_ACCESS_CLIENT_SECRET to "secret"), jar().sessionFor(page, gateway).headers)
+        assertTrue(jar().sessionFor("http://hermes.example.ts.net/example-board", "http://hermes.example.ts.net").headers.isEmpty())
+        assertTrue(jar().sessionFor("https://other.ts.net/example-board", "https://other.ts.net").headers.isEmpty())
+    }
+
+    @Test
+    fun thePangolinAccessTokenGoesOverHttpsOnly() = runTest {
+        access.setPangolin("hermes.example.ts.net", PangolinAccessToken("p-id", "p-secret"))
+
+        assertEquals(mapOf(PANGOLIN_ACCESS_TOKEN_ID to "p-id", PANGOLIN_ACCESS_TOKEN to "p-secret"), jar().sessionFor(page, gateway).headers)
         assertTrue(jar().sessionFor("http://hermes.example.ts.net/example-board", "http://hermes.example.ts.net").headers.isEmpty())
         assertTrue(jar().sessionFor("https://other.ts.net/example-board", "https://other.ts.net").headers.isEmpty())
     }
