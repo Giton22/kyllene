@@ -397,6 +397,27 @@ class SessionsApiTest {
     }
 
     @Test
+    fun listDistinguishesMissingNullZeroAndPositiveMessageCount() = runTest {
+        val api = api {
+            respond(
+                """{"sessions":[
+                   {"id":"s1","message_count":4},
+                   {"id":"s2","message_count":0},
+                   {"id":"s3","message_count":null},
+                   {"id":"s4"}],
+                   "total":4,"limit":50,"offset":0}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        val rows = assertIs<ApiResult.Success<SessionPage>>(api.list(url)).value.sessions.associateBy { it.id }
+        assertEquals(4, rows.getValue("s1").messageCount)
+        assertEquals(0, rows.getValue("s2").messageCount)
+        assertNull(rows.getValue("s3").messageCount)
+        assertNull(rows.getValue("s4").messageCount)
+    }
+
+    @Test
     fun expiredSessionIsReported() = runTest {
         val api = api { respond("""{"detail":"Not authenticated"}""", HttpStatusCode.Unauthorized, json) }
         assertEquals(ApiResult.SessionExpired, api.delete(url, "s1"))

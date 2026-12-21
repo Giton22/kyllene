@@ -9,6 +9,7 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.ServerRequest
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.CRON_SOURCE
 import dev.hermeskotlin.core.sessions.LiveSession
 import dev.hermeskotlin.core.sessions.LiveSessions
 import dev.hermeskotlin.core.sessions.LiveStatus
@@ -49,7 +50,15 @@ data class WatchedChat(
     val profile: String? = null,
     internal val gateway: GatewayUrl? = null,
     val launchScope: Boolean = false,
-)
+    /** What started the chat, as the active list says ([LiveSession.source]). */
+    val source: String? = null,
+) {
+    /**
+     * A scheduled job's run. Its result goes where the job delivers it (the Inbox, a chat), so its turn ending
+     * isn't told here; an approval it waits on still is.
+     */
+    val scheduled: Boolean get() = source == CRON_SOURCE
+}
 
 /** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
 data class WatchedTurnEnd(val storedId: String, val title: String, val text: String?, val outcome: TurnOutcome, val error: String?)
@@ -64,7 +73,8 @@ data class WatchedTurnEnd(val storedId: String, val title: String, val text: Str
  * It never calls `session.close`, which would end the session for every client, and the gateway has no
  * way to detach one socket. So a chat stays watched until the socket closes, and at most [maxWatched] are
  * attached on one socket. Skipped: the open chat (it notifies for itself) and bot chats (bot messages
- * notify through `sessions.changed`).
+ * notify through `sessions.changed`). A scheduled job's run is attached for its requests, but its turn
+ * ending isn't told: that's the job's delivery, not a reply ([WatchedChat.scheduled]).
  *
  * An attached socket also keeps the session loaded: the gateway unloads a session only once no socket is
  * on it. So chats are attached only while [follow] is on, that is while something would notify for them;
@@ -257,6 +267,7 @@ class SessionWatcher(
                 title = row.title.ifBlank { previous?.title.orEmpty() },
                 profile = profile,
                 gateway = gateway,
+                source = row.source ?: previous?.source,
                 // The legacy active list includes every profile and does not identify each row's owner.
                 launchScope = client.sessionAuthority && profile == null,
             )
@@ -306,7 +317,7 @@ class SessionWatcher(
         if (running) _turnStarts.emit(storedId)
         // The list showed it running, but the turn ended before the attach: its end never reaches this socket.
         // The reply's text isn't at hand, so it's told without it.
-        else if (row.status.running) {
+        else if (row.status.running && _chats.value[storedId]?.scheduled != true) {
             val title = _chats.value[storedId]?.title ?: row.title
             _turnEnds.emit(WatchedTurnEnd(storedId, title, null, TurnOutcome.Complete, null))
         }
@@ -353,6 +364,7 @@ class SessionWatcher(
                     else -> TurnOutcome.Complete
                 }
                 val error = payload.string("error") ?: payload.string("failure_reason")
+                if (chat.scheduled) return
                 val title = _chats.value[chat.storedId]?.title ?: chat.title
                 _turnEnds.emit(WatchedTurnEnd(chat.storedId, title, payload.string("text").orEmpty(), outcome, error))
             }
