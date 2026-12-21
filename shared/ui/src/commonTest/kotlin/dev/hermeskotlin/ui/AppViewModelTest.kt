@@ -1770,4 +1770,29 @@ class AppViewModelTest {
         assertEquals("s2", moved.storedSessionId)
         assertEquals("Second", moved.title)
     }
+
+    @Test
+    fun openingPreferenceDoesNotSplitBotChatIdentityOrSkipDesktopRestore() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s1", "Scribe", bot = "scribe", botLabel = "Scribe"))
+        val vm = viewModel()
+        val restored = vm.awaitChat(home).target
+        assertEquals(isDesktop, restored.preferLocalRead)
+
+        val call = restored.copy(
+            draft = ComposeDraft(start = DraftStart.VoiceChat),
+            preferLocalRead = true,
+        )
+        assertTrue(vm.consumeCallNavigation(call))
+        assertFalse(vm.consumeCallNavigation(call.copy(preferLocalRead = false)))
+        val canonical = BotSession(id = "s1", resolvedId = "s1")
+        assertFalse(vm.shouldFollowBotChat(call, canonical))
+        assertFalse(vm.shouldFollowBotChat(call.copy(preferLocalRead = false), canonical))
+
+        vm.openBotChat(Bot(name = "scribe", displayName = "Scribe"), "s1", readUpTo = 1200.0, preferLocalRead = true)
+        val opened = assertIs<Route.Chat>(vm.route.value).target
+        assertTrue(opened.preferLocalRead)
+        assertEquals(1200.0, opened.readUpTo)
+    }
 }

@@ -36,6 +36,11 @@ data class SeenChats(
      * shared read watermark, so activity that writes no message (such as a subagent heartbeat) never marks it unread.
      */
     val messageCounts: Map<String, Int> = emptyMap(),
+    /**
+     * Gateway-clock timestamps read to the end on this device whose shared read update has not yet been
+     * confirmed by the gateway, cleared once the gateway confirms the read or the chat is marked unread.
+     */
+    val unconfirmedRead: Map<String, Double> = emptyMap(),
 ) {
 
     /**
@@ -172,7 +177,11 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
         read: Boolean = true,
         messageCount: Int? = null,
     ) = edit(key(gateway, profile)) { current ->
-        val leftRunning = if (running) current.leftRunning + sessionId else current.leftRunning - sessionId
+        val leftRunning = if (running) {
+            (current.leftRunning - sessionId + sessionId).toList().takeLast(MAX_REMEMBERED).toSet()
+        } else {
+            current.leftRunning - sessionId
+        }
         val previous = current.chats[sessionId]
         val newer = (previous ?: Double.MIN_VALUE) < at
         // The oldest entries go first; anything dropped counts as read up to `since`, which is fine.
@@ -200,10 +209,60 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
         else prunedCounts.entries.toList().takeLast(MAX_REMEMBERED).associate { it.key to it.value }
         current.copy(
             chats = chats,
-            leftRunning = leftRunning.filterTo(mutableSetOf()) { it in chats },
+            leftRunning = leftRunning,
             markedUnread = if (read) current.markedUnread - sessionId else current.markedUnread,
             messageCounts = messageCounts,
         )
+    }
+
+    /**
+     * Records whether a turn was [running] when the user left [sessionId], without recording a read or
+     * advancing the last look.
+     */
+    suspend fun markLeftRunning(
+        gateway: GatewayUrl,
+        sessionId: String,
+        running: Boolean,
+        profile: String? = null,
+    ) = edit(key(gateway, profile)) { current ->
+        val leftRunning = if (running) {
+            (current.leftRunning - sessionId + sessionId).toList().takeLast(MAX_REMEMBERED).toSet()
+        } else {
+            current.leftRunning - sessionId
+        }
+        current.copy(leftRunning = leftRunning)
+    }
+
+    /**
+     * Records a gateway-clock timestamp [at] read to the end on this device while the shared read update is
+     * pending or failed, so reopening the same chat does not jump back to a lagging positive watermark.
+     */
+    suspend fun recordUnconfirmedRead(
+        gateway: GatewayUrl,
+        sessionId: String,
+        at: Double,
+        profile: String? = null,
+    ) = edit(key(gateway, profile)) { current ->
+        if (!at.isFinite() || at <= 0) return@edit current
+        val existing = current.unconfirmedRead[sessionId]
+        if (existing != null && existing >= at) return@edit current
+        val updated = (current.unconfirmedRead - sessionId + (sessionId to at)).entries.toList().takeLast(MAX_REMEMBERED)
+        current.copy(unconfirmedRead = updated.associate { it.key to it.value })
+    }
+
+    /**
+     * Clears an unconfirmed local read for [sessionId] once the gateway has confirmed reading up to at least
+     * [upTo] (or unconditionally when [upTo] is null).
+     */
+    suspend fun confirmRead(
+        gateway: GatewayUrl,
+        sessionId: String,
+        upTo: Double? = null,
+        profile: String? = null,
+    ) = edit(key(gateway, profile)) { current ->
+        val existing = current.unconfirmedRead[sessionId] ?: return@edit current
+        if (upTo != null && existing > upTo) return@edit current
+        current.copy(unconfirmedRead = current.unconfirmedRead - sessionId)
     }
 
     /**
@@ -216,7 +275,10 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
             val markedAt = readAt?.takeIf { it.isFinite() && it > 0 } ?: -1.0
             // Past the limit the oldest marks go first; those chats go back to what their activity says.
             val marks = (current.markedUnread - sessionId + (sessionId to markedAt)).entries.toList().takeLast(MAX_REMEMBERED)
-            current.copy(markedUnread = marks.associate { it.key to it.value })
+            current.copy(
+                markedUnread = marks.associate { it.key to it.value },
+                unconfirmedRead = current.unconfirmedRead - sessionId,
+            )
         }
 
     /**
@@ -231,6 +293,7 @@ class SeenStore(private val store: KeyValueStore, private val now: () -> Double)
                 leftRunning = if (sessionId in before.leftRunning) current.leftRunning + sessionId else current.leftRunning - sessionId,
                 markedUnread = current.markedUnread.like(before.markedUnread),
                 messageCounts = current.messageCounts.like(before.messageCounts),
+                unconfirmedRead = current.unconfirmedRead.like(before.unconfirmedRead),
             )
         }
 
