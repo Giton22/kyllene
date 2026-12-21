@@ -446,7 +446,7 @@ internal fun ReplyFile(
             if (!item.isImage && item.onGateway && files != null) actions.openFile?.let { open ->
                 IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app_named, item.name), onClick = {
                     // Fetch the current file through the profile bound to this transcript.
-                    withBytes(fetch = { files.download(GatewayFile(item.gatewayPath)) }) { bytes, name ->
+                    withBytes(fetch = { openCardDownload(files, item.gatewayPath, download) }) { bytes, name ->
                         open(bytes, name)?.let(notify)
                     }
                 })
@@ -742,3 +742,12 @@ private const val INLINE_EDGE = 1280
 
 /** Long edge in the viewer, enough to zoom into text. */
 private const val VIEWER_EDGE = 3072
+
+internal suspend fun openCardDownload(
+    files: WidgetFiles,
+    path: String,
+    previewDownload: (suspend () -> FileDownload)?,
+): FileDownload = fileActionDownload {
+    // A preview already resolved its link. A MEDIA path is literal, including any percent escapes.
+    previewDownload?.invoke() ?: files.download(GatewayFile(path))
+}

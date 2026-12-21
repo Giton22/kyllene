@@ -346,7 +346,7 @@ internal fun FileViewerPage(
             value = load(file)
             return@produceState
         }
-        val got = download(file)
+        val got = fileActionDownload { download(file) }
         if (got is FileDownload.Failed) {
             value = FileLoad.Failed(got.problem)
             return@produceState
@@ -384,7 +384,7 @@ internal fun FileViewerPage(
         busy = true
         scope.launch {
             try {
-                when (val result = fetched?.let { FileDownload.Ready(it) } ?: download(file)) {
+                when (val result = fetched?.let { FileDownload.Ready(it) } ?: fileActionDownload { download(file) }) {
                     is FileDownload.Ready -> action(result.bytes)
                     is FileDownload.Failed -> notice = Notice(getString(Res.string.chat_file_get_failed, file.name, fileProblemWords(result.problem)), error = true)
                 }
@@ -892,4 +892,13 @@ internal fun formatBytes(bytes: Long): String {
     }
     val shown = if (value < 10) ((value * 10).toLong() / 10.0).toString().removeSuffix(".0") else value.toLong().toString()
     return "$shown ${units[unit]}"
+}
+
+// The connection can fail before the gateway returns a response to classify.
+internal suspend fun fileActionDownload(fetch: suspend () -> FileDownload): FileDownload = try {
+    fetch()
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    FileDownload.Failed(FileProblem.Unreachable)
 }
