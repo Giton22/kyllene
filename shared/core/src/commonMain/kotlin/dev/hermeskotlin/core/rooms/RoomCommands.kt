@@ -51,12 +51,15 @@ sealed interface RoomCommand {
          * `all` or `everyone`; null when it names no one the room knows.
          */
         private fun namedMembers(arg: String, members: List<RoomMember>): List<RoomMember>? {
-            val words = arg.split(WHITESPACE).map { it.removePrefix("@").lowercase() }.filter { it.isNotEmpty() }
+            val words = arg.split(WHITESPACE)
+                .map { it.removePrefix("@").trimEnd { ch -> ch in TRAILING_PUNCTUATION }.lowercase() }
+                .filter { it.isNotEmpty() }
             if (words.any { it == "all" || it == "everyone" }) return members.filter { it.memberId != null }
             return members.filter { member -> member.memberId != null && member.handle?.lowercase() in words }.ifEmpty { null }
         }
 
         private val WHITESPACE = Regex("\\s+")
+        private const val TRAILING_PUNCTUATION = ",.;:!?)"
     }
 }
 
@@ -72,7 +75,8 @@ sealed interface RoomTurn {
 
 /** Where [member] stands, from who the room still waits on ([waitingFor]) and whether its driver is [working]. */
 fun roomTurn(member: RoomMember, waiting: List<RoomMember>, working: Boolean): RoomTurn {
-    val index = waiting.indexOfFirst { it.memberId == member.memberId }
+    val id = member.memberId ?: return RoomTurn.Idle
+    val index = waiting.indexOfFirst { it.memberId == id }
     return when {
         index < 0 || !working -> RoomTurn.Idle
         index == 0 -> RoomTurn.Replying
@@ -80,15 +84,15 @@ fun roomTurn(member: RoomMember, waiting: List<RoomMember>, working: Boolean): R
     }
 }
 
-/** How [member]'s latest turn in the read part of the log ended: its time, and the gateway's reason when it failed. */
-data class RoomLastTurn(val at: Double?, val failed: Boolean, val error: String?)
+/** How [member]'s latest turn in the read part of the log ended, and the gateway's reason when it failed. */
+data class RoomLastTurn(val failed: Boolean, val error: String?)
 
 /** [member]'s latest message or turn ending in [events], or null when the read part of the log has none. */
 fun lastTurn(events: List<RoomEvent>, member: RoomMember): RoomLastTurn? {
-    val last = events.lastOrNull { it.kind in TURN_ENDS && it.payload.payloadText("member_id") == member.memberId } ?: return null
+    val id = member.memberId ?: return null
+    val last = events.lastOrNull { it.kind in TURN_ENDS && it.payload.payloadText("member_id") == id } ?: return null
     val failed = last.kind == "turn.failed"
     return RoomLastTurn(
-        at = last.createdAt.takeIf { it > 0 },
         failed = failed,
         error = last.payload.payloadText("error")?.takeIf { failed && it.isNotBlank() },
     )
@@ -108,24 +112,26 @@ data class RoomUsage(
     val inputTokens: Long,
     val outputTokens: Long,
     val cacheReadTokens: Long,
-    val reasoningTokens: Long,
-    val apiCalls: Long,
-    /** Null when the gateway has no price for the model. */
+    /** Null when the gateway has no price for the model or the model is included in a subscription. */
     val costUsd: Double?,
     val costIsEstimate: Boolean,
+    val costIncluded: Boolean = false,
     val model: String?,
 ) {
     companion object {
-        fun of(totals: SessionTotals): RoomUsage = RoomUsage(
-            inputTokens = totals.inputTokens ?: 0,
-            outputTokens = totals.outputTokens ?: 0,
-            cacheReadTokens = totals.cacheReadTokens ?: 0,
-            reasoningTokens = totals.reasoningTokens ?: 0,
-            apiCalls = totals.apiCalls ?: 0,
-            costUsd = totals.costUsd?.takeIf { it.isFinite() && it >= 0 },
-            costIsEstimate = totals.costIsEstimate,
-            model = totals.model?.takeIf(String::isNotBlank),
-        )
+        fun of(totals: SessionTotals): RoomUsage {
+            val included = totals.costStatus == "included"
+            val unpriced = totals.costStatus == "unknown" || included
+            return RoomUsage(
+                inputTokens = totals.inputTokens ?: 0,
+                outputTokens = totals.outputTokens ?: 0,
+                cacheReadTokens = totals.cacheReadTokens ?: 0,
+                costUsd = if (unpriced) null else totals.costUsd?.takeIf { it.isFinite() && it >= 0 },
+                costIsEstimate = totals.costIsEstimate,
+                costIncluded = included,
+                model = totals.model?.takeIf(String::isNotBlank),
+            )
+        }
     }
 }
 

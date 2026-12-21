@@ -30,6 +30,7 @@ import dev.hermeskotlin.core.rooms.roomTurn
 import dev.hermeskotlin.core.rooms.rosterOf
 import dev.hermeskotlin.core.rooms.estimateContextTokens
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.rooms.isUnread
 import dev.hermeskotlin.core.rooms.mergeRoomEvents
@@ -428,7 +429,15 @@ class RoomsViewModel(
         if (text.isEmpty() && open.attachments.isEmpty()) return
         if (open.attachments.isEmpty() && !open.attachmentRetry) {
             when (val command = RoomCommand.parse(text, open.room.members)) {
-                is RoomCommand.Status -> return showStatus(command.members).also { composer.clearText() }
+                is RoomCommand.Status -> {
+                    if (command.members.isEmpty()) {
+                        _opened.update { it?.copy(notice = words(Res.string.rooms_no_members)) }
+                    } else {
+                        composer.clearText()
+                        showStatus(command.members)
+                    }
+                    return
+                }
                 is RoomCommand.Model -> {
                     val member = command.member
                     if (member == null) {
@@ -599,7 +608,7 @@ class RoomsViewModel(
     private fun <T> ApiResult<T>.orThrow(): T = when (this) {
         is ApiResult.Success -> value
         is ApiResult.Failed -> throw RpcException(status, message)
-        else -> throw RpcException(0, "")
+        else -> throw RpcException(0, errorMessage.orEmpty())
     }
 
     /** [status] brought up to the room as now read: each member's turn, what waits on the user for it, its last turn. */
@@ -755,12 +764,13 @@ class RoomsViewModel(
         // Said in the room, where the user is: the sidebar's own "Making the room…" may be out of sight.
         _opened.update { it?.copy(notice = words(Res.string.rooms_making)) }
         val url = gateway.value
+        val generation = openGeneration
         makeRoom(room.name, roster, onFailed = { message ->
             if (gateway.value == url) say(room.roomId, message)
         }) { made ->
-            // Opened only from where it was asked: not after a switch of gateway, or with another room opened meanwhile.
-            val current = _opened.value?.room?.roomId
-            if (gateway.value == url && (current == null || current == room.roomId)) open(made)
+            // Opened only while the user is still in the room that asked for /new: not after closing it,
+            // opening another room, or switching gateway.
+            if (gateway.value == url && openGeneration == generation && _opened.value?.room?.roomId == room.roomId) open(made)
         }
     }
 
@@ -770,6 +780,7 @@ class RoomsViewModel(
      */
     private fun makeRoom(name: String, roster: List<RoomMemberInput>, onFailed: (Words) -> Unit, onCreated: (Room) -> Unit) {
         if (_state.value.busy != null) return
+        val url = gateway.value
         val ask = name to roster
         val roomId = unansweredCreate?.takeIf { it.first == ask }?.second ?: newId("room")
         unansweredCreate = ask to roomId
@@ -777,15 +788,17 @@ class RoomsViewModel(
         viewModelScope.launch {
             try {
                 val room = api.create(roomId = roomId, name = ask.first, members = roster)
-                unansweredCreate = null
+                if (gateway.value != url) return@launch
+                if (unansweredCreate?.second == roomId) unansweredCreate = null
                 readRooms()
+                if (gateway.value != url) return@launch
                 onCreated(room)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                onFailed(wordsThen(Res.string.rooms_create_failed, e.message))
+                if (gateway.value == url) onFailed(wordsThen(Res.string.rooms_create_failed, e.message))
             } finally {
-                _state.update { it.copy(busy = null) }
+                if (gateway.value == url) _state.update { it.copy(busy = null) }
             }
         }
     }

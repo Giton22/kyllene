@@ -119,7 +119,12 @@ class RoomsViewModelTest {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
-            respond(rest(request.url) ?: """{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
+            val body = rest(request.url)
+            if (body != null && body.startsWith("500:")) {
+                respond(body.removePrefix("500:"), HttpStatusCode.InternalServerError, json)
+            } else {
+                respond(body ?: """{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
+            }
         }
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
         val client = createHttpClient(MockEngine(config), cookies)
@@ -1370,6 +1375,115 @@ class RoomsViewModelTest {
             vm.send()
             val open = vm.opened.first { it?.notice?.mentions("Too many rooms") == true }!!
             assertEquals("a", open.room.roomId)
+        } finally { vm.close(); vm.setVisible(false) }
+    }
+
+    @Test
+    fun newDoesNotHijackTheScreenAfterTheRoomWasClosed() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p ->
+            when (m) {
+                "groups.create" -> {
+                    gate.await()
+                    """{"room":{"room_id":"${p["room_id"]!!.jsonPrimitive.content}","name":"Room A","members":${p["members"]}}}"""
+                }
+                else -> twoMemberRoom(m, p) ?: "{}"
+            }
+        }
+        val vm = twoMemberVm(socket) { null }
+        try {
+            vm.composer.setTextAndPlaceCursorAtEnd("/new")
+            vm.send()
+            // User leaves the room (for a chat, call, or Desktop room) while groups.create is still in flight.
+            vm.close()
+            gate.complete(Unit)
+            vm.state.first { it.busy == null }
+            assertEquals(null, vm.opened.value)
+        } finally { vm.close(); vm.setVisible(false) }
+    }
+
+    @Test
+    fun newOnAnotherGatewayDoesNotClearTheCurrentGatewaysBusyCreate() = runTest(dispatcher) {
+        val gateA = CompletableDeferred<Unit>()
+        val gateB = CompletableDeferred<Unit>()
+        var calls = 0
+        val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p ->
+            when (m) {
+                "groups.create" -> {
+                    if (calls++ == 0) gateA.await() else gateB.await()
+                    """{"room":{"room_id":"${p["room_id"]!!.jsonPrimitive.content}","name":"Room A","members":${p["members"]}}}"""
+                }
+                else -> twoMemberRoom(m, p) ?: "{}"
+            }
+        }
+        val vm = twoMemberVm(socket) { null }
+        try {
+            vm.composer.setTextAndPlaceCursorAtEnd("/new")
+            vm.send()
+            // Switch to Gateway B and start a create there while Gateway A's create is still in flight.
+            vm.bind(SavedGateway("https://other.example.ts.net").gatewayUrl)
+            vm.createRoom("Other", listOf(Bot(name = "ops"), Bot(name = "scribe"))) {}
+            assertNotNull(vm.state.value.busy)
+
+            // Gateway A's create finishes late: must not clear Gateway B's busy state.
+            gateA.complete(Unit)
+            runCurrent()
+            assertNotNull(vm.state.value.busy)
+
+            gateB.complete(Unit)
+            vm.state.first { it.busy == null }
+        } finally { vm.close(); vm.setVisible(false) }
+    }
+
+    @Test
+    fun statusOnARoomWithNoMembersShowsANoticeInsteadOfAnEmptyCard() = runTest(dispatcher) {
+        val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p -> quietRoom(m, p) ?: "{}" }
+        val vm = viewModel(socket)
+        try {
+            vm.bind(gateway.gatewayUrl)
+            vm.open(roomA)
+            vm.opened.first { it?.loading == false }
+            vm.composer.setTextAndPlaceCursorAtEnd("/status")
+            vm.send()
+            val open = vm.opened.value!!
+            assertEquals(null, open.status)
+            assertNotNull(open.notice)
+        } finally { vm.close() }
+    }
+
+    @Test
+    fun statusPreservesTheReasonWhenTheGatewayReturnsAServerError() = runTest(dispatcher) {
+        val rest: (Url) -> String? = { url ->
+            if (url.encodedPath == "/api/sessions/s1") """500:{"detail":"database locked"}""" else null
+        }
+        val vm = twoMemberVm(RoomsGateway(CoroutineScope(dispatcher)) { m, p -> twoMemberRoom(m, p) ?: "{}" }, rest)
+        try {
+            vm.composer.setTextAndPlaceCursorAtEnd("/status @ops")
+            vm.send()
+            val row = vm.opened.first { open -> open?.status?.none { it.usageLoading } == true }!!.status!!.single()
+            assertEquals(null, row.usage)
+            assertTrue(row.usageError?.mentions("database locked") == true, "Expected server error reason in ${row.usageError}")
+        } finally { vm.close(); vm.setVisible(false) }
+    }
+
+    @Test
+    fun lateStatusReadAfterClosingTheRoomIsDropped() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val socket = RoomsGateway(CoroutineScope(dispatcher)) { m, p ->
+            if (m == "session.list") gate.await()
+            twoMemberRoom(m, p) ?: "{}"
+        }
+        val vm = twoMemberVm(socket, sessionsRest(mutableListOf()))
+        try {
+            vm.composer.setTextAndPlaceCursorAtEnd("/status @ops")
+            vm.send()
+            assertNotNull(vm.opened.value?.status)
+            vm.close()
+            vm.open(roomB)
+            vm.opened.first { it?.room?.roomId == "b" && !it.loading }
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(null, vm.opened.value?.status)
         } finally { vm.close(); vm.setVisible(false) }
     }
 }

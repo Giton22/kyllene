@@ -26,11 +26,14 @@ class RoomCommandsTest {
         assertEquals(RoomCommand.Status(listOf(ops, scribe)), RoomCommand.parse("/status @everyone", members))
         // A name the room doesn't know is no one: everyone, as the room's own @ rule has it.
         assertEquals(RoomCommand.Status(listOf(ops, scribe)), RoomCommand.parse("/status @nobody", members))
+        // Trailing punctuation after a handle still matches that member.
+        assertEquals(RoomCommand.Status(listOf(ops, scribe)), RoomCommand.parse("/status @ops, @scribe", members))
     }
 
     @Test
     fun modelTakesExactlyOneMember() {
         assertEquals(RoomCommand.Model(ops), RoomCommand.parse("/model @ops", members))
+        assertEquals(RoomCommand.Model(ops), RoomCommand.parse("/model @ops,", members))
         assertEquals(RoomCommand.Model(null), RoomCommand.parse("/model", members))
         assertEquals(RoomCommand.Model(null), RoomCommand.parse("/model @ops @scribe", members))
         assertEquals(RoomCommand.Model(null), RoomCommand.parse("/model @all", members))
@@ -52,16 +55,23 @@ class RoomCommandsTest {
 
     @Test
     fun usageReadsTheRowWithMissingCountsAsZero() {
-        val usage = RoomUsage.of(SessionTotals(inputTokens = null, outputTokens = 3, reasoningTokens = 4, actualCostUsd = 1.0, model = "m"))
+        val usage = RoomUsage.of(SessionTotals(inputTokens = null, outputTokens = 3, actualCostUsd = 1.0, model = "m"))
         assertEquals(0, usage.inputTokens)
         assertEquals(3, usage.outputTokens)
-        assertEquals(4, usage.reasoningTokens)
         assertEquals(1.0, usage.costUsd)
         assertFalse(usage.costIsEstimate)
+        assertFalse(usage.costIncluded)
         assertEquals("m", usage.model)
         assertTrue(RoomUsage.of(SessionTotals(estimatedCostUsd = 0.5)).costIsEstimate)
         assertNull(RoomUsage.of(SessionTotals(inputTokens = 1, model = " ")).model)
         assertNull(RoomUsage.of(SessionTotals(inputTokens = 1)).costUsd)
+        // Unpriced or subscription-included rows must not show "$0.00".
+        val unknown = RoomUsage.of(SessionTotals(estimatedCostUsd = 0.0, costStatus = "unknown"))
+        assertNull(unknown.costUsd)
+        assertFalse(unknown.costIncluded)
+        val included = RoomUsage.of(SessionTotals(estimatedCostUsd = 0.0, costStatus = "included"))
+        assertNull(included.costUsd)
+        assertTrue(included.costIncluded)
     }
 
     @Test
@@ -70,23 +80,29 @@ class RoomCommandsTest {
         assertEquals(RoomTurn.Queued(1), roomTurn(scribe, listOf(ops, scribe), working = true))
         assertEquals(RoomTurn.Idle, roomTurn(scribe, listOf(ops), working = true))
         assertEquals(RoomTurn.Idle, roomTurn(ops, listOf(ops), working = false))
+        assertEquals(RoomTurn.Idle, roomTurn(legacy, listOf(legacy), working = true))
     }
 
     @Test
     fun theLastTurnSaysWhyItFailed() {
-        fun event(seq: Int, kind: String, member: String, error: String? = null) = RoomEvent(
+        fun event(seq: Int, kind: String, member: String?, error: String? = null) = RoomEvent(
             "a", seq, "e$seq", kind, RoomActor("system", "g"),
             JsonObject(buildMap {
-                put("member_id", JsonPrimitive(member))
+                member?.let { put("member_id", JsonPrimitive(it)) }
                 error?.let { put("error", JsonPrimitive(it)) }
             }),
             createdAt = seq.toDouble(),
         )
-        val events = listOf(event(1, "turn.failed", "ops", "Rate limited"), event(2, "message.member", "scribe"))
-        assertEquals(RoomLastTurn(1.0, failed = true, error = "Rate limited"), lastTurn(events, ops))
-        assertEquals(RoomLastTurn(2.0, failed = false, error = null), lastTurn(events, scribe))
-        assertNull(lastTurn(events + event(3, "turn.failed", "ops", "  "), legacy))
-        assertEquals(RoomLastTurn(3.0, failed = true, error = null), lastTurn(events + event(3, "turn.failed", "ops", "  "), ops))
+        val events = listOf(
+            event(1, "turn.failed", "ops", "Rate limited"),
+            event(2, "message.member", "scribe"),
+            // Room-level cancel without a member_id must not match a legacy member whose memberId is null.
+            event(3, "turn.cancelled", null),
+        )
+        assertEquals(RoomLastTurn(failed = true, error = "Rate limited"), lastTurn(events, ops))
+        assertEquals(RoomLastTurn(failed = false, error = null), lastTurn(events, scribe))
+        assertNull(lastTurn(events, legacy))
+        assertEquals(RoomLastTurn(failed = true, error = null), lastTurn(events + event(4, "turn.failed", "ops", "  "), ops))
     }
 
     @Test

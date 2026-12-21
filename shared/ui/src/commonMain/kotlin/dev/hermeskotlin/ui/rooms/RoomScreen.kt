@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,7 +45,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import dev.hermeskotlin.ui.chat.ComposerKey
 import dev.hermeskotlin.ui.chat.ContinueLists
@@ -94,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.graphics.lerp
@@ -245,74 +249,81 @@ internal fun RoomView(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(Modifier.widthIn(max = 760.dp).fillMaxSize().imePadding()) {
-            val members = room.room.members
-            TopBar(
-                // A room opened from a notification without its name has none until the first read.
-                title = room.room.name.ifBlank { stringResource(Res.string.rooms_room) },
-                titleFace = members.takeIf { it.isNotEmpty() }?.let { { RoomFaces(it, faces, size = 20.dp, max = 3) } },
-                // Who's in it, unless the room waits on the user.
-                status = when {
-                    room.pendingActions.isNotEmpty() -> BarStatus(stringResource(Res.string.rooms_waiting_on_you), StatusTone.Waiting)
-                    members.isNotEmpty() -> BarStatus(members.joinToString(", ") { it.label }, StatusTone.Neutral)
-                    else -> null
-                },
-                onOpenSidebar = onOpenSidebar,
-                onNewChat = null,
-                onOpenMenu = null,
-                trailing = {
-                    var menuOpen by remember { mutableStateOf(false) }
-                    val options = stringResource(Res.string.rooms_options)
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onExpandedChange = { menuOpen = it },
-                        items = {
-                            RoomMenuActions(
-                                onRename = { menuOpen = false; ask = RoomAsk.Rename(room.room) },
-                                onDelete = { menuOpen = false; ask = RoomAsk.Delete(room.room) },
-                            )
-                        },
-                    ) {
-                        BarButton(Lucide.Ellipsis, options, onClick = { menuOpen = true })
+        BoxWithConstraints(Modifier.widthIn(max = 760.dp).fillMaxSize().imePadding()) {
+            val statusMaxHeight = (maxHeight - 260.dp - if (room.notice != null) 56.dp else 0.dp).coerceIn(56.dp, 220.dp)
+            Column(Modifier.fillMaxSize()) {
+                val members = room.room.members
+                TopBar(
+                    // A room opened from a notification without its name has none until the first read.
+                    title = room.room.name.ifBlank { stringResource(Res.string.rooms_room) },
+                    titleFace = members.takeIf { it.isNotEmpty() }?.let { { RoomFaces(it, faces, size = 20.dp, max = 3) } },
+                    // Who's in it, unless the room waits on the user.
+                    status = when {
+                        room.pendingActions.isNotEmpty() -> BarStatus(stringResource(Res.string.rooms_waiting_on_you), StatusTone.Waiting)
+                        members.isNotEmpty() -> BarStatus(members.joinToString(", ") { it.label }, StatusTone.Neutral)
+                        else -> null
+                    },
+                    onOpenSidebar = onOpenSidebar,
+                    onNewChat = null,
+                    onOpenMenu = null,
+                    trailing = {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        val options = stringResource(Res.string.rooms_options)
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onExpandedChange = { menuOpen = it },
+                            items = {
+                                RoomMenuActions(
+                                    onRename = { menuOpen = false; ask = RoomAsk.Rename(room.room) },
+                                    onDelete = { menuOpen = false; ask = RoomAsk.Delete(room.room) },
+                                )
+                            },
+                        ) {
+                            BarButton(Lucide.Ellipsis, options, onClick = { menuOpen = true })
+                        }
+                        BarButton(Lucide.X, stringResource(Res.string.rooms_close), onClick = onBack)
+                    },
+                )
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    // One transcript per room: another room's place and first jump don't carry over to this one.
+                    key(room.room.roomId) {
+                        Transcript(room, faces, onLoadEarlier = viewModel::loadEarlier, onOpenFile = onOpenFile)
                     }
-                    BarButton(Lucide.X, stringResource(Res.string.rooms_close), onClick = onBack)
-                },
-            )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                // One transcript per room: another room's place and first jump don't carry over to this one.
-                key(room.room.roomId) {
-                    Transcript(room, faces, onLoadEarlier = viewModel::loadEarlier, onOpenFile = onOpenFile)
                 }
-            }
-            // A failed read in full, above whatever waits on the user; the loop keeps trying.
-            room.error?.let { ListNotice(it.text()) }
-            PendingActions(room, onApprove = viewModel::approve, onRetry = viewModel::retry)
-            if (room.working && room.pendingActions.isEmpty()) {
-                Row(
-                    Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Spinner(Modifier.size(14.dp))
-                    // Who's replying to the user's message; past its first round, bots answering each other.
-                    Text(
-                        waitingLine(room.waiting) ?: stringResource(Res.string.rooms_talking_it_over),
-                        style = Theme[typography][caption],
-                        color = Theme[colors][textTertiary],
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                // A failed read in full, above whatever waits on the user; the loop keeps trying.
+                room.error?.let { ListNotice(it.text()) }
+                PendingActions(room, onApprove = viewModel::approve, onRetry = viewModel::retry)
+                if (room.working && room.pendingActions.isEmpty()) {
+                    Row(
+                        Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spinner(Modifier.size(14.dp))
+                        // Who's replying to the user's message; past its first round, bots answering each other.
+                        Text(
+                            waitingLine(room.waiting) ?: stringResource(Res.string.rooms_talking_it_over),
+                            style = Theme[typography][caption],
+                            color = Theme[colors][textTertiary],
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                room.notice?.let { message ->
+                    MessageBanner(
+                        message.text(),
+                        onDismiss = viewModel::dismissRoomNotice,
+                        modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
+                room.status?.let { rows -> StatusCard(rows, faces, onClose = viewModel::closeStatus, maxListHeight = statusMaxHeight) }
+                val mentions = rememberRoomMentions(room, viewModel, faces)
+                val commands = rememberRoomCommands(room, viewModel)
+                RoomMentions(room, mentions)
+                RoomCommands(room, commands)
+                RoomComposer(room, viewModel, mentions, commands, keysEnabled)
             }
-            room.status?.let { rows -> StatusCard(rows, faces, onClose = viewModel::closeStatus) }
-            val mentions = rememberRoomMentions(room, viewModel, faces)
-            val commands = rememberRoomCommands(room, viewModel)
-            RoomMentions(room, mentions)
-            RoomCommands(room, commands)
-            RoomComposer(room, viewModel, mentions, commands, keysEnabled)
-        }
-        room.notice?.let { message ->
-            MessageBanner(message.text(), onDismiss = viewModel::dismissRoomNotice, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 120.dp))
         }
     }
 }
@@ -794,7 +805,13 @@ private fun RoomCommands(room: OpenRoom, commands: RoomCommandList) {
         // Kept through the fade-out, so the list doesn't empty before it leaves.
         var shown by remember { mutableStateOf(choices) }
         if (choices.isNotEmpty()) shown = choices
-        SlashSuggestions(shown, hazeState = null, marked = if (isDesktop) commands.marked.coerceAtLeast(0) else -1, onPick = commands::pick)
+        SlashSuggestions(
+            shown,
+            hazeState = null,
+            marked = if (isDesktop) commands.marked else -1,
+            onPick = commands::pick,
+            onMark = if (isDesktop) ({ commands.marked = it }) else null,
+        )
     }
 }
 
@@ -809,6 +826,8 @@ private class RoomCommandList(val choices: List<SlashSuggestion>, private val pi
         if (choices.isEmpty()) return false
         suggestionStep(event)?.let { step -> return true.also { marked = moveHighlight(marked, step, choices.size) } }
         if (!isPickKey(event)) return false
+        // Enter takes a `/` suggestion only once one is marked, so Enter still sends `/status` or `/new`; Tab takes the first too.
+        if (marked !in choices.indices && event.key != Key.Tab) return false
         pick(choices[marked.coerceIn(choices.indices)])
         return true
     }
@@ -844,7 +863,7 @@ private val ROOM_COMMAND_NAME = Regex("/[A-Za-z]*")
  * model, and what its turns in this room have used. Scrolls within a short window's height.
  */
 @Composable
-private fun StatusCard(rows: List<RoomMemberStatus>, faces: BotFaces, onClose: () -> Unit) {
+private fun StatusCard(rows: List<RoomMemberStatus>, faces: BotFaces, onClose: () -> Unit, maxListHeight: Dp = 220.dp) {
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), elevated = true) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -857,7 +876,7 @@ private fun StatusCard(rows: List<RoomMemberStatus>, faces: BotFaces, onClose: (
                 BarButton(Lucide.X, stringResource(Res.string.rooms_status_close), onClick = onClose)
             }
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScrollWithBar().padding(end = 8.dp),
+                Modifier.fillMaxWidth().heightIn(max = maxListHeight).verticalScrollWithBar().padding(end = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 rows.forEach { row -> StatusRow(row, faces) }
@@ -901,8 +920,11 @@ private fun StatusRow(row: RoomMemberStatus, faces: BotFaces) {
                         compactCount(usage.outputTokens),
                         compactCount(usage.cacheReadTokens),
                     )
-                    val cost = usage.costUsd?.let { amount ->
-                        if (usage.costIsEstimate) stringResource(Res.string.rooms_status_cost_estimate, usd(amount)) else usd(amount)
+                    val amount = usage.costUsd
+                    val cost = when {
+                        usage.costIncluded -> stringResource(Res.string.chat_usage_included)
+                        amount != null -> if (usage.costIsEstimate) stringResource(Res.string.rooms_status_cost_estimate, usd(amount)) else usd(amount)
+                        else -> null
                     }
                     Text(listOfNotNull(tokens, cost).joinToString(" · "), style = quiet, color = Theme[colors][textSecondary])
                     row.contextEstimate?.let { context ->
