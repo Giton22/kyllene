@@ -45,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -359,7 +358,7 @@ internal fun AssistantCard(
                         delay(SPINNER_DELAY_MS)
                         value = true
                     }
-                    Box(Modifier.alpha(if (shown) 1f else 0f)) { Spinner() }
+                    if (shown) Spinner() else Spacer(Modifier.size(20.dp))
                 }
                 AssistantPhase.SignedOut -> SignedOut(onSignIn)
                 AssistantPhase.Ready -> Ready(state, actions, connected, microphoneAllowed, onAllowMicrophone, onOpenScreenSettings)
