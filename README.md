@@ -135,9 +135,14 @@ on Ko-fi and would like your name there, say so in your message.
 [crabiosa](https://github.com/crabiosa), [ZeroOttantotto](https://github.com/ZeroOttantotto),
 [subhashhhhhh](https://github.com/subhashhhhhh), [rusty4444](https://github.com/rusty4444),
 [lamahuissn-web](https://github.com/lamahuissn-web), [danno131313](https://github.com/danno131313),
-[Aquillum](https://github.com/Aquillum) and [palominoz](https://github.com/palominoz)
+[Aquillum](https://github.com/Aquillum), [palominoz](https://github.com/palominoz), [igitur](https://github.com/igitur),
+[soymarketing](https://github.com/soymarketing), [WasserEsser](https://github.com/WasserEsser),
+[Junsung-Lee-coder](https://github.com/Junsung-Lee-coder), [GarrettSmith](https://github.com/GarrettSmith),
+[Ejmathewp](https://github.com/Ejmathewp), [billysams21](https://github.com/billysams21) and
+[alex-w2](https://github.com/alex-w2)
 
-**Supporters:** [dimitar-gif](https://github.com/dimitar-gif). Thank you!
+**Supporters:** [dimitar-gif](https://github.com/dimitar-gif), [m3nowak](https://github.com/m3nowak) and
+[Lili0114](https://github.com/Lili0114). Thank you!
 
 ## Requirements
 
