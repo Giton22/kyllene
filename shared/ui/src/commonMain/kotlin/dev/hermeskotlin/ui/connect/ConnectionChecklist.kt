@@ -235,6 +235,7 @@ internal fun checkNoteText(note: CheckNote): String {
         CheckNote.Kind.NotHermesStatus -> Res.string.check_not_hermes_status
         CheckNote.Kind.AccessTokenRefused -> Res.string.check_access_token_refused
         CheckNote.Kind.AccessBlocked -> Res.string.check_access_blocked
+        CheckNote.Kind.PangolinTokenRefused -> Res.string.check_pangolin_token_refused
         CheckNote.Kind.Unreachable -> Res.string.check_unreachable
         CheckNote.Kind.FixSignInAgain -> Res.string.check_fix_sign_in_again
         CheckNote.Kind.FixSignInPasswordOrBrowser -> Res.string.check_fix_sign_in_password_or_browser
@@ -257,6 +258,7 @@ internal fun checkNoteText(note: CheckNote): String {
         CheckNote.Kind.FixDashboardPort -> Res.string.check_fix_dashboard_port
         CheckNote.Kind.FixCheckAccessToken -> Res.string.check_fix_check_access_token
         CheckNote.Kind.FixAddAccessToken -> Res.string.check_fix_add_access_token
+        CheckNote.Kind.FixCheckPangolinToken -> Res.string.check_fix_check_pangolin_token
         CheckNote.Kind.FixLoopback -> Res.string.check_fix_loopback
         CheckNote.Kind.FixTailscale -> Res.string.check_fix_tailscale
         CheckNote.Kind.FixHttps -> Res.string.check_fix_https

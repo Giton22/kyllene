@@ -154,7 +154,7 @@ internal fun ReplyMediaList(
         media.forEach { item -> key(item.source) {
             val file = widgetFile(item)
             when {
-                file != null && files != null -> InlineWidget(item, file, files, messageKey)
+                file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
                 item.isImage && item.source in gallerySources -> {
                     if (showGallery && reveal != null && item.source == gallery.first().source) {
                         Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {

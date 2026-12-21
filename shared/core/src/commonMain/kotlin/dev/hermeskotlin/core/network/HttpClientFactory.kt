@@ -24,8 +24,8 @@ val HermesJson: Json = Json {
 /**
  * Shared Ktor client. [engine] is injectable for tests; otherwise the platform engine (OkHttp on Android)
  * is used. With [cookies], the dashboard session cookies are sent on every HTTP call and WS upgrade; with
- * [access], so are the Cloudflare Access service tokens, each to its own host; with [bearer], the browser
- * sign-in's access tokens, each to its own gateway.
+ * [access], so are the Cloudflare Access and Pangolin access tokens, each to its own host; with [bearer],
+ * the browser sign-in's access tokens, each to its own gateway.
  */
 fun createHttpClient(
     engine: HttpClientEngine? = null,

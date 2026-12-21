@@ -162,6 +162,8 @@ sealed interface ChatRequest {
  * chat opened from outside (share sheet, shortcut) brings its [draft]. A new chat started in a project
  * runs in that project's folder, [cwd]. [readUpTo] is how far the user had read the chat when they opened
  * it (epoch seconds), so the messages since can be marked as new; null when there was nothing new.
+ * [preferLocalRead] lets ordinary desktop bot openings use an unconfirmed local gateway-clock read when
+ * the shared positive watermark lags behind it, without changing chat identity.
  */
 data class ChatTarget(
     val gateway: SavedGateway,
@@ -173,7 +175,11 @@ data class ChatTarget(
     val draft: ComposeDraft? = null,
     val cwd: String? = null,
     val readUpTo: Double? = null,
+    val preferLocalRead: Boolean = false,
 ) {
+    /** The chat itself, ignoring how this opening wants to place the "New messages" line. */
+    internal fun sameChatIdentity(): ChatTarget = copy(readUpTo = null, preferLocalRead = false)
+
     /**
      * The profile whose last chat this is, which the next launch reads: a bot's chat counts where the Chats
      * list was, the launch profile (null) included, not under the bot's own profile.
@@ -332,7 +338,7 @@ class ChatViewModel(
     private fun resolveReadPosition(owner: ChatTarget) {
         readPositionJob?.cancel()
         // The same chat reopened (a notification for it) keeps its transcript on screen while the new position is read.
-        if (_readPosition.value?.target?.copy(readUpTo = null) != owner.copy(readUpTo = null)) _readPosition.value = null
+        if (_readPosition.value?.target?.sameChatIdentity() != owner.sameChatIdentity()) _readPosition.value = null
         readTail = null
         readTracked = false
         // The kept position may be for this very target (reopened after signing in again); reads wait for the new one.
@@ -348,11 +354,22 @@ class ChatViewModel(
                 withTimeoutOrNull(READ_POSITION_WAIT_MS) { sessions.totals(owner.gateway.gatewayUrl, id, owner.profile) as? ApiResult.Success }
             } else null
             val shared = answer?.value?.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
+            // On a desktop bot opening, a positive watermark can lag a read this client already recorded when the
+            // shared write failed or was interrupted. Zero is an explicit mark-unread. Only use an unconfirmed
+            // gateway-clock read for this exact stored chat (never carry read state across session IDs).
+            val position = if (owner.preferLocalRead && id != null && shared != null && shared > 0) {
+                val local = seen?.seen(owner.gateway.gatewayUrl, owner.profile)?.first()
+                val unconfirmed = local?.unconfirmedRead?.get(id)?.takeUnless { id in local.markedUnread }
+                if (unconfirmed != null && shared >= unconfirmed) {
+                    seen.confirmRead(owner.gateway.gatewayUrl, id, upTo = shared, profile = owner.profile)
+                }
+                maxOf(shared, unconfirmed ?: shared)
+            } else shared?.takeIf { it > 0 } ?: fallback
             if (target != owner) return@launch
             // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
             readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
-            _readPosition.value = ChatReadPosition(owner, shared?.takeIf { it > 0 } ?: fallback)
+            _readPosition.value = ChatReadPosition(owner, position)
         }
     }
 
@@ -366,6 +383,7 @@ class ChatViewModel(
         if (rendered.messages != state.messages) return
         if (!state.historyLoaded || !state.historyRead || state.running) return
         val tail = endOf(state) ?: return
+        val storedReadAt = storedEndOf(state)
         val caughtUp = CaughtUp(owner.gateway.gatewayUrl, owner.profile, id)
         // Back on a chat already read to this end (the screen shown again): still caught up, nothing to send.
         if (readTail == tail) return holdCaughtUp(caughtUp)
@@ -373,18 +391,31 @@ class ChatViewModel(
         val tracked = readTracked
         viewModelScope.launch {
             seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
+            if (tracked && storedReadAt != null) {
+                seen?.recordUnconfirmedRead(owner.gateway.gatewayUrl, id, storedReadAt, owner.profile)
+            }
+            var aborted = false
             // Read-now would clear a newer turn too. Check again after local storage and the gateway snapshot.
             fun stillAtEnd(): Boolean {
                 // A share joins the same opening. Reopening the chat replaces this marker.
-                if (readTail !== tail) return false
+                if (readTail !== tail) {
+                    aborted = true
+                    return false
+                }
                 if (shown.value && connectionState.value === connected &&
                     session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail) return true
                 readTail = null
+                aborted = true
                 return false
             }
             if (!stillAtEnd()) return@launch
             holdCaughtUp(caughtUp)
-            if (tracked) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
+            if (tracked) {
+                val result = sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
+                if (result is ApiResult.Success && !aborted && storedReadAt != null) {
+                    seen?.confirmRead(owner.gateway.gatewayUrl, id, upTo = storedReadAt, profile = owner.profile)
+                }
+            }
         }
     }
 
@@ -394,6 +425,15 @@ class ChatViewModel(
         val newest = state.messages.mapNotNull { it.sentAt ?: (it as? ChatMessage.Event)?.timestamp }.maxOrNull() ?: return null
         return Triple(id, state.messages.last().key, newest)
     }
+
+    /** Newest gateway-clock timestamp from stored transcript rows (excludes local-clock live messages). */
+    private fun storedEndOf(state: ChatState): Double? = state.messages
+        .filter { it.hasGatewayTimestamp() }
+        .mapNotNull { it.sentAt ?: (it as? ChatMessage.Event)?.timestamp }
+        .maxOrNull()
+
+    private fun ChatMessage.hasGatewayTimestamp(): Boolean =
+        key.startsWith("row-") || (key.startsWith("h") && key.getOrNull(1)?.isDigit() == true)
 
     /** What this view model last told the [SeenStore] is caught up; another window's chat is left alone. */
     private var heldCaughtUp: CaughtUp? = null
@@ -678,8 +718,7 @@ class ChatViewModel(
         val state = session.value?.state?.value ?: return
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
-            val at = seen?.lastLook(target.gateway.gatewayUrl, id, target.profile) ?: return@launch
-            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running, read = false)
+            seen?.markLeftRunning(target.gateway.gatewayUrl, id, running = state.running, profile = target.profile)
         }
     }
 
@@ -692,7 +731,7 @@ class ChatViewModel(
         val open = this.target ?: return false
         val chat = session.value ?: return false
         if (open.storedSessionId != null || target.storedSessionId != null) return false
-        if (open.copy(cwd = target.cwd, draft = target.draft, readUpTo = target.readUpTo) != target) return false
+        if (open.copy(cwd = target.cwd, draft = target.draft, readUpTo = target.readUpTo, preferLocalRead = target.preferLocalRead) != target) return false
         if (chat !== host.session.value || !chat.startIn(target.cwd)) return false
         this.target = target
         if (draftOf == open) draftOf = target
@@ -712,7 +751,7 @@ class ChatViewModel(
         val draft = target.draft ?: return false
         // A shortcut's draft that starts something (a call, a send) opens as before, which starts it.
         if (target.storedSessionId == null || draft === open.draft || draft.start != null) return false
-        if (open.copy(draft = null, readUpTo = null) != target.copy(draft = null, readUpTo = null)) return false
+        if (open.sameChatIdentity().copy(draft = null) != target.sameChatIdentity().copy(draft = null)) return false
         val chat = session.value ?: return false
         if (chat !== host.session.value) return false
         // The screen shows the transcript once its owner and read position name the target it was given; one still
@@ -738,8 +777,8 @@ class ChatViewModel(
      */
     private fun ChatTarget.sameChatAs(other: ChatTarget): Boolean =
         if (storedSessionId == null && other.storedSessionId == null) {
-            copy(cwd = null, draft = null, readUpTo = null) == other.copy(cwd = null, draft = null, readUpTo = null)
-        } else copy(readUpTo = null) == other.copy(readUpTo = null)
+            sameChatIdentity().copy(cwd = null, draft = null) == other.sameChatIdentity().copy(cwd = null, draft = null)
+        } else sameChatIdentity() == other.sameChatIdentity()
 
     /** Opens [target]'s chat in the host, with the transcript's file callbacks bound to that target. */
     private fun bind(target: ChatTarget) {
@@ -752,7 +791,7 @@ class ChatViewModel(
     fun open(target: ChatTarget) {
         // The same chat, perhaps with a new read position (reopened from a notification): the screen places the
         // "New messages" line from the target; the chat itself, its draft and any voice chat stay as they are.
-        if (this.target?.copy(readUpTo = null) == target.copy(readUpTo = null)) {
+        if (this.target?.sameChatIdentity() == target.sameChatIdentity()) {
             val changed = this.target != target || session.value !== host.session.value
             if (reopensAtNewPosition(target)) viewport = null
             this.target = target
@@ -1652,7 +1691,7 @@ class ChatViewModel(
     internal suspend fun loadSubagentTranscript(owner: ChatTarget, id: String, cursor: String?): SubagentTranscriptRead? {
         val chat = session.value ?: return null
         fun stillOwnsChat() = session.value === chat && host.session.value === chat &&
-            target?.copy(readUpTo = null) == owner.copy(readUpTo = null)
+            target?.sameChatIdentity() == owner.sameChatIdentity()
         if (!stillOwnsChat()) return null
         return chat.subagentTranscript(id, cursor).takeIf { stillOwnsChat() }
     }

@@ -170,4 +170,23 @@
     <string name="bots_change_failed">Impossible de modifier %1$s.</string>
     <string name="bots_dismiss_routine_failure">Ignorer l’échec de la routine</string>
     <string name="bots_routine_dismiss_failed">Impossible d’ignorer l’échec de la routine.</string>
+    <string name="rooms_model_name_one">Nommez un membre à modifier : /model @nom</string>
+    <string name="rooms_model_no_bot">Le bot de %1$s n’est plus sur ce Gateway.</string>
+    <string name="rooms_status_title">État</string>
+    <string name="rooms_status_close">Fermer l’état</string>
+    <string name="rooms_status_replying">Répond en ce moment</string>
+    <string name="rooms_status_queued">En attente, %1$d avant</string>
+    <string name="rooms_status_idle">Pas de tour en cours</string>
+    <string name="rooms_status_waiting_on_you">Vous attend</string>
+    <string name="rooms_status_last_failed">Le dernier tour n’a pas abouti : %1$s</string>
+    <string name="rooms_status_tokens">%1$s en entrée · %2$s en sortie · %3$s en cache</string>
+    <string name="rooms_status_cost_estimate">environ %1$s</string>
+    <string name="rooms_status_no_turns">Aucun tour ici pour l’instant</string>
+    <string name="rooms_status_reading">Lecture de ses tours…</string>
+    <string name="rooms_status_usage_failed">Impossible de lire ce que ses tours ont consommé.</string>
+    <string name="rooms_slash_status">Modèle, tokens et tour de chaque membre</string>
+    <string name="rooms_slash_model">Changer le modèle d’un membre</string>
+    <string name="rooms_new_no_roster">Il manque à un membre de ce salon son bot ou son identifiant, il ne peut donc pas être recréé.</string>
+    <string name="rooms_slash_new">Recommencer : un nouveau salon avec les mêmes membres</string>
+    <string name="rooms_status_context">≈ %1$s dans le contexte (messages seulement)</string>
 </resources>
