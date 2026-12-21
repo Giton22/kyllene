@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,9 +41,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import com.composeunstyled.Text
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.LocalDesktopLayout
+import dev.hermeskotlin.ui.preview.HeraldPreview
+import dev.hermeskotlin.ui.preview.PreviewScene
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -54,6 +60,38 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ReplyImageGalleryTest {
+    @Test
+    fun galleryCentersAndResizesWithTheConversation() = runDesktopComposeUiTest(width = 900, height = 1250) {
+        val width = mutableStateOf(900.dp)
+        val height = mutableStateOf(1250.dp)
+        val portrait = png(90, 120)
+        setContent {
+            Box(Modifier.size(width.value, height.value)) {
+                CompositionLocalProvider(LocalDesktopLayout provides true) {
+                    HeraldPreview(PreviewScene.ImageGallery, galleryMediaLoader = { portrait })
+                }
+            }
+        }
+        val picture = hasContentDescription("alpine-lake.jpg") and hasClickAction() and !isSelectable()
+        waitUntil { onAllNodes(picture).fetchSemanticsNodes().size == 1 }
+        fun frame() = onNode(picture).getUnclippedBoundsInRoot()
+        assertEquals(560.dp, frame().width)
+        assertEquals(170.dp, frame().left)
+        assertEquals(480.dp, frame().height)
+
+        runOnIdle { height.value = 740.dp }
+        val middle = frame()
+        assertEquals(560.dp, middle.width)
+        runOnIdle { height.value = 640.dp }
+        assertEquals(middle.height - 60.dp, frame().height)
+
+        runOnIdle { height.value = 400.dp }
+        assertEquals(160.dp, frame().height)
+        runOnIdle { width.value = 360.dp }
+        assertEquals(328.dp, frame().width)
+        assertEquals(16.dp, frame().left)
+    }
+
     @Test
     fun selectingAThumbnailChangesThePreviewAndStaysSelectedAsImagesArrive() = runComposeUiTest {
         val coast = ReplyMedia("/coast.png", "Coast", isImage = true)

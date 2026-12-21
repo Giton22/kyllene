@@ -1,5 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,11 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun replyGalleryImages(media: List<ReplyMedia>): List<ReplyMedia> =
@@ -76,6 +82,47 @@ internal class ReplyImageGalleryState {
 
     // A tool result can move the gallery to the earlier media slot in the same reply.
     val content = movableContentOf { images: List<ReplyMedia> -> ReplyImageGallery(images, this) }
+
+    @Composable
+    fun reveal(hasImages: Boolean, atEnd: Boolean, onFrame: () -> Unit): Modifier? {
+        // Rows opening from history start at full height. Only a new gallery fades in.
+        var shown by remember(this) { mutableStateOf(hasImages) }
+        if (!hasImages) {
+            SideEffect { shown = false }
+            return null
+        }
+        val height = remember(this) { Animatable(if (shown) -1f else 0f) }
+        var entering by remember(this) { mutableStateOf(!shown) }
+        val fromTop = remember(this) { atEnd }
+        val anchor by rememberUpdatedState(onFrame)
+        val scope = rememberCoroutineScope()
+        if (!shown) {
+            // Anchor before inserting the gallery, including the space between reply elements.
+            LaunchedEffect(this) {
+                anchor()
+                shown = true
+            }
+            return null
+        }
+        return Modifier.clipToBounds().layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            val visible = if (height.value < 0f) child.height else height.value.toInt()
+            layout(child.width, visible) {
+                child.placeRelativeWithLayer(0, if (fromTop) 0 else visible - child.height) {
+                    if (entering && child.height > 0) alpha = (height.value / child.height).coerceIn(0f, 1f)
+                }
+            }
+        }.onSizeChanged { size ->
+            // The decoded photo's proportions and the thumbnail strip can arrive separately.
+            scope.launch {
+                val target = size.height.toFloat()
+                if (height.targetValue == target) return@launch
+                if (height.value < 0f) height.snapTo(target)
+                else height.animateTo(target, tween(if (entering) 440 else 220)) { anchor() }
+                entering = false
+            }
+        }
+    }
 
     fun loadAttempt(source: String): Int = retries[source] ?: 0
 
@@ -252,7 +299,9 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 @Composable
 private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
     val load = LocalMediaLoader.current
-    val bytes by produceState<ByteArray?>(null, item.source, canLoad, attempt) {
+    val cache = LocalCachedMedia.current
+    val cached = remember(cache, item.source, canLoad) { if (canLoad) cache(item.source) else null }
+    val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt) {
         if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
     }
     val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
