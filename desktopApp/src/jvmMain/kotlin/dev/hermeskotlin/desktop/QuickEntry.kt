@@ -144,7 +144,7 @@ fun QuickEntryWindow(visible: Boolean, onDismiss: () -> Unit, onSend: (String, Q
         LaunchedEffect(window, raise) {
             if (raise != 0) javax.swing.SwingUtilities.invokeLater { LinuxWindowActivation.request(window) }
         }
-        CompositionLocalProvider(LocalClipboard provides rememberPatientClipboard()) {
+        CompositionLocalProvider(desktopScrolling(window), LocalClipboard provides rememberPatientClipboard()) {
             HeraldTheme {
                 QuickEntry(
                     window = window,

@@ -271,4 +271,46 @@ Output:
         assertEquals(row, back)
         assertEquals(TranscriptEvent.Routine(null, "Test notification", result = true), event(listOf(back)))
     }
+
+    @Test
+    fun pluginCardRowsParseDisplayTextAndIdsAndFallBackToContent() {
+        val line = "[example-plugin posted a card 3f2a9c4e1b7d6a58]"
+        val metaObj = HermesJson.parseToJsonElement(
+            """{"display_text":"Build 42 passed.","plugin_card":{"plugin_id":"example-plugin","card_id":"build-42"}}""",
+        )
+        val metaStr = JsonPrimitive(metaObj.toString())
+        val expected = TranscriptEvent.PluginCard("Build 42 passed.", pluginId = "example-plugin", cardId = "build-42")
+
+        assertEquals(expected, TranscriptRows.classify(line, "plugin_card", displayMetadata = metaObj)?.single())
+        assertEquals(expected, TranscriptRows.classify(line, "plugin_card", displayMetadata = metaStr)?.single())
+        assertEquals(
+            TranscriptEvent.PluginCard(line, pluginId = null, cardId = null),
+            TranscriptRows.classify(line, "plugin_card", displayMetadata = null)?.single(),
+        )
+        // A plugin id starting with "System:" still produces a card rather than being dropped as noise.
+        assertFalse(TranscriptRows.isNoise("[System: posted a card 0123456789abcdef]", "plugin_card", metaObj))
+        // Without display_kind == "plugin_card", the same line stays a normal user prompt.
+        assertNull(TranscriptRows.classify(line, null, displayMetadata = metaObj))
+    }
+
+    @Test
+    fun pluginCardsAreNotFoldedIntoSystemMessages() {
+        fun card(id: Long, cardId: String, text: String) = SessionMessage(
+            id = id,
+            role = "user",
+            content = JsonPrimitive("[example-plugin posted a card $cardId]"),
+            displayKind = "plugin_card",
+            displayMetadata = HermesJson.parseToJsonElement(
+                """{"display_text":${HermesJson.encodeToString(text)},"plugin_card":{"plugin_id":"example-plugin","card_id":"$cardId"}}""",
+            ),
+        )
+        val messages = historyToMessages(listOf(card(1, "c1", "First card"), card(2, "c2", "Second card")))
+        assertEquals(
+            listOf(
+                TranscriptEvent.PluginCard("First card", "example-plugin", "c1"),
+                TranscriptEvent.PluginCard("Second card", "example-plugin", "c2"),
+            ),
+            messages.map { assertIs<ChatMessage.Event>(it).event },
+        )
+    }
 }
