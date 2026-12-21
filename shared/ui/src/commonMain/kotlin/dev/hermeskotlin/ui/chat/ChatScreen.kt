@@ -3687,7 +3687,7 @@ internal fun AssistantReply(
     val growth = lateParagraph(text, message.streaming, onRevealFrame)
     // Start at the header so the first tool opens as gently as subsequent steps.
     val liveSteps = remember(message.key) { message.streaming }
-    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generated.isEmpty())
+    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generatedMedia.isEmpty())
     Column(
         Modifier.fillMaxWidth()
             .then(if (easeTools) Modifier.animateContentSize(tween(320)) else Modifier)
