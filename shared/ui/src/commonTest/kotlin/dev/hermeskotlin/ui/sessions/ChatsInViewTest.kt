@@ -48,6 +48,25 @@ class ChatsInViewTest {
     }
 
     @Test
+    fun anotherFilterKeepsFlatOrderWhenPinsFirstIsOff() {
+        assertEquals(
+            listOf("old", "old-pinned"),
+            chatsInView(
+                recent = recent,
+                others = listOf(a, pinned, b),
+                filtered = listOf(old, oldPinned),
+                results = null,
+                searchOpen = false,
+                recentFilter = false,
+                botsSide = false,
+                visible = true,
+                desktop = false,
+                filteredPinsFirst = false,
+            ).map { it.id },
+        )
+    }
+
+    @Test
     fun aSearchListsItsResultsPinnedFirst() {
         assertEquals(listOf("pinned", "b"), view(results = listOf(b, pinned), searchOpen = true))
         // Over the Archived view too.

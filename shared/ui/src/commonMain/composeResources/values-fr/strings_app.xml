@@ -264,6 +264,7 @@
     <string name="connect_exposed">Cette adresse n’est pas privée et n’utilise pas https:// : votre mot de passe et vos chats traverseraient Internet sans chiffrement. Utilisez plutôt https://, Tailscale ou votre propre réseau.</string>
     <string name="connect_which_address">Quelle adresse utiliser ?</string>
     <string name="connect_behind_access">Derrière Cloudflare Access ?</string>
+    <string name="connect_behind_pangolin">Derrière Pangolin ?</string>
     <string name="connect_need_cert">Besoin d’un certificat client ?</string>
     <string name="connect_continue">Continuer vers la connexion</string>
     <string name="connect_back_to_gateway">Retour à mon Gateway</string>
@@ -280,6 +281,11 @@
     <string name="connect_client_secret_detail">Stocké chiffré sur ce téléphone et envoyé uniquement à cette adresse.</string>
     <string name="connect_client_secret_detail_desktop">Stocké chiffré sur cet ordinateur et envoyé uniquement à cette adresse.</string>
     <string name="connect_access_half_filled">Saisissez le Client ID et le Client Secret, ou aucun des deux.</string>
+    <string name="connect_pangolin_hint">Si Pangolin protège cette adresse, créez un jeton d’accès de ressource dans Pangolin et saisissez ici son Token ID et son Token Secret.</string>
+    <string name="connect_pangolin_saved">Un jeton d’accès Pangolin est enregistré pour cette adresse</string>
+    <string name="connect_pangolin_token_id">Token ID</string>
+    <string name="connect_pangolin_token_secret">Token Secret</string>
+    <string name="connect_pangolin_half_filled">Saisissez le Token ID et le Token Secret, ou aucun des deux.</string>
     <string name="connect_cert_demanded">Ce serveur demande un certificat client avant de répondre. Choisissez celui qu’il vous a fourni, puis testez à nouveau.</string>
     <string name="connect_cert_hint">Si un proxy devant cette adresse demande un certificat client, choisissez-le ici pour que le test, la connexion et le chat le présentent.</string>
     <string name="connect_cert_kept">La clé elle-même reste dans le magasin du système ; seul son nom est gardé, par Gateway.</string>
@@ -365,6 +371,7 @@
     <string name="check_not_hermes_status">Quelque chose a répondu à %1$s (HTTP %2$s), mais pas un tableau de bord Hermes.</string>
     <string name="check_access_token_refused">Cloudflare Access a refusé le jeton de service de ce Gateway (HTTP %1$s).</string>
     <string name="check_access_blocked">Cloudflare Access a arrêté la requête avant qu’elle n’atteigne Hermes (HTTP %1$s).</string>
+    <string name="check_pangolin_token_refused">Jeton d’accès Pangolin invalide (HTTP %1$s).</string>
     <string name="check_unreachable">Impossible de joindre %1$s : %2$s</string>
     <string name="check_fix_sign_in_again">Reconnectez-vous.</string>
     <string name="check_fix_sign_in_password_or_browser">Reconnectez-vous, avec le mot de passe du tableau de bord ou dans le navigateur.</string>
@@ -382,6 +389,7 @@
     <string name="check_fix_dashboard_port">Utilisez le port propre au tableau de bord, 9119 par défaut. Derrière un proxy, vérifiez qu’il transmet au tableau de bord.</string>
     <string name="check_fix_check_access_token">Vérifiez le Client ID et le Client Secret, et que l’application Access a une règle Service Auth qui inclut ce jeton.</string>
     <string name="check_fix_add_access_token">Ajoutez un jeton de service Cloudflare Access pour ce Gateway, et donnez à l’application Access une règle Service Auth qui l’inclut.</string>
+    <string name="check_fix_check_pangolin_token">Vérifiez le Token ID et le Token Secret Pangolin, et que le jeton autorise l’accès à cette ressource.</string>
     <string name="check_fix_loopback">Cette adresse désigne ce téléphone, pas le serveur. Utilisez plutôt l’adresse locale ou Tailscale du serveur.</string>
     <string name="check_fix_tailscale">Activez Tailscale sur ce téléphone et vérifiez que le serveur est en ligne dans le même tailnet.</string>
     <string name="check_fix_https">Vérifiez que le domaine pointe vers le serveur, que son certificat est valide et que le proxy transmet au tableau de bord.</string>
