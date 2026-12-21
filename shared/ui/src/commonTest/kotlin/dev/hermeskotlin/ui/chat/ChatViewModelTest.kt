@@ -1113,6 +1113,113 @@ class ChatViewModelTest {
         assertEquals(1200.0, vm.readPosition.value?.readUpTo)
     }
 
+    @Test
+    fun reopeningTheSameBotChatWithADifferentReadPreferenceKeepsItsSessionAndViewport() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1250.0 }
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val ordinary = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        vm.open(ordinary)
+        runCurrent()
+        val sessionBefore = assertNotNull(host.session.value)
+        val key = Triple(gateway.gatewayUrl, "scribe", "s1")
+        val saved = TranscriptViewport(
+            conversationKey = key,
+            firstKey = "row-1",
+            firstOffset = 42,
+            pinned = false,
+            readUpTo = 1200.0,
+            savedCopy = false,
+            readerNavigated = true,
+            unreadSettled = true,
+            positioned = true,
+            unreadFrom = "row-2",
+            unreadPagesLoaded = 0,
+        )
+        vm.saveViewport(saved)
+
+        // Reopening the same stored chat from another path with the same readUpTo keeps its session and viewport.
+        val explicit = ordinary.copy(preferLocalRead = false)
+        vm.open(explicit)
+        assertNotNull(vm.readPosition.value, "Same chat must not clear its read position while refreshing")
+        runCurrent()
+        assertSame(sessionBefore, host.session.value)
+        assertEquals(saved, vm.viewportFor(key, explicit))
+
+        // Joining a share into the already-open bot chat still reuses the open session when preferLocalRead differs.
+        vm.open(ordinary.copy(draft = ComposeDraft(text = "Shared note")))
+        runCurrent()
+        assertSame(sessionBefore, host.session.value)
+        assertEquals("Shared note", vm.composer.text.toString())
+    }
+
+    @Test
+    fun reopeningAReadBotChatStillWorksWhenTrackingStartedAfterTheReply() = runTest(dispatcher) {
+        // SeenStore initializes lazily after the stored reply (1300); leaving before reading must not poison the look.
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1350.0 }
+        val snapshot = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes, snapshot)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+        vm.open(bot)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo, "Leaving above the latest is not a read")
+
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        snapshot.complete(Unit)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1300.0, vm.readPosition.value?.readUpTo)
+    }
+
+    @Test
+    fun aSkewedLocalLookDoesNotHideAnUnreadReplyOnReopen() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+
+        // A local look stamped ahead of the gateway clock (clock skew) must not hide a reply at 1300.
+        seen.markLooked(gateway.gatewayUrl, "s1", 1320.0, "scribe")
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+
+        // After the shared read write succeeds, reopening trusts the gateway watermark rather than a skewed local look.
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        assertEquals(listOf("/api/sessions/s1"), writes)
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+    }
+
     /** A chat with a prompt at 1100 and a reply at 1300; the detail route answers [detail], PATCHes go to [writes]. */
     private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>,
         snapshot: CompletableDeferred<Unit>? = null, pending: () -> CompletableDeferred<Unit>? = { null }) =

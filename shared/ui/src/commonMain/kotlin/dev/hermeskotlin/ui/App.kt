@@ -1046,7 +1046,9 @@ private fun Home(
                 },
                 openBot = { bot ->
                     bots.open(bot) { storedId, readUpTo ->
-                        app.openBotChat(bot, storedId, readUpTo, preferLocalRead = isDesktop)
+                        if (storedId != openSessionId || route.target.bot == null) {
+                            app.openBotChat(bot, storedId, readUpTo, preferLocalRead = isDesktop)
+                        }
                     }
                     closeDrawerToChat()
                 },

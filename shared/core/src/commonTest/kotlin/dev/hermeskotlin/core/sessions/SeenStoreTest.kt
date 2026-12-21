@@ -364,4 +364,35 @@ class SeenStoreTest {
         assertTrue(seen.isUnread(chat.copy(lastReadAt = 1200.0, lastActive = 1400.0), resolvedId = "tip"))
     }
 
+    @Test
+    fun leavingWithoutReadingDoesNotRecordALookAndTracksUnconfirmedReadsSeparately() = runTest {
+        val store = SeenStore(InMemoryKeyValueStore()) { 1_350.0 }
+        store.markLeftRunning(home, "s1", running = false)
+        assertTrue(store.seen(home).first().chats.isEmpty())
+
+        store.markLeftRunning(home, "s1", running = true)
+        assertTrue("s1" in store.seen(home).first().leftRunning)
+        assertTrue(store.seen(home).first().chats.isEmpty())
+
+        store.recordUnconfirmedRead(home, "s1", at = 1_300.0)
+        assertEquals(1_300.0, store.seen(home).first().unconfirmedRead["s1"])
+
+        // Confirming an older timestamp does not erase a newer unconfirmed read.
+        store.recordUnconfirmedRead(home, "s1", at = 1_400.0)
+        store.confirmRead(home, "s1", upTo = 1_300.0)
+        assertEquals(1_400.0, store.seen(home).first().unconfirmedRead["s1"])
+
+        // Confirming up to or past the stored timestamp clears it.
+        store.confirmRead(home, "s1", upTo = 1_400.0)
+        assertNull(store.seen(home).first().unconfirmedRead["s1"])
+
+        // Marking unread clears any pending unconfirmed read; restore puts it back.
+        store.recordUnconfirmedRead(home, "s1", at = 1_400.0)
+        val before = store.seen(home).first()
+        store.markUnread(home, "s1", readAt = 1_200.0)
+        assertNull(store.seen(home).first().unconfirmedRead["s1"])
+        store.restore(home, "s1", before)
+        assertEquals(1_400.0, store.seen(home).first().unconfirmedRead["s1"])
+    }
+
 }
