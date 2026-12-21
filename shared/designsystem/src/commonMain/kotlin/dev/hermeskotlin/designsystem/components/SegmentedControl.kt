@@ -86,6 +86,7 @@ fun <T> SegmentedControl(
             .fillMaxWidth()
             .heightIn(min = MinTouchTarget)
             .height(IntrinsicSize.Min)
+            .claimHover(enabled)
             // The track is drawn 4dp in from the touch area's top and bottom.
             .drawBehind {
                 val inset = 4.dp.toPx()
