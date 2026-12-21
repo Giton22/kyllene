@@ -114,6 +114,40 @@ class ToolTimelineTest {
     }
 
     @Test
+    fun silentRoutineReasoningResetsWhenMessageKeyChanges() = runComposeUiTest {
+        val keyState = mutableStateOf("garden-1")
+        val reasoningState = mutableStateOf("First thoughts")
+        val routine = TranscriptEvent.Routine("Garden", "Check soil")
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                Tools(tools, keyState.value, silent = true, routine = routine, reasoning = reasoningState.value)
+            }
+        }
+        onNodeWithText("Routine “Garden” ran · No alert · 2 tools").performClick()
+        onNodeWithText("Reasoning").performClick()
+        onNodeWithText("First thoughts").assertExists()
+
+        runOnIdle {
+            keyState.value = "garden-2"
+            reasoningState.value = "Second thoughts"
+        }
+        onNodeWithText("Routine “Garden” ran · No alert · 2 tools").performClick()
+        onNodeWithText("Reasoning").assertExists()
+        onNodeWithText("Second thoughts").assertDoesNotExist()
+    }
+
+    @Test
+    fun silentRoutineWithBlankNameFallsBackToPlainSilentLabel() = runComposeUiTest {
+        val routine = TranscriptEvent.Routine("   ", "Check soil")
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                Tools(tools, "blank-routine", silent = true, routine = routine)
+            }
+        }
+        onNodeWithText("No alert · 2 tools").assertExists()
+    }
+
+    @Test
     fun silentActivityKeepsEarlierFailuresAlongsideTheLatestCalls() = runComposeUiTest {
         val calls = tools + (1..10).map { ToolActivity("retry-$it", "terminal", detail = "Retry $it", startedAt = 50.0 + it) }
         setContent {

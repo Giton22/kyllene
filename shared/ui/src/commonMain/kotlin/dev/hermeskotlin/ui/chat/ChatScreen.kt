@@ -3681,7 +3681,7 @@ internal fun AssistantReply(
     ) {
         if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning && (!showTools || routine == null)) Reasoning(message.reasoning, message.streaming, message.key)
+        if (showReasoning && (!showTools || message.streaming || routine == null)) Reasoning(message.reasoning, message.streaming, message.key)
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }

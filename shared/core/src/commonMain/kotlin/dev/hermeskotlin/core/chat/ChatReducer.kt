@@ -789,7 +789,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     }
                     return@forEachIndexed
                 }
-                if (recovered && !silentActivity.isEmpty()) {
+                if (recovered) {
                     messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
                     replyingTo = null
                     return@forEachIndexed

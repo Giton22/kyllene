@@ -75,6 +75,7 @@ import dev.hermeskotlin.designsystem.components.MarkdownText
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
+import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.clearOfWindowControls
 import dev.hermeskotlin.ui.fullScreenDialogProperties
@@ -117,7 +118,7 @@ internal fun Tools(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val name = routine?.name
+            val name = routine?.name?.takeIf { it.isNotBlank() }
             if (name != null) {
                 UnstyledIcon(Lucide.AlarmClock, null, Modifier.size(16.dp), tint = Theme[colors][textMuted])
             } else {
@@ -146,8 +147,24 @@ internal fun Tools(
             )
         }
         if (expanded) {
-            routine?.body?.takeIf { it.isNotBlank() }?.let { MarkdownText(it) }
-            if (!reasoning.isNullOrBlank()) Reasoning(reasoning, streaming = false)
+            routine?.body?.takeIf { it.isNotBlank() }?.let { body ->
+                val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp)
+                        .border(1.dp, Theme[colors][stroke], shape)
+                        .background(Theme[colors][surface], shape)
+                        .padding(12.dp),
+                ) {
+                    CopyableOnDesktop { MarkdownText(body) }
+                }
+            }
+            if (!reasoning.isNullOrBlank()) {
+                Box(Modifier.padding(bottom = 4.dp)) {
+                    Reasoning(reasoning, streaming = false, messageKey = messageKey)
+                }
+            }
             val limit = if (inlineDetails) tools.size else INLINE_TOOL_LIMIT
             // Keep early failures in a silent summary, with offsets measured from the first call.
             val visible = remember(tools, limit, silent) {
