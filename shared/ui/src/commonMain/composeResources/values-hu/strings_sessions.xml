@@ -534,4 +534,22 @@
     <string name="sessions_mcp_sign_in_failed">Sikertelen bejelentkezés. Próbáld újra.</string>
     <string name="sessions_mcp_sign_in_timeout">A bejelentkezési idő lejárt. Próbáld újra.</string>
     <string name="sessions_mcp_browser">%1$s megnyitása böngészőben</string>
+    <string name="sessions_filter_sort">Szűrés és rendezés</string>
+    <string name="sessions_sort_by">Rendezés</string>
+    <string name="sessions_sort_recent">Legutóbbi aktivitás</string>
+    <string name="sessions_sort_oldest">Legrégebbi aktivitás</string>
+    <string name="sessions_sort_created">Legújabb csevegések</string>
+    <string name="sessions_sort_title">Cím A-Z</string>
+    <string name="sessions_sort_messages">Legtöbb üzenet</string>
+    <string name="sessions_filter_unread">Olvasatlan</string>
+    <string name="sessions_filter_pinned">Kitűzött</string>
+    <string name="sessions_filter_drafts">Piszkozatok</string>
+    <string name="sessions_filter_show">Megjelenítés</string>
+    <string name="sessions_filter_source">Forrás</string>
+    <string name="sessions_filter_any_source">Bármely forrás</string>
+    <string name="sessions_filter_model">Modell</string>
+    <string name="sessions_filter_any_model">Bármely modell</string>
+    <string name="sessions_filter_pins_first">Kitűzöttek elöl</string>
+    <string name="sessions_filter_hide_scheduled">Ütemezettek elrejtése</string>
+    <string name="sessions_filter_reset">Visszaállítás</string>
 </resources>

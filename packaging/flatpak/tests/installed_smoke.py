@@ -62,6 +62,33 @@ def verify_resize(window, app, before):
     until(lambda: pixels(CLICKED_TWICE), 'post-resize widget click', app)
 
 
+def connect_and_sign_in(service, attempt, click, xdo):
+    def enter_address():
+        click(550, 264)
+        xdo('key', 'ctrl+a')
+        xdo('type', '--clearmodifiers', f'http://127.0.0.1:{service.server_port}')
+        time.sleep(.2)
+        xdo('key', 'Return')
+    attempt(enter_address, lambda: ('GET', '/api/status') in service.served, 'gateway address input')
+    # Pressing Enter again on the tested address advances to sign-in regardless of help rows
+    # above the Continue button; SignInScreen then probes /api/status for its sign-in methods.
+    time.sleep(1)
+    status_checks = service.served.count(('GET', '/api/status'))
+    def open_sign_in():
+        click(550, 264)
+        xdo('key', 'Return')
+    attempt(open_sign_in, lambda: service.served.count(('GET', '/api/status')) > status_checks, 'sign-in screen')
+    def sign_in():
+        time.sleep(1)
+        xdo('key', 'ctrl+a')
+        xdo('type', '--clearmodifiers', 'fixture')
+        xdo('key', 'Tab', 'ctrl+a')
+        xdo('type', '--clearmodifiers', 'fixture')
+        time.sleep(.2)
+        xdo('key', 'Return')
+    attempt(sign_in, lambda: service.authenticated, 'synthetic sign-in')
+
+
 def main(bundle, from_repo=False, branch=None):
     existing = run('flatpak', 'list', '--user', '--app', '--columns=application').splitlines()
     if APP in existing:
@@ -128,22 +155,7 @@ def main(bundle, from_repo=False, branch=None):
                 step()
                 return until(done, description, app)
             time.sleep(2)
-            def enter_address():
-                click(550, 264)
-                xdo('key', 'ctrl+a')
-                xdo('type', '--clearmodifiers', f'http://127.0.0.1:{service.server_port}')
-                xdo('key', 'Tab', 'Return')
-            attempt(enter_address, lambda: ('GET', '/api/status') in service.calls, 'gateway address input')
-            def sign_in():
-                time.sleep(1)
-                click(640, 632)
-                time.sleep(1)
-                xdo('key', 'ctrl+a')
-                xdo('type', 'fixture')
-                xdo('key', 'Tab', 'ctrl+a')
-                xdo('type', 'fixture')
-                click(640, 454)
-            attempt(sign_in, lambda: service.authenticated, 'synthetic sign-in')
+            connect_and_sign_in(service, attempt, click, xdo)
             # Served, not just asked for: the sandbox sent back the cookie the login set.
             until(lambda: ('GET', '/api/sessions') in service.served, 'session list', app)
             # The fixture opens /api/ws only with the ticket subprotocol, so any call proves the handshake.

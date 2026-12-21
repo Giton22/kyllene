@@ -534,4 +534,22 @@
     <string name="sessions_mcp_sign_in_failed">No se pudo iniciar sesión. Vuelve a intentarlo.</string>
     <string name="sessions_mcp_sign_in_timeout">Se agotó el tiempo para iniciar sesión. Vuelve a intentarlo.</string>
     <string name="sessions_mcp_browser">Abrir %1$s en el navegador</string>
+    <string name="sessions_filter_sort">Filtrar y ordenar</string>
+    <string name="sessions_sort_by">Ordenar por</string>
+    <string name="sessions_sort_recent">Actividad más reciente</string>
+    <string name="sessions_sort_oldest">Actividad más antigua</string>
+    <string name="sessions_sort_created">Chats más nuevos</string>
+    <string name="sessions_sort_title">Título A-Z</string>
+    <string name="sessions_sort_messages">Más mensajes</string>
+    <string name="sessions_filter_unread">No leídos</string>
+    <string name="sessions_filter_pinned">Fijados</string>
+    <string name="sessions_filter_drafts">Borradores</string>
+    <string name="sessions_filter_show">Mostrar</string>
+    <string name="sessions_filter_source">Origen</string>
+    <string name="sessions_filter_any_source">Cualquier origen</string>
+    <string name="sessions_filter_model">Modelo</string>
+    <string name="sessions_filter_any_model">Cualquier modelo</string>
+    <string name="sessions_filter_pins_first">Fijados primero</string>
+    <string name="sessions_filter_hide_scheduled">Ocultar programados</string>
+    <string name="sessions_filter_reset">Restablecer</string>
 </resources>

@@ -514,4 +514,22 @@
     <string name="sessions_mcp_sign_in_failed">登录失败，请重试。</string>
     <string name="sessions_mcp_sign_in_timeout">登录超时，请重试。</string>
     <string name="sessions_mcp_browser">在浏览器中打开 %1$s</string>
+    <string name="sessions_filter_sort">筛选和排序</string>
+    <string name="sessions_sort_by">排序方式</string>
+    <string name="sessions_sort_recent">最近活动</string>
+    <string name="sessions_sort_oldest">最早活动</string>
+    <string name="sessions_sort_created">最新对话</string>
+    <string name="sessions_sort_title">标题 A-Z</string>
+    <string name="sessions_sort_messages">消息最多</string>
+    <string name="sessions_filter_unread">未读</string>
+    <string name="sessions_filter_pinned">已置顶</string>
+    <string name="sessions_filter_drafts">草稿</string>
+    <string name="sessions_filter_show">显示</string>
+    <string name="sessions_filter_source">来源</string>
+    <string name="sessions_filter_any_source">任何来源</string>
+    <string name="sessions_filter_model">模型</string>
+    <string name="sessions_filter_any_model">任何模型</string>
+    <string name="sessions_filter_pins_first">置顶优先</string>
+    <string name="sessions_filter_hide_scheduled">隐藏定时任务</string>
+    <string name="sessions_filter_reset">重置</string>
 </resources>

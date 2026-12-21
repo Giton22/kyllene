@@ -549,4 +549,22 @@
     <string name="sessions_mcp_sign_in_failed">Sign-in failed. Try again.</string>
     <string name="sessions_mcp_sign_in_timeout">Sign-in timed out. Try again.</string>
     <string name="sessions_mcp_browser">Open %1$s in browser</string>
+    <string name="sessions_filter_sort">Filter and sort</string>
+    <string name="sessions_sort_by">Sort by</string>
+    <string name="sessions_sort_recent">Latest activity</string>
+    <string name="sessions_sort_oldest">Oldest activity</string>
+    <string name="sessions_sort_created">Newest chats</string>
+    <string name="sessions_sort_title">Title A-Z</string>
+    <string name="sessions_sort_messages">Most messages</string>
+    <string name="sessions_filter_unread">Unread</string>
+    <string name="sessions_filter_pinned">Pinned</string>
+    <string name="sessions_filter_drafts">Drafts</string>
+    <string name="sessions_filter_show">Show</string>
+    <string name="sessions_filter_source">Source</string>
+    <string name="sessions_filter_any_source">Any source</string>
+    <string name="sessions_filter_model">Model</string>
+    <string name="sessions_filter_any_model">Any model</string>
+    <string name="sessions_filter_pins_first">Pins first</string>
+    <string name="sessions_filter_hide_scheduled">Hide scheduled</string>
+    <string name="sessions_filter_reset">Reset</string>
 </resources>

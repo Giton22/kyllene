@@ -534,4 +534,22 @@
     <string name="sessions_mcp_sign_in_failed">Échec de la connexion. Réessayez.</string>
     <string name="sessions_mcp_sign_in_timeout">Délai de connexion dépassé. Réessayez.</string>
     <string name="sessions_mcp_browser">Ouvrir %1$s dans le navigateur</string>
+    <string name="sessions_filter_sort">Filtrer et trier</string>
+    <string name="sessions_sort_by">Trier par</string>
+    <string name="sessions_sort_recent">Activité récente</string>
+    <string name="sessions_sort_oldest">Activité ancienne</string>
+    <string name="sessions_sort_created">Nouvelles conversations</string>
+    <string name="sessions_sort_title">Titre A-Z</string>
+    <string name="sessions_sort_messages">Plus de messages</string>
+    <string name="sessions_filter_unread">Non lues</string>
+    <string name="sessions_filter_pinned">Épinglées</string>
+    <string name="sessions_filter_drafts">Brouillons</string>
+    <string name="sessions_filter_show">Afficher</string>
+    <string name="sessions_filter_source">Source</string>
+    <string name="sessions_filter_any_source">Toute source</string>
+    <string name="sessions_filter_model">Modèle</string>
+    <string name="sessions_filter_any_model">Tout modèle</string>
+    <string name="sessions_filter_pins_first">Épinglées en premier</string>
+    <string name="sessions_filter_hide_scheduled">Masquer les planifiés</string>
+    <string name="sessions_filter_reset">Réinitialiser</string>
 </resources>
