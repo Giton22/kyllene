@@ -28,7 +28,7 @@ data class SessionSummary(
     val model: String? = null,
     @SerialName("started_at") val startedAt: Double? = null,
     @SerialName("last_active") val lastActive: Double? = null,
-    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("message_count") val messageCount: Int? = null,
     @Serializable(with = LenientBooleanSerializer::class) val pinned: Boolean = false,
     @Serializable(with = LenientBooleanSerializer::class) val archived: Boolean = false,
     @Serializable(with = LenientBooleanSerializer::class) @SerialName("is_active") val isActive: Boolean = false,

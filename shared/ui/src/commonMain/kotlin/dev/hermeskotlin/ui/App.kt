@@ -585,7 +585,9 @@ private fun Home(
         val open = openSessionId ?: return@LaunchedEffect
         // Just opened, the chat's state is still the previous chat's; the route already has the live one.
         if (next == route.target.storedSessionId) return@LaunchedEffect
-        if (open != liveChat.id && open != next && !chatState.running) app.openBotChat(bot, next)
+        if (open != liveChat.id && open != next && !chatState.running) {
+            app.openBotChat(bot, next, preferLocalRead = route.target.preferLocalRead)
+        }
     }
 
     // On a desktop, the sidebar's pages open in the chat's place while it's docked beside it.
@@ -896,7 +898,9 @@ private fun Home(
                     mainPage.close()
                 },
                 onOpenBot = { bot, storedSessionId, readUpTo ->
-                    if (storedSessionId != openSessionId || route.target.bot == null) app.openBotChat(bot, storedSessionId, readUpTo)
+                    if (storedSessionId != openSessionId || route.target.bot == null) {
+                        app.openBotChat(bot, storedSessionId, readUpTo, preferLocalRead = isDesktop)
+                    }
                     closeDrawerToChat()
                 },
                 onOpenBotSession = { bot, id, title ->
@@ -1041,7 +1045,11 @@ private fun Home(
                     closeDrawerToChat()
                 },
                 openBot = { bot ->
-                    bots.open(bot) { storedId, readUpTo -> app.openBotChat(bot, storedId, readUpTo) }
+                    bots.open(bot) { storedId, readUpTo ->
+                        if (storedId != openSessionId || route.target.bot == null) {
+                            app.openBotChat(bot, storedId, readUpTo, preferLocalRead = isDesktop)
+                        }
+                    }
                     closeDrawerToChat()
                 },
                 chatMenu = openSessionId?.let {

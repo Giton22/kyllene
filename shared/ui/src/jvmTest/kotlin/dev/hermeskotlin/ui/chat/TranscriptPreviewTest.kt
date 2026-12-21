@@ -19,8 +19,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
@@ -33,6 +36,7 @@ import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
@@ -118,6 +122,108 @@ class TranscriptPreviewTest {
             onNodeWithText("Measured details").performClick()
             runOnIdle { kotlin.test.assertEquals(expectedPreview, previewOpened) }
         }
+    }
+
+    @Test
+    fun obviouslyExceedsInlineBudgetStaysConservativeOnMarkdownEdgeCases() {
+        val density = Density(density = 2f, fontScale = 1f)
+        val budget = transcriptInlineBudget(700.dp)
+        val contentWidth = 328.dp
+        val lineHeight = 19.5.sp
+        val fontSize = 13.5.sp
+
+        val multiLineDollarMath = buildString {
+            appendLine("$$")
+            appendLine("S = a_1")
+            for (i in 2..25) appendLine("+ a_$i")
+            append("$$")
+        }
+        val multiLineBracketMath = buildString {
+            appendLine("\\[")
+            appendLine("S = b_1")
+            for (i in 2..25) appendLine("+ b_$i")
+            append("\\]")
+        }
+        val singleLineBracketMath = "\\[ " + (1..120).joinToString(" + ") { "\\mathrm{term}_{$it}" } + " \\]"
+        val inlineTripleBacktick = "```foo```\n" + (1..25).joinToString("\n") { "w$it" }
+        val nestedFourBacktickFence = buildString {
+            appendLine("````markdown")
+            appendLine("```")
+            appendLine("short")
+            appendLine("```")
+            appendLine("````")
+            for (i in 1..25) appendLine("w$i")
+        }
+        val hashTags = (1..25).joinToString("\n") { "#$it" }
+        val nonOneOrderedInParagraph = "Years:\n" + (1990..2015).joinToString("\n") { "$it. x" }
+        val nestedParenUrl = "See [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)_" + "segment/".repeat(400) + "end) now."
+        val htmlDetails = buildString {
+            appendLine("<details>")
+            for (i in 1..25) appendLine("Hidden line $i")
+            append("</details>")
+        }
+
+        val mustNotTrigger = listOf(
+            "multi-line dollar math" to multiLineDollarMath,
+            "multi-line bracket math" to multiLineBracketMath,
+            "single-line bracket math" to singleLineBracketMath,
+            "inline triple-backtick span" to inlineTripleBacktick,
+            "nested 4-backtick fence" to nestedFourBacktickFence,
+            "hash tags" to hashTags,
+            "non-1 ordered lines in paragraph" to nonOneOrderedInParagraph,
+            "nested-paren link URL" to nestedParenUrl,
+            "HTML details block" to htmlDetails,
+        )
+        for ((name, markdown) in mustNotTrigger) {
+            assertFalse(
+                obviouslyExceedsInlineBudget(markdown, budget, contentWidth, lineHeight, fontSize, density),
+                "Expected '$name' to defer to exact measurement instead of forcing preview",
+            )
+        }
+
+        // Em TextUnits must return false safely rather than throwing in Density.toDp().
+        assertFalse(
+            obviouslyExceedsInlineBudget(longOutput, budget, contentWidth, 1.4.em, fontSize, density),
+            "Expected em lineHeight to return false safely",
+        )
+        assertFalse(
+            obviouslyExceedsInlineBudget(longOutput, budget, contentWidth, lineHeight, 1.0.em, density),
+            "Expected em fontSize to return false safely",
+        )
+
+        // Large reasoning still takes the fast path.
+        val hugeReasoning = (1..36).joinToString("\n\n") { "Step $it: Check layout invariants across scroll frames." }
+        assertTrue(
+            obviouslyExceedsInlineBudget(hugeReasoning, budget, contentWidth, lineHeight, fontSize, density),
+            "Expected huge reasoning to take the collapsed fast path",
+        )
+    }
+
+    @Test
+    fun multiLineDisplayMathReasoningExpandsInlineWhenTypesetFitsBudget() = runComposeUiTest {
+        val multiLineMath = buildString {
+            appendLine("$$")
+            appendLine("S = a_1")
+            for (i in 2..25) appendLine("+ a_$i")
+            append("$$")
+        }
+        var previewOpened = false
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalOpenTranscriptPreview provides { previewOpened = true },
+                    LocalTranscriptInlineBudget provides transcriptInlineBudget(700.dp),
+                    LocalTranscriptContentWidth provides 328.dp,
+                ) {
+                    Box(Modifier.size(360.dp, 700.dp)) {
+                        Reasoning(text = multiLineMath, streaming = false, messageKey = "math-inline")
+                    }
+                }
+            }
+        }
+        onNodeWithText("Reasoning").performClick()
+        runOnIdle { assertFalse(previewOpened, "Typeset single-row multi-line math should open inline") }
+        onNodeWithContentDescription("Collapse", useUnmergedTree = true).assertIsDisplayed()
     }
 
     private val longOutput = (1..20).joinToString("\n\n") { "Detail $it. The report includes a comparison and a validation result." }
