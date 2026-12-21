@@ -734,9 +734,10 @@ private fun RunRow(run: SessionSummary, selected: Boolean, onOpen: () -> Unit, o
                 Text(it.trim(), style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (run.messageCount > 0) {
+        val messages = run.messageCount ?: 0
+        if (messages > 0) {
             Text(
-                pluralStringResource(Res.plurals.sessions_run_messages, run.messageCount, run.messageCount),
+                pluralStringResource(Res.plurals.sessions_run_messages, messages, messages),
                 style = Theme[typography][code].copy(fontSize = 11.5.sp),
                 color = Theme[colors][textMuted],
             )

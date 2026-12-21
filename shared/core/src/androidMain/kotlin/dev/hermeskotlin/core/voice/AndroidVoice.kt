@@ -15,6 +15,8 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
@@ -36,16 +38,31 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/** Minimal seam over [AudioRecord] and its effects so silent-source fallback can be tested without hardware. */
+internal interface AudioInput {
+    fun readNonBlocking(buffer: ShortArray, offset: Int, count: Int): Int
+    fun close()
+}
+
 /**
  * Records 16 kHz mono PCM with [AudioRecord] and hands it over as WAV, which every speech-to-text
  * provider takes. The level is Desktop's: RMS of the waveform, scaled so 1.0 is loud speech.
  */
-class AndroidVoiceRecorder(
+class AndroidVoiceRecorder internal constructor(
     /** How long a microphone may send nothing before the recording fails. */
-    private val noAudioMs: Long = NO_AUDIO_MS,
+    private val noAudioMs: Long,
     /** Whether a chained chat holds call routing, which changes the microphone [record] opens. */
-    private val route: ChatAudioRoute? = null,
+    private val route: ChatAudioRoute?,
+    /** How long an initial source may stay silent before switching to the next fallback source. */
+    private val probeMs: Long,
+    /** Opens a recording input for [audioSource]; overridden in tests. */
+    private val openInput: (audioSource: Int, callAudio: Boolean) -> AudioInput?,
 ) : VoiceRecorder {
+
+    constructor(
+        noAudioMs: Long = NO_AUDIO_MS,
+        route: ChatAudioRoute? = null,
+    ) : this(noAudioMs, route, SOURCE_PROBE_MS, ::openAudioRecord)
 
     @Volatile private var finishRequested = false
 
@@ -56,56 +73,75 @@ class AndroidVoiceRecorder(
         // one on Samsung's speakerphone route) that hears next to nothing until the idle wait ends it (#408). The call
         // microphone the reply is listened over with hears them, so the turn between replies uses it too.
         val callAudio = route?.callAudio() == true
-        val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val record = AudioRecord(
-            if (callAudio) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer, FRAME_SAMPLES * 2 * 4),
-        )
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            error("The microphone isn't available.")
-        }
-        // Noise suppression, and on the call microphone echo cancelling as over the reply. No automatic gain: it
-        // lifts the room's hum in every pause until it reads as talking, and the end of speech is never found.
-        val effects = ArrayList<AudioEffect>(2)
+        // Outside call routing, some devices (such as MIUI 14 on Redmi Note 10 Pro, #735) open VOICE_RECOGNITION
+        // cleanly but never deliver frames. Fall back through MIC and VOICE_COMMUNICATION after a short silent probe.
+        val sources = if (callAudio) CALL_SOURCES else FALLBACK_SOURCES
         val pcm = ByteArrayOutputStream()
         val frame = ShortArray(FRAME_SAMPLES)
         val bytes = ByteBuffer.allocate(FRAME_SAMPLES * 2).order(ByteOrder.LITTLE_ENDIAN)
         val endOfSpeech = EndOfSpeech(activity)
         var elapsed = 0L
+        val recordStartedAt = System.nanoTime()
+        var gotAudio = false
         try {
-            // Inside the try, so the recorder is let go whatever they do; one that won't switch on is done without.
-            if (callAudio && AcousticEchoCanceler.isAvailable()) runCatching { AcousticEchoCanceler.create(record.audioSessionId) }.getOrNull()?.let(effects::add)
-            if (NoiseSuppressor.isAvailable()) runCatching { NoiseSuppressor.create(record.audioSessionId) }.getOrNull()?.let(effects::add)
-            effects.forEach { runCatching { it.enabled = true } }
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) error("The microphone isn't available.")
-            while (!finishRequested) {
+            var sourceIndex = 0
+            while (sourceIndex < sources.size && !finishRequested) {
                 ensureActive()
-                if (!record.readFrame(frame) { finishRequested }) break
-                bytes.clear()
-                var sum = 0.0
-                for (sample in frame) {
-                    bytes.putShort(sample)
-                    sum += sample.toDouble() * sample
+                val source = sources[sourceIndex]
+                val input = openInput(source, callAudio)
+                if (input == null) {
+                    if (sourceIndex == 0) error("The microphone isn't available.")
+                    log(warn = true, "Audio source ${sourceName(source)} unavailable during fallback; trying next")
+                    sourceIndex++
+                    continue
                 }
-                pcm.write(bytes.array())
-                elapsed += FRAME_MS
-                // Desktop measures 8-bit samples (±128) against 42; 16-bit samples are 256 times larger.
-                val level = min(1.0, sqrt(sum / frame.size) / 256.0 / 42.0).toFloat()
-                onLevel(level)
-                val heardBefore = endOfSpeech.heardSpeech
-                val done = endOfSpeech.onFrame(level, elapsed)
-                if (endOfSpeech.heardSpeech && !heardBefore) onSpeech()
-                if (done) break
+                val hasFallback = sourceIndex < sources.lastIndex
+                var switchSource = false
+                try {
+                    val sourceStartedAt = System.nanoTime()
+                    while (!finishRequested) {
+                        ensureActive()
+                        val outcome = readFrame(
+                            input::readNonBlocking,
+                            frame,
+                            { finishRequested },
+                            if (gotAudio) null else recordStartedAt,
+                            if (!gotAudio && hasFallback) sourceStartedAt else null,
+                        )
+                        if (outcome == ReadOutcome.Stopped) break
+                        if (outcome == ReadOutcome.ProbeTimedOut) {
+                            log(warn = true, "Audio source ${sourceName(source)} delivered no frames in ${probeMs}ms; trying next")
+                            switchSource = true
+                            break
+                        }
+                        if (!gotAudio) {
+                            gotAudio = true
+                            log(warn = false, "Recording audio from ${sourceName(source)}")
+                        }
+                        bytes.clear()
+                        var sum = 0.0
+                        for (sample in frame) {
+                            bytes.putShort(sample)
+                            sum += sample.toDouble() * sample
+                        }
+                        pcm.write(bytes.array())
+                        elapsed += FRAME_MS
+                        // Desktop measures 8-bit samples (±128) against 42; 16-bit samples are 256 times larger.
+                        val level = min(1.0, sqrt(sum / frame.size) / 256.0 / 42.0).toFloat()
+                        onLevel(level)
+                        val heardBefore = endOfSpeech.heardSpeech
+                        val done = endOfSpeech.onFrame(level, elapsed)
+                        if (endOfSpeech.heardSpeech && !heardBefore) onSpeech()
+                        if (done) break
+                    }
+                } finally {
+                    input.close()
+                }
+                if (!switchSource) break
+                sourceIndex++
             }
+            if (!gotAudio && !finishRequested && sourceIndex >= sources.size) error("The microphone stopped sending audio.")
         } finally {
-            runCatching { record.stop() }
-            effects.forEach { runCatching { it.release() } }
-            record.release()
             onLevel(0f)
         }
         Recording(wav(pcm.toByteArray()), "audio/wav", endOfSpeech.heardSpeech || finishRequested && pcm.size() > SAMPLE_RATE / 2)
@@ -165,7 +201,12 @@ class AndroidVoiceRecorder(
                 onListening()
                 while (true) {
                     ensureActive()
-                    if (!record.readFrame(frame) { tripped && finishRequested }) break
+                    val outcome = readFrame(
+                        read = { buffer, offset, count -> record.read(buffer, offset, count, AudioRecord.READ_NON_BLOCKING) },
+                        frame = frame,
+                        stop = { tripped && finishRequested },
+                    )
+                    if (outcome != ReadOutcome.Frame) break
                     val bytes = ByteBuffer.allocate(frame.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                     var sum = 0.0
                     for (sample in frame) {
@@ -206,30 +247,42 @@ class AndroidVoiceRecorder(
             Recording(wav(pcm.toByteArray()), "audio/wav", heardSpeech = bargeIn.spoke || finishRequested)
         }
 
+    private enum class ReadOutcome { Frame, Stopped, ProbeTimedOut }
+
     /**
-     * Fills [frame] with the next 20 ms, or returns false once [stop] says so. Reads don't block, so cancelling (and
-     * Finish) reach the caller even when the microphone stops sending; a whole frame each time keeps the level and
-     * the speech timers measuring 20 ms steps.
+     * Fills [frame] with the next 20 ms, or returns [ReadOutcome.Stopped] once [stop] says so, or
+     * [ReadOutcome.ProbeTimedOut] when no samples arrive within [probeMs] while a fallback source is available.
+     * Reads don't block, so cancelling (and Finish) reach the caller even when the microphone stops sending;
+     * a whole frame each time keeps the level and the speech timers measuring 20 ms steps.
      */
-    private suspend fun AudioRecord.readFrame(frame: ShortArray, stop: () -> Boolean): Boolean {
+    private suspend fun readFrame(
+        read: (ShortArray, Int, Int) -> Int,
+        frame: ShortArray,
+        stop: () -> Boolean,
+        initialNoAudioStart: Long? = null,
+        probeStart: Long? = null,
+    ): ReadOutcome {
         var filled = 0
-        var lastAudioAt = System.nanoTime()
+        var lastAudioAt = initialNoAudioStart ?: System.nanoTime()
+        var receivedAny = initialNoAudioStart == null
         while (filled < frame.size) {
             currentCoroutineContext().ensureActive()
-            if (stop()) return false
-            val read = read(frame, filled, frame.size - filled, AudioRecord.READ_NON_BLOCKING)
+            if (stop()) return ReadOutcome.Stopped
+            val count = read(frame, filled, frame.size - filled)
             when {
-                read == AudioRecord.ERROR_DEAD_OBJECT -> error("The microphone was disconnected.")
-                read < 0 -> error("Couldn't read from the microphone (error $read).")
-                read > 0 -> {
-                    filled += read
+                count == AudioRecord.ERROR_DEAD_OBJECT -> error("The microphone was disconnected.")
+                count < 0 -> error("Couldn't read from the microphone (error $count).")
+                count > 0 -> {
+                    filled += count
+                    receivedAny = true
                     lastAudioAt = System.nanoTime()
                 }
                 (System.nanoTime() - lastAudioAt) / NANOS_PER_MS >= noAudioMs -> error("The microphone stopped sending audio.")
+                !receivedAny && probeStart != null && (System.nanoTime() - probeStart) / NANOS_PER_MS >= probeMs -> return ReadOutcome.ProbeTimedOut
                 else -> delay(FRAME_MS / 2)
             }
         }
-        return true
+        return ReadOutcome.Frame
     }
 
     private fun wav(pcm: ByteArray): ByteArray {
@@ -252,13 +305,80 @@ class AndroidVoiceRecorder(
     }
 
     private companion object {
+        const val TAG = "AndroidVoiceRecorder"
         const val SAMPLE_RATE = 16_000
         const val NANOS_PER_MS = 1_000_000L
         const val NO_AUDIO_MS = 5_000L
+        /** Wait this long for the first audio from a source before falling back to the next one. */
+        const val SOURCE_PROBE_MS = 1_000L
 
         /** 20 ms frames: fine-grained enough for the silence timer. */
         const val FRAME_SAMPLES = SAMPLE_RATE / 50
         const val FRAME_MS = 20L
+
+        val CALL_SOURCES = intArrayOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+        val FALLBACK_SOURCES = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+        )
+
+        @SuppressLint("MissingPermission") // The UI asks for RECORD_AUDIO before starting.
+        fun openAudioRecord(audioSource: Int, callAudio: Boolean): AudioInput? {
+            val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val record = try {
+                AudioRecord(audioSource, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, FRAME_SAMPLES * 2 * 4))
+            } catch (_: Exception) {
+                return null
+            }
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                return null
+            }
+            // Noise suppression, and on the call microphone echo cancelling as over the reply. No automatic gain: it
+            // lifts the room's hum in every pause until it reads as talking, and the end of speech is never found.
+            val effects = ArrayList<AudioEffect>(2)
+            try {
+                if (callAudio && AcousticEchoCanceler.isAvailable()) try { AcousticEchoCanceler.create(record.audioSessionId)?.let(effects::add) } catch (_: Exception) {}
+                if (NoiseSuppressor.isAvailable()) try { NoiseSuppressor.create(record.audioSessionId)?.let(effects::add) } catch (_: Exception) {}
+                effects.forEach { effect -> try { effect.enabled = true } catch (_: Exception) {} }
+                record.startRecording()
+                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    closeAudioRecord(record, effects)
+                    return null
+                }
+            } catch (e: Throwable) {
+                closeAudioRecord(record, effects)
+                if (e is CancellationException) throw e
+                return null
+            }
+            return object : AudioInput {
+                override fun readNonBlocking(buffer: ShortArray, offset: Int, count: Int): Int =
+                    record.read(buffer, offset, count, AudioRecord.READ_NON_BLOCKING)
+                override fun close() = closeAudioRecord(record, effects)
+            }
+        }
+
+        fun closeAudioRecord(record: AudioRecord, effects: List<AudioEffect>) {
+            try { record.stop() } catch (_: Exception) {}
+            effects.forEach { effect -> try { effect.release() } catch (_: Exception) {} }
+            record.release()
+        }
+
+        fun sourceName(source: Int): String = when (source) {
+            MediaRecorder.AudioSource.VOICE_RECOGNITION -> "VOICE_RECOGNITION"
+            MediaRecorder.AudioSource.MIC -> "MIC"
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "VOICE_COMMUNICATION"
+            else -> source.toString()
+        }
+
+        fun log(warn: Boolean, message: String) {
+            try {
+                if (warn) Log.w(TAG, message) else Log.i(TAG, message)
+            } catch (_: RuntimeException) {
+                // Unit tests without Android Log stubs ignore logging.
+            }
+        }
     }
 }
 
