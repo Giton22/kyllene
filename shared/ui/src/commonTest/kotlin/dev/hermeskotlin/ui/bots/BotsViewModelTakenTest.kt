@@ -643,4 +643,16 @@ class BotsViewModelTakenTest {
 
     @Test
     fun onAnOlderGatewayANewBotsChatTakenElsewhereOpensIt() = aNewBotsChatTakenElsewhereOpensIt(authority = false)
+
+    @Test
+    fun switchingGatewayClearsTheBotModelPicker() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        vm.loadModels(Bot(name = "work"))
+        vm.modelPicker.first { !it.loading && (it.catalog != null || it.error != null) }
+
+        vm.bind(SavedGateway("https://other.example.ts.net").gatewayUrl)
+        assertEquals(dev.hermeskotlin.ui.chat.ModelPickerState(), vm.modelPicker.value)
+    }
 }

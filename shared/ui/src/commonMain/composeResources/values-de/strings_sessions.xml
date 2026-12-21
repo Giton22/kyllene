@@ -530,4 +530,22 @@
     <string name="sessions_hub_subscription_usage_detail">Anbieterkontingente und Zurücksetzungszeiten</string>
     <string name="sessions_subscription_empty">Keine Kontingentfenster verfügbar</string>
     <string name="sessions_subscription_empty_detail">Es werden nur Anbieter mit gültigen Kontingentfenstern angezeigt.</string>
+    <string name="sessions_filter_sort">Filter und Sortierung</string>
+    <string name="sessions_sort_by">Sortieren nach</string>
+    <string name="sessions_sort_recent">Letzte Aktivität</string>
+    <string name="sessions_sort_oldest">Älteste Aktivität</string>
+    <string name="sessions_sort_created">Neueste Chats</string>
+    <string name="sessions_sort_title">Titel A-Z</string>
+    <string name="sessions_sort_messages">Meiste Nachrichten</string>
+    <string name="sessions_filter_unread">Ungelesen</string>
+    <string name="sessions_filter_pinned">Angeheftet</string>
+    <string name="sessions_filter_drafts">Entwürfe</string>
+    <string name="sessions_filter_show">Anzeigen</string>
+    <string name="sessions_filter_source">Quelle</string>
+    <string name="sessions_filter_any_source">Beliebige Quelle</string>
+    <string name="sessions_filter_model">Modell</string>
+    <string name="sessions_filter_any_model">Beliebiges Modell</string>
+    <string name="sessions_filter_pins_first">Angeheftete zuerst</string>
+    <string name="sessions_filter_hide_scheduled">Geplante ausblenden</string>
+    <string name="sessions_filter_reset">Zurücksetzen</string>
 </resources>

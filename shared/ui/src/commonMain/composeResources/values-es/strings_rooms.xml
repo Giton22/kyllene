@@ -170,4 +170,23 @@
     <string name="bots_change_failed">No se pudo cambiar %1$s.</string>
     <string name="bots_dismiss_routine_failure">Descartar el fallo de la rutina</string>
     <string name="bots_routine_dismiss_failed">No se pudo descartar el fallo de la rutina.</string>
+    <string name="rooms_model_name_one">Indica un miembro para cambiar: /model @nombre</string>
+    <string name="rooms_model_no_bot">El bot de %1$s ya no está en este Gateway.</string>
+    <string name="rooms_status_title">Estado</string>
+    <string name="rooms_status_close">Cerrar el estado</string>
+    <string name="rooms_status_replying">Respondiendo ahora</string>
+    <string name="rooms_status_queued">En espera, %1$d antes</string>
+    <string name="rooms_status_idle">Sin turno</string>
+    <string name="rooms_status_waiting_on_you">Te está esperando</string>
+    <string name="rooms_status_last_failed">El último turno falló: %1$s</string>
+    <string name="rooms_status_tokens">%1$s de entrada · %2$s de salida · %3$s en caché</string>
+    <string name="rooms_status_cost_estimate">unos %1$s</string>
+    <string name="rooms_status_no_turns">Aún no hay turnos aquí</string>
+    <string name="rooms_status_reading">Leyendo sus turnos…</string>
+    <string name="rooms_status_usage_failed">No se pudo leer lo que usaron sus turnos.</string>
+    <string name="rooms_slash_status">Modelo, tokens y turno de cada miembro</string>
+    <string name="rooms_slash_model">Cambiar el modelo de un miembro</string>
+    <string name="rooms_new_no_roster">A un miembro de esta sala le falta su bot o su identificador, así que no se puede crear de nuevo.</string>
+    <string name="rooms_slash_new">Empezar de nuevo: una sala nueva con los mismos miembros</string>
+    <string name="rooms_status_context">≈ %1$s en contexto (solo mensajes)</string>
 </resources>
