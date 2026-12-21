@@ -210,6 +210,45 @@ class ChatNotificationsTest {
     }
 
     @Test
+    fun reviewRegressionsKeepTheRightLeadAcrossMarkdownAndCachePaths() {
+        // List-nested fences, inline code mentioning fence/comment markers, and inline triple-backtick spans.
+        checkReplyLeads("- ```bash\n  pytest\n  ```\n\nAll 12 tests passed.", "All 12 tests passed.")
+        checkReplyLeads("Fixed `<!-- note -->` and ```foo``` handling.\n\nAll 12 tests passed.", "All 12 tests passed.")
+        checkReplyLeads("```git status``` shows a clean tree.\n\nThe build passed.", "The build passed.")
+        // Quoted fence inside an unquoted fence must not close the outer fence early.
+        checkReplyLeads("The build passed.\n\n```markdown\n> ```\n> internal_debug_line()\n> ```\n```", "The build passed.")
+        // Headings, lists, tables, numbered path/code/echo items, and closing offers do not displace the result.
+        checkReplyLeads("## Summary\nAll 12 tests passed.", "All 12 tests passed.")
+        checkReplyLeads("All 12 tests passed.\n\n| Metric | Value |\n| --- | --- |\n| Latency | 12ms |", "All 12 tests passed.")
+        checkReplyLeads("Fixed three issues:\n\n- Updated foo.kt\n- Updated bar.kt", "Fixed three issues:")
+        checkReplyLeads("The build passed.\n\n1. /tmp/report.txt", "The build passed.")
+        checkReplyLeads("The build passed.\n\n1. `println(42)`", "The build passed.")
+        checkReplyLeads("Your image is ready.\n\n1. /workspace/.hermes/cache/generated/images/cat.png", "Your image is ready.")
+        checkReplyLeads("All 12 tests passed.\n\nLet me know if you want me to open a PR.", "All 12 tests passed.")
+        checkReplyLeads("All 12 tests passed.\n\n_Cheers!_", "All 12 tests passed.")
+        // CJK prose with paths/slashes and Unicode whitespace.
+        checkReplyLeads("Currently building.\n\nsrc/mainのビルドが失敗しました。", "src/mainのビルドが失敗しました。")
+        checkReplyLeads("Currently building.\n\n確認/修正が完了しました。", "確認/修正が完了しました。")
+        checkReplyLeads("Currently building.\n\n修正しました。\u3000src/main", "修正しました。\u3000src/main")
+        // Generated-image cache echo edge cases: NBSP, ideographic space, CJK without space, Windows path, inline code, non-image paths.
+        checkReplyLeads("Checking.\n\nYour image is ready.\u00A0/workspace/.hermes/cache/generated/images/cat.png", "Your image is ready.")
+        checkReplyLeads("Checking.\n\n画像ができました。\u3000/workspace/.hermes/cache/generated/images/cat.png", "画像ができました。")
+        checkReplyLeads("Checking.\n\n画像を生成しました：/workspace/.hermes/cache/generated/images/cat.png", "画像を生成しました：")
+        checkReplyLeads("Checking.\n\nYour image is ready. C:\\Users\\alice\\.hermes\\cache\\generated\\images\\cat.png", "Your image is ready.")
+        checkReplyLeads("Checking.\n\nRun `ls /workspace/.hermes/cache/generated/images/cat.png` to inspect it.", "Run ls to inspect it.")
+        checkReplyLeads("Checking.\n\nCleared /root/.hermes/cache/generated/images/ today.", "Cleared /root/.hermes/cache/generated/images/ today.")
+        checkReplyLeads("Checking.\n\nFixed /root/.hermes/cache/generated/images/cleanup.py today.", "Fixed /root/.hermes/cache/generated/images/cleanup.py today.")
+    }
+
+    @Test
+    fun borderlineGeneratedImageCacheEchoStillLeadsWithTheResult() {
+        // Stripping an inline cache echo that brings the cleaned text under 200 chars still leads with the result.
+        val borderline = "Still investigating. " + "work ".repeat(24) + "\n\nYour image is ready. /workspace/.hermes/cache/generated/images/cat.png"
+        notifications.postReply("chat", "Test", borderline, failed = false)
+        assertEquals("Your image is ready.", preview())
+    }
+
+    @Test
     fun botPreviewUsesOnlyDeliveredTextAndPairsOnTheOriginalOpening() {
         val opening = "Checking.\n\n" + "work ".repeat(410)
         val live = "$opening\n\nThe build passed."
@@ -229,7 +268,7 @@ class ChatNotificationsTest {
         assertEquals(1, stack().size)
         send(push, true)
         assertFalse(stack().last().contains("The build passed."))
-        assertTrue(stack().last().startsWith("work "))
+        assertTrue(stack().last().startsWith("Checking."))
         send(live, false)
         assertEquals(2, stack().size)
         repeat(6) { send("Turn $it\n\n" + "work ".repeat(45) + "\n\nDone.", false) }

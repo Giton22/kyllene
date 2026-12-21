@@ -28,7 +28,9 @@ import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.findReplyLead
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.choicesAway
@@ -1120,56 +1122,15 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
-/** A generated-image cache echo carries no metadata here; drop the whole token before selecting a lead. */
-private val GENERATED_IMAGE_ECHO = Regex("""(?m)(?:^|(?<!\h)\h++)\S*/\.hermes/cache/generated/images/\S*""")
-
 private const val COMPACT_LIMIT = 200
 private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
-private val QUOTE_PREFIX = Regex("""^(?: {0,3}> ?)++""")
-private val CODE_INDENT = Regex("""^(?: {4}| {0,3}\t)""")
-private val CODE_SPAN = Regex("""(`++)[^\n]*?\1""")
-private val POSSIBLE_PATH = Regex("""(?<!\d)/|/(?!\d)|\\""")
-private val THEMATIC_BREAK = Regex("""([-*_])(?:[ \t]*\1){2,}+""")
-private val SIGN_OFF = Regex("""(?i)(thanks|thank you|cheers|best|regards|best regards)[!.,]?|[—–]\s+.+|sent from .+""")
 
 /** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
 private fun String.replyLead(preview: String): String? {
     if (preview.length <= COMPACT_LIMIT) return null
-    val text = extractReplyMedia(this).first.replace(GENERATED_IMAGE_ECHO, "").trim()
-    if (text.length <= COMPACT_LIMIT) return null
-    var fence: String? = null
-    var atStart = false
-    var result: String? = null
-    for (raw in text.lineSequence()) {
-        // Keep code indentation at every quote depth. Only fence matching ignores it.
-        val content = raw.replaceFirst(QUOTE_PREFIX, "")
-        val line = content.trim()
-        if (fence != null) {
-            if (line.startsWith(fence) && line.all { it == line.first() }) fence = null
-        } else if (line.startsWith("```") || line.startsWith("~~~")) {
-            fence = line.takeWhile { it == line.first() }
-            atStart = true
-        } else if (line.isNotEmpty() && CODE_INDENT.containsMatchIn(content)) {
-            atStart = false
-        } else if ("```" in line || "~~~" in line || "<!--" in line || THEMATIC_BREAK.matches(line) ||
-            (line.startsWith("[") && "]:" in line)
-        ) {
-            break
-        } else if (line.isEmpty()) {
-            atStart = true
-        } else if (atStart) {
-            atStart = false
-            // Require words outside code and file references. A split span has no safe first line.
-            val prose = line.replace(CODE_SPAN, " ").replace(MARKDOWN_LINK, " ").trim()
-            if ('`' in prose || prose.startsWith('/') || prose.startsWith('\\')) continue
-            if (prose.split(' ', '\t').none { word -> word.any { it.isLetterOrDigit() } && !POSSIBLE_PATH.containsMatchIn(word) }) continue
-            val words = line.filterNot { it.isISOControl() }.toPlainText().replyTextOrNull() ?: continue
-            if (words.any { it.isLetterOrDigit() } && !SIGN_OFF.matches(words)) {
-                result = words.take(COMPACT_LIMIT).dropLastWhile { it.isHighSurrogate() }
-            }
-        }
-    }
-    return if (fence == null) result else null
+    val text = stripGeneratedImageCacheEchoes(extractReplyMedia(this).first).trim()
+    if (text.isEmpty()) return null
+    return findReplyLead(text, COMPACT_LIMIT, format = String::toPlainText)
 }
 
 /** Markdown reads badly in the shade; keep the words, drop the markup. */

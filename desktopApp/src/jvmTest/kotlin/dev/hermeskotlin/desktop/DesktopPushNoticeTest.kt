@@ -92,6 +92,43 @@ class DesktopPushNoticeTest {
         assertEquals("Your image is ready.", desktopPushNotice(bot.copy(text = text), { true })!!.notice.body)
     }
 
+    @Test fun reviewRegressionsHandleSilenceHeadingsMarkdownStructuresAndCachePaths() = runTest {
+        suspend fun body(text: String) = desktopPushNotice(bot.copy(text = text), { true })!!.notice.body
+        val opening = "Still investigating. " + "work ".repeat(50)
+        val fallback = body("")
+        // Line 1 matching a silence token must not drop a non-silent reply.
+        assertEquals("No reply.", body("No reply.\n\nThe staging server timed out after 30 seconds."))
+        assertEquals("Speech starts at 0:31.", body("### Silent\n\n" + "Checking audio track. ".repeat(15) + "\n\nSpeech starts at 0:31."))
+        // Clipped push keeps the opening instead of promoting a truncated mid-reply chunk.
+        val clipped = "Checking.\n\n" + "work ".repeat(410)
+        assertEquals("Checking.", body(clipped.take(1799) + "…"))
+        // Mid-reply list fences, inline markers, inline triple-backtick spans, and quoted fences inside unquoted fences.
+        assertEquals("All 12 tests passed.", body("$opening\n\n- ```bash\n  pytest\n  ```\n\nAll 12 tests passed."))
+        assertEquals("All 12 tests passed.", body("$opening\n\nFixed `<!-- note -->` and ```foo``` handling.\n\nAll 12 tests passed."))
+        assertEquals("The build passed.", body("$opening\n\n```git status``` shows a clean tree.\n\nThe build passed."))
+        assertEquals("The build passed.", body("$opening\n\nThe build passed.\n\n```markdown\n> ```\n> internal_debug_line()\n> ```\n```"))
+        // Headings, tables, lists, numbered non-prose items, formatted sign-offs, and closing offers.
+        assertEquals("All 12 tests passed.", body("$opening\n\n## Summary\nAll 12 tests passed."))
+        assertEquals("All 12 tests passed.", body("$opening\n\nAll 12 tests passed.\n\n| Metric | Value |\n| --- | --- |\n| Latency | 12ms |"))
+        assertEquals("Fixed three issues:", body("$opening\n\nFixed three issues:\n\n- Updated foo.kt\n- Updated bar.kt"))
+        assertEquals("The build passed.", body("$opening\n\nThe build passed.\n\n1. /tmp/report.txt"))
+        assertEquals("Your image is ready.", body("$opening\n\nYour image is ready.\n\n1. /workspace/.hermes/cache/generated/images/cat.png"))
+        assertEquals("All 12 tests passed.", body("$opening\n\nAll 12 tests passed.\n\n**Thanks!**"))
+        assertEquals("All 12 tests passed.", body("$opening\n\nAll 12 tests passed.\n\nLet me know if you want me to open a PR."))
+        // CJK prose with paths/slashes and Unicode whitespace.
+        assertEquals("src/mainのビルドが失敗しました。", body("$opening\n\nsrc/mainのビルドが失敗しました。"))
+        assertEquals("確認/修正が完了しました。", body("$opening\n\n確認/修正が完了しました。"))
+        assertEquals("修正しました。\u3000src/main", body("$opening\n\n修正しました。\u3000src/main"))
+        // Cache-echo edge cases on short and long replies.
+        assertEquals("画像を生成しました：", body("画像を生成しました：/workspace/.hermes/cache/generated/images/cat.png"))
+        assertEquals("Your image is ready.", body("Your image is ready. C:\\Users\\alice\\.hermes\\cache\\generated\\images\\cat.png"))
+        assertEquals("Run `ls` to inspect it.", body("Run `ls /workspace/.hermes/cache/generated/images/cat.png` to inspect it."))
+        assertEquals("Cleared /root/.hermes/cache/generated/images/ today.", body("Cleared /root/.hermes/cache/generated/images/ today."))
+        assertEquals("Fixed /root/.hermes/cache/generated/images/cleanup.py today.", body("Fixed /root/.hermes/cache/generated/images/cleanup.py today."))
+        assertEquals(fallback, body("- /workspace/.hermes/cache/generated/images/cat.png"))
+        assertEquals(fallback, body("> /workspace/.hermes/cache/generated/images/cat.png"))
+    }
+
     @Test fun cronUsesTheSavedTitleAndRespectsNotifyAndForeground() = runTest {
         val cron = PushMessage("c", 100, PushMessage.CRON_RUN, bot = "worker", job = "job1",
             run = "2026-11-01_12-00-00", label = "Report", text = "First line\r\nnext", notify = true)
