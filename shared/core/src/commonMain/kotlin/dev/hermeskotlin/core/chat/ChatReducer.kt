@@ -193,6 +193,25 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
         "session.control.update" -> (payload?.get("control") as? JsonObject)?.let { withControl(SessionControl.parse(it)) } ?: this
         "subagent.spawn_requested", "subagent.start", "subagent.progress", "subagent.thinking", "subagent.tool", "subagent.complete" ->
             withSubagentEvent(event.type, payload)
+        "plugin.card" -> {
+            val text = payload.string("text")?.trim()?.takeIf { it.isNotEmpty() } ?: return this
+            val pluginId = payload.string("plugin_id")?.trim()?.takeIf { it.isNotEmpty() }
+            val cardId = payload.string("card_id")?.trim()?.takeIf { it.isNotEmpty() }
+            val duplicate = pluginId != null && cardId != null && messages.any { message ->
+                ((message as? ChatMessage.Event)?.event as? TranscriptEvent.PluginCard)?.let {
+                    it.pluginId == pluginId && it.cardId == cardId
+                } == true
+            }
+            if (duplicate) return this
+            copy(
+                messages = messages + ChatMessage.Event(
+                    key = "plugin-card-$keySeq",
+                    event = TranscriptEvent.PluginCard(text = text, pluginId = pluginId, cardId = cardId),
+                    timestamp = now,
+                ),
+                keySeq = keySeq + 1,
+            )
+        }
         else -> this
     }
 }
@@ -646,23 +665,28 @@ private val CORRECTION_FRAME = Regex("""^\[OUT-OF-BAND USER MESSAGE[^\]]*]\s*([\
 /** A correction's stored row → what the person typed; anything else unchanged. */
 internal fun unwrapCorrection(text: String): String = CORRECTION_FRAME.find(text)?.groupValues?.get(1) ?: text
 
-// A partial page or a tool-only turn without the final marker says nothing about that decision.
+// A failed tool still has a result. Only the final silence marker confirms there was no reply.
 private fun List<SessionMessage>.silentActivityAfter(prompt: Int): IntRange {
+    if (this[prompt].stopped) return IntRange.EMPTY
     val pending = mutableSetOf<String>()
+    var firstCall: Int? = null
     for (index in prompt + 1 until size) {
         val row = this[index]
-        if (row.isHidden || row.stopped || row.displayKind == "failed_turn" || row.sessionId != this[prompt].sessionId) break
+        if (row.stopped || row.displayKind == "failed_turn" || row.sessionId != this[prompt].sessionId) break
+        if (TranscriptRows.isCompactionContext(row)) continue
+        if (row.isHidden) break
         when (row.role) {
-            "tool" -> if (!pending.remove(row.toolCallId) || ToolDetails.failed(row.content)) break
+            "tool" -> if (!pending.remove(row.toolCallId)) break
             "assistant" -> {
                 if (row.commentary.isNotEmpty() || row.imageCount > 0) break
                 val calls = row.storedToolCalls
                 if (calls.isEmpty()) {
-                    if (index > prompt + 1 && pending.isEmpty() && TranscriptRows.isSilence(row.text)) {
-                        return prompt + 1..index
+                    if (firstCall != null && pending.isEmpty() && TranscriptRows.isSilence(row.text)) {
+                        return firstCall..index
                     }
                     break
                 }
+                if (firstCall == null) firstCall = index
                 if (row.text.isNotBlank() || calls.any { it.id == null || !pending.add(it.id) }) break
             }
             else -> break
@@ -691,6 +715,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     val messagedSinceUser = mutableSetOf<String>()
     var replyingTo: String? = null
     var silentActivity = IntRange.EMPTY
+    var silentRoutine: ChatMessage.Event? = null
     val shownRequestTextsByUid = mutableMapOf<String, MutableSet<String>>()
     val shownRequestTexts = mutableSetOf<String>()
     val shownLegacyRequestTexts = mutableSetOf<String>()
@@ -704,6 +729,10 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
     }
     rows.forEachIndexed { index, row ->
         val key = row.id?.let { "row-$it" } ?: "h$index"
+        if (row.role == "user") {
+            if (!silentActivity.isEmpty() && index <= silentActivity.last) return@forEachIndexed // Only verified compaction context can intervene.
+            silentRoutine = null
+        }
         val reaction = row.isHiddenReactionPrompt()
         if (reaction || row.isHiddenSubmission()) {
             if (!reaction) silentActivity = rows.silentActivityAfter(index)
@@ -722,7 +751,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
             }
             return@forEachIndexed
         }
-        if ((row.role == "user" || row.role == "assistant") && row.displayKind != "failed_turn") {
+        if ((row.role == "user" || row.role == "assistant") && row.displayKind != "failed_turn" && row.displayKind != "plugin_card") {
             TranscriptRows.compaction(row.text)?.let { checkpoint ->
                 messages += ChatMessage.Event(key, checkpoint, timestamp = row.timestamp)
                 replyingTo = null
@@ -732,12 +761,12 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
         when (row.role) {
             "user" -> {
                 // Hermes gateway/response_filters.py: machinery deliveries can intentionally end without a reply.
+                val displayText = TranscriptRows.promptText(row).trim()
+                val recovered = TranscriptRows.compactedDelivery(row, displayText)
                 silentActivity = when (row.displayKind) {
                     "internal_notification", "process_complete", "async_delegation_complete" -> rows.silentActivityAfter(index)
-                    else -> IntRange.EMPTY
+                    else -> if (recovered) rows.silentActivityAfter(index) else IntRange.EMPTY
                 }
-                // Without the task list compaction may fold into the last prompt (or a bot's message), which is for the agent.
-                val displayText = TranscriptRows.promptText(row).trim()
                 val noise = TranscriptRows.isNoise(displayText, row.displayKind, row.displayMetadata)
                 val restated = if (noise) TranscriptRows.restatedRequest(displayText) else null
                 val shownText = restated ?: displayText
@@ -753,7 +782,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     }
                 }
                 // Background subagents reporting back: written for the agent, so a line here, and their results go to their card.
-                parseDelegationReport(shownText)?.let { report ->
+                if (row.displayKind != "plugin_card") parseDelegationReport(shownText)?.let { report ->
                     messages.settle(report)
                     messages += ChatMessage.Notice(key, report.line, stored = true)
                     rememberRequest(row, shownText)
@@ -764,7 +793,11 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 TranscriptRows.classify(shownText, row.displayKind, deliveries, row.displayMetadata)?.let { events ->
                     events.forEachIndexed { i, event ->
                         if (event is TranscriptEvent.FromBot) rememberRequest(row, shownText)
-                        messages += ChatMessage.Event(if (events.size == 1) key else "$key-$i", event, timestamp = row.timestamp)
+                        val entry = ChatMessage.Event(if (events.size == 1) key else "$key-$i", event, timestamp = row.timestamp)
+                        messages += entry
+                        if (event is TranscriptEvent.Routine && !event.result && !event.failed && !event.name.isNullOrBlank()) {
+                            silentRoutine = entry
+                        }
                         // After "[no reply needed]" hermes sends nothing back to that sender (gateway/session_bot_outcome.py),
                         // so a reply still owed to an earlier bot stays owed.
                         if ((event as? TranscriptEvent.FromBot)?.noReplyNeeded != true) {
@@ -773,6 +806,11 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                             }?.sender
                         }
                     }
+                    return@forEachIndexed
+                }
+                if (recovered) {
+                    messages += ChatMessage.User(key, "", timestamp = row.timestamp, hidden = true)
+                    replyingTo = null
                     return@forEachIndexed
                 }
                 messagedSinceUser.clear()
@@ -866,6 +904,7 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                     messages += ChatMessage.Assistant(
                         key,
                         silentBackground = quiet,
+                        silentRoutine = silentRoutine.takeIf { quiet },
                         text = text,
                         reasoning = reasoning,
                         reactionRowId = reactionRow,
