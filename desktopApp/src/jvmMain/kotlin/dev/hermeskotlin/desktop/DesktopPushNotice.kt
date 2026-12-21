@@ -55,11 +55,12 @@ private fun preview(value: String?, fallback: String): String = desktopReplyPrev
 
 /** Use the last prose paragraph only when the visible reply outgrows a notification. */
 internal fun desktopReplyBody(value: String?, generated: List<GeneratedImage> = emptyList()): String? {
-    val visible = extractReplyMedia(value.orEmpty(), generated).first
+    val raw = value.orEmpty()
+    val visible = extractReplyMedia(raw, generated).first
     val cleaned = stripGeneratedImageCacheEchoes(visible)
     val text = cleaned.trim()
     if (text.replyTextOrNull() == null) return null
-    if (cleaned != visible && isBlankAfterEchoRemoval(text)) return null
+    if ((visible != raw || cleaned != visible) && isBlankAfterEchoRemoval(text)) return null
     val first = desktopReplyPreview(text)?.dropLastWhile { it.isHighSurrogate() } ?: return null
     if (text.length <= BODY_LIMIT) return first
     return findReplyLead(text, BODY_LIMIT) ?: first

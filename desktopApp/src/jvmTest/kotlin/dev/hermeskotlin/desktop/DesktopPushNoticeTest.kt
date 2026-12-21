@@ -125,8 +125,16 @@ class DesktopPushNoticeTest {
         assertEquals("Run `ls` to inspect it.", body("Run `ls /workspace/.hermes/cache/generated/images/cat.png` to inspect it."))
         assertEquals("Cleared /root/.hermes/cache/generated/images/ today.", body("Cleared /root/.hermes/cache/generated/images/ today."))
         assertEquals("Fixed /root/.hermes/cache/generated/images/cleanup.py today.", body("Fixed /root/.hermes/cache/generated/images/cleanup.py today."))
+        assertEquals("Your image is ready.", body("Your image is ready. _/workspace/.hermes/cache/generated/images/cat.png_"))
+        assertEquals("Your image is ready.", body("Your image is ready. file:///D:/work/.hermes/cache/generated/images/cat.png"))
+        assertEquals("The dev server is running.", body("$opening\n\nThe dev server is running.\n\nhttp://localhost:8080"))
+        assertEquals("Fixed the crash.", body("$opening\n\nFixed the crash.\n\nsrc/Main.kt:42"))
+        assertEquals("\uD83C\uDFA8", body("\uD83C\uDFA8 /workspace/.hermes/cache/generated/images/cat.png"))
         assertEquals(fallback, body("- /workspace/.hermes/cache/generated/images/cat.png"))
         assertEquals(fallback, body("> /workspace/.hermes/cache/generated/images/cat.png"))
+        assertEquals(fallback, body("> 1. /workspace/.hermes/cache/generated/images/cat.png"))
+        assertEquals(fallback, body("- ![cat](/tmp/cat.png)"))
+        assertEquals(fallback, body("> MEDIA:/tmp/cat.png"))
     }
 
     @Test fun cronUsesTheSavedTitleAndRespectsNotifyAndForeground() = runTest {
