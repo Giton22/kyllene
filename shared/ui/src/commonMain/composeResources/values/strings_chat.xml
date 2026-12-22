@@ -141,8 +141,12 @@
     <!-- The Sessions button and the toast about another chat -->
     <string name="chat_sessions_tooltip">%1$s (%2$s)</string>
     <string name="chat_sessions_tooltip_next">%1$s (%2$s) · Right-click for the next</string>
+    <string name="chat_sessions_tooltip_mark_all_read">%1$s (%2$s) · Right-click to mark all replies read</string>
     <string name="chat_sessions_open">Open sessions</string>
     <string name="chat_sessions_next">Next chat needing you</string>
+    <string name="chat_sessions_mark_all_read_title">Mark all unread sessions as read?</string>
+    <string name="chat_sessions_mark_all_read_message">Unread replies in other sessions will be marked as read. Sessions waiting for your input will stay pending.</string>
+    <string name="chat_sessions_mark_all_read_action">Mark all read</string>
 
     <!-- A screen the agent shows -->
     <string name="chat_gateway_screen_title">Gateway tool request</string>

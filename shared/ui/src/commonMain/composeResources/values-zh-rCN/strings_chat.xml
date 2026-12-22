@@ -124,8 +124,12 @@
 
     <string name="chat_sessions_tooltip">%1$s（%2$s）</string>
     <string name="chat_sessions_tooltip_next">%1$s（%2$s）· 右键打开下一个</string>
+    <string name="chat_sessions_tooltip_mark_all_read">%1$s（%2$s）· 右键将所有回复标记为已读</string>
     <string name="chat_sessions_open">打开会话</string>
     <string name="chat_sessions_next">下一个需要你的对话</string>
+    <string name="chat_sessions_mark_all_read_title">将所有未读会话标记为已读？</string>
+    <string name="chat_sessions_mark_all_read_message">其他会话中的未读回复将被标记为已读。等待你回复的会话仍会保持待处理状态。</string>
+    <string name="chat_sessions_mark_all_read_action">全部标记为已读</string>
 
     <string name="chat_gateway_screen_title">网关工具请求</string>
     <string name="chat_screen_waiting">等待你的回答</string>

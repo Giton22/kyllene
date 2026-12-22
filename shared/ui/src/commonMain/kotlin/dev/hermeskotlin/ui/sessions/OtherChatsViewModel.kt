@@ -43,7 +43,7 @@ import kotlin.time.Clock
 /**
  * The chats other than the one on screen: the Sessions badge, the banner over the chat, Next and the buzz. Reads
  * [sessions]' list (its rows, the gateway and profile it is bound to, and each read of it) and the live statuses;
- * with "Alerts for other chats" off ([setOtherChats]) nothing here watches, polls or reads.
+ * with alerts off there is no watch, only an explicit long press can ask for live status.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OtherChatsViewModel(
@@ -57,6 +57,7 @@ class OtherChatsViewModel(
     /** Stamps when the list was read and when the watch was left. */
     internal var clock: Clock = Clock.System
 
+    private val liveAttention = attention.liveAttention
     private val waiting = attention.waiting
     private val running = attention.running
     private val requestsByChat = attention.requestsByChat
@@ -107,7 +108,7 @@ class OtherChatsViewModel(
     /** The chat is on screen with the app in the foreground, as [setChatShown] last said. */
     private var chatOnScreen = false
 
-    /** "Alerts for other chats" is on ([setOtherChats]): off, nothing here watches, polls or reads. */
+    /** "Alerts for other chats" is on ([setOtherChats]): off, no automatic watch. */
     private var otherChatsOn = false
 
     /** The banner is wanted; off, no banner is kept and no reply's text is read for one. */
@@ -214,6 +215,68 @@ class OtherChatsViewModel(
 
     /** The next other chat needing the user: requests oldest first, then replies oldest first; null when none does. */
     fun nextChat(): OtherChat? = watch.queue(_others.value).firstOrNull { it.id !in openIds.value }
+
+    /** With alerts off, check live status only for the gesture and confirmation. Never assume an empty cache is idle. */
+    private suspend fun manualReplies(binding: ListBinding): OtherChats? {
+        val connected = connection.state.value as? ConnectionState.Connected ?: return null
+        if (connected.gateway != binding.gateway.gatewayUrl) return null
+        val cutoff = Clock.System.now().toEpochMilliseconds() - 10_000L
+        val live = withTimeoutOrNull(4_000L) {
+            liveAttention.first { it.sessions.belongsTo(connected.client) && it.sessions.askedAtMillis >= cutoff }
+        } ?: return null
+        if (connection.state.value !== connected || sessions.binding.value != binding) return null
+        fun idle(id: String, profile: String?) = live.sessions.askedAtForSession(id, profile) >= cutoff &&
+            id !in live.waiting && live.running[id] != true && id !in requestsByChat.value
+        val seen = sessions.seen.value ?: return null
+        val rows = recentRows.value.mapNotNull { row ->
+            if (!seen.isUnread(row) || !idle(row.id, binding.profile)) return@mapNotNull null
+            OtherChatRow(OtherChat(row.id, row.displayTitle, unread = true, activityAt = row.activityAt))
+        }
+        val bots = botChats.value.filter { row -> row.chat.replied && row.ids.all { idle(it, row.chat.bot) } }
+        return OtherChats.of(rows + bots, openIds.value)
+    }
+
+    /** Freeze the replies when the prompt opens, not when the user eventually confirms. */
+    suspend fun prepareMarkAllRead(onBotRead: (GatewayUrl, String, String, Double?) -> Unit): (() -> Unit)? {
+        val binding = sessions.binding.value ?: return null
+        val watching = otherChatsOn
+        fun valid() = chatOnScreen && sessions.binding.value == binding && otherChatsOn == watching
+        suspend fun snapshot() = if (watching) _others.value else manualReplies(binding)
+        val replies = snapshot()?.chats?.values?.filter { it.replied } ?: return null
+        if (replies.isEmpty() || !valid()) return null
+        return {
+            viewModelScope.launch {
+                if (!valid()) return@launch
+                val latest = snapshot() ?: return@launch
+                if (!valid()) return@launch
+                // A request may already be waiting before the badge catches up.
+                fun busy(id: String) = id in openIds.value || id in requestsByChat.value ||
+                    (watching && (id in waiting.value || running.value[id] == true))
+                val rows = recentRows.value.associateBy { it.id }
+                for (chat in replies) {
+                    val current = latest.chats[chat.id] ?: continue
+                    if (!current.replied || current.bot != chat.bot || current.activityAt != chat.activityAt) continue
+                    val profile = chat.bot
+                    if (profile != null) {
+                        val row = botChats.value.firstOrNull { it.chat.id == chat.id && it.chat.bot == profile } ?: continue
+                        fun stillCurrent() = valid() && row in botChats.value &&
+                            row.chat.unread && row.chat.activityAt == chat.activityAt && row.ids.none { busy(it) }
+                        if (!stillCurrent()) continue
+                        val url = binding.gateway.gatewayUrl
+                        viewModelScope.launch {
+                            val result = api.setUnread(url, chat.id, false, profile, ::stillCurrent)
+                            if (result is ApiResult.Success && stillCurrent()) onBotRead(url, profile, chat.id, chat.activityAt)
+                        }
+                    } else {
+                        val row = rows[chat.id] ?: continue
+                        if (busy(chat.id) || row.activityAt != chat.activityAt || sessions.seen.value?.isUnread(row) != true) continue
+                        // The original row is also what setUnread restores if the gateway refuses the write.
+                        sessions.setUnread(row, false)
+                    }
+                }
+            }
+        }
+    }
 
     /**
      * How far the listed chat [id] had been read, taken before it counts as read now, as a sidebar tap does,

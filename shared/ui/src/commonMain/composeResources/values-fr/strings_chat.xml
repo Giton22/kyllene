@@ -127,8 +127,12 @@
 
     <string name="chat_sessions_tooltip">%1$s (%2$s)</string>
     <string name="chat_sessions_tooltip_next">%1$s (%2$s) · Clic droit pour la suivante</string>
+    <string name="chat_sessions_tooltip_mark_all_read">%1$s (%2$s) · Clic droit pour marquer toutes les réponses comme lues</string>
     <string name="chat_sessions_open">Ouvrir les sessions</string>
     <string name="chat_sessions_next">Prochaine conversation qui vous attend</string>
+    <string name="chat_sessions_mark_all_read_title">Marquer toutes les sessions non lues comme lues ?</string>
+    <string name="chat_sessions_mark_all_read_message">Les réponses non lues des autres sessions seront marquées comme lues. Les sessions qui attendent votre réponse resteront en attente.</string>
+    <string name="chat_sessions_mark_all_read_action">Tout marquer comme lu</string>
 
     <string name="chat_gateway_screen_title">Demande d’un outil de la passerelle</string>
     <string name="chat_screen_waiting">En attente de votre réponse</string>
