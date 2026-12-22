@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kyllene&nbsp;: application Android pour Hermes Agent</title>
+<meta name="description" content="Application Android gratuite et open source pour Hermes Agent. Via votre tableau de bord Hermes, discutez, autorisez les commandes et suivez votre agent.">
+<meta name="theme-color" content="#0b0d14">
+<link rel="canonical" href="https://kyllene.app/fr/">
+<link rel="alternate" hreflang="en" href="https://kyllene.app/">
+<link rel="alternate" hreflang="de" href="https://kyllene.app/de/">
+<link rel="alternate" hreflang="es" href="https://kyllene.app/es/">
+<link rel="alternate" hreflang="fr" href="https://kyllene.app/fr/">
+<link rel="alternate" hreflang="hu" href="https://kyllene.app/hu/">
+<link rel="alternate" hreflang="pt-BR" href="https://kyllene.app/pt-br/">
+<link rel="alternate" hreflang="zh-CN" href="https://kyllene.app/zh-cn/">
+<link rel="alternate" hreflang="x-default" href="https://kyllene.app/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kyllene">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:url" content="https://kyllene.app/fr/">
+<meta property="og:title" content="Kyllene&nbsp;: application Android pour Hermes Agent">
+<meta property="og:description" content="Application Android gratuite et open source pour Hermes Agent. Discutez avec Hermes et autorisez ses actions depuis votre téléphone, sans compte ni serveur tiers.">
+<meta property="og:image" content="https://kyllene.app/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Kyllene&nbsp;: application Android pour Hermes Agent">
+<meta name="twitter:description" content="Application Android gratuite et open source pour Hermes Agent. Discutez avec Hermes et autorisez ses actions depuis votre téléphone.">
+<meta name="twitter:image" content="https://kyllene.app/og.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Kyllene",
+  "alternateName": ["Kyllene for Hermes Agent", "Kyllene Hermes Android app"],
+  "description": "Application Android gratuite et open source pour Hermes Agent\u00a0: connectez-vous à votre propre tableau de bord Hermes, discutez avec votre agent, autorisez ses actions et suivez son travail depuis Android, Wear OS, Pebble, Windows, macOS ou Linux.",
+  "url": "https://kyllene.app/fr/",
+  "image": "https://kyllene.app/og.png",
+  "operatingSystem": "Android 8.0 ou ultérieur, Wear OS, Pebble, Windows, macOS, Linux",
+  "applicationCategory": "UtilitiesApplication",
+  "downloadUrl": "https://github.com/Giton22/kyllene/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "author": { "@type": "Person", "name": "Giton22", "url": "https://github.com/Giton22" },
+  "sameAs": ["https://github.com/Giton22/kyllene"]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "inLanguage": "fr",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Existe-t-il une application Hermes Agent pour Android\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Oui. Kyllene est une application Android native pour Hermes Agent, compatible avec Android 8.0 et versions ultérieures, accompagnée d’applications pour les montres Wear OS et Pebble. Elle est gratuite et open source, sous licence MIT."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Ai-je besoin de mon propre serveur Hermes\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Oui. Kyllene se connecte au tableau de bord de Hermes Agent, lancé avec hermes webapp sur votre serveur, homelab, VPS ou Tailnet. Vos chats restent entre votre téléphone et votre Gateway."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Puis-je utiliser Kyllene hors de chez moi\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Oui, via Tailscale ou une adresse HTTPS, y compris avec un Gateway derrière Cloudflare Access. Avec le plugin de push chiffré facultatif, les notifications vous parviennent aussi hors de votre réseau, sans services Google."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Kyllene fonctionne-t-il sur Windows, Mac, Linux ou iPhone\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Il existe une application de bureau pour Windows, les Mac à puce Apple et Linux. Plus récente que l’application Android, elle est encore signalée comme expérimentale. Kyllene n’a pas encore d’application iPhone."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Kyllene est-il développé par Nous Research\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Non. Nous Research développe Hermes Agent. Kyllene est un projet indépendant sous licence MIT, développé publiquement sur GitHub."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Où trouver les mises à jour de Kyllene\u00a0?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Chaque version est publiée sur GitHub. Kyllene vous prévient quand une nouvelle version sort, et l’installation du nouvel APK conserve votre connexion et vos paramètres."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Aller au contenu</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">Kyllene</a>
+    <nav class="nav" aria-label="Navigation principale">
+      <a href="#features">Fonctionnalités</a>
+      <a href="#how">Fonctionnement</a>
+      <a href="#guides">Guides</a>
+      <a href="#privacy">Confidentialité</a>
+      <a href="/desktop/" hreflang="en">Bureau</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary aria-label="Menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </summary>
+      <nav aria-label="Navigation principale">
+        <a href="#features">Fonctionnalités</a>
+        <a href="#how">Fonctionnement</a>
+        <a href="#guides">Guides</a>
+        <a href="#privacy">Confidentialité</a>
+        <a href="#faq">Questions</a>
+        <a href="#install">Installation</a>
+        <a href="/desktop/" hreflang="en">Windows, Mac et Linux</a>
+        <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      </nav>
+    </details>
+    <a class="btn btn-primary btn-small" href="#install">Télécharger</a>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <svg class="hero-scene" viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#0b0d14"/>
+        <stop offset="1" stop-color="#131b38"/>
+      </linearGradient>
+      <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffc877"/>
+        <stop offset="1" stop-color="#ff6b3d"/>
+      </linearGradient>
+    </defs>
+    <rect width="1440" height="800" fill="url(#sky)"/>
+    <circle cx="1296" cy="556" r="56" fill="url(#sun)"/>
+    <path fill="#141c3c" d="M0 644 180 568 320 612 520 528 640 580 720 556 860 600 1040 520 1240 588 1440 548V800H0Z"/>
+    <path fill="#0f1530" d="M0 700 240 628 420 688 600 652 760 716 980 612 1200 676 1440 636V800H0Z"/>
+    <path fill="#0b0f1f" d="M0 760 300 704 560 756 820 720 1100 768 1440 716V800H0Z"/>
+  </svg>
+  <div class="wrap">
+    <div class="hero-copy">
+      <span class="eyebrow">Application Android gratuite et open source pour Hermes Agent</span>
+      <h1>L’application Hermes Agent pour votre téléphone Android</h1>
+      <p class="lede">Discutez avec votre agent, autorisez ses commandes et suivez son travail depuis votre téléphone. Kyllene se connecte directement au tableau de bord Hermes de votre propre serveur, sans compte et sans cloud entre les deux. Vous découvrez Hermes&nbsp;? <a href="/hermes-agent-on-phone/" hreflang="en">Installez d’abord Hermes Agent</a>.</p>
+      <div class="actions">
+        <a class="btn btn-primary" data-get-android href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          Télécharger pour Android
+        </a>
+        <a class="btn btn-ghost" data-second-action="Télécharger pour {system}" href="https://github.com/Giton22/kyllene">Voir sur GitHub</a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene" data-stars="{stars} étoiles sur GitHub">Mettre une étoile sur GitHub</a> <a href="https://github.com/Giton22/kyllene/releases/latest" data-release>Dernière version</a></p>
+    </div>
+    <div class="stage">
+      <img class="phone" src="/screens/reply.jpg" width="840" height="1870" alt="Une réponse terminée de Hermes, avec son raisonnement, ses outils et un bloc de code">
+      <div class="notif" role="group" aria-label="Exemple de notification d’autorisation, à essayer">
+        <div class="notif-meta">
+          <span>Kyllene · homelab</span>
+          <span class="when"><span class="dot"></span>maintenant</span>
+        </div>
+        <div class="notif-body">
+          <span class="notif-title">Hermes veut exécuter une commande</span>
+          <code>sudo systemctl start backup.service</code>
+        </div>
+        <div class="notif-actions">
+          <button type="button" data-answer="Autorisée, et Hermes poursuit son travail">Autoriser</button>
+          <button type="button" data-answer="Refusée, et la commande n’est jamais exécutée">Refuser</button>
+        </div>
+        <p class="notif-status" data-answer-status tabindex="-1"></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Fonctionnement</span>
+      <h2>De votre téléphone à votre Gateway, sans intermédiaire</h2>
+      <p>Kyllene se connecte au tableau de bord de votre serveur, homelab, VPS ou Tailnet, comme le fait le Gateway distant de Hermes Desktop.</p>
+    </div>
+    <div class="route">
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <h3>Kyllene</h3>
+        <p>Sur votre téléphone Android, version 8.0 ou ultérieure</p>
+      </div>
+      <div class="link mono">
+        <span class="muted">Wi-Fi · Tailscale · https</span>
+        <span class="line" aria-hidden="true"></span>
+        <span class="quiet">aucun serveur Kyllene, aucun compte</span>
+      </div>
+      <div class="node">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        <h3 class="mono">hermes webapp</h3>
+        <p>Sur votre serveur, là où tourne l’agent</p>
+      </div>
+    </div>
+    <div class="facts">
+      <div><h3>Connectez-vous comme d’habitude</h3><p>Nom d’utilisateur et mot de passe du tableau de bord, ou connexion dans le navigateur sur les Gateways SSO et OIDC</p></div>
+      <div><h3>Derrière Cloudflare Access</h3><p>Pris en charge avec un jeton de service, et Kyllene vous prévient avant d’envoyer un mot de passe non chiffré</p></div>
+      <div><h3>Vérifier la connexion</h3><p>Teste tour à tour le serveur, l’identification et la connexion en direct, puis indique quoi corriger</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Fonctionnalités</span>
+      <h2>Ce que votre agent fait à votre bureau, sur le téléphone que vous avez en main</h2>
+    </div>
+    <div class="features">
+      <div class="chat">
+        <div class="chat-head">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
+          <h3>Chat</h3>
+        </div>
+        <div class="chat-grid">
+          <div><h3>Réponses en streaming</h3><p>Markdown, code, maths, raisonnement et activité des outils, au fur et à mesure</p></div>
+          <div><h3>Écrivez pendant qu’il travaille</h3><p>Réorientez la réponse en cours, mettez le prochain prompt en file d’attente, ou arrêtez tout</p></div>
+          <div><h3>Un modèle par chat</h3><p>Modèle, niveau de réflexion et mode rapide, avec vos modèles favoris</p></div>
+          <div><h3>Voix et fichiers</h3><p>Photos, PDF, dictée et appels vocaux en direct</p></div>
+        </div>
+      </div>
+      <ul class="rows">
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div><h3>Contrôle</h3><p>Autorisez des commandes, répondez aux questions et arrêtez des sous-agents, y compris depuis une notification</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          <div><h3>Organisation</h3><p>Recherchez et épinglez vos sessions avec le filtre <span class="tag"><span class="dot"></span>Vous attendent</span>, et retrouvez aussi les bots, les salons et les tâches planifiées</p></div>
+        </li>
+        <li>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+          <div><h3>Toujours connecté</h3><p>Réponse depuis une notification, push chiffré facultatif hors de votre réseau et chats récents disponibles hors ligne</p></div>
+        </li>
+      </ul>
+    </div>
+    <div class="shots" role="group" aria-label="Captures d’écran">
+      <figure><img class="phone" src="/screens/working.jpg" width="840" height="1870" loading="lazy" alt="Un tour en cours, avec son état au-dessus de la zone de saisie"><figcaption>Un tour en cours</figcaption></figure>
+      <figure><img class="phone" src="/screens/subagents.jpg" width="840" height="1870" loading="lazy" alt="Trois sous-agents qui travaillent côte à côte"><figcaption>Sous-agents côte à côte</figcaption></figure>
+      <figure><img class="phone" src="/screens/bots.jpg" width="840" height="1870" loading="lazy" alt="La liste des bots, avec une boîte de réception des demandes qui vous attendent et des salons"><figcaption>Bots et salons</figcaption></figure>
+      <figure><img class="phone" src="/screens/voice.jpg" width="840" height="1870" loading="lazy" alt="Une conversation vocale mains libres, en cours d’écoute"><figcaption>Voix mains libres</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="privacy">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">Confidentialité</span>
+      <h2>Ni compte Kyllene, ni cloud Kyllene</h2>
+      <p>L’application communique avec votre Gateway. Les rares exceptions, comme la recherche de mises à jour et les aperçus de liens, se désactivent chacune à votre guise.</p>
+    </div>
+    <ul class="checks">
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Données de connexion et chats hors ligne chiffrés avec une clé stockée dans l’Android Keystore</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>Aucune mesure d’audience et aucun pistage</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>Le push facultatif hors de votre réseau, via le plugin push, est chiffré de bout en bout et se passe des services Google</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>Les outils du téléphone restent désactivés tant que vous ne les activez pas un par un</li>
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="faq">
+  <div class="wrap split">
+    <div class="section-head">
+      <span class="eyebrow">Questions</span>
+      <h2>Utiliser Hermes Agent depuis un téléphone Android</h2>
+    </div>
+    <div class="faq">
+      <details open>
+        <summary>Existe-t-il une application Hermes Agent pour Android&nbsp;?</summary>
+        <p>Oui. Kyllene est une application Android native pour Hermes Agent, compatible avec Android 8.0 et versions ultérieures, accompagnée d’applications pour les <a href="/watches/" hreflang="en">montres Wear OS et Pebble</a>. Elle est gratuite et open source, sous licence MIT.</p>
+      </details>
+      <details>
+        <summary>Ai-je besoin de mon propre serveur Hermes&nbsp;?</summary>
+        <p>Oui. Kyllene se connecte au tableau de bord de Hermes Agent, lancé avec <code>hermes webapp</code> sur votre serveur, homelab, VPS ou Tailnet. Vos chats restent entre votre téléphone et votre Gateway.</p>
+      </details>
+      <details>
+        <summary>Puis-je utiliser Kyllene hors de chez moi&nbsp;?</summary>
+        <p>Oui, via <a href="/connect/" hreflang="en">Tailscale ou une adresse HTTPS</a>, y compris avec un Gateway derrière Cloudflare Access. Avec le <a href="/push/" hreflang="en">plugin de push chiffré</a> facultatif, les notifications vous parviennent aussi hors de votre réseau, sans services Google.</p>
+      </details>
+      <details>
+        <summary>Kyllene fonctionne-t-il sur Windows, Mac, Linux ou iPhone&nbsp;?</summary>
+        <p>Il existe une <a href="/desktop/" hreflang="en">application de bureau</a> pour Windows, les Mac à puce Apple et Linux. Plus récente que l’application Android, elle est encore signalée comme expérimentale. Kyllene n’a pas encore d’application iPhone.</p>
+      </details>
+      <details>
+        <summary>Kyllene est-il développé par Nous Research&nbsp;?</summary>
+        <p>Non. Nous Research développe Hermes Agent. Kyllene est un projet indépendant sous licence MIT, développé publiquement sur <a href="https://github.com/Giton22/kyllene">GitHub</a>.</p>
+      </details>
+      <details>
+        <summary>Où trouver les mises à jour de Kyllene&nbsp;?</summary>
+        <p>Chaque version est publiée sur GitHub. Kyllene vous prévient quand une nouvelle version sort, et l’installation du nouvel APK conserve votre connexion et vos paramètres.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="section band" id="guides">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Guides</span>
+      <h2>Configurer votre Gateway, le push chiffré, votre montre et l’application de bureau</h2>
+      <p>Ces guides sont en anglais.</p>
+    </div>
+    <div class="guides-grid">
+      <a class="guide-card wide" href="/hermes-agent-on-phone/" hreflang="en">
+        <span class="eyebrow">Partir de zéro</span>
+        <h3>Vous découvrez Hermes&nbsp;? Installez-le pas à pas, jusqu’à votre téléphone</h3>
+        <p>Installez Hermes Agent sur votre ordinateur, laissez-le tourner et accédez-y depuis votre téléphone, chez vous ou ailleurs, avec toutes les commandes à copier.</p>
+        <span class="more">Commencer ici →</span>
+      </a>
+      <a class="guide-card" href="/connect/" hreflang="en">
+        <span class="eyebrow">Réseau</span>
+        <h3>Connecter Hermes Agent à Android</h3>
+        <p>Accédez à <code>hermes webapp</code> en Wi-Fi local, via Tailscale, HTTPS ou Cloudflare Access, et diagnostiquez les problèmes avec Vérifier la connexion.</p>
+        <span class="more">Lire le guide de configuration →</span>
+      </a>
+      <a class="guide-card" href="/push/" hreflang="en">
+        <span class="eyebrow">Notifications</span>
+        <h3>Push chiffré sans services Google</h3>
+        <p>Recevez les notifications de Hermes hors de votre réseau grâce au plugin <code>herald-push</code>, via ntfy et avec un chiffrement de bout en bout.</p>
+        <span class="more">Comment fonctionne le push →</span>
+      </a>
+      <a class="guide-card" href="/watches/" hreflang="en">
+        <span class="eyebrow">Montres</span>
+        <h3>Hermes Agent sur Wear OS et Pebble</h3>
+        <p>Parlez à Hermes depuis votre poignet, changez de chat et faites sonner la montre avec votre téléphone quand l’agent attend votre approbation.</p>
+        <span class="more">Guide des montres →</span>
+      </a>
+      <a class="guide-card" href="/desktop/" hreflang="en">
+        <span class="eyebrow">Bureau</span>
+        <h3>Kyllene pour Windows, Mac et Linux</h3>
+        <p>Les mêmes chats, bots et autorisations dans une fenêtre de bureau, avec des raccourcis clavier et une icône dans la zone de notification.</p>
+        <span class="more">Obtenir l’application de bureau →</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="install">
+  <div class="wrap install">
+    <div class="install-head">
+      <div class="section-head">
+        <span class="eyebrow">Installation</span>
+        <h2>Installer Kyllene sur Android 8.0 ou ultérieur</h2>
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href="/download/android">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+          Télécharger l’APK
+        </a>
+      </div>
+      <p class="release mono"><a href="https://github.com/Giton22/kyllene/releases/latest" data-release>Dernière version</a></p>
+      <div class="scan">
+        <img src="/fr/install-qr.svg" width="120" height="120" alt="Code QR vers kyllene.app/fr/#install">
+        <p><strong>Vous lisez ceci sur un ordinateur&nbsp;?</strong> Scannez le code avec votre téléphone pour y ouvrir cette page</p>
+      </div>
+    </div>
+    <ol class="steps">
+      <li><div><h3>Télécharger l’APK</h3><p>Cette version convient à presque tous les téléphones. Les versions pour les appareils plus anciens se trouvent sur la <a href="https://github.com/Giton22/kyllene/releases/latest">page de la version</a></p></div></li>
+      <li><div><h3>Autoriser l’installation</h3><p>Ouvrez le fichier, puis autorisez l’installation depuis votre navigateur quand Android le demande</p></div></li>
+      <li><div><h3>Se connecter à votre Gateway</h3><p>Saisissez l’adresse de votre tableau de bord et connectez-vous&nbsp;; Kyllene vous préviendra quand une mise à jour sera disponible</p></div></li>
+    </ol>
+  </div>
+  <div class="wrap">
+    <h3 class="platforms-title">Également disponible pour</h3>
+    <ul class="platforms">
+      <li>
+        <div><h4>Windows, Mac et Linux</h4><p>Une application de bureau expérimentale</p></div>
+        <a class="btn btn-ghost btn-small" href="/desktop/" hreflang="en">Voir les téléchargements</a>
+      </li>
+      <li>
+        <div><h4>Wear OS</h4><p>S’installe avec <code>adb</code>, voir le <a href="/watches/" hreflang="en">guide des montres</a></p></div>
+        <a class="btn btn-ghost btn-small" href="/download/wear" aria-label="Télécharger le .apk pour Wear OS">Télécharger .apk</a>
+      </li>
+      <li>
+        <div><h4>Pebble</h4><p>Ouvrez-le sur votre téléphone, et l’application Pebble l’installe</p></div>
+        <a class="btn btn-ghost btn-small" href="/download/pebble" aria-label="Télécharger le .pbw pour Pebble">Télécharger .pbw</a>
+      </li>
+    </ul>
+  </div>
+</section>
+
+<section class="section band" id="community">
+  <div class="wrap community">
+    <div class="section-head">
+      <span class="eyebrow">Communauté</span>
+      <h2>Développé en public, avec celles et ceux qui l’utilisent</h2>
+      <p>Bon nombre des fonctionnalités et des correctifs de Kyllene viennent de ses utilisateurs. Demandez de l’aide pour votre installation, signalez un bug ou proposez la suite.</p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-ghost" href="https://discord.gg/wCtyvQ3KcM">Rejoindre le Discord</a>
+      <a class="btn btn-ghost" href="https://github.com/Giton22/kyllene">Mettre une étoile sur GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top">Kyllene</a>
+      <p>Une application Android pour Hermes Agent, indépendante et sous licence MIT, qui n’est ni développée ni soutenue par Nous Research</p>
+    </div>
+    <nav aria-label="Pied de page">
+      <a href="/connect/" hreflang="en">Guide de connexion</a>
+      <a href="/push/" hreflang="en">Push chiffré</a>
+      <a href="/watches/" hreflang="en">Wear OS et Pebble</a>
+      <a href="/desktop/" hreflang="en">Bureau</a>
+      <a href="https://github.com/Giton22/kyllene">GitHub</a>
+      <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
+      <a href="https://github.com/sponsors/Giton22">Sponsoriser</a>
+      <a href="https://ko-fi.com/giton">Ko-fi</a>
+    </nav>
+    <nav class="langs" aria-label="Langue">
+      <a href="/" hreflang="en" lang="en">English</a>
+      <a href="/de/" hreflang="de" lang="de">Deutsch</a>
+      <a href="/es/" hreflang="es" lang="es">Español</a>
+      <a href="/fr/" hreflang="fr" lang="fr" aria-current="page">Français</a>
+      <a href="/hu/" hreflang="hu" lang="hu">Magyar</a>
+      <a href="/pt-br/" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a>
+      <a href="/zh-cn/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
