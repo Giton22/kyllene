@@ -16,10 +16,9 @@
 <meta property="og:description" content="End-to-end encrypted push notifications for Hermes Agent over ntfy, without Google services.">
 <meta property="og:image" content="https://kyllene.app/og.png">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
+<script src="/site.js" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -32,6 +31,7 @@
 </script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 
 <header class="site-header">
   <div class="wrap">
@@ -41,6 +41,7 @@
       <a href="/connect/">Connect</a>
       <a href="/push/" aria-current="page">Encrypted push</a>
       <a href="/watches/">Watches</a>
+      <a href="/desktop/">Desktop</a>
       <a href="https://github.com/Giton22/kyllene">GitHub</a>
     </nav>
     <details class="menu">
@@ -49,9 +50,11 @@
       </summary>
       <nav aria-label="Main">
         <a href="/">Home</a>
+        <a href="/hermes-agent-on-phone/">Start from zero</a>
         <a href="/connect/">Connect guide</a>
         <a href="/push/">Encrypted push</a>
         <a href="/watches/">Wear OS &amp; Pebble</a>
+        <a href="/desktop/">Windows, Mac &amp; Linux</a>
         <a href="/#install">Install</a>
         <a href="https://github.com/Giton22/kyllene">GitHub</a>
       </nav>
@@ -60,7 +63,7 @@
   </div>
 </header>
 
-<main>
+<main id="main">
 <section class="article-hero band">
   <div class="wrap">
     <nav class="breadcrumb" aria-label="Breadcrumb">
@@ -111,19 +114,15 @@
       <p>An independent, MIT-licensed Hermes Agent Android app, not made or endorsed by Nous Research</p>
     </div>
     <nav aria-label="Footer">
+      <a href="/hermes-agent-on-phone/">Start from zero</a>
       <a href="/connect/">Connect guide</a>
       <a href="/push/">Encrypted push</a>
       <a href="/watches/">Wear OS &amp; Pebble</a>
+      <a href="/desktop/">Desktop</a>
       <a href="https://github.com/Giton22/kyllene">GitHub</a>
       <a href="https://discord.gg/wCtyvQ3KcM">Discord</a>
     </nav>
   </div>
 </footer>
-
-<script>
-  document.querySelectorAll(".menu nav a").forEach((a) => {
-    a.addEventListener("click", () => { a.closest("details").open = false; });
-  });
-</script>
 </body>
 </html>
