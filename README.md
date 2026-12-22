@@ -25,9 +25,9 @@ Website: **[kyllene.app](https://kyllene.app)**
 
 </div>
 
-Kyllene connects to the `hermes dashboard` you already run on a server, homelab, VPS or Tailnet, the
-same way Hermes Desktop's "Remote gateway" connection does. There is no Kyllene server and no account:
-the app talks to your gateway directly.
+Kyllene connects to the Hermes gateway you already run on a server, homelab, VPS or Tailnet, served
+with `hermes webapp` or the older `hermes dashboard`, the same way Hermes Desktop's "Remote gateway"
+connection does. There is no Kyllene server and no account: the app talks to your gateway directly.
 
 > [!NOTE]
 > Kyllene is an independent project. It isn't made or endorsed by Nous Research.
@@ -143,9 +143,9 @@ on Ko-fi and would like your name there, say so in your message.
 
 | | |
 |---|---|
-| **Hermes Agent** | Hermes Agent 0.22.0 or newer (tested to 0.23.4), with the dashboard running (`hermes dashboard`) and reachable from your phone. On an older version Kyllene still connects, and says to run `hermes update`. |
+| **Hermes Agent** | Hermes Agent 0.22.0 or newer (tested to 0.23.4), reachable from your phone. On Hermes 1.0 or newer, set a password with `hermes webapp password`, then run `hermes webapp --host 0.0.0.0` (port 9120). Behind Tailscale Serve or an HTTPS proxy on the same machine, set `webapp.public_url` to your `https://` address, run `hermes webapp --host 127.0.0.1` instead, then `hermes gateway restart`. Before 1.0, run `hermes dashboard --host 0.0.0.0` (port 9119) with a password provider configured. On a version older than 0.22.0 Kyllene still connects, and says to run `hermes update`. |
 | **Network** | The same Wi-Fi, [Tailscale](https://tailscale.com), or an `https://` address. Kyllene warns before it would send a password over the internet unencrypted. Gateways behind Cloudflare Access are supported with a service token. |
-| **Sign-in** | A dashboard username and password, or browser sign-in on SSO/OIDC gateways. |
+| **Sign-in** | The username and password set on the gateway, or browser sign-in on SSO/OIDC gateways. |
 
 If something doesn't connect, **Settings → Check connection** tests the server, the sign-in and the live
 connection one at a time and says what to fix.

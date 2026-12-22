@@ -516,8 +516,8 @@ fun HeraldPreview(
                     ),
                 )
                 PreviewScene.ConnectFailed -> SampleConnect(
-                    ProbeResult.Unreachable(GatewayUrl.parse("192.168.1.20:9119"), "Connection refused"),
-                    address = "192.168.1.20:9119",
+                    ProbeResult.Unreachable(GatewayUrl.parse("192.168.1.20:9120"), "Connection refused"),
+                    address = "192.168.1.20:9120",
                 )
                 PreviewScene.SignIn -> SignInView(
                     host = "hermes.example.ts.net",
