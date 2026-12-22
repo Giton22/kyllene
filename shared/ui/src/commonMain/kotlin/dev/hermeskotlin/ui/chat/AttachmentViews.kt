@@ -22,13 +22,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,7 @@ import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.chat.AttachmentKind
 import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.ShownAttachment
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
@@ -91,25 +95,46 @@ internal fun ComposerTray(attachments: List<OutgoingAttachment>, onRemove: (Stri
     }
 }
 
-/** What went out with a prompt, above its bubble; pictures open full size. */
+/** The folder the chat runs in, which the `@file:` references its prompts sent are relative to; null when not known. */
+internal val LocalChatFolder = compositionLocalOf<String?> { null }
+
+/** What went out with a prompt, above its bubble; pictures open full size, and files the file viewer can show open there. */
 @Composable
 internal fun SentAttachments(attachments: List<ShownAttachment>) {
     val load = LocalMediaLoader.current
     val open = LocalOpenImage.current
+    val openFile = LocalOpenGatewayFile.current
+    val folder = LocalChatFolder.current
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         attachments.forEach { attachment ->
+            val image = attachment.kind == AttachmentKind.Image
             // History knows only where the gateway keeps an image; fetch it to show the same thumbnail.
             val bytes by produceState(attachment.thumbnail, attachment.gatewayPath) {
-                if (value == null) attachment.gatewayPath?.let { value = load(it) }
+                if (value == null && image) attachment.gatewayPath?.let { value = load(it) }
             }
-            val viewable = attachment.kind == AttachmentKind.Image && bytes != null
+            val file = remember(attachment.gatewayPath, folder) {
+                attachment.gatewayPath?.takeUnless { image }?.let { GatewayFile.fromFileRef(it, folder) }?.takeIf { it.kind.previewable }
+            }?.takeIf { openFile != null }
+            val viewable = image && bytes != null || file != null
             Box(
-                Modifier.clip(RoundedCornerShape(Theme[radii][radiusMedium])).handCursor(viewable).clickable(enabled = viewable) {
-                    open(ViewerImage(attachment.name, source = attachment.gatewayPath, bytes = attachment.original))
-                },
+                Modifier
+                    .clip(RoundedCornerShape(Theme[radii][radiusMedium]))
+                    .then(
+                        if (viewable) {
+                            Modifier.handCursor().clickable(onClickLabel = stringResource(Res.string.chat_open), role = Role.Button) {
+                                if (file != null) {
+                                    openFile?.invoke(file)
+                                } else {
+                                    open(ViewerImage(attachment.name, source = attachment.gatewayPath, bytes = attachment.original))
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 AttachmentTile(attachment.name, attachment.kind, bytes, size = 96.dp, keepShape = true)
             }
