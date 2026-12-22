@@ -125,8 +125,11 @@ class NativeInboxApi(private val connection: GatewayConnection) {
 /**
  * Whether the connected gateway answers `inbox.list` right now, without showing the Inbox page: the sidebar and
  * the command palette ask here whether the Inbox button should show on a desktop with no Notifications anywhere.
- * Starts false, turns true once a look answers, and false again when the link drops or the gateway says it has
- * no such call. A failed look that isn't "no such call" leaves the last answer standing.
+ * Starts false, turns true once a look answers for the current gateway, and false again when the gateway says
+ * it has no such call. The answer is sticky across link drops and reconnects to the same gateway, so the button
+ * doesn't flicker while the link is down; it resets when the connected gateway changes, so a gateway whose first
+ * looks only fail transiently doesn't inherit the last gateway's answer. A failed look that isn't "no such call"
+ * leaves the last answer standing.
  */
 class NativeInboxProbe(
     private val api: NativeInboxApi,
@@ -137,11 +140,16 @@ class NativeInboxProbe(
     val supported: StateFlow<Boolean> = _supported.asStateFlow()
     private var missing = false
     private var generation = 0
+    private var lastGateway: String? = null
     private var job: Job? = null
     init {
         scope.launch {
-            connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().collect { connected ->
-                if (connected) { missing = false; look(retries = RETRIES) }
+            // The gateway's identity rides along so a direct switch (or a reconnect to a different gateway) resets
+            // the answer at once, while a drop and reconnect to the same gateway keeps it (sticky).
+            connection.state.map { (it as? ConnectionState.Connected)?.gateway?.value }.distinctUntilChanged().collect { gateway ->
+                if (gateway == null) { job?.cancel(); return@collect }
+                if (gateway != lastGateway) { generation++; _supported.value = false; lastGateway = gateway }
+                missing = false; look(retries = RETRIES)
             }
         }
     }
@@ -155,7 +163,7 @@ class NativeInboxProbe(
                 .onSuccess { if (gen == generation) _supported.value = true }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    if (NativeInboxApi.unsupported(e)) { missing = true; if (gen == generation) _supported.value = false }
+                    if (NativeInboxApi.unsupported(e)) { if (gen == generation) { missing = true; _supported.value = false } }
                     else if (retries > 0 && gen == generation) { delay(RETRY_DELAY_MS); if (gen == generation) look(retries - 1) }
                 }
         }

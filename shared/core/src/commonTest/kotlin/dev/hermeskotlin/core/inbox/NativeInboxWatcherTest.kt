@@ -25,6 +25,10 @@ class NativeInboxWatcherTest {
         override fun post(gateway: GatewayUrl, item: NativeInboxItem) { posted += item.sessionId }
         override fun postSummary(gateway: GatewayUrl, count: Int) { summaries += count }
         override fun cancel(gateway: GatewayUrl, sessionId: String) { cancelled += sessionId }
+        var summaryCancelled = 0
+        var cancelAllCalls = 0
+        override fun cancelSummary(gateway: GatewayUrl) { summaryCancelled++ }
+        override fun cancelAll() { cancelAllCalls++ }
     }
     private fun item(session: String, at: Double, unread: Boolean = true, running: Boolean = false) =
         """{"session_id":"$session","job_id":"job-$session","job_name":"Job $session","delivered_at":$at,"preview":"Preview $session","unread":$unread,"running":$running}"""
@@ -122,6 +126,44 @@ class NativeInboxWatcherTest {
         watcher.runPass(url)
         watcher.runPass(url)
         assertEquals(emptyList(), notifier.posted)
+    }
+    @Test fun summaryCancelledWhenAllReadNotWhileUnreadRemains() = runTest {
+        var items = listJson(emptyList())
+        val (watcher, notifier, _) = setup { call -> if (call.method == "inbox.list") items else null }
+        watcher.runPass(url)
+        items = listJson((1..7).map { item("s$it", 100.0 + it) })
+        watcher.runPass(url)
+        assertEquals(listOf(2), notifier.summaries)
+        val before = notifier.summaryCancelled
+        items = listJson(listOf(item("s7", 107.0)))
+        watcher.runPass(url)
+        assertEquals(before, notifier.summaryCancelled)
+        items = listJson(listOf(item("s7", 107.0, unread = false)))
+        watcher.runPass(url)
+        assertEquals(before + 1, notifier.summaryCancelled)
+    }
+    @Test fun turningOffCancelsAllAndStopsPolling() = runTest {
+        var items = listJson(emptyList())
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { FakeGateway.QUIET_READY }
+        fake.answer = { call -> if (call.method == "inbox.list") items else null }
+        val connection = fake.start()
+        val settings = SettingsStore(InMemoryKeyValueStore(), backgroundScope)
+        settings.update { it.copy(notifyGatewayInbox = true) }
+        val gateways = GatewayRepository(InMemoryKeyValueStore())
+        gateways.save(gateway)
+        val notifier = FakeNotifier()
+        val watcher = NativeInboxWatcher(NativeInboxApi(connection), connection, settings, gateways, InMemoryKeyValueStore(), notifier, backgroundScope, pollMs = 60_000L)
+        watcher.start()
+        testScheduler.runCurrent(); testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        val callsWhenOn = fake.sent("inbox.list").size
+        assertTrue(callsWhenOn > 0)
+        settings.update { it.copy(notifyGatewayInbox = false) }
+        testScheduler.runCurrent(); testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        assertTrue(notifier.cancelAllCalls >= 1, "cancelAllCalls=${notifier.cancelAllCalls}")
+        val callsWhenOff = fake.sent("inbox.list").size
+        testScheduler.advanceTimeBy(180_000); testScheduler.runCurrent()
+        assertEquals(callsWhenOff, fake.sent("inbox.list").size)
     }
     @Test fun disabledStartMakesNoListCalls() = runTest {
         val (watcher, _, fake) = setup(notify = false) { call -> if (call.method == "inbox.list") listJson(emptyList()) else null }

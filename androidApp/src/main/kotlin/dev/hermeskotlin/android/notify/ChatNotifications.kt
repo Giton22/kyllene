@@ -980,7 +980,7 @@ class ChatNotifications(
 
     override fun postSummary(gateway: GatewayUrl, count: Int) {
         val notification = base(CHANNEL_INBOX)
-            .setContentTitle(str(R.string.notification_gateway_inbox_more_title, count))
+            .setContentTitle(context.resources.getQuantityString(R.plurals.notification_gateway_inbox_more_title, count, count))
             .setContentText(str(R.string.notification_gateway_inbox_more_text))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setContentIntent(openNativeInbox("", gateway.value))
@@ -994,6 +994,18 @@ class ChatNotifications(
 
     override fun cancel(gateway: GatewayUrl, sessionId: String) {
         synchronized(inboxNotices) { manager.cancel(nativeTag(gateway, sessionId), INBOX_ID) }
+    }
+
+    override fun cancelSummary(gateway: GatewayUrl) {
+        synchronized(inboxNotices) { manager.cancel(nativeSummaryTag(gateway), INBOX_ID) }
+    }
+
+    override fun cancelAll() {
+        synchronized(inboxNotices) {
+            runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+                .filter { it.id == INBOX_ID && (it.tag?.startsWith("native:") == true || it.tag?.startsWith("native-summary:") == true) }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
     }
 
     private fun openNativeInbox(sessionId: String, gatewayUrl: String): PendingIntent {

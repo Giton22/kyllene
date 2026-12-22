@@ -36,6 +36,29 @@ class NativeInboxProbeTest {
         assertEquals(3, n)
         assertEquals(3, fake.sent("inbox.list").size)
     }
+    @Test fun gatewayChangeResetsPromptlyAndStaysFalseOnTransientFailure() = runTest {
+        var fail = false
+        val (p, fake) = probe { call -> if (call.method == "inbox.list") { if (fail) call.error(-32000) else """{"items":[],"unread_count":0}""" } else null }
+        testScheduler.runCurrent(); testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        assertTrue(p.supported.value)
+        fail = true
+        fake.connection.start(FakeGateway.URL2)
+        testScheduler.runCurrent()
+        assertFalse(p.supported.value)
+        testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        assertFalse(p.supported.value)
+    }
+    @Test fun reconnectToSameGatewayKeepsSupported() = runTest {
+        val (p, fake) = probe { call -> if (call.method == "inbox.list") """{"items":[],"unread_count":0}""" else null }
+        testScheduler.runCurrent(); testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        assertTrue(p.supported.value)
+        fake.connection.stop()
+        testScheduler.runCurrent()
+        assertTrue(p.supported.value)
+        fake.connection.start(FakeGateway.URL)
+        testScheduler.advanceTimeBy(5000); testScheduler.runCurrent()
+        assertTrue(p.supported.value)
+    }
     @Test fun transientThenSuccessBecomesSupported() = runTest {
         var n = 0
         val (p, _) = probe { call -> if (call.method == "inbox.list") { n++; if (n < 3) call.error(-32000) else """{"items":[],"unread_count":0}""" } else null }

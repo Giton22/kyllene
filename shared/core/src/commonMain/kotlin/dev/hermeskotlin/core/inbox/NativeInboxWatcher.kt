@@ -27,6 +27,10 @@ interface NativeInboxNotifier {
     fun post(gateway: GatewayUrl, item: NativeInboxItem)
     fun postSummary(gateway: GatewayUrl, count: Int)
     fun cancel(gateway: GatewayUrl, sessionId: String)
+    /** Takes the "more new reports" summary for [gateway] down; it has nothing left to say once all is read. */
+    fun cancelSummary(gateway: GatewayUrl) {}
+    /** Takes every native Inbox notification (singles and summaries, all gateways) down, e.g. when turned off. */
+    fun cancelAll() {}
 }
 
 object NoNativeInboxNotifier : NativeInboxNotifier {
@@ -71,11 +75,11 @@ class NativeInboxWatcher(
         scope.launch {
             combine(settings.settings.map { it?.notifyGatewayInbox == true }.distinctUntilChanged(), gateways.list, connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged()) { on, saved, connected -> Triple(on, saved.current?.gatewayUrl, connected) }
                 .collectLatest { (on, gateway, connected) ->
-                    if (!on) { clearAllSeen(); return@collectLatest }
+                    tick?.cancel(); tick = null
+                    if (!on) { clearAllSeen(); notifier.cancelAll(); return@collectLatest }
                     if (!connected || gateway == null) return@collectLatest
                     missing = false
                     look(gateway)
-                    tick?.cancel()
                     tick = scope.launch { while (true) { delay(pollMs); if (settings.settings.value?.notifyGatewayInbox == true) look(gateway) } }
                 }
         }
@@ -118,6 +122,7 @@ class NativeInboxWatcher(
             newItems.take(MAX_POSTED).forEach { notifier.post(gateway, it) }
             if (newItems.size > MAX_POSTED) notifier.postSummary(gateway, newItems.size - MAX_POSTED)
             inbox.items.filter { !it.unread && !it.running }.forEach { notifier.cancel(gateway, it.sessionId) }
+            if (fresh.none { it.unread }) notifier.cancelSummary(gateway)
         }
     }
 
