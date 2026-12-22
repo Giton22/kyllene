@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -110,6 +111,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
 internal val LocalMediaLoader = staticCompositionLocalOf<suspend (String) -> ByteArray?> { { null } }
 
+internal val LocalDeliveredFile = staticCompositionLocalOf<(suspend (String) -> ByteArray?)?> { null }
+internal val LocalDeliveryScope = staticCompositionLocalOf<List<String?>> { emptyList() }
+
 internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
 
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
@@ -129,6 +133,10 @@ internal class ViewerImage(
     val gallery: ViewerGallery? = null,
 )
 
+@OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+@Composable
+internal fun rememberDeliveryToken(messageKey: String): String = rememberSaveable(messageKey) { kotlin.uuid.Uuid.random().toString() }
+
 /** The pictures and files a reply delivered, under its text. */
 @Composable
 internal fun ReplyMediaList(
@@ -137,6 +145,7 @@ internal fun ReplyMediaList(
     showGallery: Boolean = true,
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
+    deliveryId: String? = null,
     reveal: Modifier? = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -149,27 +158,32 @@ internal fun ReplyMediaList(
             (showGallery && reveal != null && item.source == gallery.firstOrNull()?.source)
     }
     if (!hasContent) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Keyed, so a picture's loaded bytes never show under another one when the list changes.
-        media.forEach { item -> key(item.source) {
-            val file = widgetFile(item)
-            when {
-                file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
-                item.isImage && item.source in gallerySources -> {
-                    if (showGallery && reveal != null && item.source == gallery.first().source) {
-                        Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                            imageState.content(gallery)
+    val owner = LocalDeliveryScope.current
+    // Never share a live counter between sessions when the gateway supplied no row identity.
+    val delivery = deliveryId ?: rememberDeliveryToken(messageKey)
+    CompositionLocalProvider(LocalDeliveryScope provides (owner + delivery)) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Keyed, so a picture's loaded bytes never show under another one when the list changes.
+            media.forEach { item -> key(item.source) {
+                val file = widgetFile(item)
+                when {
+                    file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
+                    item.isImage && item.source in gallerySources -> {
+                        if (showGallery && reveal != null && item.source == gallery.first().source) {
+                            Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                imageState.content(gallery)
+                            }
                         }
                     }
+                    item.isImage -> ReplyImage(
+                        item,
+                        webImageAllowed = imageState.isAllowed(item.source),
+                        onAllowWebImage = { imageState.allow(item.source) },
+                    )
+                    else -> ReplyFile(item)
                 }
-                item.isImage -> ReplyImage(
-                    item,
-                    webImageAllowed = imageState.isAllowed(item.source),
-                    onAllowWebImage = { imageState.allow(item.source) },
-                )
-                else -> ReplyFile(item)
-            }
-        } }
+            } }
+        }
     }
 }
 
@@ -367,6 +381,10 @@ internal fun InlineFilePreviewFrame(
     }
 }
 
+/** Lengths keep names and paths containing punctuation distinct across accounts and replies. */
+internal fun deliveryKey(owner: List<String?>, source: String): String =
+    (owner + source).joinToString("") { if (it == null) "-" else "${it.length}:$it" }
+
 /** A delivered file: its name, with Save and Share. */
 @Composable
 internal fun ReplyFile(
@@ -376,14 +394,21 @@ internal fun ReplyFile(
     imageBytes: ByteArray? = null,
     visible: Boolean = true,
 ) {
-    val load = LocalMediaLoader.current
+    val load = LocalDeliveredFile.current ?: LocalMediaLoader.current
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
+    var preview by remember(item) { mutableStateOf<ChatPreview?>(null) }
+    // Asked when the chat opens, not remembered, so a copy deleted from Files gets Save back.
+    val owner = LocalDeliveryScope.current
+    val delivery = remember(owner, item) { deliveryKey(owner, item.source) }
+    var onPhone by remember(delivery) { mutableStateOf(false) }
+    LaunchedEffect(delivery) { onPhone = actions.onPhone(delivery) }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    val openNamed = stringResource(Res.string.chat_open_named, item.name)
 
     fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
@@ -420,8 +445,12 @@ internal fun ReplyFile(
         .border(1.dp, Theme[colors][stroke], shape)
         .background(Theme[colors][surface])
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
+    // A widget owns its interactive surface. Opening its source as a static page can leave it blank.
+    val row = if (insidePreview && item.preview) container else container.clickable(
+        enabled = enabled && !busy, onClickLabel = openNamed,
+    ) { withBytes { bytes, name -> preview = ChatPreview(name, bytes) } }
     Row(
-        container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
+        row.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (insidePreview) 0.dp else 10.dp),
     ) {
@@ -440,16 +469,24 @@ internal fun ReplyFile(
             val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
             Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
-            IconButton(
-                Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
-                onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)) } },
-            )
+            if (!onPhone) {
+                IconButton(
+                    Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
+                    onClick = {
+                        withBytes { bytes, name ->
+                            notify(actions.save(bytes, name, delivery))
+                            onPhone = actions.onPhone(delivery)
+                        }
+                    },
+                )
+            }
             IconButton(
                 shareIcon, contentDescription = shareNamed(item.name), enabled = enabled,
                 onClick = { withBytes { bytes, name -> actions.shareFailure(bytes, name)?.let(notify) } },
             )
         }
     }
+    preview?.let { ChatFilePreview(it, onDismiss = { preview = null }) }
 }
 
 /** Shows a short message over the chat (a save result, a failed download). */

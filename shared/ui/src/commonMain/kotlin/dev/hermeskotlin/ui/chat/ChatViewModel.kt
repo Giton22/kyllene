@@ -1060,21 +1060,26 @@ class ChatViewModel(
      * The bytes behind a picture or file the chat shows: a gateway path (`@image:` in a stored prompt,
      * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per source; null when it can't be had.
      */
-    @OptIn(ExperimentalEncodingApi::class)
     override suspend fun loadMedia(source: String): ByteArray? {
         val key = mediaKey(source)
         mediaCache[key]?.let { return it }
-        val result = when {
+        val result = loadDeliveredFile(source) ?: return null
+        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
+        mediaCache[key] = result
+        return result
+    }
+
+    /** An explicit file action reads the current copy, even when a later reply reused a path. */
+    @OptIn(ExperimentalEncodingApi::class)
+    internal suspend fun loadDeliveredFile(source: String): ByteArray? {
+        return when {
             source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
             source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
             else -> {
                 val gateway = target?.gateway?.gatewayUrl ?: return null
                 (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
             }
-        } ?: return null
-        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[key] = result
-        return result
+        }
     }
 
     /**

@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -29,6 +30,24 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class InlineWidgetToolbarTest {
+    @Test
+    fun missingDesktopBrowserShowsSourceWithTextControls() = runComposeUiTest {
+        val app = org.koin.dsl.koinApplication { }
+        setContent {
+            org.koin.compose.KoinIsolatedContext(app) {
+                HermesTheme {
+                    FileViewerPage(
+                        file = GatewayFile("file.html"), onDismiss = {},
+                        load = { error("preset") }, download = { error("unexpected download") },
+                        preset = FileLoad.Ready(dev.hermeskotlin.core.media.FileText("<p>Hi</p>", 9, false, false)),
+                    )
+                }
+            }
+        }
+        onNodeWithContentDescription("Copy the text").assertIsDisplayed()
+        onNodeWithContentDescription("Wrap lines").assertIsDisplayed()
+    }
+
     @Test
     fun toolbarSpansTheWidgetAndKeepsBothFileActionsOnPreviewFailure() = runComposeUiTest {
         val file = GatewayFile("/tmp/checklist.html")
@@ -62,6 +81,7 @@ class InlineWidgetToolbarTest {
         assertTrue(toolbarRight > frameRight * 0.9f && toolbarRight <= frameRight)
         assertTrue(filename.fetchSemanticsNode().boundsInRoot.center.y in
             save.fetchSemanticsNode().boundsInRoot.let { it.top..it.bottom })
+        filename.assertHasNoClickAction()
         save.performClick()
         waitForIdle()
         open.performClick()

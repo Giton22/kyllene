@@ -7,6 +7,16 @@
     <string name="chat_dismiss">Ausblenden</string>
     <string name="chat_save">Speichern</string>
     <string name="chat_save_named">%1$s speichern</string>
+    <string name="chat_open_named">%1$s öffnen</string>
+    <string name="chat_open_failed">Keine App auf diesem Telefon kann %1$s öffnen</string>
+    <string name="chat_file_preview_subtitle">Aus diesem Chat</string>
+    <string name="chat_saved_channel">Gespeicherte Dateien</string>
+    <string name="chat_saved_channel_description">Hinweise für Dateien und Bilder, die auf diesem Telefon gespeichert wurden</string>
+    <string name="chat_saved_complete">Gespeichert · Zum Öffnen tippen</string>
+    <string name="chat_saved_open">Öffnen</string>
+    <string name="chat_saved_on_this_phone">Auf diesem Telefon</string>
+    <string name="chat_saved_unreadable">Diese gespeicherte Datei konnte nicht gelesen werden. Sie wurde vielleicht verschoben oder gelöscht.</string>
+    <string name="chat_saved_too_large">Diese gespeicherte Datei ist zu groß, um sie hier zu öffnen. Versuche eine andere App.</string>
     <string name="chat_share">Teilen</string>
     <string name="chat_share_named">Teilen: %1$s</string>
     <string name="chat_open_in_app">In App öffnen</string>
@@ -28,6 +38,7 @@
     <string name="chat_kind_json">JSON</string>
     <string name="chat_kind_table">Tabelle</string>
     <string name="chat_kind_code">Code</string>
+    <string name="chat_kind_html">HTML</string>
     <string name="chat_kind_text">Text</string>
     <string name="chat_kind_picture">Bild</string>
     <string name="chat_kind_pdf">PDF</string>
@@ -40,7 +51,6 @@
     </plurals>
     <string name="chat_pdf_page_of">Seite %1$d von %2$d</string>
     <string name="chat_file_source">Quelltext</string>
-    <string name="chat_file_formatted">Formatiert</string>
     <string name="chat_file_preview">Vorschau</string>
     <string name="chat_file_wrap">Zeilen umbrechen</string>
     <string name="chat_file_no_wrap">Zeilen nicht umbrechen</string>

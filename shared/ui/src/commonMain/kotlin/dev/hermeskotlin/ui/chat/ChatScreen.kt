@@ -677,6 +677,8 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
+        LocalDeliveredFile provides viewModel::loadDeliveredFile,
+        LocalDeliveryScope provides listOf(target.gateway.gatewayUrl.value, target.profile, state.storedSessionId ?: target.storedSessionId),
         LocalAgentScreens provides rememberAgentScreenContext(),
         LocalResultSession provides results,
     ) {
@@ -2979,6 +2981,8 @@ private fun String?.isOlderThan(previous: String?): Boolean {
     return now < before
 }
 
+internal fun ChatMessage.Assistant.deliveryId(): String? = (reactionRowId ?: key.storedRowId())?.toString()
+
 /** The stored row a message's key (`row-<id>`, as `historyToMessages` gives it) was made from, if any. */
 private fun String?.storedRowId(): Long? = this?.takeIf { it.startsWith("row-") }?.removePrefix("row-")?.substringBefore('-')?.toLongOrNull()
 
@@ -3705,7 +3709,7 @@ internal fun AssistantReply(
                 }
             }
         }
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, deliveryId = message.deliveryId(), reveal = reveal)
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3740,7 +3744,7 @@ internal fun AssistantReply(
         }
         if (media.isNotEmpty()) ReplyMediaList(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
-            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+            messageKey = message.key, deliveryId = message.deliveryId(), reveal = reveal, modifier = growth.followingMedia,
         )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
