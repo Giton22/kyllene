@@ -88,8 +88,8 @@ class ProfilesApiTest {
         api.list(url)
 
         val excludeSources = MACHINE_SOURCES.joinToString("%2C")
-        assertEquals("profile=work&limit=50&offset=0&archived=exclude&order=recent&exclude_sources=$excludeSources", queries[0])
-        assertEquals("limit=50&offset=0&archived=exclude&order=recent&exclude_sources=$excludeSources", queries[1])
+        assertEquals("profile=work&limit=50&offset=0&min_messages=1&archived=exclude&order=recent&exclude_sources=$excludeSources", queries[0])
+        assertEquals("limit=50&offset=0&min_messages=1&archived=exclude&order=recent&exclude_sources=$excludeSources", queries[1])
     }
 
     @Test

@@ -78,6 +78,7 @@ class SessionsApi(private val client: HttpClient) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit.coerceIn(1, 100))
             parameter("offset", offset)
+            if (filter.minMessages > 0) parameter("min_messages", filter.minMessages)
             parameter("archived", filter.archived.wire)
             parameter("order", "recent")
             filter.source?.let { parameter("source", it) }
