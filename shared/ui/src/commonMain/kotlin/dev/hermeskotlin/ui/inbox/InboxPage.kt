@@ -153,6 +153,8 @@ internal fun InboxPage(
     /** A run to open, from a tapped notification ([InboxRun.key]); [onOpenedKey] once it has been. */
     openKey: String? = null,
     onOpenedKey: () -> Unit = {},
+    openNativeSessionId: String? = null,
+    onOpenedNative: () -> Unit = {},
     /** Opens a chat about a report: its own, or a new one with the report attached. */
     onOpenChat: (ReportChat) -> Unit = {},
     viewModel: InboxViewModel = koinViewModel(),
@@ -223,6 +225,12 @@ internal fun InboxPage(
         if (openKey != null) {
             viewModel.openKey(openKey)
             onOpenedKey()
+        }
+    }
+    LaunchedEffect(openNativeSessionId) {
+        if (openNativeSessionId != null) {
+            nativeViewModel.requestOpen(openNativeSessionId)
+            onOpenedNative()
         }
     }
     LaunchedEffect(state.message) {

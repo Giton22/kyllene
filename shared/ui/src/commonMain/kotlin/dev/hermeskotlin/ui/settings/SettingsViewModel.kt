@@ -72,6 +72,7 @@ class SettingsViewModel(
     private val profilesApi: ProfilesApi,
     private val sessionsApi: SessionsApi,
     private val nextPrompt: NextPromptApi,
+    nativeInboxNotifier: dev.hermeskotlin.core.inbox.NativeInboxNotifier? = null,
 ) : ViewModel() {
 
     /** The chat background's encoded image, or null when there's none (or it isn't read yet). */
@@ -186,6 +187,7 @@ class SettingsViewModel(
 
     /** Notifications anywhere: where its setup stands on this gateway. */
     val pushAvailable: Boolean = push.available
+    val nativeInboxNotifyAvailable: Boolean = nativeInboxNotifier?.available ?: false
     val pushStatus: StateFlow<PushStatus> = combine(push.status, push.receiverDetail) { status, receiver ->
         if (status.state != PushStatus.State.On || receiver == null) status
         else status.copy(detail = listOfNotNull(status.detail, receiver).joinToString("\n"))

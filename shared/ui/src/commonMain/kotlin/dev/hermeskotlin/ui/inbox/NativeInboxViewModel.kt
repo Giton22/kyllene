@@ -77,6 +77,7 @@ class NativeInboxViewModel(
     /** Counts the read-state changes made here, so a list asked before one doesn't undo it. */
     private var edits = 0
     private var loadJob: Job? = null
+    private var pendingNativeOpen: String? = null
 
     private val _opened = Channel<NativeInboxItem>(Channel.BUFFERED)
 
@@ -104,6 +105,7 @@ class NativeInboxViewModel(
         bound = gateway
         generation++
         missing = false
+        pendingNativeOpen = null
         loadJob?.cancel()
         if (!first) _state.value = NativeInboxUiState()
         load()
@@ -117,6 +119,11 @@ class NativeInboxViewModel(
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
+
+    /** Opens [sessionId]'s report once the list can show it (a tapped notification); a missing one does nothing. */
+    fun requestOpen(sessionId: String) {
+        _state.value.items.firstOrNull { it.sessionId == sessionId }?.let { open(it) } ?: run { pendingNativeOpen = sessionId; if (bound != null) load() }
+    }
 
     private fun load() {
         if (bound == null || missing) return
@@ -139,6 +146,11 @@ class NativeInboxViewModel(
             }
             result.onSuccess { inbox ->
                 _state.update { it.copy(supported = true, items = inbox.items.sortedByDescending { it.deliveredAt ?: Double.NEGATIVE_INFINITY }, unreadCount = inbox.unreadCount, loading = false, error = null) }
+                val wanted = pendingNativeOpen
+                if (wanted != null) {
+                    pendingNativeOpen = null
+                    inbox.items.firstOrNull { it.sessionId == wanted }?.let { open(it) }
+                }
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 if (NativeInboxApi.unsupported(e)) missing = true

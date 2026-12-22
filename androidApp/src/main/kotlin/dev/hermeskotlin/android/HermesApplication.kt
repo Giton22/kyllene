@@ -24,6 +24,7 @@ import dev.hermeskotlin.android.wear.wearPlatformModule
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.phone.PhoneToolsBridge
 import dev.hermeskotlin.core.push.PushSetup
+import dev.hermeskotlin.core.inbox.NativeInboxWatcher
 import dev.hermeskotlin.core.settings.AppLockTimer
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.wear.WatchRelay
@@ -77,6 +78,7 @@ class HermesApplication : Application() {
         koin.get<RoomNotifier>().start()
         koin.get<WatchNotifier>().start()
         koin.get<PushSetup>().start()
+        koin.get<NativeInboxWatcher>().start()
         koin.get<PushListener>().start()
         koin.get<PhoneToolsBridge>().start()
         // Android forgets proximity alerts on a restart; a restart or an update wakes Herald to arm them again.

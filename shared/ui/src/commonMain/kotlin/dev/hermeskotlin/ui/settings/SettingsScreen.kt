@@ -333,6 +333,7 @@ fun SettingsScreen(
         },
         push = push,
         pushAvailable = viewModel.pushAvailable,
+        nativeInboxNotify = viewModel.nativeInboxNotifyAvailable,
         pushTest = pushTest,
         onPushAnywhere = viewModel::setPushAnywhere,
         onPushTest = viewModel::sendPushTest,
@@ -525,6 +526,7 @@ internal fun SettingsView(
     push: PushStatus = PushStatus(),
     pushAvailable: Boolean = !isDesktop,
     gatewayInbox: Boolean = false,
+    nativeInboxNotify: Boolean = false,
     pushTest: Boolean? = null,
     onPushAnywhere: (Boolean) -> Unit = {},
     onPushTest: () -> Unit = {},
@@ -981,6 +983,16 @@ internal fun SettingsView(
                             detail = stringResource(Res.string.settings_live_updates_detail),
                             checked = settings.liveUpdates,
                             onCheckedChange = { on -> onUpdate { it.copy(liveUpdates = on) } },
+                            icon = Lucide.BellRing,
+                        )
+                        Divider()
+                    }
+                    if (nativeInboxNotify) {
+                        SwitchRow(
+                            title = stringResource(Res.string.settings_notify_gateway_inbox),
+                            detail = stringResource(Res.string.settings_notify_gateway_inbox_detail),
+                            checked = settings.notifyGatewayInbox,
+                            onCheckedChange = { on -> onUpdate { it.copy(notifyGatewayInbox = on) } },
                             icon = Lucide.BellRing,
                         )
                         Divider()

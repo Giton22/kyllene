@@ -81,7 +81,7 @@ val uiModule = module {
             readAloudKeepAlive = getOrNull(),
         )
     }
-    viewModelOf(::SettingsViewModel)
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), getOrNull()) }
     viewModelOf(::VaultViewModel)
     viewModel { BackupViewModel(EngineBackupOps(get(), get(), get())) }
     single { ReplySpeakerSource() }

@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Cuando un turno termina mientras Kyllene está en segundo plano. Responde desde la notificación.</string>
     <string name="settings_notify_other_in_app">Avisar de otros chats con Kyllene abierto</string>
     <string name="settings_notify_other_in_app_detail">Las respuestas y solicitudes de chats distintos al que está en pantalla avisan aunque estés en Kyllene.</string>
+    <string name="settings_notify_gateway_inbox">Nuevos informes en la bandeja del gateway</string>
+    <string name="settings_notify_gateway_inbox_detail">Un nuevo informe en la bandeja de tu gateway mientras Kyllene está conectado.</string>
     <string name="settings_alerts_other_chats">Avisos de otros chats</string>
     <string name="settings_alerts_other_chats_detail">Mientras estás en un chat, un punto en Sesiones cuando otro chat responde o te espera.</string>
     <string name="settings_banner_other_chats">Banner de otros chats</string>

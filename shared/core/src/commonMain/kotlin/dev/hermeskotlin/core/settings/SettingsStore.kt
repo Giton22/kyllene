@@ -158,6 +158,7 @@ data class AppSettings(
      * in the background.
      */
     val notifyOtherChatsInApp: Boolean = false,
+    val notifyGatewayInbox: Boolean = false,
     /**
      * While in a chat, Herald tells of the other chats: a dot on Sessions, the banner, Next and the buzz. Off by
      * default; off, nothing watches them and the gateway's live list isn't polled for them.

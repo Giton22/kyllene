@@ -32,6 +32,7 @@ import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.inbox.InboxLinks
+import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.rooms.RoomLinks
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.SharedContent
@@ -68,6 +69,7 @@ class HeraldActivity : FragmentActivity() {
     private val links: ChatLinks by inject()
     private val roomLinks: RoomLinks by inject()
     private val inboxLinks: InboxLinks by inject()
+    private val gateways: GatewayRepository by inject()
     private val settings: SettingsStore by inject()
     private val appScope: CoroutineScope by inject()
     private val bots: BotNotifier by inject()
@@ -178,7 +180,13 @@ class HeraldActivity : FragmentActivity() {
         val title = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_TITLE)
         val link = intent.data?.let { AppLink.parse(it.toString()) }
         val inbox = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_INBOX)
+        val nativeInbox = intent.getStringExtra(ChatNotifications.EXTRA_OPEN_NATIVE_INBOX)
+        val nativeGateway = intent.getStringExtra(ChatNotifications.EXTRA_INBOX_GATEWAY)
         when {
+            nativeInbox != null -> {
+                val matches = nativeGateway != null && gateways.list.value.current?.gatewayUrl?.value == nativeGateway
+                if (matches && nativeInbox.isNotBlank()) inboxLinks.openNative(nativeInbox) else inboxLinks.open(null)
+            }
             inbox != null -> inboxLinks.open(inbox)
             room != null -> roomLinks.open(room, title)
             bot != null -> links.openBot(bot, title, sessionId)
@@ -191,6 +199,8 @@ class HeraldActivity : FragmentActivity() {
         intent.removeExtra(ChatNotifications.EXTRA_OPEN_BOT)
         intent.removeExtra(ChatNotifications.EXTRA_OPEN_ROOM)
         intent.removeExtra(ChatNotifications.EXTRA_OPEN_INBOX)
+        intent.removeExtra(ChatNotifications.EXTRA_OPEN_NATIVE_INBOX)
+        intent.removeExtra(ChatNotifications.EXTRA_INBOX_GATEWAY)
         intent.data = null
     }
 

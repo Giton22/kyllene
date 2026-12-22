@@ -75,6 +75,8 @@
     <string name="notification_message_bot">Écrire à %1$s</string>
     <string name="notification_run_failed_text">L’exécution a échoué.</string>
     <string name="notification_job_failed">Échec : %1$s</string>
+    <string name="notification_gateway_inbox_more_title">%1$d nouveaux rapports dans la boîte</string>
+    <string name="notification_gateway_inbox_more_text">Ouvrez la boîte de réception pour les lire.</string>
     <string name="notification_mark_read">Marquer comme lu</string>
     <string name="notification_push_test_title">Notifications partout fonctionne</string>
     <string name="notification_push_test_text">Ceci est arrivé chiffré de bout en bout via ntfy, pas par la connexion à votre Gateway.</string>

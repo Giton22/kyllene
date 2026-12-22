@@ -444,6 +444,7 @@ fun SessionsSidebar(
     // A tapped Inbox notification, passed on by the app once it opened the drawer: the Inbox, at that run. The
     // page takes the key and opens the run itself.
     var inboxOpenKey by remember { mutableStateOf<String?>(null) }
+    var inboxNativeOpen by remember { mutableStateOf<String?>(null) }
     // The badge is this gateway's Inbox: the store is bound here too, so it counts before the Inbox is opened.
     val inboxStore = koinInject<InboxStore>()
     val chatHost = koinInject<ChatHost>()
@@ -546,6 +547,7 @@ fun SessionsSidebar(
         if (pageInMain) closePages()
         inboxOpen = true
         inboxOpenKey = link.key
+        inboxNativeOpen = link.nativeSessionId
         onInboxLinkTaken(link)
     }
     val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen || subscriptionUsageOpen
@@ -827,6 +829,8 @@ fun SessionsSidebar(
                 onOpenSettings = onOpenSettings,
                 openKey = inboxOpenKey,
                 onOpenedKey = { inboxOpenKey = null },
+                openNativeSessionId = inboxNativeOpen,
+                onOpenedNative = { inboxNativeOpen = null },
                 onOpenChat = onOpenReportChat,
             )
             scheduledOpen -> ScheduledPage(

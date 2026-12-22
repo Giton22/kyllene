@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Quand un tour se termine alors que Kyllene est en arrière-plan. Répondez depuis la notification.</string>
     <string name="settings_notify_other_in_app">Notifications des autres conversations quand Kyllene est ouvert</string>
     <string name="settings_notify_other_in_app_detail">Les réponses et demandes des conversations autres que celle à l’écran vous notifient même quand vous êtes dans Kyllene.</string>
+    <string name="settings_notify_gateway_inbox">Nouveaux rapports dans la boîte du gateway</string>
+    <string name="settings_notify_gateway_inbox_detail">Un nouveau rapport dans la boîte de votre gateway pendant que Kyllene est connecté.</string>
     <string name="settings_alerts_other_chats">Alertes des autres conversations</string>
     <string name="settings_alerts_other_chats_detail">Pendant une conversation, un point sur Sessions quand une autre conversation répond ou vous attend.</string>
     <string name="settings_banner_other_chats">Bannière des autres conversations</string>

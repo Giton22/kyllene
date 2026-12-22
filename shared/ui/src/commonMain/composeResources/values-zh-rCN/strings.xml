@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Kyllene 在后台时，某一轮次结束后通知你。可在通知中回复。</string>
     <string name="settings_notify_other_in_app">Kyllene 打开时，其他对话也发通知</string>
     <string name="settings_notify_other_in_app_detail">即使你正在使用 Kyllene，当前屏幕以外的对话中的回复和请求也会发通知。</string>
+    <string name="settings_notify_gateway_inbox">网关收件箱的新报告</string>
+    <string name="settings_notify_gateway_inbox_detail">Kyllene 连接期间，网关收件箱有新报告。</string>
     <string name="settings_alerts_other_chats">其他对话的提醒</string>
     <string name="settings_alerts_other_chats_detail">在某个对话中时，如果另一个对话回复或在等你，“会话”上会出现一个圆点。</string>
     <string name="settings_banner_other_chats">其他对话的横幅</string>
