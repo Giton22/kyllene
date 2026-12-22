@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 
 /** Saving and sharing a picture or file the chat shows. */
 interface MediaActions {
+    /** Separate viewer action on platforms where Share does not already open the file. */
+    val openFile: (suspend (ByteArray, String) -> String?)? get() = null
+
     /** Saves to the device's shared storage; returns a sentence saying where, or what went wrong. */
     suspend fun save(bytes: ByteArray, name: String): String
 

@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.File
 import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.ImageOff
@@ -167,7 +168,7 @@ internal fun ReplyMediaList(
                     webImageAllowed = imageState.isAllowed(item.source),
                     onAllowWebImage = { imageState.allow(item.source) },
                 )
-                else -> ReplyFile(item)
+                else -> key(files?.identity, files?.cache) { ReplyFile(item) }
             }
         } }
     }
@@ -384,6 +385,7 @@ internal fun ReplyFile(
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    val open = actions.openFile?.takeIf { !item.isImage && item.onGateway }
 
     fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
@@ -437,9 +439,14 @@ internal fun ReplyFile(
             }
         }
         if (busy) {
-            val slot = if (insidePreview) Modifier.size(MinTouchTarget * 2, MinTouchTarget) else Modifier.size(40.dp)
+            val slot = if (insidePreview) Modifier.size(MinTouchTarget * (if (open == null) 2 else 3), MinTouchTarget) else Modifier.size(40.dp)
             Box(slot, contentAlignment = Alignment.Center) { Spinner(Modifier.size(18.dp)) }
         } else {
+            if (open != null) {
+                IconButton(Lucide.ExternalLink, contentDescription = stringResource(Res.string.chat_open_in_app_named, item.name), onClick = {
+                    withBytes { bytes, name -> open(bytes, name)?.let(notify) }
+                })
+            }
             IconButton(
                 Lucide.Download, contentDescription = stringResource(Res.string.chat_save_named, item.name), enabled = enabled,
                 onClick = { withBytes { bytes, name -> notify(actions.save(bytes, name)) } },
