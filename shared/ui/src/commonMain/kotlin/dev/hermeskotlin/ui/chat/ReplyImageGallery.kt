@@ -137,7 +137,13 @@ internal class ReplyImageGalleryState {
     }
 }
 
-internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyImageGalleryState) {
+internal class ViewerGallery(
+    images: List<ReplyMedia>,
+    private val state: ReplyImageGalleryState,
+    private val thumbnails: ChatThumbnailCache? = null,
+) {
+    fun thumbnail(item: ReplyMedia) = if (canLoad(item)) thumbnails?.peek(ChatThumbnailKey("reply:${item.source}")) else null
+
     var images by mutableStateOf(images)
         private set
 
@@ -256,13 +262,7 @@ internal fun GalleryThumbnails(gallery: ViewerGallery, modifier: Modifier = Modi
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(gallery.images, key = { it.source }, contentType = { "image" }) { item ->
-            GalleryThumbnail(
-                item,
-                selected = item.source == selected.source,
-                canLoad = gallery.canLoad(item),
-                attempt = gallery.loadAttempt(item),
-                onSelect = { gallery.select(item) },
-            )
+            GalleryThumbnail(item, gallery)
         }
     }
 }
@@ -297,14 +297,17 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 }
 
 @Composable
-private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
+private fun GalleryThumbnail(item: ReplyMedia, gallery: ViewerGallery) {
+    val selected = item.source == gallery.selected.source
     val load = LocalMediaLoader.current
-    val cache = LocalCachedMedia.current
-    val cached = remember(cache, item.source, canLoad) { if (canLoad) cache(item.source) else null }
-    val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt) {
-        if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
-    }
-    val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    val bitmap = gallery.thumbnail(item) ?: if (gallery.canLoad(item)) {
+        val cache = LocalCachedMedia.current
+        val cached = remember(cache, item.source) { cache(item.source) }
+        val bytes by produceState<ByteArray?>(cached, item.source, gallery.loadAttempt(item)) {
+            if (value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+        }
+        bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    } else null
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Box(
         Modifier.size(width = 72.dp, height = GalleryThumbnailHeight)
@@ -312,7 +315,7 @@ private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boole
             .background(Theme[colors][surface])
             .border(if (selected) 2.dp else 1.dp, Theme[colors][if (selected) accent else stroke], shape)
             .handCursor()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = { gallery.select(item) })
             .semantics { contentDescription = item.name }
             .padding(3.dp),
         contentAlignment = Alignment.Center,
