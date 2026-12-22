@@ -3572,6 +3572,46 @@ class ChatSessionTest {
         assertEquals("@file:attachments/spec.pdf\n\n@file:attachments/notes.txt\n\nsummarise", submit.param("text"))
         val user = assertIs<ChatMessage.User>(chat.state.value.messages.single())
         assertEquals(listOf("cat.jpg", "spec.pdf", "notes.txt"), user.attachments.map { it.name })
+        // An answer without the stored path leaves a file where only its name is known.
+        assertEquals(listOf(null, null), user.attachments.drop(1).map { it.gatewayPath })
+        assertNull(chat.state.value.cwd)
+    }
+
+    @Test
+    fun aSentFileKeepsWhereTheGatewayStoredItAndTheChatItsFolder() = runTest {
+        val (connection, _) = setup(
+            backgroundScope,
+            mapOf(
+                "session.create" to """{"session_id":"rt9","stored_session_id":"stored-9","info":{"cwd":"/srv/work"}}""",
+                "prompt.submit" to """{"status":"streaming"}""",
+            ),
+        )
+        val answer = gateway.answer
+        gateway.answer = { call ->
+            if (call.method == "file.attach") {
+                val name = call.param("name")
+                """{"attached":true,"name":"$name","path":"/srv/work/attachments/$name","ref_path":"attachments/$name",""" +
+                    """"ref_text":"@file:attachments/$name","uploaded":true}"""
+            } else {
+                answer(call)
+            }
+        }
+        connection.state.first { it is ConnectionState.Connected }
+        val chat = ChatSession(url, null, null, connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+
+        assertTrue(chat.send("read these", listOf(
+            OutgoingAttachment("a1", "notes.md", "text/markdown", "# hi".encodeToByteArray()),
+            OutgoingAttachment("a2", "spec.pdf", "application/pdf", byteArrayOf(4)),
+        )))
+
+        val user = assertIs<ChatMessage.User>(chat.state.value.messages.single())
+        assertEquals(listOf("a1", "a2"), user.attachments.map { it.key })
+        assertEquals(
+            listOf("/srv/work/attachments/notes.md", "/srv/work/attachments/spec.pdf"),
+            user.attachments.map { it.gatewayPath },
+        )
+        assertEquals("/srv/work", chat.state.value.cwd)
     }
 
     @Test

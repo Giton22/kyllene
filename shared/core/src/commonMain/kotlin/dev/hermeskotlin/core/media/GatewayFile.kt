@@ -109,6 +109,42 @@ data class GatewayFile(val path: String, val line: Int? = null) {
             return GatewayFile(path, line?.takeIf { it > 0 })
         }
 
+        /**
+         * The gateway file an `@file:` reference names, [ref] being its path as `file.attach` writes it: relative to
+         * the chat's working [folder] unless it's absolute, with an optional `:12` or `:12-20` line range. Unlike a
+         * link it's a plain path, with no escapes or anchors. Null for a relative one when the folder isn't known.
+         */
+        fun fromFileRef(ref: String, folder: String?): GatewayFile? {
+            var path = ref.trim()
+            var line: Int? = null
+            REF_RANGE.find(path)?.let { match ->
+                line = match.groupValues[1].toIntOrNull()
+                path = path.substring(0, match.range.first)
+            }
+            if (path.isEmpty()) return null
+            // Slashes are worked out on the whole path: in a ref joined to a Windows folder, `\` separates folders too.
+            val joined = windowsSlashes(
+                when {
+                    isRooted(windowsSlashes(path)) -> path
+                    folder.isNullOrBlank() -> return null
+                    else -> folder.trim().trimEnd('/', '\\') + "/" + path
+                },
+            )
+            // A path ending in `/`, or a root, drive or share left on its own, names a folder, not a file.
+            if (joined.endsWith("/")) return null
+            val normalized = normalize(joined).takeIf { isRooted(it) && !it.endsWith("/") } ?: return null
+            return GatewayFile(normalized, line?.takeIf { it > 0 })
+        }
+
+        private fun isRooted(path: String) = path.startsWith("/") || path.startsWith("~/") || DRIVE_ROOT.containsMatchIn(path)
+
+        /** A Windows drive or UNC path with `/` between its folders; any other path as it is, `\` being a legal name character. */
+        private fun windowsSlashes(path: String): String =
+            if (WINDOWS_DRIVE_PATH.containsMatchIn(path) || WINDOWS_UNC_PATH.containsMatchIn(path)) path.replace('\\', '/') else path
+
+        /** The line range an `@file:` reference may end with (agent/context_references.py). */
+        private val REF_RANGE = Regex(""":(\d+)(?:-\d+)?$""")
+
         private val SCHEME = Regex("""^([A-Za-z][A-Za-z0-9+.-]*):""")
         private val LINE_FRAGMENT = Regex("""L(\d+)(?:-L?\d+)?(?:C\d+)?""")
         private val LINE_SUFFIX = Regex(""":(\d+)(?::\d+)?$""")

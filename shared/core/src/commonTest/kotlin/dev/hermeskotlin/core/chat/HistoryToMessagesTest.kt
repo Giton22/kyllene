@@ -609,6 +609,10 @@ class HistoryToMessagesTest {
         assertEquals("summarise both", files.text)
         assertEquals(listOf("notes.txt", "my spec.pdf"), files.attachments.map { it.name })
         assertEquals(listOf(AttachmentKind.File, AttachmentKind.Pdf), files.attachments.map { it.kind })
+        // A file keeps its reference as written, to open it from the chat's folder.
+        assertEquals(listOf("attachments/notes.txt", "attachments/my spec.pdf"), files.attachments.map { it.gatewayPath })
+        assertEquals("attachments/notes.txt", expanded.attachments.single().gatewayPath)
+        assertEquals("attachments/screen.txt", both.attachments.first().gatewayPath)
     }
 
     @Test
