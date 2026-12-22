@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -140,11 +141,11 @@ class NativeInboxProbe(
     init {
         scope.launch {
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().collect { connected ->
-                if (connected) { missing = false; look() } else { generation++; _supported.value = false }
+                if (connected) { missing = false; look(retries = RETRIES) }
             }
         }
     }
-    private fun look() {
+    private fun look(retries: Int) {
         if (missing) return
         job?.cancel()
         val gen = generation
@@ -155,7 +156,9 @@ class NativeInboxProbe(
                 .onFailure { e ->
                     if (e is CancellationException) throw e
                     if (NativeInboxApi.unsupported(e)) { missing = true; if (gen == generation) _supported.value = false }
+                    else if (retries > 0 && gen == generation) { delay(RETRY_DELAY_MS); if (gen == generation) look(retries - 1) }
                 }
         }
     }
+    private companion object { const val RETRIES = 2; const val RETRY_DELAY_MS = 2000L }
 }
