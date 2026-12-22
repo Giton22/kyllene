@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.sessions
 
+import androidx.compose.runtime.snapshots.Snapshot
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.threads.ThreadsApi
@@ -106,8 +107,12 @@ class SessionsViewModelTest {
         listPage: ((archived: String?, offset: Int, limit: Int) -> String)? = null,
         /** The `archived` filter and `offset` of each `/api/sessions` read, in order. */
         listRequests: MutableList<Pair<String?, Int>> = mutableListOf(),
+        /** The `min_messages` parameter of each `/api/sessions` read, in order. */
+        listMinMessages: MutableList<String?> = mutableListOf(),
         /** The `limit` of each `/api/sessions` read, in order. */
         listLimits: MutableList<Int> = mutableListOf(),
+        /** The `/api/sessions/search` results JSON, when a test exercises search. */
+        searchRows: String = "",
         /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
         beforeMutate: suspend () -> Unit = {},
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
@@ -129,12 +134,16 @@ class SessionsViewModelTest {
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
                     val limit = request.url.parameters["limit"]?.toInt() ?: 20
                     listRequests += request.url.parameters["archived"] to offset
+                    listMinMessages += request.url.parameters["min_messages"]
                     listLimits += limit
                     respond(
                         listPage?.invoke(request.url.parameters["archived"], offset, limit)
                             ?: """{"sessions":[${rowsNow()}],"total":$total}""",
                         if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
                     )
+                }
+                request.url.encodedPath == "/api/sessions/search" -> {
+                    respond("""{"results":[$searchRows]}""", HttpStatusCode.OK, json)
                 }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
@@ -1889,5 +1898,65 @@ class SessionsViewModelTest {
         vm.state.first { s -> s.sessions.firstOrNull { it.id == "a" }?.messageCount == 8 }
         runCurrent()
         assertEquals(emptyMap(), vm.statuses.value)
+    }
+
+    @Test
+    fun recentRequestsMinMessagesOneWhileArchivedDoesNotAndHidesCachedEmptyUntitledRows() = runTest(dispatcher) {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl,
+            null,
+            SessionListFilter.Recent,
+            listOf(
+                SessionSummary("orphan", messageCount = 0),
+                SessionSummary("blank-orphan", title = "   ", preview = "", messageCount = 0),
+                SessionSummary("titled-empty", title = "Plan", messageCount = 0),
+                SessionSummary("preview-empty", preview = "Draft prompt", messageCount = 0),
+                SessionSummary("pinned-empty", pinned = true, messageCount = 0),
+                SessionSummary("compressed-empty", messageCount = 0, lineageIds = listOf("root", "compressed-empty")),
+                SessionSummary("unknown-count"),
+                SessionSummary("real", title = "Real chat", messageCount = 2),
+            ),
+        )
+        val minMessages = mutableListOf<String?>()
+        var offline = true
+        val vm = viewModel(
+            cache = cache,
+            listFails = { offline },
+            listMinMessages = minMessages,
+            rows = """{"id":"orphan","message_count":0},{"id":"real","title":"Real chat","message_count":2}""",
+            listPage = { archived, _, _ ->
+                if (archived == "only") {
+                    """{"sessions":[{"id":"archived-empty","archived":true,"message_count":0}],"total":1}"""
+                } else {
+                    """{"sessions":[{"id":"orphan","message_count":0},{"id":"real","title":"Real chat","message_count":2}],"total":2}"""
+                }
+            },
+            searchRows = """{"id":"orphan","message_count":0}""",
+        )
+
+        // While offline, pre-upgrade cached empty untitled rows are filtered out of Recent.
+        vm.bind(gateway)
+        assertEquals(
+            listOf("titled-empty", "preview-empty", "pinned-empty", "compressed-empty", "unknown-count", "real"),
+            vm.state.value.sessions.map { it.id },
+        )
+
+        // Online Recent requests min_messages=1 and still hides empty untitled rows if returned.
+        offline = false
+        vm.refresh()
+        assertEquals(listOf("real"), vm.state.value.sessions.map { it.id })
+
+        // Archived omits min_messages and keeps archived empty rows visible.
+        vm.setFilter(SessionListFilter.Archived)
+        assertEquals(listOf("archived-empty"), vm.state.value.sessions.map { it.id })
+        assertEquals(listOf("1", "1", null), minMessages)
+
+        // Search keeps 0-message untitled rows reachable.
+        vm.query.edit { append("orphan") }
+        Snapshot.sendApplyNotifications()
+        advanceTimeBy(350)
+        runCurrent()
+        assertEquals(listOf("orphan"), vm.state.value.searchResults?.map { it.id })
     }
 }
