@@ -75,7 +75,11 @@
     <string name="notification_message_bot">Escribir a %1$s</string>
     <string name="notification_run_failed_text">La ejecución falló.</string>
     <string name="notification_job_failed">Falló %1$s</string>
-    <string name="notification_gateway_inbox_more_title">%1$d informes nuevos en la bandeja</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="one">%1$d informe nuevo en la bandeja</item>
+        <item quantity="many">%1$d informes nuevos en la bandeja</item>
+        <item quantity="other">%1$d informes nuevos en la bandeja</item>
+    </plurals>
     <string name="notification_gateway_inbox_more_text">Abre la bandeja de entrada para leerlos.</string>
     <string name="notification_mark_read">Marcar como leído</string>
     <string name="notification_push_test_title">Notificaciones en cualquier lugar funciona</string>

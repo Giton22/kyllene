@@ -74,7 +74,10 @@
     <string name="notification_message_bot">Nachricht an %1$s</string>
     <string name="notification_run_failed_text">Der Lauf ist fehlgeschlagen.</string>
     <string name="notification_job_failed">%1$s fehlgeschlagen</string>
-    <string name="notification_gateway_inbox_more_title">%1$d neue Berichte im Postfach</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="one">%1$d neuer Bericht im Postfach</item>
+        <item quantity="other">%1$d neue Berichte im Postfach</item>
+    </plurals>
     <string name="notification_gateway_inbox_more_text">Öffne den Posteingang, um sie zu lesen.</string>
     <string name="notification_mark_read">Als gelesen markieren</string>
     <string name="notification_push_test_title">„Überall benachrichtigen“ funktioniert</string>

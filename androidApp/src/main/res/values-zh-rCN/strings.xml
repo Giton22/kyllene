@@ -73,7 +73,9 @@
     <string name="notification_message_bot">给 %1$s 发消息</string>
     <string name="notification_run_failed_text">运行失败了。</string>
     <string name="notification_job_failed">%1$s 失败</string>
-    <string name="notification_gateway_inbox_more_title">%1$d 份新的收件箱报告</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="other">%1$d 份新的收件箱报告</item>
+    </plurals>
     <string name="notification_gateway_inbox_more_text">打开收件箱查看。</string>
     <string name="notification_mark_read">标为已读</string>
     <string name="notification_push_test_title">“随处通知”已生效</string>
