@@ -255,12 +255,13 @@
     <string name="connect_add_gateway">Gateway hozzáadása</string>
     <string name="connect_add_gateway_detail">Csatlakozz egy másik Hermes Agent Gateway-hez. A mentettekben bejelentkezve maradsz.</string>
     <string name="connect_address">Gateway címe</string>
-    <string name="connect_address_detail">Ahol a hermes dashboard fut: LAN, Tailscale vagy HTTPS.</string>
+    <string name="connect_address_detail">Ahol a Hermes fut: LAN, Tailscale vagy HTTPS. A port hermes webapp esetén 9120, hermes dashboard esetén 9119.</string>
     <string name="connect_url_required">A Gateway URL-je kötelező.</string>
     <string name="connect_url_scheme">A Gateway URL-jének http:// vagy https:// előtaggal kell kezdődnie, nem ezzel: %1$s</string>
     <string name="connect_url_invalid">A Gateway URL-je érvénytelen: %1$s</string>
     <string name="connect_url_no_host">A Gateway URL-jéből hiányzik a gazdagép.</string>
-    <string name="connect_start_dashboard">Ha a vezérlőpult még nem fut, futtasd ezt a szerveren:</string>
+    <string name="connect_start_dashboard">Ha a Hermes még nincs beállítva más eszközökhöz, futtasd ezeket a szerveren:</string>
+    <string name="connect_start_dashboard_legacy">1.0-nál régebbi Hermes esetén inkább ezt futtasd:</string>
     <string name="connect_exposed">Ez a cím nem privát, és nem https://, így a jelszavad és a csevegéseid titkosítatlanul mennének át az interneten. Használj https://-t, Tailscale-t vagy a saját hálózatodat.</string>
     <string name="connect_which_address">Melyik címet használjam?</string>
     <string name="connect_behind_access">Cloudflare Access mögött van?</string>
@@ -303,14 +304,14 @@
     <string name="connect_sign_in_unsupported">Nem támogatott</string>
     <string name="connect_profiles">Profilok</string>
     <string name="connect_no_sign_in">Nincs az alkalmazás által használható bejelentkezés</string>
-    <string name="connect_no_sign_in_detail">Ez a vezérlőpult sem felhasználónév–jelszó szolgáltatót, sem böngészős bejelentkezést nem kínál. Frissítsd a Hermest, vagy állítsd be a felhasználónév–jelszó szolgáltatót a szerveren.</string>
+    <string name="connect_no_sign_in_detail">Ez a vezérlőpult sem felhasználónév–jelszó szolgáltatót, sem böngészős bejelentkezést nem kínál. Frissítsd a Hermest, vagy állítsd be a felhasználónév–jelszó szolgáltatót a szerveren. Hermes 1.0-tól futtasd ott a hermes webapp password parancsot, majd indítsd újra a Gatewayt.</string>
     <string name="connect_auth_off">A bejelentkezési védelem ki van kapcsolva</string>
-    <string name="connect_auth_off_detail">A vezérlőpult csak a loopbacken figyel, így más eszközök nem tudnak csevegni. Indítsd --host 0.0.0.0 kapcsolóval, és állíts be jelszószolgáltatót.</string>
+    <string name="connect_auth_off_detail">A Hermes csak a saját gépén figyel, így más eszközök nem tudnak csevegni. Futtasd a hermes webapp password, majd a hermes webapp --host 0.0.0.0 parancsot. Ha a hermes dashboardot használod, indítsd --host 0.0.0.0 kapcsolóval, és állíts be jelszószolgáltatót.</string>
     <string name="connect_guide_local">Ugyanaz a Wi-Fi vagy helyi hálózat</string>
-    <string name="connect_guide_local_detail">Használd a szerver helyi címét és portját, például 192.168.1.20:9119. Indítsd a vezérlőpultot --host 0.0.0.0 kapcsolóval, hogy más eszközök elérjék.</string>
-    <string name="connect_guide_tailscale_detail">Kapcsold be a Tailscale-t ezen a telefonon, és használd a szerver Tailscale-címét, például 100.64.0.1:9119-et vagy a .ts.net nevét. Otthonon kívül is működik.</string>
-    <string name="connect_guide_tailscale_detail_desktop">Kapcsold be a Tailscale-t ezen a számítógépen, és használd a szerver Tailscale-címét, például 100.64.0.1:9119-et vagy a .ts.net nevét. Otthonon kívül is működik.</string>
-    <string name="connect_guide_https_detail">Használd a https:// címedet, ha a vezérlőpult tanúsítvánnyal rendelkező proxy mögött van. A proxynak a WebSocket-frissítéseket is át kell engednie a /api/ws útvonalon.</string>
+    <string name="connect_guide_local_detail">Használd a szerver helyi címét és portját, például 192.168.1.20:9120. Indítsd a hermes webapp parancsot (vagy a hermes dashboardot, 9119-es port) --host 0.0.0.0 kapcsolóval, hogy más eszközök elérjék.</string>
+    <string name="connect_guide_tailscale_detail">Kapcsold be a Tailscale-t ezen a telefonon, és használd a szerver Tailscale-címét, például 100.64.0.1:9120-at vagy a .ts.net nevét. Otthonon kívül is működik.</string>
+    <string name="connect_guide_tailscale_detail_desktop">Kapcsold be a Tailscale-t ezen a számítógépen, és használd a szerver Tailscale-címét, például 100.64.0.1:9120-at vagy a .ts.net nevét. Otthonon kívül is működik.</string>
+    <string name="connect_guide_https_detail">Használd a https:// címedet, ha a Hermes a Tailscale Serve vagy tanúsítvánnyal rendelkező proxy mögött van. A hermes webapp esetén futtasd a hermes webapp password parancsot, állítsd a webapp.public_url értékét erre a címre, és indítsd újra a Gatewayt. A proxynak a WebSocket-frissítéseket is át kell engednie a /api/ws útvonalon.</string>
 
     <string name="signin_title">Bejelentkezés</string>
     <string name="signin_detail_browser">Jelentkezz be ide: %1$s a böngészőben, azzal a fiókkal, amelyet a vezérlőpultja használ.</string>
@@ -386,14 +387,14 @@
     <string name="check_fix_allow_upgrades">Proxy mögött engedélyezd a WebSocket-frissítéseket a /api/ws útvonalon.</string>
     <string name="check_fix_allow_upgrades_or_retry">Proxy mögött engedélyezd a WebSocket-frissítéseket a /api/ws útvonalon; egyébként próbáld újra.</string>
     <string name="check_fix_client_cert">Rendeld a Gateway-hez azt a klienstanúsítványt, amelyet ez a szerver kér (az álnevét a rendszer tárolójában), és ellenőrizd újra.</string>
-    <string name="check_fix_dashboard_port">Használd a vezérlőpult saját portját, alapértelmezés szerint 9119. Proxy mögött ellenőrizd, hogy továbbít-e a vezérlőpultra.</string>
+    <string name="check_fix_dashboard_port">Használd azt a portot, amelyen a Hermes elérhető: alapértelmezés szerint hermes webapp esetén 9120, hermes dashboard esetén 9119. Tailscale Serve vagy proxy mögött ellenőrizd, hogy erre a portra továbbít-e, és hermes webapp esetén azt is, hogy a webapp.public_url a https:// címed-e.</string>
     <string name="check_fix_check_access_token">Ellenőrizd a Client ID-t és a Client Secretet, és hogy az Access alkalmazásnak van-e ezt a tokent tartalmazó Service Auth szabálya.</string>
     <string name="check_fix_add_access_token">Adj hozzá Cloudflare Access szolgáltatási tokent ehhez a Gateway-hez, és adj az Access alkalmazásnak egy ezt tartalmazó Service Auth szabályt.</string>
     <string name="check_fix_check_pangolin_token">Ellenőrizd a Pangolin Token ID-t és Token Secretet, és hogy a token engedélyezi-e a hozzáférést ehhez az erőforráshoz.</string>
     <string name="check_fix_loopback">Ez a cím erre a telefonra mutat, nem a szerverre. Használd a szerver helyi vagy Tailscale-címét.</string>
     <string name="check_fix_tailscale">Kapcsold be a Tailscale-t ezen a telefonon, és ellenőrizd, hogy a szerver online van-e ugyanabban a tailnetben.</string>
     <string name="check_fix_https">Ellenőrizd, hogy a domain a szerverre mutat-e, a tanúsítvány érvényes-e, és a proxy továbbít-e a vezérlőpultra.</string>
-    <string name="check_fix_local_network">Csatlakozz ugyanarra a Wi-Fi-re vagy hálózatra, mint a szerver, és indítsd a vezérlőpultot --host 0.0.0.0 kapcsolóval, hogy más eszközök elérjék.</string>
+    <string name="check_fix_local_network">Csatlakozz ugyanarra a Wi-Fi-re vagy hálózatra, mint a szerver, és indítsd a hermes webapp parancsot (vagy a hermes dashboardot) --host 0.0.0.0 kapcsolóval, hogy más eszközök elérjék.</string>
     <string name="check_fix_reachable">Ellenőrizd a címet és a portot, és hogy a szerver elérhető-e erről a telefonról.</string>
 
     <!-- Imported desktop client certificates. -->
