@@ -1436,14 +1436,16 @@ class SessionsViewModel(
             // Nothing showing yet: the list as last read, while the gateway is asked.
             val saved = if (_state.value.sessions.isEmpty()) cache?.savedList(url, profile, filter) else null
             if (saved != null) {
-                _state.update { state ->
-                    if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
-                        state
-                    } else {
-                        savedShownAt = saved.savedAt
-                        // A list saved before pins or empty untitled rows were left out may still hold them.
-                        val rows = saved.sessions.filter(filter::shows)
-                        state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                // A list saved before pins or empty untitled rows were left out may still hold them.
+                val rows = saved.sessions.filter(filter::shows)
+                if (rows.isNotEmpty()) {
+                    _state.update { state ->
+                        if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
+                            state
+                        } else {
+                            savedShownAt = saved.savedAt
+                            state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                        }
                     }
                 }
             }

@@ -1959,4 +1959,34 @@ class SessionsViewModelTest {
         runCurrent()
         assertEquals(listOf("orphan"), vm.state.value.searchResults?.map { it.id })
     }
+
+    @Test
+    fun cachedRecentWithOnlyEmptyUntitledRowsStaysLoadingThenShowsErrorOffline() = runTest(dispatcher) {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl,
+            null,
+            SessionListFilter.Recent,
+            listOf(SessionSummary("orphan", messageCount = 0)),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(
+            cache = cache,
+            listStatus = HttpStatusCode.InternalServerError,
+            beforeList = { gate.await() },
+        )
+
+        vm.bind(gateway)
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        assertEquals(emptyList(), vm.state.value.sessions)
+        assertNull(vm.state.value.savedCopyAt)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loading)
+        assertEquals(emptyList(), vm.state.value.sessions)
+        assertNull(vm.state.value.savedCopyAt)
+        assertNotNull(vm.state.value.error)
+    }
 }
