@@ -62,6 +62,32 @@ class MediaApi(
         return if (isImage) image(url, path) else download
     }
 
+    /** The viewer needs a complete managed attachment, with a smaller byte limit only for preview. */
+    suspend fun downloadAttachment(url: GatewayUrl, path: String, previewLimit: Long? = null): ApiResult<ByteArray> =
+        try {
+            client.prepareGet(url.resolve("api/files/download")) { parameter("path", path) }.execute { response ->
+                val checked = apiCall { response }
+                if (checked !is ApiResult.Success) return@execute checked.map { ByteArray(0) }
+                val length = response.contentLength()
+                if (response.status.value != 200 || response.headers["Content-Range"] != null) {
+                    return@execute ApiResult.Failed(0, "Incomplete attachment")
+                }
+                if (previewLimit != null && length != null && length > previewLimit) return@execute ApiResult.Failed(0, PREVIEW_TOO_LARGE)
+                val channel = response.bodyAsChannel()
+                val bytes = if (previewLimit == null) channel.readRemaining().readByteArray()
+                    else channel.readRemaining(previewLimit + 1).readByteArray()
+                when {
+                    previewLimit != null && bytes.size > previewLimit -> ApiResult.Failed(0, PREVIEW_TOO_LARGE)
+                    length != null && length != bytes.size.toLong() -> ApiResult.Failed(0, "Incomplete attachment")
+                    else -> ApiResult.Success(bytes)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ApiResult.Unavailable(e.message ?: "Download failed")
+        }
+
     /**
      * The start of a gateway file as text, for a preview (`GET /api/fs/read-text`, Desktop's file
      * preview): up to the gateway's 512 KB cap, with whether it stopped short and whether the file
@@ -124,6 +150,8 @@ class MediaApi(
         private const val MAX_REMOTE_BYTES = 20L * 1024 * 1024
 
         const val MAX_DOWNLOAD_BYTES = 64L * 1024 * 1024
+
+        const val PREVIEW_TOO_LARGE = "Preview too large"
 
         const val TOO_LARGE = "It's over 64 MB, too large to fetch to the phone from the chat."
     }

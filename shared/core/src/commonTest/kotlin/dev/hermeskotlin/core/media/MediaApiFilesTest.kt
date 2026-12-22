@@ -120,4 +120,26 @@ class MediaApiFilesTest {
         val api = MediaApi(createHttpClient(MockEngine { respond("x".repeat(1_000), HttpStatusCode.OK) }), maxDownloadBytes = 1_000)
         assertEquals(1_000, assertIs<ApiResult.Success<ByteArray>>(api.download(url, "/ok.bin")).value.size)
     }
+
+    @Test
+    fun attachmentPreviewRequiresAWholeManagedFileWithinItsOwnLimit() = runTest {
+        val api = MediaApi(createHttpClient(MockEngine { request ->
+            assertEquals("/api/files/download", request.url.encodedPath)
+            when (request.url.parameters["path"]) {
+                "/refused.html" -> respond("Too large", HttpStatusCode.PayloadTooLarge)
+                "/partial.html" -> respond("abc", HttpStatusCode.PartialContent)
+                "/short.html" -> respond("abc", HttpStatusCode.OK, headersOf(HttpHeaders.ContentLength, "4"))
+                else -> respond("abcd", HttpStatusCode.OK)
+            }
+        }))
+        assertEquals(413, assertIs<ApiResult.Failed>(api.downloadAttachment(url, "/refused.html", 4)).status)
+        assertEquals(0, assertIs<ApiResult.Failed>(api.downloadAttachment(url, "/partial.html", 4)).status)
+        assertEquals(0, assertIs<ApiResult.Failed>(api.downloadAttachment(url, "/short.html", 4)).status)
+        assertIs<ApiResult.Failed>(api.downloadAttachment(url, "/partial.html"))
+        val capped = assertIs<ApiResult.Failed>(api.downloadAttachment(url, "/ok.html", 3))
+        assertEquals(0, capped.status)
+        assertEquals(MediaApi.PREVIEW_TOO_LARGE, capped.message)
+        assertEquals(4, assertIs<ApiResult.Success<ByteArray>>(api.downloadAttachment(url, "/ok.html", 4)).value.size)
+        assertEquals(4, assertIs<ApiResult.Success<ByteArray>>(api.downloadAttachment(url, "/ok.html")).value.size)
+    }
 }

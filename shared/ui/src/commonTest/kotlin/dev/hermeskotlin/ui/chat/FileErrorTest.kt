@@ -27,6 +27,16 @@ class FileErrorTest {
     }
 
     @Test
+    fun attachmentPreviewDistinguishesAnIncompleteFileFromLocalAndGatewayLimits() {
+        fun problem(status: Int, message: String) =
+            (htmlDownloadResult(ApiResult.Failed(status, message)) as FileDownload.Failed).problem
+        assertEquals(FileProblem.CouldNotOpen, problem(0, "Incomplete attachment"))
+        assertEquals(FileProblem.TooLargeToPreview, problem(0, MediaApi.PREVIEW_TOO_LARGE))
+        assertEquals(FileProblem.TooLargeToHandOver, problem(413, "Too large"))
+        assertEquals(FileProblem.Missing, problem(404, "Not found"))
+    }
+
+    @Test
     fun copyIsCutToWhatTheClipboardTakes() {
         val short = clipFor(FileText("hello", 5, truncated = false, binary = false))
         assertEquals("hello", short.text)

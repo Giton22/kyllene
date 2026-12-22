@@ -1099,6 +1099,13 @@ class ChatViewModel(
         return media.fileDownload(gateway, file, owner.profile)
     }
 
+    /** Delivered files belong to the managed download route, including when the profile has a sandbox. */
+    internal suspend fun htmlDownload(file: GatewayFile, owner: ChatTarget, preview: Boolean): FileDownload {
+        val gateway = owner.gateway.gatewayUrl
+        val limit = if (preview) HTML_PREVIEW_BYTES else null
+        return htmlDownloadResult(media.downloadAttachment(gateway, file.path, limit))
+    }
+
     /**
      * Adds picked files to the composer tray, up to [OutgoingAttachment.MAX_COUNT], each at most
      * [OutgoingAttachment.MAX_BYTES]: the pickers hold to that, a long paste or a drop may not.
@@ -1837,6 +1844,14 @@ class ChatViewModel(
         /** How long opening a chat waits for the gateway's read watermark before it uses the list's position. */
         const val READ_POSITION_WAIT_MS = 5_000L
     }
+}
+
+/** A server refusal also applies to Save. Only the local preview cap leaves the download available. */
+internal fun htmlDownloadResult(result: ApiResult<ByteArray>): FileDownload = when {
+    result is ApiResult.Success -> FileDownload.Ready(result.value)
+    result is ApiResult.Failed && result.status == 0 ->
+        FileDownload.Failed(if (result.message == MediaApi.PREVIEW_TOO_LARGE) FileProblem.TooLargeToPreview else FileProblem.CouldNotOpen)
+    else -> FileDownload.Failed(fileError(result, whole = true))
 }
 
 /** The start of gateway [file] for its viewer, read through [profile]; the reason in plain words when it can't be had. */

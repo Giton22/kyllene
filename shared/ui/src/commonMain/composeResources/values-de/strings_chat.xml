@@ -72,6 +72,8 @@
     <string name="chat_file_missing">Sie ist nicht auf dem Gateway oder wurde verschoben, seit die Antwort geschrieben wurde.</string>
     <string name="chat_file_private">Das Gateway hält Dateien wie diese privat.</string>
     <string name="chat_file_refused">Das Gateway gibt sie nicht heraus: %1$s.</string>
+    <string name="chat_html_encoding">Die HTML-Vorschau erfordert Text in UTF-8.</string>
+    <string name="chat_html_limit">Diese Datei überschreitet das Limit von 2 MiB für die HTML-Vorschau. Du kannst sie trotzdem speichern oder teilen.</string>
     <string name="chat_file_too_large_preview">Sie ist zu groß für die Vorschau des Gateways. Speichern holt sie trotzdem.</string>
     <string name="chat_file_too_large_whole">Sie ist zu groß, als dass das Gateway sie herausgibt.</string>
     <string name="chat_file_sign_in">Melde dich erneut an, um Dateien zu öffnen.</string>

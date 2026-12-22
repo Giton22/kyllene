@@ -72,6 +72,8 @@
     <string name="chat_file_missing">No está en el Gateway, o se movió desde que se escribió la respuesta.</string>
     <string name="chat_file_private">El Gateway mantiene privados los archivos como este.</string>
     <string name="chat_file_refused">El Gateway no lo comparte: %1$s.</string>
+    <string name="chat_html_encoding">La vista previa de HTML requiere texto en UTF-8.</string>
+    <string name="chat_html_limit">El archivo supera el límite de 2 MiB de la vista previa HTML. Puedes guardarlo o compartirlo.</string>
     <string name="chat_file_too_large_preview">Es demasiado grande para la vista previa del Gateway. Guardar lo obtiene igualmente.</string>
     <string name="chat_file_too_large_whole">Es demasiado grande para que el Gateway lo entregue.</string>
     <string name="chat_file_sign_in">Inicia sesión de nuevo para abrir archivos.</string>

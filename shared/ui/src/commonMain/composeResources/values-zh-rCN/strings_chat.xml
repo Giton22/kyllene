@@ -69,6 +69,8 @@
     <string name="chat_file_missing">它不在网关上，或在回复写好后被移动了。</string>
     <string name="chat_file_private">网关不公开这类文件。</string>
     <string name="chat_file_refused">网关不分享它：%1$s。</string>
+    <string name="chat_html_encoding">HTML 预览需要使用 UTF-8 编码的文本。</string>
+    <string name="chat_html_limit">此文件超过了 HTML 预览的 2 MiB 限制。你仍可保存或分享此文件。</string>
     <string name="chat_file_too_large_preview">文件太大，网关无法预览。保存仍可获取。</string>
     <string name="chat_file_too_large_whole">文件太大，网关无法发送。</string>
     <string name="chat_file_sign_in">请重新登录以打开文件。</string>
