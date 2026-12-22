@@ -524,6 +524,7 @@ internal fun SettingsView(
     onCheckConnection: () -> Unit = {},
     push: PushStatus = PushStatus(),
     pushAvailable: Boolean = !isDesktop,
+    gatewayInbox: Boolean = false,
     pushTest: Boolean? = null,
     onPushAnywhere: (Boolean) -> Unit = {},
     onPushTest: () -> Unit = {},
@@ -716,7 +717,7 @@ internal fun SettingsView(
                     Divider()
                     NavRow(
                         title = stringResource(Res.string.settings_sidebar_pages),
-                        detail = sidebarPagesSummary(settings, pushAvailable),
+                        detail = sidebarPagesSummary(settings, pushAvailable, gatewayInbox),
                         icon = Lucide.LayoutList,
                         onClick = onOpenSidebarPages,
                     )

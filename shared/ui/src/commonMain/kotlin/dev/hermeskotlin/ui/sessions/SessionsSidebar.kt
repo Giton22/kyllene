@@ -430,8 +430,9 @@ fun SessionsSidebar(
     /** A side picked by the switch, or for search or a page; without the switch the view stays where Settings put it. */
     val pickMode: (SidebarMode) -> Unit = { if (modeSwitch) bots.setMode(it) }
     val pushAvailable = koinInject<PushSetup>().available
-    val navPages = remember(settings?.sidebarNav, settings?.sidebarNavHidden, pushAvailable) {
-        shownNavPages(settings, isDesktop, pushAvailable)
+    val gatewayInbox = koinInject<dev.hermeskotlin.core.inbox.NativeInboxProbe>().supported.collectAsStateWithLifecycle().value
+    val navPages = remember(settings?.sidebarNav, settings?.sidebarNavHidden, pushAvailable, gatewayInbox) {
+        shownNavPages(settings, isDesktop, pushAvailable, gatewayInbox)
     }
     var profilesOpen by remember { mutableStateOf(false) }
 
@@ -2096,13 +2097,17 @@ internal val NAV_PAGES = listOf(
     SidebarPage.Archived,
 )
 
-/** The Inbox needs push registration, which only some desktop builds support. */
-internal fun navPages(desktop: Boolean, pushAvailable: Boolean = false): List<SidebarPage> =
-    NAV_PAGES.filter { it != SidebarPage.Inbox || !desktop || pushAvailable }
+/**
+ * The Inbox needs a feed: Notifications anywhere (push registration, which only some desktop builds support) or the
+ * gateway's own Inbox (`inbox.list`), which needs neither. On a phone it always shows, since the gateway list is
+ * waited for there and an answer that doesn't come just leaves its section out.
+ */
+internal fun navPages(desktop: Boolean, pushAvailable: Boolean = false, gatewayInbox: Boolean = false): List<SidebarPage> =
+    NAV_PAGES.filter { it != SidebarPage.Inbox || !desktop || pushAvailable || gatewayInbox }
 
 /** The page buttons the sidebar shows, in order, as [settings] leave them; all of them before the settings are read. */
-internal fun shownNavPages(settings: AppSettings?, desktop: Boolean, pushAvailable: Boolean = false): List<SidebarPage> =
-    navPages(desktop, pushAvailable).filter { settings?.showsSidebarPage(it.name) ?: true }
+internal fun shownNavPages(settings: AppSettings?, desktop: Boolean, pushAvailable: Boolean = false, gatewayInbox: Boolean = false): List<SidebarPage> =
+    navPages(desktop, pushAvailable, gatewayInbox).filter { settings?.showsSidebarPage(it.name) ?: true }
 
 /** A sidebar page's icon, on its button and in Settings › Sidebar pages. */
 internal fun navIcon(page: SidebarPage): ImageVector = when (page) {

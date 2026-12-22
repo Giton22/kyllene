@@ -15,6 +15,15 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * One finished run of a cron job in the gateway's own Inbox (`inbox.list`): the run is a session ([sessionId]) of
@@ -109,5 +118,44 @@ class NativeInboxApi(private val connection: GatewayConnection) {
          */
         fun unsupported(error: Throwable): Boolean =
             error is RpcException && (error.code == METHOD_NOT_FOUND || error.reason == "permission_denied")
+    }
+}
+
+/**
+ * Whether the connected gateway answers `inbox.list` right now, without showing the Inbox page: the sidebar and
+ * the command palette ask here whether the Inbox button should show on a desktop with no Notifications anywhere.
+ * Starts false, turns true once a look answers, and false again when the link drops or the gateway says it has
+ * no such call. A failed look that isn't "no such call" leaves the last answer standing.
+ */
+class NativeInboxProbe(
+    private val api: NativeInboxApi,
+    private val connection: GatewayConnection,
+    private val scope: CoroutineScope,
+) {
+    private val _supported = MutableStateFlow(false)
+    val supported: StateFlow<Boolean> = _supported.asStateFlow()
+    private var missing = false
+    private var generation = 0
+    private var job: Job? = null
+    init {
+        scope.launch {
+            connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().collect { connected ->
+                if (connected) { missing = false; look() } else { generation++; _supported.value = false }
+            }
+        }
+    }
+    private fun look() {
+        if (missing) return
+        job?.cancel()
+        val gen = generation
+        job = scope.launch {
+            if (connection.state.value !is ConnectionState.Connected) return@launch
+            runCatching { api.list(limit = 1) }
+                .onSuccess { if (gen == generation) _supported.value = true }
+                .onFailure { e ->
+                    if (e is CancellationException) throw e
+                    if (NativeInboxApi.unsupported(e)) { missing = true; if (gen == generation) _supported.value = false }
+                }
+        }
     }
 }

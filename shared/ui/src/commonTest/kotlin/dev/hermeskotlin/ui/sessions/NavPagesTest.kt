@@ -39,6 +39,14 @@ class NavPagesTest {
     }
 
     @Test
+    fun desktopWithGatewayInboxShowsInboxWithoutPush() {
+        assertEquals(phonePages, navPages(desktop = true, gatewayInbox = true))
+        assertEquals(phonePages, shownNavPages(AppSettings(), desktop = true, gatewayInbox = true))
+        val hidden = AppSettings().withSidebarPage(SidebarPage.Inbox.name, shown = false)
+        assertEquals(phonePages - SidebarPage.Inbox, shownNavPages(hidden, desktop = true, gatewayInbox = true))
+    }
+
+    @Test
     fun desktopWithPushShowsInboxAndHonoursTheHiddenPreference() {
         assertEquals(phonePages, navPages(desktop = true, pushAvailable = true))
         assertEquals(phonePages, shownNavPages(AppSettings(), desktop = true, pushAvailable = true))

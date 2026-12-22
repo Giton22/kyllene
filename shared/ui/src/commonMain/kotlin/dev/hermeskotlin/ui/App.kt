@@ -1025,6 +1025,7 @@ private fun Home(
             chats = listedChats,
             bots = roster.all,
             modeSwitch = settings.sidebarModeSwitch,
+            gatewayInbox = koinInject<dev.hermeskotlin.core.inbox.NativeInboxProbe>().supported.collectAsStateWithLifecycle().value,
             commands = HomeCommands(
                 newChat = {
                     app.newChat()
