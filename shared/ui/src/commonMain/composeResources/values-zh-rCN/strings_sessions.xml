@@ -169,7 +169,6 @@
     <string name="sessions_folder_filter">筛选</string>
     <string name="sessions_folder_new_name">新文件夹名称</string>
     <string name="sessions_folder_empty">这里没有文件夹。</string>
-    <string name="sessions_folder_more">有些文件夹可能不会显示在这里。输入名称开头即可查找。</string>
     <string name="sessions_rename_project">重命名项目</string>
     <string name="sessions_delete_project_title">删除项目？</string>
     <string name="sessions_delete_project_detail">“%1$s”将从网关中删除。它的对话会保留，并重新按文件夹分组。</string>

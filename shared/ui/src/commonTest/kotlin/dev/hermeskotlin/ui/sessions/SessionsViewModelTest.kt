@@ -61,6 +61,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -98,6 +99,10 @@ class SessionsViewModelTest {
         onConnection: (GatewayConnection) -> Unit = {},
         /** The body of each folder made on the gateway, in order. */
         madeFolders: MutableList<String> = mutableListOf(),
+        /** The `path` query parameter of each `GET /api/files` listing, in order. */
+        listedFolderPaths: MutableList<String?> = mutableListOf(),
+        /** The response for `GET /api/files?path=...`: status and JSON body. */
+        listFoldersReply: (path: String?) -> Pair<HttpStatusCode, String> = { HttpStatusCode.OK to """{"entries":[]}""" },
         seen: SeenStore = SeenStore(InMemoryKeyValueStore()) { 0.0 },
         /** The list's rows, as JSON. */
         rows: String = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta"}""",
@@ -151,6 +156,12 @@ class SessionsViewModelTest {
                     else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"default"}""", HttpStatusCode.OK, json)
                 // A gateway without snapshots, so writes go without an identity (SessionsApiTest covers that).
                 request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"Not Found"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath == "/api/files" && request.method == HttpMethod.Get -> {
+                    val path = request.url.parameters["path"]
+                    listedFolderPaths += path
+                    val (status, body) = listFoldersReply(path)
+                    respond(body, status, json)
+                }
                 request.url.encodedPath == "/api/files/mkdir" -> {
                     madeFolders += request.body.toByteArray().decodeToString()
                     respond("""{"ok":true}""", HttpStatusCode.OK, json)
@@ -526,6 +537,53 @@ class SessionsViewModelTest {
 
         vm.selectProject(null)
         assertEquals(listOf("a", "b"), vm.state.value.listed.map { it.id })
+    }
+
+    @Test
+    fun projectFoldersListsViaManagedFilesNotCompletePath() = runTest(dispatcher) {
+        val listed = mutableListOf<String?>()
+        // A session-authority gateway returns {"items":[]} for sessionless complete.path; the picker must use GET /api/files.
+        val socket = LiveGateway(
+            live = emptyMap(),
+            projects = mapOf("complete.path" to """{"items":[]}"""),
+            sessionAuthority = true,
+        )
+        val vm = viewModel(
+            socket = socket,
+            listedFolderPaths = listed,
+            listFoldersReply = { path ->
+                when (path) {
+                    "~" -> HttpStatusCode.OK to """{"path":"/home/me","entries":[
+                        {"name":"notes.txt","is_directory":false},
+                        {"name":"src","is_directory":true},
+                        {"name":"Projects","is_directory":true}
+                    ]}"""
+                    "/srv" -> HttpStatusCode.OK to """{"path":"/srv","entries":[{"name":"herald","is_directory":true}]}"""
+                    "/" -> HttpStatusCode.OK to """{"path":"/","entries":[{"name":"home","is_directory":true}]}"""
+                    else -> HttpStatusCode.NotFound to """{"detail":"Path not found"}"""
+                }
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        assertEquals(listOf("Projects", "src"), vm.projectFolders("~/"))
+        assertEquals(listOf("herald"), vm.projectFolders("/srv/"))
+        assertEquals(listOf("home"), vm.projectFolders("/"))
+        assertEquals(listOf<String?>("~", "/srv", "/"), listed)
+        assertFalse("complete.path" in socket.methods)
+    }
+
+    @Test
+    fun projectFoldersThrowsTheGatewaysErrorWhenListingFails() = runTest(dispatcher) {
+        val vm = viewModel(
+            listFoldersReply = { HttpStatusCode.NotFound to """{"detail":"Path not found"}""" },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        val error = assertFailsWith<IllegalStateException> { vm.projectFolders("/missing/") }
+        assertEquals("Path not found", error.message)
     }
 
     @Test

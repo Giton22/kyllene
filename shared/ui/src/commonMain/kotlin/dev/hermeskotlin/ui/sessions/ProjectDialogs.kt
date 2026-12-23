@@ -38,7 +38,6 @@ import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Trash2
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
-import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
@@ -55,7 +54,6 @@ import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.ui.resources.*
@@ -106,7 +104,7 @@ internal fun NewProjectDialog(
     error: Said?,
     onDismiss: () -> Unit,
     onCreate: (name: String, folder: String) -> Unit,
-    listFolders: suspend (dir: String, prefix: String) -> FolderListing,
+    listFolders: suspend (dir: String) -> List<String>,
     makeFolder: (suspend (dir: String, name: String) -> Said?)? = null,
 ) {
     var shown by remember { mutableStateOf(draft) }
@@ -178,14 +176,14 @@ internal fun NewProjectDialog(
 
 /**
  * The subfolders of [dir] on the gateway's machine: tap one to go in, Up and Home to move about, and a filter
- * that narrows by name (the gateway lists only a page of entries per folder). Dot-folders show only when the
- * filter starts with a dot. New folder, with [makeFolder], makes one here and goes into it.
+ * that narrows by name. Dot-folders show only when the filter starts with a dot. New folder, with [makeFolder],
+ * makes one here and goes into it.
  */
 @Composable
 private fun FolderPicker(
     dir: String,
     onOpen: (String) -> Unit,
-    listFolders: suspend (dir: String, prefix: String) -> FolderListing,
+    listFolders: suspend (dir: String) -> List<String>,
     makeFolder: (suspend (dir: String, name: String) -> Said?)?,
 ) {
     val filter = rememberTextFieldState()
@@ -205,12 +203,11 @@ private fun FolderPicker(
         newName.edit { replace(0, length, "") }
     }
     val prefix = filter.text.toString()
-    var listing by remember(dir) { mutableStateOf<FolderListing?>(null) }
+    var listing by remember(dir) { mutableStateOf<List<String>?>(null) }
     var failed by remember(dir) { mutableStateOf<Said?>(null) }
-    LaunchedEffect(dir, prefix, relist) {
-        if (prefix.isNotEmpty()) delay(250)
+    LaunchedEffect(dir, relist) {
         try {
-            listing = listFolders(dir, prefix)
+            listing = listFolders(dir)
             failed = null
         } catch (e: CancellationException) {
             throw e
@@ -280,8 +277,7 @@ private fun FolderPicker(
         makeError?.let { Text(it.text(), style = Theme[typography][bodySmall], color = Theme[colors][danger]) }
     }
     Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScrollWithBar()) {
-        // Narrowed here too, so the last answer matches the filter while the gateway is asked again.
-        val folders = listing?.folders.orEmpty()
+        val folders = listing.orEmpty()
             .filter { it.startsWith(prefix, ignoreCase = true) && (!it.startsWith(".") || prefix.startsWith(".")) }
         when {
             failed != null -> {
@@ -292,18 +288,10 @@ private fun FolderPicker(
             folders.isEmpty() -> Text(stringResource(Res.string.sessions_folder_empty), style = Theme[typography][bodySmall], color = secondary)
             else -> folders.forEach { SheetAction(it, Lucide.Folder, onClick = { onOpen(FolderPath.child(dir, it)) }) }
         }
-        if (failed == null && listing?.more == true) {
-            Text(
-                stringResource(Res.string.sessions_folder_more),
-                style = Theme[typography][bodySmall],
-                color = secondary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
     }
 }
 
-/** Folder paths as the gateway's `complete.path` takes them: `~/` or absolute, `/`-separated, ending in `/`. */
+/** Folder paths as the picker browses them (`GET /api/files`): `~/` or absolute, `/`-separated, ending in `/`. */
 internal object FolderPath {
     const val HOME = "~/"
 

@@ -11,7 +11,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
 import com.composeunstyled.theme.ColorScheme
-import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.designsystem.AccentPalette
 import dev.hermeskotlin.designsystem.hermesTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -34,7 +33,7 @@ class FolderPickerTest {
                     error = null,
                     onDismiss = {},
                     onCreate = { _, _ -> },
-                    listFolders = { _, _ -> FolderListing(emptyList()) },
+                    listFolders = { _ -> emptyList() },
                     makeFolder = { dir, name ->
                         asked += "$dir$name"
                         answer.await()
@@ -73,7 +72,7 @@ class FolderPickerTest {
                     error = null,
                     onDismiss = {},
                     onCreate = { _, _ -> },
-                    listFolders = { _, _ -> FolderListing(if (made) listOf("site") else emptyList()) },
+                    listFolders = { _ -> if (made) listOf("site") else emptyList() },
                     makeFolder = { _, _ ->
                         asked++
                         answer.await()
@@ -107,5 +106,38 @@ class FolderPickerTest {
 
         onAllNodes(hasSetTextAction())[1].performTextInput("other")
         onNodeWithText("Create").assertIsEnabled()
+    }
+
+    @Test
+    fun filteringNarrowsLoadedFoldersWithoutAskingAgain() = runComposeUiTest {
+        var asks = 0
+        setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                NewProjectDialog(
+                    ProjectDraft(name = "Site", folder = "/srv"),
+                    busy = false,
+                    error = null,
+                    onDismiss = {},
+                    onCreate = { _, _ -> },
+                    listFolders = { _ ->
+                        asks++
+                        listOf(".hidden", "alpha", "beta")
+                    },
+                )
+            }
+        }
+        onNodeWithText("Browse folders").performClick()
+        waitForIdle()
+
+        assertEquals(1, asks)
+        onNodeWithText("alpha").assertExists()
+        onNodeWithText("beta").assertExists()
+        assertEquals(0, onAllNodesWithText(".hidden").fetchSemanticsNodes().size)
+
+        onAllNodes(hasSetTextAction())[0].performTextInput("al")
+        waitForIdle()
+        assertEquals(1, asks)
+        onNodeWithText("alpha").assertExists()
+        assertEquals(0, onAllNodesWithText("beta").fetchSemanticsNodes().size)
     }
 }

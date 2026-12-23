@@ -176,7 +176,6 @@
     <string name="sessions_folder_filter">Szűrés</string>
     <string name="sessions_folder_new_name">Az új mappa neve</string>
     <string name="sessions_folder_empty">Itt nincsenek mappák.</string>
-    <string name="sessions_folder_more">Lehet, hogy néhány mappa nem látszik itt. Írd be egy név elejét a kereséshez.</string>
     <string name="sessions_rename_project">Projekt átnevezése</string>
     <string name="sessions_delete_project_title">Törlöd a projektet?</string>
     <string name="sessions_delete_project_detail">A(z) „%1$s” törlődik a gatewayről. A csevegései megmaradnak, és újra mappa szerint csoportosulnak.</string>

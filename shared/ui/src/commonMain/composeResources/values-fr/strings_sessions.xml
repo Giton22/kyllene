@@ -176,7 +176,6 @@
     <string name="sessions_folder_filter">Filtrer</string>
     <string name="sessions_folder_new_name">Nom du nouveau dossier</string>
     <string name="sessions_folder_empty">Aucun dossier ici.</string>
-    <string name="sessions_folder_more">Certains dossiers peuvent ne pas apparaître ici. Tapez le début d’un nom pour en trouver un.</string>
     <string name="sessions_rename_project">Renommer le projet</string>
     <string name="sessions_delete_project_title">Supprimer le projet ?</string>
     <string name="sessions_delete_project_detail">« %1$s » est supprimé de la gateway. Ses conversations restent et sont de nouveau regroupées par dossier.</string>

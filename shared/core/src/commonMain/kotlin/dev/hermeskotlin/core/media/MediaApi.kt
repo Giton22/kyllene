@@ -37,6 +37,15 @@ private data class ReadTextResponse(
     val language: String? = null,
 )
 
+@Serializable
+private data class FilesListingResponse(val entries: List<FilesListingEntry> = emptyList())
+
+@Serializable
+private data class FilesListingEntry(
+    val name: String = "",
+    @SerialName("is_directory") val isDirectory: Boolean = false,
+)
+
 /**
  * Gateway-side images for a remote client (hermes_cli/web_routers/files.py `GET /api/media`), e.g. the
  * photos a stored prompt refers to with `@image:<path>`. Limited by the gateway to its media roots.
@@ -100,6 +109,23 @@ class MediaApi(
                 if (bytes.size > maxDownloadBytes) ApiResult.Failed(413, TOO_LARGE) else ApiResult.Success(bytes)
             }
         }
+
+    /**
+     * The subfolders in [path] on the gateway's machine (`GET /api/files`, Desktop's remote folder
+     * picker), sorted by name without case. `~` / `~/` paths are the gateway's home; like [makeFolder],
+     * this is the host's disk, not a sandboxed profile's.
+     */
+    suspend fun listFolders(url: GatewayUrl, path: String): ApiResult<List<String>> = apiCall {
+        client.get(url.resolve("api/files")) {
+            if (path.isNotBlank()) parameter("path", path)
+        }
+    }.map { response ->
+        response.body<FilesListingResponse>().entries
+            .filter { it.isDirectory }
+            .mapNotNull { it.name.removeSuffix("/").takeIf { name -> name.isNotBlank() } }
+            .distinct()
+            .sortedBy { it.lowercase() }
+    }
 
     /**
      * Makes the folder [path] on the gateway's machine, and any folders above it that are missing

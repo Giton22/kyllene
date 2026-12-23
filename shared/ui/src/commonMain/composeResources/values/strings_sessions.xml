@@ -179,7 +179,6 @@
     <string name="sessions_folder_filter">Filter</string>
     <string name="sessions_folder_new_name">New folder’s name</string>
     <string name="sessions_folder_empty">No folders here.</string>
-    <string name="sessions_folder_more">Some folders may not show here. Type the start of a name to find one.</string>
     <string name="sessions_rename_project">Rename project</string>
     <string name="sessions_delete_project_title">Delete project?</string>
     <string name="sessions_delete_project_detail">“%1$s” is removed from the gateway. Its chats stay, and are grouped by their folder again.</string>

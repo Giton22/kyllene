@@ -23,7 +23,6 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.profiles.ProfileRoster
 import dev.hermeskotlin.core.profiles.ProfilesApi
-import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.rpc.RpcException
@@ -225,7 +224,7 @@ class SessionsViewModel(
     private val threadsRepo: ThreadsRepository,
     /** The list as last read, shown while the gateway can't be. */
     private val cache: OfflineCache? = null,
-    /** Makes a new project's folder on the gateway's machine. */
+    /** Lists and makes a new project's folders on the gateway's machine. */
     private val files: MediaApi? = null,
     /** Saves the filters and order for the next launch, and reads them back. */
     private val listPrefs: ChatListPrefsStore? = null,
@@ -707,9 +706,15 @@ class SessionsViewModel(
         }
     }
 
-    /** The folders in [dir] on the gateway's machine starting with [prefix], for picking a project's folder; throws when it can't ask. */
-    suspend fun projectFolders(dir: String, prefix: String): FolderListing =
-        projectsApi.folders(bound.value?.second, dir, prefix)
+    /** The subfolders in [dir] on the gateway's machine, for picking a project's folder; throws when it can't ask. */
+    suspend fun projectFolders(dir: String): List<String> {
+        val url = bound.value?.first ?: throw IllegalStateException("Not connected to the gateway.")
+        val api = files ?: throw IllegalStateException()
+        return when (val result = api.listFolders(url, FolderPath.picked(dir))) {
+            is ApiResult.Success -> result.value
+            else -> throw IllegalStateException(result.errorMessage)
+        }
+    }
 
     /** Makes the folder [name] in [dir] on the gateway's machine; answers why not, or null once it's there. */
     suspend fun makeProjectFolder(dir: String, name: String): Said? {

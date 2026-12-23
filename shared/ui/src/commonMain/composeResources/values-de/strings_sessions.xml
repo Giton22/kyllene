@@ -176,7 +176,6 @@
     <string name="sessions_folder_filter">Filtern</string>
     <string name="sessions_folder_new_name">Name des neuen Ordners</string>
     <string name="sessions_folder_empty">Hier gibt es keine Ordner.</string>
-    <string name="sessions_folder_more">Manche Ordner werden hier vielleicht nicht angezeigt. Tippe den Anfang eines Namens, um einen zu finden.</string>
     <string name="sessions_rename_project">Projekt umbenennen</string>
     <string name="sessions_delete_project_title">Projekt löschen?</string>
     <string name="sessions_delete_project_detail">„%1$s“ wird vom Gateway entfernt. Seine Chats bleiben und werden wieder nach ihrem Ordner gruppiert.</string>

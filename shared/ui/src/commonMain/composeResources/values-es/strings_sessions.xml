@@ -176,7 +176,6 @@
     <string name="sessions_folder_filter">Filtrar</string>
     <string name="sessions_folder_new_name">Nombre de la nueva carpeta</string>
     <string name="sessions_folder_empty">No hay carpetas aquí.</string>
-    <string name="sessions_folder_more">Puede que algunas carpetas no aparezcan aquí. Escribe el principio de un nombre para encontrarla.</string>
     <string name="sessions_rename_project">Cambiar nombre del proyecto</string>
     <string name="sessions_delete_project_title">¿Eliminar el proyecto?</string>
     <string name="sessions_delete_project_detail">«%1$s» se elimina del gateway. Sus chats se quedan y vuelven a agruparse por carpeta.</string>

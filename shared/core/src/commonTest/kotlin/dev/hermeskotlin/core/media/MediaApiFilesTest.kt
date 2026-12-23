@@ -37,6 +37,51 @@ class MediaApiFilesTest {
     }
 
     @Test
+    fun foldersAreListedFromManagedFiles() = runTest {
+        var asked: String? = null
+        val api = MediaApi(createHttpClient(MockEngine { request ->
+            asked = "${request.method.value} ${request.url.encodedPath}?${request.url.encodedQuery}"
+            respond(
+                """{"path":"/srv","parent":"/","entries":[
+                    {"name":"notes.txt","path":"/srv/notes.txt","is_directory":false,"size":42},
+                    {"name":"src","path":"/srv/src","is_directory":true,"size":null},
+                    {"name":"Site/","path":"/srv/Site","is_directory":true,"size":null},
+                    {"name":"app","path":"/srv/app","is_directory":true,"size":null},
+                    {"name":"app","path":"/srv/app","is_directory":true,"size":null},
+                    {"name":"","path":"/srv/","is_directory":true,"size":null}
+                ]}""",
+                HttpStatusCode.OK, json,
+            )
+        }))
+
+        val folders = assertIs<ApiResult.Success<List<String>>>(api.listFolders(url, "/srv")).value
+
+        assertEquals("GET /api/files?path=%2Fsrv", asked)
+        assertEquals(listOf("app", "Site", "src"), folders)
+    }
+
+    @Test
+    fun aFolderListingRefusalSaysWhatTheGatewaySaid() = runTest {
+        val api = MediaApi(createHttpClient(MockEngine {
+            respond("""{"detail":"Path not found"}""", HttpStatusCode.NotFound, json)
+        }))
+
+        val result = assertIs<ApiResult.Failed>(api.listFolders(url, "/missing"))
+
+        assertEquals(404, result.status)
+        assertEquals("Path not found", result.message)
+    }
+
+    @Test
+    fun aNonJsonFolderListingFails() = runTest {
+        val api = MediaApi(createHttpClient(MockEngine {
+            respond("<html>Sign in</html>", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/html"))
+        }))
+
+        assertIs<ApiResult.Failed>(api.listFolders(url, "~"))
+    }
+
+    @Test
     fun aNewFolderIsAskedForByPath() = runTest {
         var asked: String? = null
         val api = MediaApi(createHttpClient(MockEngine { request ->

@@ -114,7 +114,6 @@ import dev.hermeskotlin.ui.plugins.PluginsView
 import dev.hermeskotlin.ui.assistant.AssistantBackdrop
 import dev.hermeskotlin.ui.assistant.AssistantCard
 import dev.hermeskotlin.ui.sessions.ProjectDraft
-import dev.hermeskotlin.core.projects.FolderListing
 import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.profiles.Profile
@@ -449,10 +448,8 @@ fun HeraldPreview(
                             onDismiss = {},
                             onCreate = { _, _ -> },
                             // Browse folders opens on sample folders, for the picker's screenshots.
-                            listFolders = { dir, _ ->
-                                FolderListing(
-                                    if (dir.endsWith("/projects/")) listOf("herald", "notes-app", "site") else listOf("androidApp", "docs", "shared"),
-                                )
+                            listFolders = { dir ->
+                                if (dir.endsWith("/projects/")) listOf("herald", "notes-app", "site") else listOf("androidApp", "docs", "shared")
                             },
                             makeFolder = { _, _ -> null },
                         )

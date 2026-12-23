@@ -176,7 +176,6 @@
     <string name="sessions_folder_filter">Filtrar</string>
     <string name="sessions_folder_new_name">Nome da nova pasta</string>
     <string name="sessions_folder_empty">Nenhuma pasta aqui.</string>
-    <string name="sessions_folder_more">Algumas pastas podem não aparecer aqui. Digite o começo de um nome para encontrá-la.</string>
     <string name="sessions_rename_project">Renomear projeto</string>
     <string name="sessions_delete_project_title">Excluir projeto?</string>
     <string name="sessions_delete_project_detail">“%1$s” é removido do gateway. As conversas dele continuam e voltam a ser agrupadas pela pasta.</string>
