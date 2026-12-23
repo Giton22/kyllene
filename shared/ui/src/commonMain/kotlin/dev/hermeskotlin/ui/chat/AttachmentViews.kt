@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,11 +103,18 @@ internal fun SentAttachments(attachments: List<ShownAttachment>, messageKey: Str
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        attachments.forEach { attachment ->
+        attachments.forEach { attachment -> key(attachment.key, scopeKey) {
             // History knows only where the gateway keeps an image; fetch it to show the same thumbnail.
-            val bytes by produceState(attachment.thumbnail, attachment.gatewayPath, scopeKey) {
-                if (value == null) attachment.gatewayPath?.let { path ->
-                    value = if (cache != null) cache.load(path, scopeKey) else load(path)
+            val initial = attachment.thumbnail ?: attachment.gatewayPath?.let { path ->
+                cache?.cached(path, scopeKey)
+            }
+            val bytes by produceState(initial, attachment.thumbnail, attachment.gatewayPath, scopeKey) {
+                val path = attachment.gatewayPath
+                value = when {
+                    attachment.thumbnail != null -> attachment.thumbnail
+                    path == null -> null
+                    cache != null -> cache.cached(path, scopeKey) ?: cache.load(path, scopeKey)
+                    else -> load(path)
                 }
             }
             val viewable = attachment.kind == AttachmentKind.Image && bytes != null
@@ -117,7 +125,7 @@ internal fun SentAttachments(attachments: List<ShownAttachment>, messageKey: Str
             ) {
                 AttachmentTile(attachment.name, attachment.kind, bytes, size = 96.dp, keepShape = true)
             }
-        }
+        } }
     }
 }
 

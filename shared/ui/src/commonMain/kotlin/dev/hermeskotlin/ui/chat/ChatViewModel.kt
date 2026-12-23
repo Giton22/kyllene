@@ -1061,7 +1061,7 @@ class ChatViewModel(
     private val mediaCache = mutableMapOf<MediaCacheKey, ByteArray>()
 
     private fun mediaKey(source: String, scope: String?) =
-        MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, scope, source)
+        MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, effectiveMediaScope(source, scope), source)
 
     override fun cachedMedia(source: String, scope: String?): ByteArray? {
         val key = mediaKey(source, scope)
@@ -1095,8 +1095,19 @@ class ChatViewModel(
         }
         val result = fetchMediaBytes(source) ?: return null
         if (session.value === activeSession && mediaKey(source, scope) == key) {
-            if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
+            key.scope?.let { nextScope ->
+                val baseScope = nextScope.substringBefore('#')
+                mediaCache.keys.removeAll { existing ->
+                    existing != key &&
+                        existing.gateway == key.gateway &&
+                        existing.profile == key.profile &&
+                        existing.source == key.source &&
+                        existing.scope?.substringBefore('#') == baseScope
+                }
+            }
+            mediaCache.remove(key)
             mediaCache[key] = result
+            if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
         }
         return result
     }

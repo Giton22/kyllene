@@ -44,7 +44,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import com.composeunstyled.Text
+import dev.hermeskotlin.core.chat.AttachmentKind
+import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.GeneratedImage
 import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.chat.ShownAttachment
+import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.preview.HeraldPreview
@@ -892,6 +898,198 @@ class ReplyImageGalleryTest {
             stopKoin()
             tempRoot.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun unrelatedToolCompletionsDoNotRedownloadMediaOrReloadInlineWidget() = runDesktopComposeUiTest(width = 640, height = 960) {
+        val genPath = "/opt/data/cache/generated/art.png"
+        val chartPath = "/opt/data/cache/scratch/chart.png"
+        val widgetPath = "/opt/data/cache/scratch/dash.html"
+        val redPng = png(64, 64, rgb = 0xFF0000)
+        val bluePng = png(64, 64, rgb = 0x0000FF)
+        val greenPng = png(64, 64, rgb = 0x00FF00)
+        var currentChart = redPng
+        val mediaFetches = mutableListOf<Pair<String, String?>>()
+        val widgetLoads = mutableListOf<GatewayFile>()
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: run {
+                    mediaFetches += source to scope
+                    val bytes = if (source == genPath) greenPng else currentChart
+                    bytes.also { cacheMap[scope to source] = it }
+                }
+            override suspend fun download(source: String): ByteArray? = currentChart
+        }
+        val widgetFiles = WidgetFiles(
+            identity = "test-profile",
+            load = { file ->
+                widgetLoads += file
+                FileLoad.Failed(FileProblem.WidgetNotLoaded)
+            },
+            download = { FileDownload.Failed(FileProblem.WidgetNotFetched) },
+        )
+        var message by mutableStateOf(
+            ChatMessage.Assistant(
+                key = "live-1",
+                text = "Draft:\nMEDIA:$chartPath\n::preview{file=\"$widgetPath\"}",
+                streaming = true,
+                tools = listOf(
+                    ToolActivity("t1", "image_generate", completed = true, generatedImage = GeneratedImage(genPath, listOf(genPath))),
+                ),
+            ),
+        )
+
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalWidgetFiles provides widgetFiles,
+                ) {
+                    AssistantReply(message, onBranch = null, onRegenerate = null, last = true)
+                }
+            }
+        }
+
+        val chartThumb = hasContentDescription("chart.png") and isSelectable()
+        waitUntil { onAllNodes(chartThumb).fetchSemanticsNodes().size == 1 && mediaFetches.size == 2 && widgetLoads.size == 1 }
+        assertEquals(1, mediaFetches.count { it.first == genPath })
+        assertEquals(1, mediaFetches.count { it.first == chartPath })
+        assertEquals(1, widgetLoads.size)
+
+        // Complete 3 unrelated tools while streaming: neither images nor InlineWidget should reload.
+        runOnIdle {
+            currentChart = bluePng
+            message = message.copy(
+                tools = message.tools + listOf(
+                    ToolActivity("t2", "read_file", completed = true),
+                    ToolActivity("t3", "search_files", completed = true),
+                    ToolActivity("t4", "terminal", completed = true),
+                ),
+            )
+        }
+        waitForIdle()
+        assertEquals(1, mediaFetches.count { it.first == genPath }, "Generated image should not reload on unrelated tools")
+        assertEquals(1, mediaFetches.count { it.first == chartPath }, "Interim MEDIA image should not storm-reload on unrelated tools")
+        assertEquals(1, widgetLoads.size, "InlineWidget must not tear down and reload on unrelated tools")
+
+        // When the turn finishes after tools ran, the gateway MEDIA image refreshes once while generated and widget stay put.
+        runOnIdle { message = message.copy(streaming = false) }
+        onNode(chartThumb).performClick()
+        val chartPreview = hasContentDescription("chart.png") and !isSelectable()
+        waitUntil {
+            val nodes = onAllNodes(chartPreview).fetchSemanticsNodes()
+            if (nodes.size != 1) return@waitUntil false
+            val c = centerPixel(onNode(chartPreview).captureToImage().toPixelMap())
+            c.blue > 0.8f && c.red < 0.2f
+        }
+        assertEquals(1, mediaFetches.count { it.first == genPath }, "Generated image should stay cached")
+        assertEquals(2, mediaFetches.count { it.first == chartPath }, "Gateway MEDIA image should refresh once at turn end")
+        assertEquals(1, widgetLoads.size, "InlineWidget must stay at 1 load")
+    }
+
+    @Test
+    fun failedSameSourceRevisionRefreshKeepsExistingImageThumbnailAndActions() = runDesktopComposeUiTest(width = 560, height = 720) {
+        val pathA = "/opt/data/cache/scratch/a.png"
+        val pathB = "/opt/data/cache/scratch/b.png"
+        val itemA = ReplyMedia(pathA, "a.png", isImage = true)
+        val itemB = ReplyMedia(pathB, "b.png", isImage = true)
+        val redPng = png(64, 64, rgb = 0xFF0000)
+        val greenPng = png(64, 64, rgb = 0x00FF00)
+        var failA = false
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: when (source) {
+                    pathA -> if (failA) null else redPng.also { cacheMap[scope to source] = it }
+                    else -> greenPng.also { cacheMap[scope to source] = it }
+                }
+            override suspend fun download(source: String): ByteArray? = null
+        }
+        var scope by mutableStateOf("m1#1")
+
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                ) {
+                    ReplyMediaList(listOf(itemA, itemB), messageKey = "m1", mediaScope = scope)
+                }
+            }
+        }
+
+        val previewA = hasContentDescription("a.png") and !isSelectable()
+        val thumbA = hasContentDescription("a.png") and isSelectable()
+        waitUntil {
+            onAllNodes(previewA).fetchSemanticsNodes().size == 1 &&
+                centerPixel(onNode(thumbA).captureToImage().toPixelMap()).red > 0.8f
+        }
+
+        // Simulate a cleanup tool deleting a.png before revision 2.
+        runOnIdle {
+            failA = true
+            scope = "m1#2"
+        }
+        waitForIdle()
+        // Both preview and thumbnail must retain the loaded red pixels instead of turning into an error state.
+        val previewColor = centerPixel(onNode(previewA).captureToImage().toPixelMap())
+        val thumbColor = centerPixel(onNode(thumbA).captureToImage().toPixelMap())
+        assertTrue(previewColor.red > 0.8f && previewColor.blue < 0.2f, "Preview should keep red pixels, got $previewColor")
+        assertTrue(thumbColor.red > 0.8f && thumbColor.blue < 0.2f, "Thumbnail should keep red pixels, got $thumbColor")
+        onNodeWithText("Couldn't load a.png").assertDoesNotExist()
+    }
+
+    @Test
+    fun sentAttachmentsReloadsWhenMessageScopeChangesAfterInitialLoad() = runDesktopComposeUiTest(width = 480, height = 320) {
+        val path = "/opt/data/cache/scratch/sent.png"
+        val redPng = png(64, 64, rgb = 0xFF0000)
+        val bluePng = png(64, 64, rgb = 0x0000FF)
+        var current = redPng
+        val calls = mutableListOf<Pair<String, String?>>()
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: run {
+                    calls += source to scope
+                    current.also { cacheMap[scope to source] = it }
+                }
+            override suspend fun download(source: String): ByteArray? = current
+        }
+        var messageKey by mutableStateOf("u1")
+        val attachment = ShownAttachment("att-1", "sent.png", AttachmentKind.Image, gatewayPath = path)
+
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                ) {
+                    Box(Modifier.testTag("sent")) {
+                        SentAttachments(listOf(attachment), messageKey = messageKey)
+                    }
+                }
+            }
+        }
+
+        waitUntil { calls.size == 1 }
+        val redColor = centerPixel(onNodeWithTag("sent").captureToImage().toPixelMap())
+        assertTrue(redColor.red > 0.8f && redColor.blue < 0.2f, "Expected red for u1, got $redColor")
+
+        runOnIdle {
+            current = bluePng
+            messageKey = "u2"
+        }
+        waitUntil { calls.size == 2 }
+        val blueColor = centerPixel(onNodeWithTag("sent").captureToImage().toPixelMap())
+        assertTrue(blueColor.blue > 0.8f && blueColor.red < 0.2f, "Expected blue for u2, got $blueColor")
+        assertEquals(listOf<Pair<String, String?>>(path to "u1", path to "u2"), calls)
     }
 
     private fun centerPixel(pixels: androidx.compose.ui.graphics.PixelMap): Color =

@@ -141,8 +141,15 @@ internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyI
     var images by mutableStateOf(images)
         private set
 
+    var mediaScope by mutableStateOf<String?>(null)
+        private set
+
     fun updateImages(images: List<ReplyMedia>) {
         this.images = images
+    }
+
+    fun updateMediaScope(scope: String?) {
+        mediaScope = scope
     }
 
     val selected: ReplyMedia
@@ -217,7 +224,11 @@ internal fun Modifier.gallerySwipe(
 @Composable
 private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
     val gallery = remember(state) { ViewerGallery(images, state) }
-    SideEffect { gallery.updateImages(images) }
+    val mediaScope = LocalMediaScope.current
+    SideEffect {
+        gallery.updateImages(images)
+        gallery.updateMediaScope(mediaScope)
+    }
     val selected = gallery.selected
     if (state.chosenSource == null) SideEffect { gallery.select(selected) }
     val hasThumbnails = gallery.images.size > 1
@@ -300,7 +311,7 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
     val load = LocalMediaLoader.current
     val cache = LocalCachedMedia.current
-    val mediaScope = LocalMediaScope.current
+    val mediaScope = effectiveMediaScope(item.source, LocalMediaScope.current, item.generated)
     val cached = remember(cache, item.source, canLoad, mediaScope) { if (canLoad) cache(item.source) else null }
     val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt, mediaScope) {
         if (!canLoad) {
@@ -308,7 +319,8 @@ private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boole
         } else if (cached != null) {
             value = cached
         } else if (value == null || mediaScope != null) {
-            value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+            val loaded = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+            if (loaded != null || value == null) value = loaded
         }
     }
     val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }

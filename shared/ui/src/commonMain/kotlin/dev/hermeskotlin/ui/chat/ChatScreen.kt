@@ -36,6 +36,7 @@ import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
 import dev.hermeskotlin.core.bots.MentionQuery
+import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.PathRefKind
 import dev.hermeskotlin.core.chat.PathRefQuery
@@ -3597,6 +3598,55 @@ internal fun replyReveal(
 private val ToolActivity.eligiblePluginResult: PluginResultRef?
     get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
 
+/**
+ * Tracks a reply's media cache scope so unrelated tool completions during streaming do not trigger
+ * repeated re-downloads, while same-turn re-deliveries and turn completion after tools still pick
+ * up overwritten gateway images. Once settled, the scope is deterministic for remount cache hits.
+ */
+internal class ReplyMediaScopeTracker(private val messageKey: String) {
+    private var liveTools = -1
+    private var liveMentions = 0
+
+    fun scopeFor(streaming: Boolean, hasGatewayImage: Boolean, mentions: Int, completedTools: Int): String {
+        val revision = if (!hasGatewayImage) {
+            0
+        } else if (streaming) {
+            if (liveTools < 0) {
+                liveTools = completedTools
+                liveMentions = mentions
+            } else if (mentions > liveMentions && completedTools > liveTools) {
+                liveTools = completedTools
+                liveMentions = mentions
+            }
+            liveTools
+        } else {
+            completedTools
+        }
+        return if (revision == 0) messageKey else "$messageKey#$revision"
+    }
+}
+
+private fun gatewayMediaDeliveryCount(text: String, media: List<ReplyMedia>): Int {
+    val sources = media.filter { it.isImage && it.onGateway && !it.generated }
+    if (sources.isEmpty()) return 0
+    return sources.sumOf { item ->
+        countSubstring(text, "MEDIA:${item.source}") +
+            countSubstring(text, "(${item.source})") +
+            countSubstring(text, "(<${item.source}>)")
+    }
+}
+
+private fun countSubstring(text: String, needle: String): Int {
+    if (needle.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(needle)
+    while (index >= 0) {
+        count++
+        index = text.indexOf(needle, index + needle.length)
+    }
+    return count
+}
+
 @Composable
 private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
     if (ref in session.dismissed) return
@@ -3665,8 +3715,13 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
-    val mediaRevision = message.tools.count { it.completed }
-    val mediaScope = if (mediaRevision == 0) message.key else "${message.key}#$mediaRevision"
+    val scopeTracker = remember(message.key) { ReplyMediaScopeTracker(message.key) }
+    val completedTools = message.tools.count { it.completed }
+    val hasGatewayImage = remember(media) { media.any { it.isImage && it.onGateway && !it.generated } }
+    val mediaMentions = remember(visibleText, hasGatewayImage, media) {
+        if (hasGatewayImage) gatewayMediaDeliveryCount(visibleText, media) else 0
+    }
+    val mediaScope = scopeTracker.scopeFor(message.streaming, hasGatewayImage, mediaMentions, completedTools)
     val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()

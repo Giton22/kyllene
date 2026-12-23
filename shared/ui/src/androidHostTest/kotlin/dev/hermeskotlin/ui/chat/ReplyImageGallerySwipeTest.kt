@@ -436,6 +436,87 @@ class ReplyImageGallerySwipeTest {
         assertEquals(2, fetches)
     }
 
+    @Test
+    fun multiImageGalleryThumbnailsAndNonImageReplyFileReflectOverwritesOnAndroid() {
+        val pathA = "/opt/data/cache/scratch/a.png"
+        val pathB = "/opt/data/cache/scratch/b.png"
+        val docPath = "/opt/data/cache/scratch/report.txt"
+        val itemA = ReplyMedia(pathA, "a.png", isImage = true)
+        val itemB = ReplyMedia(pathB, "b.png", isImage = true)
+        val docItem = ReplyMedia(docPath, "report.txt", isImage = false)
+        val redPng = solidPictureBytes(AndroidColor.RED)
+        val bluePng = solidPictureBytes(AndroidColor.BLUE)
+        val greenPng = solidPictureBytes(AndroidColor.GREEN)
+        var currentA: ByteArray? = redPng
+        var currentDoc = "v1".encodeToByteArray()
+        val downloadedDocs = mutableListOf<String>()
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: when (source) {
+                    pathA -> currentA?.also { cacheMap[scope to source] = it }
+                    pathB -> greenPng.also { cacheMap[scope to source] = it }
+                    else -> "stale".encodeToByteArray()
+                }
+            override suspend fun download(source: String): ByteArray? {
+                val bytes = currentDoc
+                downloadedDocs += bytes.decodeToString()
+                return bytes
+            }
+        }
+        var scope by mutableStateOf("m1#1")
+        val notices = mutableListOf<String>()
+
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalNotice provides { notices += it },
+                ) {
+                    ReplyMediaList(listOf(itemA, itemB, docItem), messageKey = "m1", mediaScope = scope)
+                }
+            }
+        }
+
+        val thumbA = hasContentDescription("a.png") and isSelectable()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(thumbA).fetchSemanticsNodes().size == 1 &&
+                centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap()).red > 0.8f
+        }
+
+        // Overwrite a.png and advance revision: thumbnail updates to blue.
+        compose.runOnIdle {
+            currentA = bluePng
+            scope = "m1#2"
+        }
+        compose.waitUntil(5_000) {
+            centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap()).blue > 0.8f
+        }
+
+        // If a later revision fails to fetch (file deleted), thumbnail retains the blue pixels.
+        compose.runOnIdle {
+            currentA = null
+            scope = "m1#3"
+        }
+        compose.waitForIdle()
+        val retainedColor = centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap())
+        assertTrue("Expected thumbnail to keep blue on failed refresh, got $retainedColor", retainedColor.blue > 0.8f && retainedColor.red < 0.2f)
+
+        // Clicking Save on non-image ReplyFile downloads fresh bytes every time on Android.
+        val saveDoc = hasContentDescription("Save report.txt")
+        compose.onNode(saveDoc).performClick()
+        compose.waitUntil(5_000) { downloadedDocs.size == 1 && notices.size == 1 }
+        assertEquals(listOf("v1"), downloadedDocs)
+
+        compose.runOnIdle { currentDoc = "v2".encodeToByteArray() }
+        compose.onNode(saveDoc).performClick()
+        compose.waitUntil(5_000) { downloadedDocs.size == 2 && notices.size == 2 }
+        assertEquals(listOf("v1", "v2"), downloadedDocs)
+    }
+
     private fun centerPixel(pixels: androidx.compose.ui.graphics.PixelMap): Color =
         pixels[pixels.width / 2, pixels.height / 2]
 
