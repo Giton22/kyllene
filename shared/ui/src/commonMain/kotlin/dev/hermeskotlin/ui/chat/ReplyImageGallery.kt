@@ -300,9 +300,16 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
     val load = LocalMediaLoader.current
     val cache = LocalCachedMedia.current
-    val cached = remember(cache, item.source, canLoad) { if (canLoad) cache(item.source) else null }
-    val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt) {
-        if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+    val mediaScope = LocalMediaScope.current
+    val cached = remember(cache, item.source, canLoad, mediaScope) { if (canLoad) cache(item.source) else null }
+    val bytes by produceState<ByteArray?>(cached, item.source, canLoad, attempt, mediaScope) {
+        if (!canLoad) {
+            value = null
+        } else if (cached != null) {
+            value = cached
+        } else if (value == null || mediaScope != null) {
+            value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+        }
     }
     val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])

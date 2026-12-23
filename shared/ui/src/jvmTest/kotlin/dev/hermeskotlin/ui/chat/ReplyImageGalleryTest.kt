@@ -51,9 +51,15 @@ import dev.hermeskotlin.ui.preview.HeraldPreview
 import dev.hermeskotlin.ui.preview.PreviewScene
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -734,6 +740,162 @@ class ReplyImageGalleryTest {
         waitUntil { onAllNodes(hasContentDescription(web.name) and !isSelectable()).fetchSemanticsNodes().isNotEmpty() }
         runOnIdle { assertTrue(web.source in requests) }
     }
+
+    @Test
+    fun overwritingASamePathImageAcrossMessagesAndRevisionsShowsTheUpdatedPixels() = runDesktopComposeUiTest(width = 480, height = 960) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val item = ReplyMedia(path, "repro.png", isImage = true)
+        val redPng = png(64, 64, rgb = 0xFF0000)
+        val bluePng = png(64, 64, rgb = 0x0000FF)
+        var currentOnDisk = redPng
+        var fetches = 0
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: run {
+                    fetches++
+                    currentOnDisk.also { cacheMap[scope to source] = it }
+                }
+            override suspend fun download(source: String): ByteArray? {
+                fetches++
+                return currentOnDisk
+            }
+        }
+        var firstScope by mutableStateOf("m1#1")
+        var showSecond by mutableStateOf(false)
+        var showSecondVisible by mutableStateOf(true)
+        var viewer by mutableStateOf<ViewerImage?>(null)
+
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalOpenImage provides { viewer = it },
+                ) {
+                    Column {
+                        Box(Modifier.testTag("msg1")) {
+                            ReplyMediaList(listOf(item), messageKey = "m1", mediaScope = firstScope)
+                        }
+                        if (showSecond && showSecondVisible) {
+                            Box(Modifier.testTag("msg2")) {
+                                ReplyMediaList(listOf(item), messageKey = "m2", mediaScope = "m2#1")
+                            }
+                        }
+                    }
+                    viewer?.let { ImageViewer(it) { viewer = null } }
+                }
+            }
+        }
+
+        val msg1Image = hasAnyAncestor(androidx.compose.ui.test.hasTestTag("msg1")) and hasContentDescription("repro.png") and !isSelectable()
+        val msg2Image = hasAnyAncestor(androidx.compose.ui.test.hasTestTag("msg2")) and hasContentDescription("repro.png") and !isSelectable()
+        waitUntil { onAllNodes(msg1Image).fetchSemanticsNodes().size == 1 }
+        val firstColor = centerPixel(onNode(msg1Image).captureToImage().toPixelMap())
+        assertTrue(firstColor.red > 0.8f && firstColor.blue < 0.2f, "Expected red for first message, got $firstColor")
+        assertEquals(1, fetches)
+
+        // Overwrite the file at the exact same path with the same dimensions (blue) and send a second message.
+        runOnIdle {
+            currentOnDisk = bluePng
+            showSecond = true
+        }
+        waitUntil { onAllNodes(msg2Image).fetchSemanticsNodes().size == 1 }
+        val msg1AfterSecond = centerPixel(onNode(msg1Image).captureToImage().toPixelMap())
+        val msg2Color = centerPixel(onNode(msg2Image).captureToImage().toPixelMap())
+        assertTrue(msg1AfterSecond.red > 0.8f && msg1AfterSecond.blue < 0.2f, "First message should preserve red, got $msg1AfterSecond")
+        assertTrue(msg2Color.blue > 0.8f && msg2Color.red < 0.2f, "Second message should show updated blue, got $msg2Color")
+        assertEquals(2, fetches)
+
+        // Opening the second message in the full-screen ImageViewer shows the updated blue image from its scope cache.
+        onNode(msg2Image).performClick()
+        val viewerImage = hasAnyAncestor(isDialog()) and hasContentDescription("repro.png") and !isSelectable()
+        waitUntil { onAllNodes(viewerImage).fetchSemanticsNodes().size == 1 }
+        val viewerColor = centerPixel(onNode(viewerImage).captureToImage().toPixelMap())
+        assertTrue(viewerColor.blue > 0.8f && viewerColor.red < 0.2f, "Viewer should show updated blue, got $viewerColor")
+        assertEquals(2, fetches)
+        onNodeWithContentDescription("Close").performClick()
+        waitUntil { onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+
+        // Remounting message 2 (e.g. scrolling out of view and back) hits cache with zero extra downloads.
+        runOnIdle { showSecondVisible = false }
+        waitUntil { onAllNodes(msg2Image).fetchSemanticsNodes().isEmpty() }
+        runOnIdle { showSecondVisible = true }
+        waitUntil { onAllNodes(msg2Image).fetchSemanticsNodes().size == 1 }
+        assertEquals(2, fetches)
+
+        // Advancing message 1's tool revision (same-turn overwrite) refreshes it smoothly to blue.
+        runOnIdle { firstScope = "m1#2" }
+        waitUntil {
+            val c = centerPixel(onNode(msg1Image).captureToImage().toPixelMap())
+            c.blue > 0.8f && c.red < 0.2f
+        }
+        assertEquals(3, fetches)
+    }
+
+    @Test
+    fun overwritingASamePathNonImageFileDownloadsUpdatedBytesOnDesktopOpen() = runDesktopComposeUiTest(width = 480, height = 240) {
+        val path = "/opt/data/cache/scratch/report.txt"
+        val item = ReplyMedia(path, "report.txt", isImage = false)
+        var currentOnDisk = "version-1".encodeToByteArray()
+        val opened = mutableListOf<String>()
+        var downloads = 0
+        val tempRoot = Files.createTempDirectory("reply-file-cache-test")
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = "stale-cached".encodeToByteArray()
+            override suspend fun load(source: String, scope: String?): ByteArray? = "stale-cached".encodeToByteArray()
+            override suspend fun download(source: String): ByteArray? {
+                downloads++
+                return currentOnDisk
+            }
+        }
+        stopKoin()
+        startKoin {
+            modules(module {
+                single<DesktopFileOpener> {
+                    object : DesktopFileOpener {
+                        override val stagingDirectory: Path = tempRoot
+                        override suspend fun open(file: File): FileOpenResult {
+                            opened += file.readText()
+                            return FileOpenResult.Cancelled
+                        }
+                    }
+                }
+            })
+        }
+        try {
+            setContent {
+                HermesTheme {
+                    CompositionLocalProvider(
+                        LocalMediaCache provides mediaCache,
+                        LocalMediaLoader provides { mediaCache.load(it, null) },
+                    ) {
+                        ReplyMediaList(listOf(item), messageKey = "m1")
+                    }
+                }
+            }
+            val openMatcher = hasContentDescription("report.txt", substring = true) and hasContentDescription("Open", substring = true)
+            onNode(openMatcher).performClick()
+            waitUntil { opened.size == 1 }
+            assertEquals("version-1", opened[0])
+            assertEquals(1, downloads)
+
+            currentOnDisk = "version-2".encodeToByteArray()
+            waitUntil { onAllNodes(openMatcher).fetchSemanticsNodes().size == 1 }
+            onNode(openMatcher).performClick()
+            waitUntil { opened.size == 2 }
+            assertEquals("version-2", opened[1])
+            assertEquals(2, downloads)
+        } finally {
+            stopKoin()
+            tempRoot.toFile().deleteRecursively()
+        }
+    }
+
+    private fun centerPixel(pixels: androidx.compose.ui.graphics.PixelMap): Color =
+        pixels[pixels.width / 2, pixels.height / 2]
 
     private val png = png(16, 12)
 

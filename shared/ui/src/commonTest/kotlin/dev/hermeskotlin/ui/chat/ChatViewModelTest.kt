@@ -1958,4 +1958,136 @@ class ChatViewModelTest {
         assertTrue(vm.attachmentError.value != ComposerNotice.QueuedEditOvertaken)
         assertEquals("second, edited", vm.composer.text.toString())
     }
+
+    @Test
+    fun reopeningAChatAfterOverwritingASamePathFileLoadsTheUpdatedBytes() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        var current = byteArrayOf(1, 2, 3, 4)
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(path)?.toList())
+        assertEquals(1, downloads)
+        // Normal repeated read in the same session hits cache without refetching.
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.cachedMedia(path)?.toList())
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(path)?.toList())
+        assertEquals(1, downloads)
+
+        // Overwrite the file in place with the same size, then switch away and reopen the chat.
+        current = byteArrayOf(9, 8, 7, 6)
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        assertNull(vm.cachedMedia(path))
+        assertEquals(listOf<Byte>(9, 8, 7, 6), vm.loadMedia(path)?.toList())
+        assertEquals(2, downloads)
+    }
+
+    @Test
+    fun overwritingASamePathImageAcrossMessagesAndRevisionsLoadsUpdatedBytesWhilePreservingFirst() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val red = byteArrayOf(10, 20, 30, 40)
+        val blue = byteArrayOf(50, 60, 70, 80)
+        val green = byteArrayOf(90, 91, 92, 93)
+        var current = red
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        // First message loads the initial image and caches it for subsequent scrolls/recompositions.
+        assertEquals(red.toList(), vm.loadMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(1, downloads)
+        assertEquals(red.toList(), vm.cachedMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(red.toList(), vm.loadMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(1, downloads)
+
+        // Agent overwrites the same path with different bytes of the same length and sends it in a new message.
+        current = blue
+        assertNull(vm.cachedMedia(path, scope = "live-2#1"))
+        assertEquals(blue.toList(), vm.loadMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(2, downloads)
+        // First message preserves its snapshot while the second message serves the updated bytes from cache.
+        assertEquals(red.toList(), vm.cachedMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(blue.toList(), vm.cachedMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(blue.toList(), vm.loadMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(2, downloads)
+
+        // Agent overwrites the file again within the same streaming turn after another tool completes.
+        current = green
+        assertNull(vm.cachedMedia(path, scope = "live-2#2"))
+        assertEquals(green.toList(), vm.loadMedia(path, scope = "live-2#2")?.toList())
+        assertEquals(3, downloads)
+    }
+
+    @Test
+    fun overwritingASamePathNonImageFileAlwaysDownloadsLatestBytes() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/report.txt"
+        val first = "version-1".encodeToByteArray()
+        val second = "version-2".encodeToByteArray()
+        var current = first
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        assertEquals(first.toList(), vm.downloadMedia(path)?.toList())
+        assertEquals(1, downloads)
+        assertNull(vm.cachedMedia(path))
+
+        // Overwrite in place with same byte length; explicit Save/Share fetches the updated file.
+        current = second
+        assertEquals(second.toList(), vm.downloadMedia(path)?.toList())
+        assertEquals(2, downloads)
+        assertNull(vm.cachedMedia(path))
+    }
+
+    @Test
+    fun switchingChatsDropsAnInFlightMediaResponseInsteadOfCachingItUnderTheNewChat() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val firstResponse = CompletableDeferred<ByteArray>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                calls++
+                val body = if (calls == 1) firstResponse.await() else byteArrayOf(9, 9, 9, 9)
+                respond(body, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        val stale = launch { vm.loadMedia(path, scope = "row-1") }
+        runCurrent()
+        assertEquals(1, calls)
+
+        // Switch to another chat before the first download finishes.
+        vm.open(ChatTarget(gateway, "s2", "Second"))
+        runCurrent()
+        firstResponse.complete(byteArrayOf(1, 1, 1, 1))
+        stale.join()
+
+        assertNull(vm.cachedMedia(path, scope = "row-1"))
+        assertEquals(listOf<Byte>(9, 9, 9, 9), vm.loadMedia(path, scope = "row-1")?.toList())
+        assertEquals(2, calls)
+    }
 }

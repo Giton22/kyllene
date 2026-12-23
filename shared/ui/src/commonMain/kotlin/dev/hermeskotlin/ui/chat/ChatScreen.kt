@@ -833,8 +833,21 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
+    val viewerMediaCache = remember(viewModel) {
+        object : MediaCache {
+            override fun cached(source: String, scope: String?) = viewModel.cachedMedia(source, scope)
+            override suspend fun load(source: String, scope: String?) = viewModel.loadMedia(source, scope)
+            override suspend fun download(source: String) = viewModel.downloadMedia(source)
+        }
+    }
+    val viewerMediaLoader = remember<suspend (String) -> ByteArray?>(viewModel) { { source -> viewModel.loadMedia(source) } }
+    val viewerCachedMedia = remember<(String) -> ByteArray?>(viewModel) { { source -> viewModel.cachedMedia(source) } }
     viewing?.let { image ->
-        CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
+        CompositionLocalProvider(
+            LocalMediaCache provides viewerMediaCache,
+            LocalMediaLoader provides viewerMediaLoader,
+            LocalCachedMedia provides viewerCachedMedia,
+        ) {
             ImageViewer(image, onDismiss = { viewing = null })
         }
     }
@@ -1004,12 +1017,23 @@ internal fun ChatView(
         val selected = selectedSubagentKey ?: return@remember null
         selectedDelegationRow(state.messages, subagents, reply, selected)
     }
+    val mediaCache = remember(actions) {
+        object : MediaCache {
+            override fun cached(source: String, scope: String?) = actions.cachedMedia(source, scope)
+            override suspend fun load(source: String, scope: String?) = actions.loadMedia(source, scope)
+            override suspend fun download(source: String) = actions.downloadMedia(source)
+        }
+    }
+    val mediaLoader = remember<suspend (String) -> ByteArray?>(actions) { { source -> actions.loadMedia(source) } }
+    val cachedMedia = remember<(String) -> ByteArray?>(actions) { { source -> actions.cachedMedia(source) } }
     val subagentInspector: (@Composable () -> Unit)? = inspected?.let { row ->
         {
             key(conversationKey, selectedDelegationReply, selectedSubagentKey) {
                 CompositionLocalProvider(
                     LocalCommentHost provides commentHost,
-                    LocalMediaLoader provides actions::loadMedia,
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides mediaLoader,
+                    LocalCachedMedia provides cachedMedia,
                     LocalOpenImage provides onViewImage,
                     LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                 ) {
@@ -1355,8 +1379,9 @@ internal fun ChatView(
                         val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
                             LocalGalleryViewport provides viewport,
-                            LocalMediaLoader provides actions::loadMedia,
-                            LocalCachedMedia provides actions::cachedMedia,
+                            LocalMediaCache provides mediaCache,
+                            LocalMediaLoader provides mediaLoader,
+                            LocalCachedMedia provides cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
@@ -3234,7 +3259,7 @@ internal fun UserBubble(
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
+                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments, message.key)
                             when {
                                 review != null -> SentReviewContent(review, onBubble)
                                 // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
@@ -3591,7 +3616,11 @@ private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: Pl
         }
         // Literal text cannot open a widget or ask the gateway for a file.
         if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
-        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media, imageState = entry.gallery)
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(
+            snapshot.media,
+            imageState = entry.gallery,
+            mediaScope = "${ref.tool}:${ref.id}:${snapshot.revision}",
+        )
     }
 }
 
@@ -3636,6 +3665,8 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
+    val mediaRevision = message.tools.count { it.completed }
+    val mediaScope = if (mediaRevision == 0) message.key else "${message.key}#$mediaRevision"
     val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -3705,7 +3736,10 @@ internal fun AssistantReply(
                 }
             }
         }
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(
+            generatedMedia, gallery, imageState = imageState,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal,
+        )
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3740,7 +3774,7 @@ internal fun AssistantReply(
         }
         if (media.isNotEmpty()) ReplyMediaList(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
-            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal, modifier = growth.followingMedia,
         )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

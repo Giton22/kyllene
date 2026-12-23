@@ -93,22 +93,26 @@ internal fun ComposerTray(attachments: List<OutgoingAttachment>, onRemove: (Stri
 
 /** What went out with a prompt, above its bubble; pictures open full size. */
 @Composable
-internal fun SentAttachments(attachments: List<ShownAttachment>) {
+internal fun SentAttachments(attachments: List<ShownAttachment>, messageKey: String = "") {
     val load = LocalMediaLoader.current
+    val cache = LocalMediaCache.current
     val open = LocalOpenImage.current
+    val scopeKey = messageKey.ifEmpty { null }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         attachments.forEach { attachment ->
             // History knows only where the gateway keeps an image; fetch it to show the same thumbnail.
-            val bytes by produceState(attachment.thumbnail, attachment.gatewayPath) {
-                if (value == null) attachment.gatewayPath?.let { value = load(it) }
+            val bytes by produceState(attachment.thumbnail, attachment.gatewayPath, scopeKey) {
+                if (value == null) attachment.gatewayPath?.let { path ->
+                    value = if (cache != null) cache.load(path, scopeKey) else load(path)
+                }
             }
             val viewable = attachment.kind == AttachmentKind.Image && bytes != null
             Box(
                 Modifier.clip(RoundedCornerShape(Theme[radii][radiusMedium])).handCursor(viewable).clickable(enabled = viewable) {
-                    open(ViewerImage(attachment.name, source = attachment.gatewayPath, bytes = attachment.original))
+                    open(ViewerImage(attachment.name, source = attachment.gatewayPath, bytes = attachment.original, mediaScope = scopeKey))
                 },
             ) {
                 AttachmentTile(attachment.name, attachment.kind, bytes, size = 96.dp, keepShape = true)
