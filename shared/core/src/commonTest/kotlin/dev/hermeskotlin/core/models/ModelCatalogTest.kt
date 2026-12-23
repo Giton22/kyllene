@@ -88,4 +88,32 @@ class ModelCatalogTest {
         assertTrue(ReasoningEffort.choicesFor(off.copy(reasoning = false)).isEmpty())
         assertEquals(ReasoningEffort.XHigh, ReasoningEffort.fromWire(" XHIGH "))
     }
+
+    @Test
+    fun omittedOrNullCanDisableReasoningAllowsOff() {
+        val catalog = parse(
+            """{"providers":[
+              {"slug":"lmstudio","name":"LM Studio","models":["m-omitted","m-null","m-mandatory","m-plain"],
+               "capabilities":{
+                 "m-omitted":{"fast":false,"reasoning":true},
+                 "m-null":{"fast":false,"reasoning":true,"can_disable_reasoning":null},
+                 "m-mandatory":{"fast":false,"reasoning":true,"can_disable_reasoning":false},
+                 "m-plain":{"fast":false,"reasoning":false}
+               }}
+            ]}""",
+        )
+        val omitted = catalog.find("lmstudio", "m-omitted")!!
+        val explicitNull = catalog.find("lmstudio", "m-null")!!
+        val mandatory = catalog.find("lmstudio", "m-mandatory")!!
+        val plain = catalog.find("lmstudio", "m-plain")!!
+
+        assertTrue(omitted.canDisableReasoning)
+        assertEquals(ReasoningEffort.Off, ReasoningEffort.choicesFor(omitted).first())
+        assertTrue(explicitNull.canDisableReasoning)
+        assertEquals(ReasoningEffort.Off, ReasoningEffort.choicesFor(explicitNull).first())
+        assertFalse(mandatory.canDisableReasoning)
+        assertFalse(ReasoningEffort.Off in ReasoningEffort.choicesFor(mandatory))
+        assertFalse(plain.canDisableReasoning)
+        assertTrue(ReasoningEffort.choicesFor(plain).isEmpty())
+    }
 }

@@ -82,11 +82,13 @@ data class ModelCatalog(
                 val unavailable = row.strings("unavailable_models").toSet()
                 val models = row.strings("models").filter { it !in unavailable }.distinct().map { id ->
                     val caps = capabilities?.get(id) as? JsonObject
+                    val reasoning = caps.boolean("reasoning") == true
                     ModelOption(
                         id = id,
                         provider = slug,
-                        reasoning = caps.boolean("reasoning") == true,
-                        canDisableReasoning = caps.boolean("can_disable_reasoning") == true,
+                        reasoning = reasoning,
+                        // Only mandatory-reasoning routes set can_disable_reasoning=false; absent/null means allowed.
+                        canDisableReasoning = reasoning && caps.boolean("can_disable_reasoning") != false,
                         fast = caps.boolean("fast") == true,
                         price = (pricing?.get(id) as? JsonObject).formatPrice(),
                     )
