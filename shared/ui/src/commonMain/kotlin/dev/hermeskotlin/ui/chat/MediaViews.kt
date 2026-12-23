@@ -114,6 +114,33 @@ internal val LocalGalleryViewport = compositionLocalOf { 0.dp }
 
 internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?> { { null } }
 
+/**
+ * Scope-aware media cache and fresh file downloader provided by the live chat screen. Each message
+ * and tool-completion revision supplies a scope so an overwritten same-path file never reads stale
+ * cached bytes, while scrolling and recomposition within the same message still hit the cache.
+ */
+internal interface MediaCache {
+    fun cached(source: String, scope: String?): ByteArray?
+    suspend fun load(source: String, scope: String?): ByteArray?
+    suspend fun download(source: String): ByteArray?
+}
+
+internal val LocalMediaCache = staticCompositionLocalOf<MediaCache?> { null }
+
+/** The cache scope of the enclosing message or revision; null in isolated previews and tests. */
+internal val LocalMediaScope = compositionLocalOf<String?> { null }
+
+/**
+ * Normalizes a message/revision scope for [source]: inline `data:` URLs are immutable, while
+ * generated images and remote `http(s)://` URLs scope by message key without live tool revisions.
+ */
+internal fun effectiveMediaScope(source: String, scope: String?, generated: Boolean = false): String? = when {
+    source.startsWith("data:") -> null
+    generated || source.startsWith("http://") || source.startsWith("https://") ->
+        scope?.substringBefore('#')?.ifEmpty { null }
+    else -> scope?.ifEmpty { null }
+}
+
 /** Opens the full-screen viewer for a picture. */
 internal val LocalOpenImage = staticCompositionLocalOf<(ViewerImage) -> Unit> { {} }
 
@@ -127,7 +154,10 @@ internal class ViewerImage(
     val bytes: ByteArray? = null,
     val fetch: (suspend () -> FileDownload)? = null,
     val gallery: ViewerGallery? = null,
+    val mediaScope: String? = null,
 )
+
+private val ViewerImage.frameKey: Any get() = source?.let { it to mediaScope } ?: this
 
 /** The pictures and files a reply delivered, under its text. */
 @Composable
@@ -137,6 +167,7 @@ internal fun ReplyMediaList(
     showGallery: Boolean = true,
     imageState: ReplyImageGalleryState = remember { ReplyImageGalleryState() },
     messageKey: String = "",
+    mediaScope: String = messageKey,
     reveal: Modifier? = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -149,27 +180,50 @@ internal fun ReplyMediaList(
             (showGallery && reveal != null && item.source == gallery.firstOrNull()?.source)
     }
     if (!hasContent) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Keyed, so a picture's loaded bytes never show under another one when the list changes.
-        media.forEach { item -> key(item.source) {
-            val file = widgetFile(item)
-            when {
-                file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
-                item.isImage && item.source in gallerySources -> {
-                    if (showGallery && reveal != null && item.source == gallery.first().source) {
-                        Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                            imageState.content(gallery)
+    val cache = LocalMediaCache.current
+    val fallbackLoad = LocalMediaLoader.current
+    val fallbackCached = LocalCachedMedia.current
+    val scopeKey = mediaScope.ifEmpty { null }
+    val generatedSources = remember(gallery, media) {
+        (gallery + media).filter { it.generated }.mapTo(hashSetOf()) { it.source }
+    }
+    val scopedLoad = remember<suspend (String) -> ByteArray?>(cache, fallbackLoad, scopeKey, generatedSources) {
+        if (cache != null) ({ source ->
+            cache.load(source, effectiveMediaScope(source, scopeKey, source in generatedSources))
+        }) else fallbackLoad
+    }
+    val scopedCached = remember<(String) -> ByteArray?>(cache, fallbackCached, scopeKey, generatedSources) {
+        if (cache != null) ({ source ->
+            cache.cached(source, effectiveMediaScope(source, scopeKey, source in generatedSources))
+        }) else fallbackCached
+    }
+    CompositionLocalProvider(
+        LocalMediaLoader provides scopedLoad,
+        LocalCachedMedia provides scopedCached,
+        LocalMediaScope provides scopeKey,
+    ) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Keyed, so a picture's loaded bytes never show under another one when the list changes.
+            media.forEach { item -> key(item.source) {
+                val file = widgetFile(item)
+                when {
+                    file != null && files != null -> InlineWidget(item.copy(name = file.name), file, files, messageKey)
+                    item.isImage && item.source in gallerySources -> {
+                        if (showGallery && reveal != null && item.source == gallery.first().source) {
+                            Box(reveal.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                imageState.content(gallery)
+                            }
                         }
                     }
+                    item.isImage -> ReplyImage(
+                        item,
+                        webImageAllowed = imageState.isAllowed(item.source),
+                        onAllowWebImage = { imageState.allow(item.source) },
+                    )
+                    else -> ReplyFile(item)
                 }
-                item.isImage -> ReplyImage(
-                    item,
-                    webImageAllowed = imageState.isAllowed(item.source),
-                    onAllowWebImage = { imageState.allow(item.source) },
-                )
-                else -> ReplyFile(item)
-            }
-        } }
+            } }
+        }
     }
 }
 
@@ -184,8 +238,11 @@ internal fun ReplyImage(
     thumbnails: (@Composable () -> Unit)? = null,
 ) {
     val open = LocalOpenImage.current
+    val mediaScope = effectiveMediaScope(item.source, LocalMediaScope.current, item.generated)
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    val request = remember(item, viewerGallery) { ViewerImage(item.name, source = item.source, gallery = viewerGallery) }
+    val request = remember(item, viewerGallery, mediaScope) {
+        ViewerImage(item.name, source = item.source, gallery = viewerGallery, mediaScope = mediaScope)
+    }
     // An external image waits for consent even if it is a thumbnail selection.
     val consentHost = replyImageWebHost(item).takeUnless { webImageAllowed }
     val (selected, shown) = rememberPictureTransition(
@@ -223,9 +280,11 @@ internal fun ReplyImage(
         return
     }
     val canAllowWeb = consentHost != null
-    val canOpen = !canAllowWeb && selected?.painter != null
-    val canRetry = !canAllowWeb && selected?.loadFailed == true
+    val sameSourceShown = shown?.takeIf { it.image.source == item.source }
+    val canOpen = !canAllowWeb && (selected?.painter != null || sameSourceShown?.painter != null)
+    val canRetry = !canAllowWeb && sameSourceShown?.painter == null && selected?.loadFailed == true
     val readyImageBytes = selected?.takeUnless { it.loading }?.data?.bytes
+        ?: sameSourceShown?.takeUnless { it.loading }?.data?.bytes
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
@@ -247,7 +306,7 @@ internal fun ReplyImage(
                         canAllowWeb -> onAllowWebImage()
                         canOpen -> {
                             viewerGallery?.select(item)
-                            open(request)
+                            open(if (selected?.painter != null) request else sameSourceShown?.image ?: request)
                         }
                         else -> {
                             selected?.retry?.invoke()
@@ -377,6 +436,7 @@ internal fun ReplyFile(
     visible: Boolean = true,
 ) {
     val load = LocalMediaLoader.current
+    val cache = LocalMediaCache.current
     val actions = rememberMediaActions()
     val notify = LocalNotice.current
     val scope = rememberCoroutineScope()
@@ -397,7 +457,7 @@ internal fun ReplyFile(
                         is FileDownload.Failed -> notify(fileProblemWords(result.problem))
                     }
                     else -> {
-                        val bytes = load(item.source)
+                        val bytes = if (cache != null) cache.download(item.source) else load(item.source)
                         if (bytes == null) notify(getString(Res.string.chat_get_failed_named, item.name))
                         else action(bytes, item.name)
                     }
@@ -458,10 +518,49 @@ internal val LocalNotice = staticCompositionLocalOf<(String) -> Unit> { {} }
 /** Full-screen picture with pinch-zoom (double-tap resets), Save and Share. */
 @Composable
 internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(request) {
+    val cache = LocalMediaCache.current
+    val fallbackLoad = LocalMediaLoader.current
+    val fallbackCached = LocalCachedMedia.current
+    val liveGallery = request.gallery
+    val galleryScope = liveGallery?.mediaScope ?: request.mediaScope
+    val generatedSources = remember(liveGallery?.images) {
+        liveGallery?.images?.filter { it.generated }?.mapTo(hashSetOf()) { it.source }.orEmpty()
+    }
+    fun resolveScope(source: String): String? {
+        val effective = effectiveMediaScope(source, galleryScope, source in generatedSources)
+        if (source == request.source && request.mediaScope != null && request.mediaScope != effective &&
+            cache?.cached(source, effective) == null && cache?.cached(source, request.mediaScope) != null
+        ) {
+            return request.mediaScope
+        }
+        return effective
+    }
+    val scopedLoad = remember<suspend (String) -> ByteArray?>(cache, fallbackLoad, galleryScope, generatedSources, request) {
+        if (cache != null) ({ source -> cache.load(source, resolveScope(source)) }) else fallbackLoad
+    }
+    val scopedCached = remember<(String) -> ByteArray?>(cache, fallbackCached, galleryScope, generatedSources, request) {
+        if (cache != null) ({ source -> cache.cached(source, resolveScope(source)) }) else fallbackCached
+    }
+    CompositionLocalProvider(
+        LocalMediaLoader provides scopedLoad,
+        LocalCachedMedia provides scopedCached,
+        LocalMediaScope provides galleryScope,
+    ) {
+        ImageViewerContent(request, ::resolveScope, onDismiss)
+    }
+}
+
+@Composable
+private fun ImageViewerContent(request: ViewerImage, resolveScope: (String) -> String?, onDismiss: () -> Unit) {
     val liveGallery = request.gallery
     val gallery = liveGallery?.takeIf { it.images.size > 1 }
     val selected = liveGallery?.selected
-    val image = remember(request, selected) { selected?.let { ViewerImage(it.name, source = it.source) } ?: request }
+    val resolvedScope = selected?.let { resolveScope(it.source) }
+    val image = remember(request, selected, resolvedScope) {
+        selected?.let {
+            ViewerImage(it.name, source = it.source, mediaScope = resolvedScope)
+        } ?: request
+    }
     val remoteHost = selected?.takeUnless { liveGallery.canLoad(it) }?.let(::replyImageWebHost)
     val load = if (liveGallery != null) rememberGalleryLoader() else LocalMediaLoader.current
     val actions = rememberMediaActions()
@@ -603,7 +702,9 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
+                    val sameSourceShown = shownPicture?.takeIf { it.image.source == image.source }
                     val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || !selectedPicture.loading }
+                        ?: sameSourceShown?.takeUnless { it.loading }?.data?.bytes
                     IconButton(
                         Lucide.Download,
                         contentDescription = stringResource(Res.string.chat_save),
@@ -685,20 +786,28 @@ private fun rememberPictureTransition(
     load: suspend (String) -> ByteArray? = LocalMediaLoader.current,
 ): Pair<PictureFrame?, PictureFrame?> {
     var presented by remember { mutableStateOf<ViewerImage?>(null) }
-    val previous = presented?.takeIf { retainPrevious && canLoad && it.source != image.source }
+    val sameSourceRefresh = presented != null && presented?.source != null &&
+        presented?.source == image.source && presented?.frameKey != image.frameKey
+    val keepPrevious = retainPrevious || sameSourceRefresh
+    val previous = presented?.takeIf { keepPrevious && canLoad && it.frameKey != image.frameKey }
     var selected: PictureFrame? = null
     var fallback: PictureFrame? = null
     if (canLoad) {
         for (request in listOfNotNull(previous, image)) {
-            val frame = key(request.source ?: request) { rememberPictureFrame(request, maxEdge, load) }
+            val frame = key(request.frameKey) { rememberPictureFrame(request, maxEdge, load) }
             if (request === image) selected = frame else fallback = frame
         }
     }
-    if (retainPrevious && selected?.loading != true) {
-        val ready = image.takeIf { selected?.painter != null }
-        SideEffect { presented = ready }
+    if (selected?.loading != true) {
+        if (selected?.painter != null) {
+            if (retainPrevious || image.source != null) SideEffect { presented = image }
+        } else if (!sameSourceRefresh || fallback?.painter == null) {
+            if (retainPrevious || presented != null) SideEffect { presented = null }
+        }
     }
-    return selected to if (selected?.loading == true && fallback?.painter != null) fallback else selected
+    val useFallback = fallback?.painter != null &&
+        (selected?.loading == true || (sameSourceRefresh && selected?.painter == null))
+    return selected to if (useFallback) fallback else selected
 }
 
 internal class AttachmentPicture(val painter: Painter?, val decoding: Boolean)

@@ -785,6 +785,9 @@ class ChatViewModel(
     private fun bind(target: ChatTarget) {
         discardImagePastes()
         val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
+        // Drop gateway/remote media bytes when binding a fresh session so files rewritten while away load fresh;
+        // inline data: URLs are immutable and stay keyed by gateway and profile.
+        if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
         session.value = chat
         widgetSession.value = chat?.let { it to target }
     }
@@ -1048,34 +1051,92 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    private val mediaCache = mutableMapOf<Triple<GatewayUrl?, String?, String>, ByteArray>()
+    private data class MediaCacheKey(
+        val gateway: GatewayUrl?,
+        val profile: String?,
+        val scope: String?,
+        val source: String,
+    )
 
-    private fun mediaKey(source: String) = Triple(target?.gateway?.gatewayUrl, target?.profile, source)
+    private val mediaCache = mutableMapOf<MediaCacheKey, ByteArray>()
 
-    override fun cachedMedia(source: String): ByteArray? = mediaCache[mediaKey(source)]
+    private fun mediaKey(source: String, scope: String?) =
+        MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, effectiveMediaScope(source, scope), source)
+
+    override fun cachedMedia(source: String, scope: String?): ByteArray? {
+        val key = mediaKey(source, scope)
+        return mediaCache.remove(key)?.also { mediaCache[key] = it }
+    }
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
-    /**
-     * The bytes behind a picture or file the chat shows: a gateway path (`@image:` in a stored prompt,
-     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per source; null when it can't be had.
-     */
     @OptIn(ExperimentalEncodingApi::class)
-    override suspend fun loadMedia(source: String): ByteArray? {
-        val key = mediaKey(source)
-        mediaCache[key]?.let { return it }
-        val result = when {
-            source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
-            source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
-            else -> {
-                val gateway = target?.gateway?.gatewayUrl ?: return null
-                (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+    private suspend fun fetchMediaBytes(source: String): ByteArray? = when {
+        source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
+        source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
+        else -> {
+            val gateway = target?.gateway?.gatewayUrl ?: return null
+            (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+        }
+    }
+
+    /**
+     * The bytes behind a picture in the chat: a gateway path (`@image:` in a stored prompt,
+     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per gateway, profile, message scope
+     * and source so overwritten same-path files in new messages or revisions load fresh; null when
+     * it can't be had.
+     */
+    override suspend fun loadMedia(source: String, scope: String?): ByteArray? {
+        val activeSession = session.value
+        val key = mediaKey(source, scope)
+        mediaCache.remove(key)?.let {
+            mediaCache[key] = it
+            return it
+        }
+        val result = fetchMediaBytes(source) ?: return null
+        if (session.value === activeSession && mediaKey(source, scope) == key) {
+            val supersededByNewer = key.scope?.let { nextScope ->
+                val baseScope = nextScope.substringBefore('#')
+                val nextRevision = mediaRevisionOf(nextScope)
+                val hasNewer = mediaCache.keys.any { existing ->
+                    existing != key &&
+                        existing.gateway == key.gateway &&
+                        existing.profile == key.profile &&
+                        existing.source == key.source &&
+                        existing.scope != null &&
+                        existing.scope.substringBefore('#') == baseScope &&
+                        mediaRevisionOf(existing.scope) > nextRevision
+                }
+                if (!hasNewer) {
+                    mediaCache.keys.removeAll { existing ->
+                        existing != key &&
+                            existing.gateway == key.gateway &&
+                            existing.profile == key.profile &&
+                            existing.source == key.source &&
+                            existing.scope != null &&
+                            existing.scope.substringBefore('#') == baseScope &&
+                            mediaRevisionOf(existing.scope) < nextRevision
+                    }
+                }
+                hasNewer
+            } ?: false
+            if (!supersededByNewer) {
+                mediaCache.remove(key)
+                mediaCache[key] = result
+                if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
             }
-        } ?: return null
-        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[key] = result
+        }
         return result
     }
+
+    private fun mediaRevisionOf(scope: String): Int =
+        scope.substringAfter('#', "").toIntOrNull() ?: 0
+
+    /**
+     * A delivered file fetched fresh without reading or writing [mediaCache], so Save and Share on
+     * a rewritten file always get its current bytes (like [downloadFile]).
+     */
+    override suspend fun downloadMedia(source: String): ByteArray? = fetchMediaBytes(source)
 
     /**
      * The start of a gateway file a reply linked to, for its viewer; the reason in plain words

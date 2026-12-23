@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -20,12 +21,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isSelectable
@@ -350,6 +353,180 @@ class ReplyImageGallerySwipeTest {
             }
         }
     }
+    @Test
+    fun overwritingASamePathImageShowsUpdatedPixelsOnAndroidWithoutRedownloadingOnRemount() {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val item = ReplyMedia(path, "repro.png", isImage = true)
+        val redPng = solidPictureBytes(AndroidColor.RED)
+        val bluePng = solidPictureBytes(AndroidColor.BLUE)
+        var currentOnDisk = redPng
+        var fetches = 0
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: run {
+                    fetches++
+                    currentOnDisk.also { cacheMap[scope to source] = it }
+                }
+            override suspend fun download(source: String): ByteArray? {
+                fetches++
+                return currentOnDisk
+            }
+        }
+        var showSecond by mutableStateOf(false)
+        var showSecondVisible by mutableStateOf(true)
+        var viewer by mutableStateOf<ViewerImage?>(null)
+
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalOpenImage provides { viewer = it },
+                ) {
+                    Column {
+                        Box(Modifier.testTag("msg1")) {
+                            ReplyMediaList(listOf(item), messageKey = "m1", mediaScope = "m1#1")
+                        }
+                        if (showSecond && showSecondVisible) {
+                            Box(Modifier.testTag("msg2")) {
+                                ReplyMediaList(listOf(item), messageKey = "m2", mediaScope = "m2#1")
+                            }
+                        }
+                    }
+                    viewer?.let { ImageViewer(it) { viewer = null } }
+                }
+            }
+        }
+
+        val msg1Image = hasAnyAncestor(hasTestTag("msg1")) and hasContentDescription("repro.png") and !isSelectable()
+        val msg2Image = hasAnyAncestor(hasTestTag("msg2")) and hasContentDescription("repro.png") and !isSelectable()
+        compose.waitUntilExactlyOneExists(msg1Image, 5_000)
+        val msg1Color = centerPixel(compose.onNode(msg1Image).captureToImage().toPixelMap())
+        assertTrue("Expected red for message 1, got $msg1Color", msg1Color.red > 0.8f && msg1Color.blue < 0.2f)
+        assertEquals(1, fetches)
+
+        compose.runOnIdle {
+            currentOnDisk = bluePng
+            showSecond = true
+        }
+        compose.waitUntilExactlyOneExists(msg2Image, 5_000)
+        val msg2Color = centerPixel(compose.onNode(msg2Image).captureToImage().toPixelMap())
+        assertTrue("Expected blue for message 2, got $msg2Color", msg2Color.blue > 0.8f && msg2Color.red < 0.2f)
+        assertEquals(2, fetches)
+
+        // Opening message 2 in ImageViewer shows the updated blue bytes from its scope cache without refetching.
+        compose.onNode(msg2Image).performClick()
+        val viewerImage = inViewer and hasContentDescription("repro.png") and !isSelectable()
+        compose.waitUntilExactlyOneExists(viewerImage, 5_000)
+        val viewerColor = centerPixel(compose.onNode(viewerImage).captureToImage().toPixelMap())
+        assertTrue("Expected blue in ImageViewer, got $viewerColor", viewerColor.blue > 0.8f && viewerColor.red < 0.2f)
+        assertEquals(2, fetches)
+
+        // Remounting message 2 hits cache with zero extra downloads.
+        compose.runOnIdle {
+            viewer = null
+            showSecondVisible = false
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { showSecondVisible = true }
+        compose.waitUntilExactlyOneExists(msg2Image, 5_000)
+        assertEquals(2, fetches)
+    }
+
+    @Test
+    fun multiImageGalleryThumbnailsAndNonImageReplyFileReflectOverwritesOnAndroid() {
+        val pathA = "/opt/data/cache/scratch/a.png"
+        val pathB = "/opt/data/cache/scratch/b.png"
+        val docPath = "/opt/data/cache/scratch/report.txt"
+        val itemA = ReplyMedia(pathA, "a.png", isImage = true)
+        val itemB = ReplyMedia(pathB, "b.png", isImage = true)
+        val docItem = ReplyMedia(docPath, "report.txt", isImage = false)
+        val redPng = solidPictureBytes(AndroidColor.RED)
+        val bluePng = solidPictureBytes(AndroidColor.BLUE)
+        val greenPng = solidPictureBytes(AndroidColor.GREEN)
+        var currentA: ByteArray? = redPng
+        var currentDoc = "v1".encodeToByteArray()
+        val downloadedDocs = mutableListOf<String>()
+        val cacheMap = mutableMapOf<Pair<String?, String>, ByteArray>()
+        val mediaCache = object : MediaCache {
+            override fun cached(source: String, scope: String?): ByteArray? = cacheMap[scope to source]
+            override suspend fun load(source: String, scope: String?): ByteArray? =
+                cacheMap[scope to source] ?: when (source) {
+                    pathA -> currentA?.also { cacheMap[scope to source] = it }
+                    pathB -> greenPng.also { cacheMap[scope to source] = it }
+                    else -> "stale".encodeToByteArray()
+                }
+            override suspend fun download(source: String): ByteArray? {
+                val bytes = currentDoc
+                downloadedDocs += bytes.decodeToString()
+                return bytes
+            }
+        }
+        var scope by mutableStateOf("m1#1")
+        val notices = mutableListOf<String>()
+
+        compose.setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                CompositionLocalProvider(
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides { mediaCache.load(it, null) },
+                    LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalNotice provides { notices += it },
+                ) {
+                    ReplyMediaList(listOf(itemA, itemB, docItem), messageKey = "m1", mediaScope = scope)
+                }
+            }
+        }
+
+        val thumbA = hasContentDescription("a.png") and isSelectable()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(thumbA).fetchSemanticsNodes().size == 1 &&
+                centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap()).red > 0.8f
+        }
+
+        // Overwrite a.png and advance revision: thumbnail updates to blue.
+        compose.runOnIdle {
+            currentA = bluePng
+            scope = "m1#2"
+        }
+        compose.waitUntil(5_000) {
+            centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap()).blue > 0.8f
+        }
+
+        // If a later revision fails to fetch (file deleted), thumbnail retains the blue pixels.
+        compose.runOnIdle {
+            currentA = null
+            scope = "m1#3"
+        }
+        compose.waitForIdle()
+        val retainedColor = centerPixel(compose.onNode(thumbA).captureToImage().toPixelMap())
+        assertTrue("Expected thumbnail to keep blue on failed refresh, got $retainedColor", retainedColor.blue > 0.8f && retainedColor.red < 0.2f)
+
+        // Clicking Save on non-image ReplyFile downloads fresh bytes every time on Android.
+        val saveDoc = hasContentDescription("Save report.txt")
+        compose.onNode(saveDoc).performClick()
+        compose.waitUntil(5_000) { downloadedDocs.size == 1 && notices.size == 1 }
+        assertEquals(listOf("v1"), downloadedDocs)
+
+        compose.runOnIdle { currentDoc = "v2".encodeToByteArray() }
+        compose.onNode(saveDoc).performClick()
+        compose.waitUntil(5_000) { downloadedDocs.size == 2 && notices.size == 2 }
+        assertEquals(listOf("v1", "v2"), downloadedDocs)
+    }
+
+    private fun centerPixel(pixels: androidx.compose.ui.graphics.PixelMap): Color =
+        pixels[pixels.width / 2, pixels.height / 2]
+
+    private fun solidPictureBytes(color: Int): ByteArray = ByteArrayOutputStream().use { bytes ->
+        val pixels = IntArray(64 * 64) { color }
+        Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888)
+            .compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        bytes.toByteArray()
+    }
+
     private fun pictureBytes(): ByteArray = ByteArrayOutputStream().use { bytes ->
         val stripes = IntArray(16 * 12) { if (it % 16 < 8) AndroidColor.RED else AndroidColor.GREEN }
         Bitmap.createBitmap(stripes, 16, 12, Bitmap.Config.ARGB_8888)

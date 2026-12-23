@@ -531,7 +531,7 @@ internal class PreviewChatActions(
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) = Unit
     override fun answer(request: InputRequest, result: JsonObject) = Unit
     override fun pickSuggestion(suggestion: SlashSuggestion) = Unit
-    override suspend fun loadMedia(source: String): ByteArray? = mediaLoader(source)
+    override suspend fun loadMedia(source: String, scope: String?): ByteArray? = mediaLoader(source)
     override fun stopSubagent(subagentId: String) = Unit
     override fun editLastPrompt(key: String) = Unit
     override fun branchFrom(key: String) = Unit
