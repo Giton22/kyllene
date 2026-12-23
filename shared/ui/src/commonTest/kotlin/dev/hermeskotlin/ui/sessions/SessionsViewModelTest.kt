@@ -151,6 +151,12 @@ class SessionsViewModelTest {
                     else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"default"}""", HttpStatusCode.OK, json)
                 // A gateway without snapshots, so writes go without an identity (SessionsApiTest covers that).
                 request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"Not Found"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath == "/api/files" -> {
+                    respond(
+                        """{"path":"/home/me","entries":[{"name":"notes.txt","is_directory":false},{"name":"projects","is_directory":true}]}""",
+                        HttpStatusCode.OK, json,
+                    )
+                }
                 request.url.encodedPath == "/api/files/mkdir" -> {
                     madeFolders += request.body.toByteArray().decodeToString()
                     respond("""{"ok":true}""", HttpStatusCode.OK, json)
@@ -177,7 +183,7 @@ class SessionsViewModelTest {
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         return SessionsViewModel(
             SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
-            attention, seen, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            attention, seen, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection, client),
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
             cache,
             MediaApi(client),
@@ -537,6 +543,16 @@ class SessionsViewModelTest {
 
         assertEquals(null, vm.makeProjectFolder("~/projects/", "site"))
         assertEquals(listOf("""{"path":"~/projects/site"}"""), made)
+    }
+
+    @Test
+    fun projectFoldersListsDirectoriesOverFilesApi() = runTest(dispatcher) {
+        val socket = LiveGateway(live = emptyMap())
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        assertEquals(dev.hermeskotlin.core.projects.FolderListing(listOf("projects")), vm.projectFolders("~/", ""))
     }
 
     @Test

@@ -166,7 +166,7 @@ class OtherChatsViewModelTest {
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         sessions = SessionsViewModel(
             SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
-            attention, SeenStore(InMemoryKeyValueStore()) { LOOKED }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            attention, SeenStore(InMemoryKeyValueStore()) { LOOKED }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection, client),
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
         )
         val vm = OtherChatsViewModel(sessions, SessionsApi(client), connection, attention)

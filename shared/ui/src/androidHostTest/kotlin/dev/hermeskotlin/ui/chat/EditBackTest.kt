@@ -153,7 +153,7 @@ class EditBackTest {
             modules(module {
                 single { settings }
                 single { GatewayRepository(InMemoryKeyValueStore()) }
-                single { ProjectsApi(connection) }
+                single { ProjectsApi(connection, client) }
                 single { WallpaperStore(InMemoryBlobFile(), scope) }
             })
         }

@@ -1,8 +1,16 @@
 package dev.hermeskotlin.core.projects
 
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.rpc.FakeGateway
 import dev.hermeskotlin.core.rpc.RpcException
+import dev.hermeskotlin.core.rpc.json
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -67,7 +75,7 @@ class ProjectsApiTest {
                 else -> """{}"""
             }
         }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
 
         api.moveSession("work", "s1", "/srv/site")
 
@@ -89,7 +97,7 @@ class ProjectsApiTest {
                 else -> call.error(-32601, "unknown method: ${call.method}", reason = "unknown_method")
             }
         }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
 
         api.moveSession("work", "seg2", "/srv/site")
 
@@ -132,7 +140,7 @@ class ProjectsApiTest {
                 else -> """{}"""
             }
         }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
 
         api.moveSession(null, "s1", "/srv/site")
 
@@ -164,7 +172,7 @@ class ProjectsApiTest {
                 put("session_id", kotlinx.serialization.json.JsonPrimitive("s1"))
             },
         )
-        val api = ProjectsApi(connection)
+        val api = ProjectsApi(connection, fake.client)
 
         api.moveSession(null, "s1", "/srv/site")
 
@@ -184,7 +192,7 @@ class ProjectsApiTest {
                 else -> """{}"""
             }
         }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
 
         val e = assertFailsWith<RpcException> { api.moveSession(null, "s1", "/srv/site") }
 
@@ -248,7 +256,7 @@ class ProjectsApiTest {
                 else -> """{"project":null}"""
             }
         }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
 
         assertEquals("p_herald", api.create("work", "  Herald  ", " /srv/herald "))
         val create = fake.sent("projects.create").single().params
@@ -274,61 +282,163 @@ class ProjectsApiTest {
     fun aRefusedFolderComesBackAsTheGatewaysMessage() = runTest {
         val fake = FakeGateway(backgroundScope)
         fake.answer = { call -> call.error(5063, "folder already belongs to project 'herald'") }
-        val api = ProjectsApi(fake.start())
+        val api = ProjectsApi(fake.start(), fake.client)
         val e = assertFailsWith<RpcException> { api.create(null, "Dup", "/srv/herald") }
         assertTrue(e.message.orEmpty().contains("already belongs"))
     }
 
     @Test
-    fun foldersAreTheDirectoriesCompletePathLists() = runTest {
+    fun foldersListsDirectoriesOnSessionAuthorityViaFilesApi() = runTest {
         val fake = FakeGateway(backgroundScope)
-        fake.answer = {
-            """{"items":[
-              {"text":"~/notes.txt","display":"notes.txt","meta":""},
-              {"text":"~/projects/","display":"projects/","meta":"dir"},
-              {"text":"~/src/","display":"src/","meta":"dir"}
-            ]}""".replace("\n", "")
-        }
-        val api = ProjectsApi(fake.start())
-
-        assertEquals(FolderListing(listOf("projects", "src")), api.folders("work", "~/", "pr"))
-        val sent = fake.sent("complete.path").single().params
-        assertEquals("~/pr", sent["word"]?.jsonPrimitive?.content)
-        assertEquals("work", sent["profile"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun aFullPageIsAskedAgainByFirstLetter() = runTest {
-        val fake = FakeGateway(backgroundScope)
-        // The first page is all dot-files; the folders after them only come back when asked for by letter.
-        val dotFiles = (1..ProjectsApi.FOLDER_PAGE).joinToString(",") { """{"display":".f$it","meta":""}""" }
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
         fake.answer = { call ->
-            when (call.params["word"]?.jsonPrimitive?.content) {
-                "/srv/" -> """{"items":[$dotFiles]}"""
-                "/srv/s" -> """{"items":[{"display":"src/","meta":"dir"},{"display":"Site/","meta":"dir"}]}"""
-                "/srv/a" -> """{"items":[{"display":"app/","meta":"dir"}]}"""
-                "/srv/b" -> call.error(5021, "listing failed")
-                "/srv/x" -> """{"items":[$dotFiles]}"""
-                else -> """{"items":[]}"""
+            when (call.method) {
+                "complete.path" -> """{"items":[]}"""
+                else -> """{}"""
             }
         }
-        val api = ProjectsApi(fake.start())
+        val askedQueries = mutableListOf<String>()
+        fake.http = { request ->
+            assertEquals("/api/files", request.url.encodedPath)
+            assertNull(request.url.parameters["profile"])
+            askedQueries += request.url.encodedQuery
+            json(
+                """{"path":"/home/tester","parent":"/home","entries":[
+                  {"name":"notes.txt","path":"/home/tester/notes.txt","is_directory":false,"size":12},
+                  {"name":"Site","path":"/home/tester/Site","is_directory":true,"size":null},
+                  {"name":"projects/","path":"/home/tester/projects","is_directory":true,"size":null},
+                  {"name":".config","path":"/home/tester/.config","is_directory":true,"size":null},
+                  {"name":"app","path":"/home/tester/app","is_directory":true,"size":null}
+                ]}""",
+            )
+        }
+        val api = ProjectsApi(fake.start(), fake.client)
 
-        // A letter whose page fails ("b") leaves the others; names starting elsewhere may still be missing.
-        assertEquals(FolderListing(listOf("app", "Site", "src"), more = true), api.folders(null, "/srv/"))
-        // With a filter, a full page isn't asked again letter by letter: a longer filter narrows it.
-        val asked = fake.sent("complete.path").size
-        assertEquals(FolderListing(emptyList(), more = true), api.folders(null, "/srv/", "x"))
-        assertEquals(asked + 1, fake.sent("complete.path").size)
+        assertEquals(FolderListing(listOf(".config", "app", "projects", "Site"), more = false), api.folders("work", "~/"))
+        assertEquals(listOf("path=~%2F"), askedQueries)
+        assertTrue(fake.sent("complete.path").isEmpty())
     }
 
     @Test
-    fun aFullPageOfEntriesSaysThereMayBeMore() {
-        val full = HermesJson.parseToJsonElement(
-            (1..ProjectsApi.FOLDER_PAGE).joinToString(",", "[", "]") { """{"display":".dot$it/","meta":"dir"}""" },
+    fun foldersListsDirectoriesOnLegacyGatewayViaFilesApi() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":false}}}""" }
+        fake.http = { request ->
+            assertEquals("/api/files", request.url.encodedPath)
+            assertEquals("/", request.url.parameters["path"])
+            json(
+                """{"path":"/","parent":null,"entries":[
+                  {"name":"init","is_directory":false},
+                  {"name":"usr","is_directory":true},
+                  {"name":"bin","path":"/usr/bin","is_directory":true}
+                ]}""",
+            )
+        }
+        val api = ProjectsApi(fake.start(), fake.client)
+
+        assertEquals(FolderListing(listOf("bin", "usr"), more = false), api.folders(null, "/"))
+        assertTrue(fake.sent("complete.path").isEmpty())
+    }
+
+    @Test
+    fun foldersEncodesPathsAndSubpathsAndOmitsBlankPath() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        val requests = mutableListOf<Pair<String, String?>>()
+        fake.http = { request ->
+            when (request.url.encodedPath) {
+                "/hermes/api/auth/ws-ticket" -> json("""{"ticket":"T","ttl_seconds":30}""")
+                "/hermes/api/files" -> {
+                    requests += request.url.encodedPath to request.url.parameters["path"]
+                    json("""{"path":"/srv","entries":[{"name":"sub","is_directory":true}]}""")
+                }
+                else -> error("unexpected ${request.url}")
+            }
+        }
+        fake.connection.start(GatewayUrl.parse("https://hermes.example.ts.net/hermes/"))
+        fake.connection.state.first { it is ConnectionState.Connected }
+        val api = ProjectsApi(fake.connection, fake.client)
+
+        assertEquals(FolderListing(listOf("sub")), api.folders(null, "/srv/my projects/a&b#1?x=%20/"))
+        assertEquals(FolderListing(listOf("sub")), api.folders(null, "   "))
+        assertEquals(
+            listOf(
+                "/hermes/api/files" to "/srv/my projects/a&b#1?x=%20/",
+                "/hermes/api/files" to null,
+            ),
+            requests,
         )
-        assertTrue(ProjectsApi.parseFolders(full).more)
-        assertEquals(FolderListing(emptyList()), ProjectsApi.parseFolders(null))
+    }
+
+    @Test
+    fun foldersFiltersByPrefixCaseInsensitivelyAndDeduplicates() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.http = {
+            json(
+                """{"path":"/home/tester","entries":[
+                  {"name":".cache","is_directory":true},
+                  {"name":".Config","is_directory":true},
+                  {"name":"Projects","is_directory":true},
+                  {"name":"projects","is_directory":true},
+                  {"name":"projects/","is_directory":true},
+                  {"name":"private","is_directory":true},
+                  {"name":"src","is_directory":true}
+                ]}""",
+            )
+        }
+        val api = ProjectsApi(fake.start(), fake.client)
+
+        assertEquals(FolderListing(listOf("private", "Projects", "projects")), api.folders("work", "~/", "pr"))
+        assertEquals(FolderListing(listOf(".cache", ".Config")), api.folders(null, "~/", ".c"))
+    }
+
+    @Test
+    fun foldersReturnsEmptyListingForEmptyDirectory() = runTest {
+        val fake = FakeGateway(backgroundScope)
+        fake.http = { json("""{"path":"/tmp/empty","entries":[]}""") }
+        val api = ProjectsApi(fake.start(), fake.client)
+
+        assertEquals(FolderListing(emptyList(), more = false), api.folders(null, "/tmp/empty/"))
+    }
+
+    @Test
+    fun foldersSurfacesHttpErrorsAsRpcException() = runTest {
+        val cases = listOf(
+            HttpStatusCode.NotFound to """{"detail":"Path not found"}""",
+            HttpStatusCode.BadRequest to """{"detail":"Path is not a directory"}""",
+            HttpStatusCode.Forbidden to """{"detail":"Path outside managed files root"}""",
+            HttpStatusCode.Unauthorized to """{"detail":"Unauthorized"}""",
+            HttpStatusCode.InternalServerError to """{"detail":"Could not read directory"}""",
+        )
+        for ((status, body) in cases) {
+            val fake = FakeGateway(backgroundScope)
+            fake.http = { json(body, status) }
+            val api = ProjectsApi(fake.start(), fake.client)
+
+            val e = assertFailsWith<RpcException>("expected failure for $status") { api.folders(null, "/srv/") }
+            assertTrue(!e.message.isNullOrBlank(), "expected non-blank message for $status")
+            if (status.value in 400..499 && status != HttpStatusCode.Unauthorized) {
+                assertEquals(status.value, e.code)
+            }
+        }
+    }
+
+    @Test
+    fun foldersRejectsNonJsonAndMissingEntriesProxyResponses() = runTest {
+        val badResponses: List<Pair<String, String>> = listOf(
+            "text/html" to "<html><body>Sign in</body></html>",
+            "application/json" to "{}",
+            "application/json" to """{"status":"ok"}""",
+        )
+        for ((contentType, body) in badResponses) {
+            val fake = FakeGateway(backgroundScope)
+            fake.http = {
+                respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, contentType))
+            }
+            val api = ProjectsApi(fake.start(), fake.client)
+
+            val e = assertFailsWith<RpcException>("expected failure for $contentType $body") { api.folders(null, "~/") }
+            assertTrue(e.message.orEmpty().contains("/api/files"), "expected /api/files hint, got: ${e.message}")
+        }
     }
 
     private val JsonObject.params get() = getValue("params").jsonObject

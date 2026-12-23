@@ -55,7 +55,6 @@ import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.ui.resources.*
@@ -178,8 +177,8 @@ internal fun NewProjectDialog(
 
 /**
  * The subfolders of [dir] on the gateway's machine: tap one to go in, Up and Home to move about, and a filter
- * that narrows by name (the gateway lists only a page of entries per folder). Dot-folders show only when the
- * filter starts with a dot. New folder, with [makeFolder], makes one here and goes into it.
+ * that narrows by name. Dot-folders show only when the filter starts with a dot. New folder, with [makeFolder],
+ * makes one here and goes into it.
  */
 @Composable
 private fun FolderPicker(
@@ -207,10 +206,9 @@ private fun FolderPicker(
     val prefix = filter.text.toString()
     var listing by remember(dir) { mutableStateOf<FolderListing?>(null) }
     var failed by remember(dir) { mutableStateOf<Said?>(null) }
-    LaunchedEffect(dir, prefix, relist) {
-        if (prefix.isNotEmpty()) delay(250)
+    LaunchedEffect(dir, relist) {
         try {
-            listing = listFolders(dir, prefix)
+            listing = listFolders(dir, "")
             failed = null
         } catch (e: CancellationException) {
             throw e
@@ -303,7 +301,7 @@ private fun FolderPicker(
     }
 }
 
-/** Folder paths as the gateway's `complete.path` takes them: `~/` or absolute, `/`-separated, ending in `/`. */
+/** Folder paths in the picker: `~/` or absolute, `/`-separated, ending in `/`. */
 internal object FolderPath {
     const val HOME = "~/"
 

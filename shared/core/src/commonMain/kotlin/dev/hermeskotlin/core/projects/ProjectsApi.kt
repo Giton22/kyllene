@@ -2,17 +2,22 @@ package dev.hermeskotlin.core.projects
 
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
+import dev.hermeskotlin.core.network.apiCall
+import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionSummary
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -83,12 +88,24 @@ private fun sameProjectPath(a: String, b: String): Boolean {
 /** A file or folder ([dir]) on the gateway's machine, by its [name] in the folder listed. */
 data class PathEntry(val name: String, val dir: Boolean)
 
+@Serializable
+private data class ManagedFilesListing(val entries: List<ManagedFileEntry>)
+
+@Serializable
+private data class ManagedFileEntry(
+    val name: String = "",
+    @SerialName("is_directory") val isDirectory: Boolean = false,
+)
+
 /**
  * The gateway's projects (`projects.*`, tui_gateway/methods_config.py and methods_projects.py), per profile.
  * Chats belong to a project by their working folder (`cwd`, `git_repo_root`); there is no event for a change,
  * so callers ask again when the list refreshes.
  */
-class ProjectsApi(private val connection: GatewayConnection) {
+class ProjectsApi(
+    private val connection: GatewayConnection,
+    private val http: HttpClient,
+) {
 
     /**
      * `projects.tree`: every project that has chats or that the user made, the busiest first, Home last. Projects the gateway only
@@ -259,42 +276,48 @@ class ProjectsApi(private val connection: GatewayConnection) {
     }
 
     /**
-     * `complete.path`, as a folder picker: the folders in [dir] on the gateway's machine (`~/`, or a path ending
-     * in `/`) whose names start with [prefix]. The gateway lists only the first [FOLDER_PAGE] entries, files and
-     * folders mixed, dot-files first. So a full page with no [prefix] is asked again once per first character, a
-     * few at a time, and the pages put together; with a [prefix], a full page is left for a longer one to narrow.
+     * Lists the subfolders in [dir] on the gateway's machine (`GET /api/files`, hermes_cli/web_routers/files.py),
+     * optionally narrowed to names starting with [prefix]. Like `POST /api/files/mkdir`, this reads the gateway
+     * host's disk and ignores [profile].
      */
     suspend fun folders(profile: String?, dir: String, prefix: String = ""): FolderListing {
-        val first = folderPage(profile, dir, prefix)
-        if (!first.more || prefix.isNotEmpty()) return first
-        val gate = Semaphore(FOLDER_ASKS_AT_ONCE)
-        val pages = coroutineScope {
-            NAME_STARTS.map { c ->
-                async {
-                    gate.withPermit {
-                        // One letter's page failing leaves the rest to show.
-                        try {
-                            folderPage(profile, dir, c.toString())
-                        } catch (e: RpcException) {
-                            FolderListing(emptyList())
-                        }
-                    }
-                }
-            }.awaitAll()
-        }
-        // Names starting with anything else (`@`, a space, a letter with an accent) weren't asked for.
-        return FolderListing((first.folders + pages.flatMap { it.folders }).distinct().sortedBy { it.lowercase() }, more = true)
+        val entries = listManagedEntries(connected(), dir)
+        val folders = entries
+            .asSequence()
+            .filter { it.isDirectory }
+            .map { it.name.removeSuffix("/") }
+            .filter { it.isNotEmpty() && (prefix.isEmpty() || it.startsWith(prefix, ignoreCase = true)) }
+            .distinct()
+            .sortedWith(compareBy<String> { it.lowercase() }.thenBy { it })
+            .toList()
+        return FolderListing(folders, more = false)
     }
 
-    private suspend fun folderPage(profile: String?, dir: String, prefix: String): FolderListing {
-        val reply = client().request(
-            "complete.path",
-            buildJsonObject {
-                profile?.let { put("profile", it) }
-                put("word", dir + prefix)
-            },
-        ) as? JsonObject
-        return parseFolders(reply?.get("items"))
+    private suspend fun listManagedEntries(
+        connected: ConnectionState.Connected,
+        dir: String,
+    ): List<ManagedFileEntry> {
+        val path = dir.trim()
+        val result = apiCall {
+            http.get(connected.gateway.resolve("api/files")) {
+                if (path.isNotEmpty()) parameter("path", path)
+            }
+        }
+        return when (result) {
+            is ApiResult.Success -> try {
+                result.value.body<ManagedFilesListing>().entries
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                throw RpcException(0, "Couldn't read the gateway's files. Check that the proxy forwards /api/files.")
+            }
+            is ApiResult.Failed -> throw RpcException(result.status, result.message)
+            is ApiResult.InvalidCredentials,
+            is ApiResult.SessionExpired,
+            is ApiResult.RateLimited,
+            is ApiResult.Unavailable,
+            -> throw RpcException(0, result.errorMessage ?: "Couldn't list folders.")
+        }
     }
 
     /**
@@ -313,30 +336,15 @@ class ProjectsApi(private val connection: GatewayConnection) {
         return parsePaths(reply?.get("items"))
     }
 
-    private fun client(): JsonRpcClient = (connection.state.value as? ConnectionState.Connected)?.client
-        ?: throw RpcException(0, "Not connected to the gateway.")
+    private fun connected(): ConnectionState.Connected =
+        (connection.state.value as? ConnectionState.Connected)
+            ?: throw RpcException(0, "Not connected to the gateway.")
+
+    private fun client(): JsonRpcClient = connected().client
 
     companion object {
         /** The id of Home, the bucket for chats with no project folder. */
         const val NO_PROJECT_ID = "__no_project__"
-
-        /** How many entries `complete.path` lists at most. */
-        const val FOLDER_PAGE = 30
-
-        /** What a folder name usually starts with; the gateway matches without case, so lowercase is enough. */
-        private const val NAME_STARTS = "abcdefghijklmnopqrstuvwxyz0123456789_-"
-
-        /** How many of those pages are asked for together; each is a directory read (a shell on a remote backend). */
-        private const val FOLDER_ASKS_AT_ONCE = 4
-
-        /** `complete.path` items: the folders by name (`display`, without its `/`), files left out. */
-        internal fun parseFolders(element: JsonElement?): FolderListing {
-            val items = (element as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-            val folders = items
-                .filter { it.text("meta") == "dir" }
-                .mapNotNull { it.text("display")?.removeSuffix("/")?.takeIf { name -> name.isNotEmpty() } }
-            return FolderListing(folders, more = items.size >= FOLDER_PAGE)
-        }
 
         /** `complete.path` items as names in their folder (`display`), folders marked by `meta`. */
         internal fun parsePaths(element: JsonElement?): List<PathEntry> =

@@ -108,4 +108,37 @@ class FolderPickerTest {
         onAllNodes(hasSetTextAction())[1].performTextInput("other")
         onNodeWithText("Create").assertIsEnabled()
     }
+
+    @Test
+    fun typingAFilterNarrowsWithoutRefetching() = runComposeUiTest {
+        var fetches = 0
+        setContent {
+            hermesTheme(AccentPalette.Blue)(ColorScheme.Dark) {
+                NewProjectDialog(
+                    ProjectDraft(name = "Site", folder = "/srv"),
+                    busy = false,
+                    error = null,
+                    onDismiss = {},
+                    onCreate = { _, _ -> },
+                    listFolders = { _, _ ->
+                        fetches++
+                        FolderListing(listOf(".config", "alpha", "beta"))
+                    },
+                )
+            }
+        }
+        onNodeWithText("Browse folders").performClick()
+        waitForIdle()
+        assertEquals(1, fetches)
+        onNodeWithText("alpha").assertExists()
+        onNodeWithText("beta").assertExists()
+
+        // Typing a filter narrows client-side without firing another listFolders call.
+        onAllNodes(hasSetTextAction())[0].performTextInput("al")
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+        assertEquals(1, fetches)
+        onNodeWithText("alpha").assertExists()
+        assertEquals(0, onAllNodesWithText("beta").fetchSemanticsNodes().size)
+    }
 }
