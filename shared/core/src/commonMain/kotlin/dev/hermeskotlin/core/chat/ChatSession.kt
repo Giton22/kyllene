@@ -510,7 +510,15 @@ class ChatSession(
             val runtimeId = ensureAttached(client)
             uploadClient = client
             uploadRuntimeId = runtimeId
-            attachments.forEach { a -> upload(client, runtimeId, a, queuedImages, stagedImages, key)?.let { files += it to a.toShown() } }
+            attachments.forEach { a ->
+                upload(client, runtimeId, a, queuedImages, stagedImages, key)?.let { (ref, path) ->
+                    val shown = a.toShown(gatewayPath = path)
+                    files += ref to shown
+                    _state.update { state ->
+                        state.copy(messages = state.messages.updateUser(key) { u -> u.copy(attachments = u.attachments.map { if (it.key == a.id) shown else it }) })
+                    }
+                }
+            }
             val refs = files.map { (ref, _) -> ref }
             // The session authority answers before the prompt's row is written; its turn's end names the row by this id.
             // On the bubble before it goes: a short turn can end before this reads the reply.
@@ -1019,8 +1027,8 @@ class ChatSession(
 
     /**
      * Uploads one attachment to [runtimeId]. Images are queued for the next turn; a PDF or other file
-     * comes back as the `@file:` reference to put in the prompt, which this returns. Bubble [key] shows
-     * how far a large one has gone up.
+     * comes back as the `@file:` reference to put in the prompt, which this returns with where the gateway
+     * put the file. Bubble [key] shows how far a large one has gone up.
      */
     private suspend fun upload(
         client: JsonRpcClient,
@@ -1029,9 +1037,9 @@ class ChatSession(
         queuedImages: MutableList<String>,
         stagedImages: MutableList<Pair<StagedImage, ShownAttachment>>,
         key: String,
-    ): String? {
+    ): Pair<String, String?>? {
         val failure = "Couldn't attach ${attachment.name}"
-        suspend fun asFile(): String {
+        suspend fun asFile(): Pair<String, String?> {
             val result = client.request(
                 "file.attach",
                 buildJsonObject {
@@ -1041,7 +1049,8 @@ class ChatSession(
                 },
                 timeoutMs = UPLOAD_TIMEOUT_MS,
             ) as? JsonObject
-            return result.string("ref_text")?.takeIf { result.boolean("attached") == true } ?: throw RpcException(0, failure)
+            val ref = result.string("ref_text")?.takeIf { result.boolean("attached") == true } ?: throw RpcException(0, failure)
+            return ref to result.string("path")
         }
         if (!attachment.inline) return uploadStaged(client, runtimeId, attachment, key)
         return when (attachment.kind) {
@@ -1079,7 +1088,7 @@ class ChatSession(
         runtimeId: String,
         attachment: OutgoingAttachment,
         key: String,
-    ): String? {
+    ): Pair<String, String?> {
         fun show(progress: UploadProgress?) =
             _state.update { it.copy(messages = it.messages.updateUser(key) { u -> u.copy(upload = progress) }) }
         var shown = UploadProgress(attachment.name, 0, attachment.size)
@@ -1108,8 +1117,9 @@ class ChatSession(
             ) as? JsonObject
             // `uploaded: false` is a file referenced where it is (in the chat's workspace), which has to stay.
             usedInPlace = result.boolean("uploaded")?.not() ?: (result.string("path") == staged.path)
-            return result.string("ref_text")?.takeIf { result.boolean("attached") == true }
+            val ref = result.string("ref_text")?.takeIf { result.boolean("attached") == true }
                 ?: throw RpcException(0, "Couldn't attach ${attachment.name}")
+            return ref to result.string("path")
         } finally {
             if (!usedInPlace) {
                 withContext(NonCancellable) {

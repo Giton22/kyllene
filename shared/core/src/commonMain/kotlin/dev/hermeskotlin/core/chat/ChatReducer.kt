@@ -300,6 +300,7 @@ internal fun ChatState.withInfo(info: JsonObject?): ChatState {
         fast = info.boolean("fast") ?: fast,
         fastRevision = if (info.boolean("fast") != null) fastRevision + 1 else fastRevision,
         yolo = info.boolean("yolo") ?: yolo,
+        cwd = info.string("cwd")?.takeIf { it.isNotBlank() } ?: cwd,
         usage = SessionUsage.parse(info["usage"] as? JsonObject) ?: usage,
     )
 }

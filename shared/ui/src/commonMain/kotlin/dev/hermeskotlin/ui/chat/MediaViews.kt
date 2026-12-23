@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +87,7 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.caption
 import dev.hermeskotlin.designsystem.colors
@@ -116,6 +118,9 @@ internal val LocalCachedMedia = staticCompositionLocalOf<(String) -> ByteArray?>
 
 /** Opens the full-screen viewer for a picture. */
 internal val LocalOpenImage = staticCompositionLocalOf<(ViewerImage) -> Unit> { {} }
+
+/** Opens a gateway file in the chat's file viewer, through the chat's profile; null where there's no viewer. */
+internal val LocalOpenGatewayFile = staticCompositionLocalOf<((GatewayFile) -> Unit)?> { null }
 
 /**
  * What the viewer shows: bytes already at hand, a source to load them from, or its own [fetch] (a picture a
@@ -367,7 +372,7 @@ internal fun InlineFilePreviewFrame(
     }
 }
 
-/** A delivered file: its name, with Save and Share. */
+/** A delivered file: its name, with Save and Share; one the file viewer can show opens there. */
 @Composable
 internal fun ReplyFile(
     item: ReplyMedia,
@@ -384,6 +389,11 @@ internal fun ReplyFile(
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     val imageActions = insidePreview && item.isImage
     val enabled = !imageActions || imageBytes != null
+    val openFile = LocalOpenGatewayFile.current
+    // Read as a link to it is read. An archive or other binary has nothing to show, so it keeps to Save and Share.
+    val viewable = remember(item.source, insidePreview) {
+        if (insidePreview) null else GatewayFile.fromLink(item.source)?.takeIf { it.kind.previewable }
+    }
 
     fun withBytes(action: suspend (ByteArray, String) -> Unit) {
         if (busy || !enabled) return
@@ -419,6 +429,13 @@ internal fun ReplyFile(
         .clip(shape)
         .border(1.dp, Theme[colors][stroke], shape)
         .background(Theme[colors][surface])
+        .then(
+            if (viewable != null && openFile != null) {
+                Modifier.handCursor().clickable(onClickLabel = stringResource(Res.string.chat_open), role = Role.Button) { openFile(viewable) }
+            } else {
+                Modifier
+            },
+        )
     val verticalPadding = if (insidePreview) 0.dp else 6.dp
     Row(
         container.padding(start = 14.dp, end = 4.dp, top = verticalPadding, bottom = verticalPadding),

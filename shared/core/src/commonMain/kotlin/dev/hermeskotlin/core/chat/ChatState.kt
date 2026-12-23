@@ -280,6 +280,11 @@ data class ChatState(
     val profileFast: Boolean? = null,
     /** Tool approvals skipped for this chat (`/yolo`); null until the gateway reports it. */
     val yolo: Boolean? = null,
+    /**
+     * The folder the chat runs in (`info.cwd`), which the `@file:` references in its prompts are relative to;
+     * null until the gateway says.
+     */
+    val cwd: String? = null,
     val historyLoaded: Boolean = false,
     val historyError: String? = null,
     /**

@@ -37,7 +37,9 @@ class OutgoingAttachment(
     /** Whether it can go inside a WebSocket message, base64, rather than over HTTP first. */
     val inline: Boolean get() = source == null && bytes.size <= MAX_INLINE_BYTES
 
-    fun toShown() = ShownAttachment(id, name, kind, thumbnail, original = bytes.takeIf { kind == AttachmentKind.Image })
+    /** As the prompt shows it; [gatewayPath] once the gateway has said where it put the file. */
+    fun toShown(gatewayPath: String? = null) =
+        ShownAttachment(id, name, kind, thumbnail, gatewayPath, original = bytes.takeIf { kind == AttachmentKind.Image })
 
     @OptIn(ExperimentalEncodingApi::class)
     internal fun base64(): String = Base64.encode(bytes)
@@ -77,13 +79,17 @@ interface AttachmentReader : AutoCloseable {
 
 /**
  * An attachment as a message shows it. One sent from here carries its [thumbnail]; one from history
- * knows only its name and, for an image the gateway stored, the [gatewayPath] to fetch it from.
+ * knows only its name and where the gateway keeps it.
  */
 class ShownAttachment(
     val key: String,
     val name: String,
     val kind: AttachmentKind,
     val thumbnail: ByteArray? = null,
+    /**
+     * Where the gateway keeps it: an image's path to fetch it from, or a file's `@file:` reference as
+     * written, relative to the chat's working folder unless absolute (see `GatewayFile.fromFileRef`).
+     */
     val gatewayPath: String? = null,
     /** The uploaded image itself, for opening it full size; only for images sent from here. */
     val original: ByteArray? = null,
@@ -119,7 +125,7 @@ internal fun splitAttachmentRefs(text: String, keyPrefix: String): Pair<List<Sho
             val name = path.substringAfterLast('/')
             if (files.add(path)) {
                 val kind = if (name.endsWith(".pdf", ignoreCase = true)) AttachmentKind.Pdf else AttachmentKind.File
-                attachments += ShownAttachment("$keyPrefix-c${attachments.size}", name, kind)
+                attachments += ShownAttachment("$keyPrefix-c${attachments.size}", name, kind, gatewayPath = path)
             }
         }
     }
@@ -130,8 +136,8 @@ internal fun splitAttachmentRefs(text: String, keyPrefix: String): Pair<List<Sho
         if (match.groupValues[1] == "file" && !files.add(path)) return@filter false
         attachments += when {
             match.groupValues[1] == "image" -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.Image, gatewayPath = path)
-            name.endsWith(".pdf", ignoreCase = true) -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.Pdf)
-            else -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.File)
+            name.endsWith(".pdf", ignoreCase = true) -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.Pdf, gatewayPath = path)
+            else -> ShownAttachment("$keyPrefix-r${attachments.size}", name, AttachmentKind.File, gatewayPath = path)
         }
         false
     }

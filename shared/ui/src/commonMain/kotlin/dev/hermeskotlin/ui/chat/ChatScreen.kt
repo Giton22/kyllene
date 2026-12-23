@@ -1012,6 +1012,7 @@ internal fun ChatView(
                     LocalMediaLoader provides actions::loadMedia,
                     LocalOpenImage provides onViewImage,
                     LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
+                    LocalOpenGatewayFile provides onOpenFile,
                 ) {
                     SubagentInspector(
                         selected = row,
@@ -1361,6 +1362,8 @@ internal fun ChatView(
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
+                            LocalOpenGatewayFile provides onOpenFile,
+                            LocalChatFolder provides state.cwd,
                             LocalNotice provides onNotice,
                             LocalSubagents provides SubagentContext(
                                 subagents,

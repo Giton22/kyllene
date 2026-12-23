@@ -184,4 +184,44 @@ class GatewayFileTest {
         assertEquals(GatewayFileKind.Other, GatewayFileKind.of("report.pdf.zip"))
         assertTrue(GatewayFileKind.Pdf.previewable)
     }
+
+    @Test
+    fun fileReferencesAreReadAgainstTheChatsFolder() {
+        assertEquals(GatewayFile("/srv/site/attachments/notes.md"), GatewayFile.fromFileRef("attachments/notes.md", "/srv/site"))
+        assertEquals(GatewayFile("/srv/site/attachments/notes.md"), GatewayFile.fromFileRef("attachments/notes.md", "/srv/site/"))
+        assertEquals(GatewayFile("/srv/site/attachments/my spec.pdf"), GatewayFile.fromFileRef("attachments/my spec.pdf", "/srv/site"))
+        assertEquals(GatewayFile("/srv/shared/plan.md"), GatewayFile.fromFileRef("../shared/./plan.md", "/srv/site"))
+        // Outside the workspace `file.attach` writes the absolute path, which needs no folder.
+        assertEquals(GatewayFile("/opt/data/report.md"), GatewayFile.fromFileRef("/opt/data/report.md", null))
+        assertEquals(GatewayFile("~/notes/today.md"), GatewayFile.fromFileRef("~/notes/today.md", "/srv/site"))
+        // Not a link: a `%20` or `#` is part of the name.
+        assertEquals(GatewayFile("/srv/site/100%20 done#2.md"), GatewayFile.fromFileRef("100%20 done#2.md", "/srv/site"))
+    }
+
+    @Test
+    fun aFileReferencesLineRangeBecomesItsLine() {
+        assertEquals(GatewayFile("/srv/site/src/App.kt", line = 12), GatewayFile.fromFileRef("src/App.kt:12-20", "/srv/site"))
+        assertEquals(GatewayFile("/srv/site/src/App.kt", line = 7), GatewayFile.fromFileRef("src/App.kt:7", "/srv/site"))
+        assertEquals(GatewayFile("/srv/site/src/App.kt"), GatewayFile.fromFileRef("src/App.kt:0", "/srv/site"))
+    }
+
+    @Test
+    fun fileReferencesOnWindowsKeepTheirDrive() {
+        assertEquals(GatewayFile("C:/work/attachments/notes.md"), GatewayFile.fromFileRef("attachments\\notes.md", "C:\\work\\"))
+        // On a POSIX folder a `\` is part of the name.
+        assertEquals(GatewayFile("/srv/site/a\\b.md"), GatewayFile.fromFileRef("a\\b.md", "/srv/site"))
+        assertEquals(GatewayFile("C:/work/attachments/notes.md"), GatewayFile.fromFileRef("attachments/notes.md", "C:\\work"))
+        assertEquals(GatewayFile("D:/out/report.md"), GatewayFile.fromFileRef("D:\\out\\report.md", "C:\\work"))
+        assertEquals(GatewayFile("D:/out/report.md"), GatewayFile.fromFileRef("D:\\out\\report.md", null))
+    }
+
+    @Test
+    fun aRelativeFileReferenceWithoutTheFolderOrOneNamingAFolderIsNoFile() {
+        assertNull(GatewayFile.fromFileRef("attachments/notes.md", null))
+        assertNull(GatewayFile.fromFileRef("attachments/notes.md", " "))
+        listOf("", " ", ":12", "/", "~/", "C:\\", "\\\\server\\share\\", "attachments/").forEach {
+            assertNull(GatewayFile.fromFileRef(it, "/srv/site"), it)
+        }
+        assertNull(GatewayFile.fromFileRef("../..", "/srv"))
+    }
 }
