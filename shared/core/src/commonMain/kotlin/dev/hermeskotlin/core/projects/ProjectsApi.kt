@@ -51,7 +51,7 @@ data class Project(
     val isUserMade: Boolean get() = !isAuto && !isNoProject
 }
 
-/** One folder's subfolders on the gateway; [more] when the gateway's page was full, so some may be missing. */
+/** One folder's subfolders on the gateway; [more] is true only if the listing was truncated. */
 data class FolderListing(val folders: List<String>, val more: Boolean = false)
 
 /**

@@ -426,7 +426,9 @@ class ProjectsApiTest {
     fun foldersRejectsNonJsonAndMissingEntriesProxyResponses() = runTest {
         val badResponses: List<Pair<String, String>> = listOf(
             "text/html" to "<html><body>Sign in</body></html>",
+            "application/json" to "{not-json",
             "application/json" to "{}",
+            "application/json" to """{"entries":null}""",
             "application/json" to """{"status":"ok"}""",
         )
         for ((contentType, body) in badResponses) {

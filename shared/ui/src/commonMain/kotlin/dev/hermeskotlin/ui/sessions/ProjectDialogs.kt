@@ -197,7 +197,7 @@ private fun FolderPicker(
     var makeError by remember(dir) { mutableStateOf<Said?>(null) }
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(dir)
-    // The gateway makes folders by absolute path only; a relative one is the cwd's when listed.
+    // The gateway lists and creates folders by absolute or ~/ path only.
     val canMake = makeFolder != null && FolderPath.isAbsolute(dir)
     LaunchedEffect(dir) {
         filter.edit { replace(0, length, "") }
@@ -278,7 +278,7 @@ private fun FolderPicker(
         makeError?.let { Text(it.text(), style = Theme[typography][bodySmall], color = Theme[colors][danger]) }
     }
     Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScrollWithBar()) {
-        // Narrowed here too, so the last answer matches the filter while the gateway is asked again.
+        // Filter the listed folders client-side; dot-folders show only when the filter starts with a dot.
         val folders = listing?.folders.orEmpty()
             .filter { it.startsWith(prefix, ignoreCase = true) && (!it.startsWith(".") || prefix.startsWith(".")) }
         when {
