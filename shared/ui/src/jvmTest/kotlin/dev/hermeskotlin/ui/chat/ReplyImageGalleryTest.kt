@@ -1011,6 +1011,7 @@ class ReplyImageGalleryTest {
             override suspend fun download(source: String): ByteArray? = null
         }
         var scope by mutableStateOf("m1#1")
+        var viewer by mutableStateOf<ViewerImage?>(null)
 
         setContent {
             HermesTheme {
@@ -1018,8 +1019,10 @@ class ReplyImageGalleryTest {
                     LocalMediaCache provides mediaCache,
                     LocalMediaLoader provides { mediaCache.load(it, null) },
                     LocalCachedMedia provides { mediaCache.cached(it, null) },
+                    LocalOpenImage provides { viewer = it },
                 ) {
                     ReplyMediaList(listOf(itemA, itemB), messageKey = "m1", mediaScope = scope)
+                    viewer?.let { ImageViewer(it) { viewer = null } }
                 }
             }
         }
@@ -1043,6 +1046,19 @@ class ReplyImageGalleryTest {
         assertTrue(previewColor.red > 0.8f && previewColor.blue < 0.2f, "Preview should keep red pixels, got $previewColor")
         assertTrue(thumbColor.red > 0.8f && thumbColor.blue < 0.2f, "Thumbnail should keep red pixels, got $thumbColor")
         onNodeWithText("Couldn't load a.png").assertDoesNotExist()
+
+        // Opening the retained image in ImageViewer shows the cached red pixels with Save enabled.
+        onNode(previewA).performClick()
+        val viewerImage = hasAnyAncestor(isDialog()) and hasContentDescription("a.png") and !isSelectable()
+        waitUntil { onAllNodes(viewerImage).fetchSemanticsNodes().size == 1 }
+        val viewerColor = centerPixel(onNode(viewerImage).captureToImage().toPixelMap())
+        assertTrue(viewerColor.red > 0.8f && viewerColor.blue < 0.2f, "Viewer should keep red pixels, got $viewerColor")
+        onNode(hasAnyAncestor(isDialog()) and hasContentDescription("Save")).assertIsEnabled()
+
+        // A further failed live refresh while ImageViewer is open keeps Save enabled too.
+        runOnIdle { scope = "m1#3" }
+        waitForIdle()
+        onNode(hasAnyAncestor(isDialog()) and hasContentDescription("Save")).assertIsEnabled()
     }
 
     @Test

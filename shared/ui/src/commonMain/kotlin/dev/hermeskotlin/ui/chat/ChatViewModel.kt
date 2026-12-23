@@ -1095,22 +1095,42 @@ class ChatViewModel(
         }
         val result = fetchMediaBytes(source) ?: return null
         if (session.value === activeSession && mediaKey(source, scope) == key) {
-            key.scope?.let { nextScope ->
+            val supersededByNewer = key.scope?.let { nextScope ->
                 val baseScope = nextScope.substringBefore('#')
-                mediaCache.keys.removeAll { existing ->
+                val nextRevision = mediaRevisionOf(nextScope)
+                val hasNewer = mediaCache.keys.any { existing ->
                     existing != key &&
                         existing.gateway == key.gateway &&
                         existing.profile == key.profile &&
                         existing.source == key.source &&
-                        existing.scope?.substringBefore('#') == baseScope
+                        existing.scope != null &&
+                        existing.scope.substringBefore('#') == baseScope &&
+                        mediaRevisionOf(existing.scope) > nextRevision
                 }
+                if (!hasNewer) {
+                    mediaCache.keys.removeAll { existing ->
+                        existing != key &&
+                            existing.gateway == key.gateway &&
+                            existing.profile == key.profile &&
+                            existing.source == key.source &&
+                            existing.scope != null &&
+                            existing.scope.substringBefore('#') == baseScope &&
+                            mediaRevisionOf(existing.scope) < nextRevision
+                    }
+                }
+                hasNewer
+            } ?: false
+            if (!supersededByNewer) {
+                mediaCache.remove(key)
+                mediaCache[key] = result
+                if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
             }
-            mediaCache.remove(key)
-            mediaCache[key] = result
-            if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
         }
         return result
     }
+
+    private fun mediaRevisionOf(scope: String): Int =
+        scope.substringAfter('#', "").toIntOrNull() ?: 0
 
     /**
      * A delivered file fetched fresh without reading or writing [mediaCache], so Save and Share on

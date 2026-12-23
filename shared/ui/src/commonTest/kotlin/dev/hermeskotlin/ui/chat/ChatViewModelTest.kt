@@ -2155,4 +2155,45 @@ class ChatViewModelTest {
         assertSame(decoded, vm.cachedMedia(dataUrl, scope = "live-1#2"))
         assertSame(decoded, vm.cachedMedia(dataUrl, scope = "live-2#1"))
     }
+
+    @Test
+    fun outOfOrderOlderRevisionCompletionDoesNotEvictNewerCachedRevision() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val olderGate = CompletableDeferred<ByteArray>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                calls++
+                val body = if (calls == 1) olderGate.await() else byteArrayOf(9, 9, 9)
+                respond(body, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        val slowOlder = launch { vm.loadMedia(path, scope = "live-1#1") }
+        runCurrent()
+        assertEquals(listOf<Byte>(9, 9, 9), vm.loadMedia(path, scope = "live-1#2")?.toList())
+
+        olderGate.complete(byteArrayOf(1, 1, 1))
+        slowOlder.join()
+
+        assertEquals(listOf<Byte>(9, 9, 9), vm.cachedMedia(path, scope = "live-1#2")?.toList())
+        assertNull(vm.cachedMedia(path, scope = "live-1#1"))
+    }
+
+    @Test
+    fun replyMediaScopeTrackerIgnoresUnrelatedToolAfterMultipleImagesStreamed() {
+        val tracker = ReplyMediaScopeTracker("live-1")
+        // First image streams after tool 1.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 1, completedTools = 1))
+        // Second image streams before any new tool runs: scope stays pinned and liveMentions advances.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 2, completedTools = 1))
+        // An unrelated tool completes afterwards without a new mention: must NOT bump scope.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 2, completedTools = 2))
+        // Re-delivering media after tool 3 bumps scope immediately.
+        assertEquals("live-1#3", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 3, completedTools = 3))
+        // Turn completion settles deterministically on completedTools.
+        assertEquals("live-1#3", tracker.scopeFor(streaming = false, hasGatewayImage = true, mentions = 3, completedTools = 3))
+    }
 }

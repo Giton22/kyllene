@@ -526,37 +526,39 @@ internal fun ImageViewer(request: ViewerImage, onDismiss: () -> Unit) = key(requ
     val generatedSources = remember(liveGallery?.images) {
         liveGallery?.images?.filter { it.generated }?.mapTo(hashSetOf()) { it.source }.orEmpty()
     }
-    val scopedLoad = remember<suspend (String) -> ByteArray?>(cache, fallbackLoad, galleryScope, generatedSources) {
-        if (cache != null) ({ source ->
-            cache.load(source, effectiveMediaScope(source, galleryScope, source in generatedSources))
-        }) else fallbackLoad
+    fun resolveScope(source: String): String? {
+        val effective = effectiveMediaScope(source, galleryScope, source in generatedSources)
+        if (source == request.source && request.mediaScope != null && request.mediaScope != effective &&
+            cache?.cached(source, effective) == null && cache?.cached(source, request.mediaScope) != null
+        ) {
+            return request.mediaScope
+        }
+        return effective
     }
-    val scopedCached = remember<(String) -> ByteArray?>(cache, fallbackCached, galleryScope, generatedSources) {
-        if (cache != null) ({ source ->
-            cache.cached(source, effectiveMediaScope(source, galleryScope, source in generatedSources))
-        }) else fallbackCached
+    val scopedLoad = remember<suspend (String) -> ByteArray?>(cache, fallbackLoad, galleryScope, generatedSources, request) {
+        if (cache != null) ({ source -> cache.load(source, resolveScope(source)) }) else fallbackLoad
+    }
+    val scopedCached = remember<(String) -> ByteArray?>(cache, fallbackCached, galleryScope, generatedSources, request) {
+        if (cache != null) ({ source -> cache.cached(source, resolveScope(source)) }) else fallbackCached
     }
     CompositionLocalProvider(
         LocalMediaLoader provides scopedLoad,
         LocalCachedMedia provides scopedCached,
         LocalMediaScope provides galleryScope,
     ) {
-        ImageViewerContent(request, galleryScope, onDismiss)
+        ImageViewerContent(request, ::resolveScope, onDismiss)
     }
 }
 
 @Composable
-private fun ImageViewerContent(request: ViewerImage, galleryScope: String?, onDismiss: () -> Unit) {
+private fun ImageViewerContent(request: ViewerImage, resolveScope: (String) -> String?, onDismiss: () -> Unit) {
     val liveGallery = request.gallery
     val gallery = liveGallery?.takeIf { it.images.size > 1 }
     val selected = liveGallery?.selected
-    val image = remember(request, selected, galleryScope) {
+    val resolvedScope = selected?.let { resolveScope(it.source) }
+    val image = remember(request, selected, resolvedScope) {
         selected?.let {
-            ViewerImage(
-                it.name,
-                source = it.source,
-                mediaScope = effectiveMediaScope(it.source, galleryScope, it.generated),
-            )
+            ViewerImage(it.name, source = it.source, mediaScope = resolvedScope)
         } ?: request
     }
     val remoteHost = selected?.takeUnless { liveGallery.canLoad(it) }?.let(::replyImageWebHost)
@@ -700,7 +702,9 @@ private fun ImageViewerContent(request: ViewerImage, galleryScope: String?, onDi
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
+                    val sameSourceShown = shownPicture?.takeIf { it.image.source == image.source }
                     val ready = selectedPicture?.data?.bytes?.takeIf { gallery == null || !selectedPicture.loading }
+                        ?: sameSourceShown?.takeUnless { it.loading }?.data?.bytes
                     IconButton(
                         Lucide.Download,
                         contentDescription = stringResource(Res.string.chat_save),

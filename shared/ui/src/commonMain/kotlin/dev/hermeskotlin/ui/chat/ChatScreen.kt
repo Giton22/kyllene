@@ -3614,9 +3614,9 @@ internal class ReplyMediaScopeTracker(private val messageKey: String) {
             if (liveTools < 0) {
                 liveTools = completedTools
                 liveMentions = mentions
-            } else if (mentions > liveMentions && completedTools > liveTools) {
-                liveTools = completedTools
+            } else if (mentions > liveMentions) {
                 liveMentions = mentions
+                if (completedTools > liveTools) liveTools = completedTools
             }
             liveTools
         } else {
@@ -3630,10 +3630,25 @@ private fun gatewayMediaDeliveryCount(text: String, media: List<ReplyMedia>): In
     val sources = media.filter { it.isImage && it.onGateway && !it.generated }
     if (sources.isEmpty()) return 0
     return sources.sumOf { item ->
-        countSubstring(text, "MEDIA:${item.source}") +
-            countSubstring(text, "(${item.source})") +
-            countSubstring(text, "(<${item.source}>)")
+        countSubstring(text, "MEDIA:${item.source}") + countMarkdownSource(text, item.source)
     }
+}
+
+private fun countMarkdownSource(text: String, source: String): Int {
+    if (source.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(source)
+    while (index >= 0) {
+        var before = index - 1
+        if (before >= 0 && text[before] == '<') before--
+        while (before >= 0 && (text[before] == ' ' || text[before] == '\t')) before--
+        val after = index + source.length
+        val endOk = after < text.length &&
+            (text[after] == ')' || text[after] == '>' || text[after] == ' ' || text[after] == '\t')
+        if (before >= 1 && text[before] == '(' && text[before - 1] == ']' && endOk) count++
+        index = text.indexOf(source, after)
+    }
+    return count
 }
 
 private fun countSubstring(text: String, needle: String): Int {
