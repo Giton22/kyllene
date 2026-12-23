@@ -55,7 +55,6 @@ import dev.hermeskotlin.designsystem.components.TextField
 import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.ui.resources.*
@@ -178,8 +177,8 @@ internal fun NewProjectDialog(
 
 /**
  * The subfolders of [dir] on the gateway's machine: tap one to go in, Up and Home to move about, and a filter
- * that narrows by name (the gateway lists only a page of entries per folder). Dot-folders show only when the
- * filter starts with a dot. New folder, with [makeFolder], makes one here and goes into it.
+ * that narrows by name. Dot-folders show only when the filter starts with a dot. New folder, with [makeFolder],
+ * makes one here and goes into it.
  */
 @Composable
 private fun FolderPicker(
@@ -198,7 +197,7 @@ private fun FolderPicker(
     var makeError by remember(dir) { mutableStateOf<Said?>(null) }
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(dir)
-    // The gateway makes folders by absolute path only; a relative one is the cwd's when listed.
+    // The gateway lists and creates folders by absolute or ~/ path only.
     val canMake = makeFolder != null && FolderPath.isAbsolute(dir)
     LaunchedEffect(dir) {
         filter.edit { replace(0, length, "") }
@@ -207,10 +206,9 @@ private fun FolderPicker(
     val prefix = filter.text.toString()
     var listing by remember(dir) { mutableStateOf<FolderListing?>(null) }
     var failed by remember(dir) { mutableStateOf<Said?>(null) }
-    LaunchedEffect(dir, prefix, relist) {
-        if (prefix.isNotEmpty()) delay(250)
+    LaunchedEffect(dir, relist) {
         try {
-            listing = listFolders(dir, prefix)
+            listing = listFolders(dir, "")
             failed = null
         } catch (e: CancellationException) {
             throw e
@@ -280,7 +278,7 @@ private fun FolderPicker(
         makeError?.let { Text(it.text(), style = Theme[typography][bodySmall], color = Theme[colors][danger]) }
     }
     Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScrollWithBar()) {
-        // Narrowed here too, so the last answer matches the filter while the gateway is asked again.
+        // Filter the listed folders client-side; dot-folders show only when the filter starts with a dot.
         val folders = listing?.folders.orEmpty()
             .filter { it.startsWith(prefix, ignoreCase = true) && (!it.startsWith(".") || prefix.startsWith(".")) }
         when {
@@ -303,7 +301,7 @@ private fun FolderPicker(
     }
 }
 
-/** Folder paths as the gateway's `complete.path` takes them: `~/` or absolute, `/`-separated, ending in `/`. */
+/** Folder paths in the picker: `~/` or absolute, `/`-separated, ending in `/`. */
 internal object FolderPath {
     const val HOME = "~/"
 
