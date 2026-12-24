@@ -24,6 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalUriHandler
+import dev.hermeskotlin.core.auth.BrowserSignIn
+import dev.hermeskotlin.core.connection.GatewayConnection
+import org.koin.compose.koinInject
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -159,8 +163,16 @@ internal fun CapabilitiesPage(
             hubViewModel.dismissMessage()
         }
     }
-    val actions = remember(viewModel) {
+    val browser = koinInject<BrowserSignIn>()
+    val connection = koinInject<GatewayConnection>()
+    val handler = LocalUriHandler.current
+    val actions = remember(viewModel, gateway, profile, handler, connection, browser) {
         object : CapabilitiesActions by viewModel {
+            override fun signIn(server: McpServer) {
+                viewModel.signIn(server, connection.state) { client, owner ->
+                    browser.signInMcp(client, owner, server.name, handler::openUri)
+                }
+            }
             override fun openHub() { hubOpen = true }
             override fun uninstallSkill(skill: Skill) { uninstalling = skill }
         }
@@ -223,6 +235,7 @@ interface CapabilitiesActions {
     fun setSkillEnabled(skill: Skill, enabled: Boolean)
     fun setToolsetEnabled(toolset: Toolset, enabled: Boolean)
     fun setServerEnabled(server: McpServer, enabled: Boolean)
+    fun signIn(server: McpServer) {}
     fun testServer(server: McpServer)
     fun dismissMessage()
 
@@ -291,6 +304,8 @@ internal fun CapabilitiesView(
                                 testing = server.name in state.tests && state.tests[server.name] == null,
                                 onToggle = { on -> actions.setServerEnabled(server, on) },
                                 onTest = { actions.testServer(server) },
+                                signingIn = state.signingIn,
+                                onSignIn = { actions.signIn(server) },
                             )
                         }
                     }
@@ -415,7 +430,10 @@ private fun ToolsetRow(toolset: Toolset, onToggle: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun ServerRow(server: McpServer, test: McpTestResult?, testing: Boolean, onToggle: (Boolean) -> Unit, onTest: () -> Unit) {
+private fun ServerRow(
+    server: McpServer, test: McpTestResult?, testing: Boolean, onToggle: (Boolean) -> Unit,
+    onTest: () -> Unit, signingIn: String?, onSignIn: () -> Unit,
+) {
     Column {
         SwitchRow(
             title = server.name,
@@ -432,6 +450,14 @@ private fun ServerRow(server: McpServer, test: McpTestResult?, testing: Boolean,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (server.auth == "oauth" && server.transport == "http") {
+                val active = signingIn == server.name
+                Button(
+                    stringResource(if (active) Res.string.common_cancel else Res.string.signin_title),
+                    onClick = onSignIn, enabled = active || signingIn == null,
+                    variant = ButtonVariant.Outline, size = ButtonSize.Small,
+                )
+            }
             Button(stringResource(Res.string.sessions_mcp_test), onClick = onTest, variant = ButtonVariant.Outline, size = ButtonSize.Small, loading = testing)
             when {
                 test == null -> Unit

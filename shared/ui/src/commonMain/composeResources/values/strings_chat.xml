@@ -349,6 +349,24 @@
     <string name="chat_request_pill_approval">Approval needed</string>
     <string name="chat_request_pill_question">Question waiting</string>
     <string name="chat_stop_task_button">Stop task</string>
+    <string name="chat_mcp_install">Install MCP server?</string>
+    <string name="chat_mcp_allow">Allow install</string>
+    <string name="chat_mcp_run">Installing may replace settings for a server with the same name. The gateway will run this command.</string>
+    <string name="chat_mcp_contact">Installing may replace settings for a server with the same name. The gateway will contact this address.</string>
+    <string name="chat_mcp_directory">Working directory: %1$s</string>
+    <string name="chat_mcp_env">Environment variables: %1$s</string>
+    <string name="chat_mcp_desktop">Review and finish setup in Hermes Desktop.</string>
+    <string name="chat_mcp_setup">Set up</string>
+    <string name="chat_mcp_required">Required</string>
+    <string name="chat_mcp_installing">Installing…</string>
+    <string name="chat_mcp_connected">Connected</string>
+    <string name="chat_mcp_unavailable">Connected, but tools are unavailable.</string>
+    <string name="chat_mcp_skipped">Skipped</string>
+    <string name="chat_mcp_failed">Installation failed. Check the server details and try again.</string>
+    <string name="chat_mcp_continue">Continue without remaining servers</string>
+    <string name="chat_mcp_continue_hint">This ends setup for everyone. Completed installs stay in place.</string>
+    <string name="chat_mcp_waiting">Waiting for the gateway…</string>
+    <string name="chat_mcp_unconfirmed">Answer unconfirmed. Check the request in Hermes Desktop.</string>
     <string name="chat_approval_title">Allow this command?</string>
     <string name="chat_approval_tool">Hermes wants to run this with %1$s.</string>
     <string name="chat_approval_full_command">Show full command</string>
@@ -690,4 +708,6 @@
     <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
     <string name="chat_usage_subscription_cached">Subscription usage</string>
     <string name="chat_usage_subscription_account">Account %1$s</string>
+    <string name="chat_mcp_expired">Request expired.</string>
+    <string name="chat_mcp_rejected">The gateway rejected the answer. Check the details and try again.</string>
 </resources>

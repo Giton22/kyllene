@@ -58,6 +58,7 @@ data class McpServer(
     val enabled: Boolean = true,
     /** Set when a plugin provides the server; those can't be switched from here. */
     val plugin: String? = null,
+    val auth: String? = null,
 ) {
     /** What it connects to: the URL, or the command line. */
     val target: String get() = url ?: listOfNotNull(command, args.joinToString(" ").takeIf { it.isNotBlank() }).joinToString(" ")

@@ -317,6 +317,24 @@
     <string name="chat_request_pill_approval">需要批准</string>
     <string name="chat_request_pill_question">有问题待回答</string>
     <string name="chat_stop_task_button">停止任务</string>
+    <string name="chat_mcp_install">安装 MCP 服务器？</string>
+    <string name="chat_mcp_allow">允许安装</string>
+    <string name="chat_mcp_run">安装可能会覆盖同名服务器的设置。网关将运行以下命令。</string>
+    <string name="chat_mcp_contact">安装可能会覆盖同名服务器的设置。网关将连接到以下地址。</string>
+    <string name="chat_mcp_directory">工作目录：%1$s</string>
+    <string name="chat_mcp_env">环境变量：%1$s</string>
+    <string name="chat_mcp_desktop">请在 Hermes Desktop 中检查并完成设置。</string>
+    <string name="chat_mcp_setup">设置</string>
+    <string name="chat_mcp_required">必填</string>
+    <string name="chat_mcp_installing">正在安装…</string>
+    <string name="chat_mcp_connected">已连接</string>
+    <string name="chat_mcp_unavailable">已连接，但工具不可用。</string>
+    <string name="chat_mcp_skipped">已跳过</string>
+    <string name="chat_mcp_failed">安装失败。请检查服务器信息并重试。</string>
+    <string name="chat_mcp_continue">跳过其余服务器并继续</string>
+    <string name="chat_mcp_continue_hint">这会为所有人结束设置。已安装的服务器将保留。</string>
+    <string name="chat_mcp_waiting">正在等待网关…</string>
+    <string name="chat_mcp_unconfirmed">回复尚未确认。请在 Hermes Desktop 中检查请求。</string>
     <string name="chat_approval_title">允许此命令？</string>
     <string name="chat_approval_tool">Hermes 想用 %1$s 运行它。</string>
     <string name="chat_approval_full_command">显示完整命令</string>
@@ -637,4 +655,6 @@
     <string name="chat_usage_subscription_percent">剩余 %1$s% · 已用 %2$s%</string>
     <string name="chat_usage_subscription_cached">订阅用量</string>
     <string name="chat_usage_subscription_account">账户 %1$s</string>
+    <string name="chat_mcp_expired">请求已过期。</string>
+    <string name="chat_mcp_rejected">网关拒绝了回答。请检查详细信息并重试。</string>
 </resources>

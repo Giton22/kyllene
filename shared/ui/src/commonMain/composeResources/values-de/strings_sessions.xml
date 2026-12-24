@@ -530,6 +530,10 @@
     <string name="sessions_hub_subscription_usage_detail">Anbieterkontingente und Zurücksetzungszeiten</string>
     <string name="sessions_subscription_empty">Keine Kontingentfenster verfügbar</string>
     <string name="sessions_subscription_empty_detail">Es werden nur Anbieter mit gültigen Kontingentfenstern angezeigt.</string>
+    <string name="sessions_mcp_signed_in">Angemeldet.</string>
+    <string name="sessions_mcp_sign_in_failed">Anmeldung fehlgeschlagen. Versuche es erneut.</string>
+    <string name="sessions_mcp_sign_in_timeout">Zeitüberschreitung bei der Anmeldung. Versuche es erneut.</string>
+    <string name="sessions_mcp_browser">%1$s im Browser öffnen</string>
     <string name="sessions_filter_sort">Filter und Sortierung</string>
     <string name="sessions_sort_by">Sortieren nach</string>
     <string name="sessions_sort_recent">Letzte Aktivität</string>

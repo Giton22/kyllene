@@ -314,6 +314,7 @@ data class ChatState(
     val notices: List<GatewayNotice> = emptyList(),
     /** Questions the agent is blocked on (approval, clarify, sudo, secret), oldest first. */
     val inputRequests: List<InputRequest> = emptyList(),
+    val connectionRequest: ConnectionRequest? = null,
     /** The live agent's latest token totals. */
     val usage: SessionUsage? = null,
     /** [usage] when the running turn started, to tell what the turn itself took. */

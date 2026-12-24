@@ -325,6 +325,24 @@
     <string name="chat_request_pill_approval">Permissão necessária</string>
     <string name="chat_request_pill_question">Pergunta pendente</string>
     <string name="chat_stop_task_button">Parar tarefa</string>
+    <string name="chat_mcp_install">Instalar servidor MCP?</string>
+    <string name="chat_mcp_allow">Permitir instalação</string>
+    <string name="chat_mcp_run">A instalação pode substituir as configurações de um servidor com o mesmo nome. O gateway executará este comando.</string>
+    <string name="chat_mcp_contact">A instalação pode substituir as configurações de um servidor com o mesmo nome. O gateway entrará em contato com este endereço.</string>
+    <string name="chat_mcp_directory">Diretório de trabalho: %1$s</string>
+    <string name="chat_mcp_env">Variáveis de ambiente: %1$s</string>
+    <string name="chat_mcp_desktop">Confira e conclua a configuração no Hermes Desktop.</string>
+    <string name="chat_mcp_setup">Configurar</string>
+    <string name="chat_mcp_required">Obrigatório</string>
+    <string name="chat_mcp_installing">Instalando…</string>
+    <string name="chat_mcp_connected">Conectado</string>
+    <string name="chat_mcp_unavailable">Conectado, mas as ferramentas estão indisponíveis.</string>
+    <string name="chat_mcp_skipped">Ignorado</string>
+    <string name="chat_mcp_failed">Falha na instalação. Confira os dados do servidor e tente novamente.</string>
+    <string name="chat_mcp_continue">Continuar sem os outros servidores</string>
+    <string name="chat_mcp_continue_hint">A configuração terminará para todos. Os servidores já instalados serão mantidos.</string>
+    <string name="chat_mcp_waiting">Aguardando o gateway…</string>
+    <string name="chat_mcp_unconfirmed">Resposta não confirmada. Confira a solicitação no Hermes Desktop.</string>
     <string name="chat_approval_title">Permitir este comando?</string>
     <string name="chat_approval_tool">O Hermes quer executá-lo com %1$s.</string>
     <string name="chat_approval_full_command">Mostrar o comando completo</string>
@@ -657,4 +675,6 @@
     <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
     <string name="chat_usage_subscription_cached">Uso da assinatura</string>
     <string name="chat_usage_subscription_account">Conta %1$s</string>
+    <string name="chat_mcp_expired">Solicitação expirada.</string>
+    <string name="chat_mcp_rejected">O gateway rejeitou a resposta. Confira os dados e tente novamente.</string>
 </resources>

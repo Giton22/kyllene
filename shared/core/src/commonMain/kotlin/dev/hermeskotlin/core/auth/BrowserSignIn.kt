@@ -1,6 +1,19 @@
 package dev.hermeskotlin.core.auth
 
+import dev.hermeskotlin.core.chat.boolean
+import dev.hermeskotlin.core.chat.string
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.media.webUrl
+import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.core.rpc.RpcTimeoutException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import dev.hermeskotlin.core.network.ApiResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +24,8 @@ import kotlin.concurrent.atomics.decrementAndFetch
 import kotlin.concurrent.atomics.incrementAndFetch
 import kotlin.io.encoding.Base64
 import kotlin.time.Duration.Companion.minutes
+
+enum class McpSignInResult { Approved, Desktop, Failed, TimedOut, Restricted }
 
 /** Listens on the phone's loopback address for the browser to come back from the sign-in. */
 fun interface LoopbackReceiver {
@@ -75,6 +90,77 @@ class BrowserSignIn(
                 else auth.redeemNativeCode(url, code, verifier)
             } finally {
                 release()
+            }
+        }
+    }
+
+    /** Hermes owns the OAuth flow. Only relay a response for this listener, profile and flow. */
+    suspend fun signInMcp(
+        client: JsonRpcClient, profile: String?, name: String, openBrowser: (String) -> Unit,
+    ): McpSignInResult {
+        var flow: String? = null
+        var approved = false
+        suspend fun call(action: String, fields: Map<String, String> = emptyMap()): JsonObject {
+            val params = buildJsonObject {
+                put("name", name)
+                profile?.let { put("profile", it) }
+                flow?.let { put("session_id", it) }
+                fields.forEach { (key, value) -> put(key, value) }
+            }
+            val result = client.request("mcp.servers.oauth.$action", params, 45_000) as JsonObject
+            if (action == "start") check(result.boolean("ok") == true)
+            return result
+        }
+        try {
+            loopback.start().use { listener ->
+                hold()
+                try {
+                    if (restricted.value) return McpSignInResult.Restricted
+                    val redirect = listener.redirectUri
+                    currentCoroutineContext().ensureActive()
+                    // Hermes blocks another attempt until we cancel the session returned by start.
+                    val start = withContext(NonCancellable) {
+                        call("start", mapOf("client_redirect_uri" to redirect)).also {
+                            flow = it.string("session_id")?.takeIf { id -> id.isNotBlank() }
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (flow == null) return McpSignInResult.Desktop
+                    val link = start.string("auth_url") ?: return McpSignInResult.Desktop
+                    val url = webUrl(link)?.takeIf { it.protocol.name == "https" } ?: return McpSignInResult.Desktop
+                    if (url.parameters.getAll("redirect_uri") != listOf(redirect)) return McpSignInResult.Desktop
+                    val state = url.parameters.getAll("state")?.singleOrNull()?.takeIf { it.isNotBlank() } ?: return McpSignInResult.Desktop
+                    openBrowser(link)
+                    return withTimeoutOrNull(5.minutes) {
+                        var query = listener.awaitCallback()
+                        while (query["state"] != state) {
+                            currentCoroutineContext().ensureActive()
+                            query = listener.awaitCallback()
+                        }
+                        if ("error" in query || query["code"].isNullOrBlank()) return@withTimeoutOrNull McpSignInResult.Failed
+                        val reply = call("callback", query.filterKeys { it == "state" || it == "code" || it == "iss" })
+                        if (reply.boolean("ok") != true) return@withTimeoutOrNull McpSignInResult.Failed
+                        var poll = call("poll")
+                        while (poll.boolean("ok") == true && poll.string("status") == "pending") {
+                            delay(1_000)
+                            poll = call("poll")
+                        }
+                        approved = poll.boolean("ok") == true && poll.string("status") == "approved"
+                        if (approved) McpSignInResult.Approved else McpSignInResult.Failed
+                    } ?: McpSignInResult.TimedOut
+                } finally {
+                    release()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RpcTimeoutException) {
+            return McpSignInResult.TimedOut
+        } catch (_: Exception) {
+            return McpSignInResult.Desktop
+        } finally {
+            if (flow != null && !approved) withContext(NonCancellable) {
+                withTimeoutOrNull(3_000) { runCatching { call("cancel") } }
             }
         }
     }

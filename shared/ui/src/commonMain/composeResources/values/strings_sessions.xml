@@ -545,6 +545,10 @@
     <string name="sessions_hub_subscription_usage_detail">Provider quotas and reset windows</string>
     <string name="sessions_subscription_empty">No quota windows available</string>
     <string name="sessions_subscription_empty_detail">Only providers with valid quota windows are listed.</string>
+    <string name="sessions_mcp_signed_in">Signed in.</string>
+    <string name="sessions_mcp_sign_in_failed">Sign-in failed. Try again.</string>
+    <string name="sessions_mcp_sign_in_timeout">Sign-in timed out. Try again.</string>
+    <string name="sessions_mcp_browser">Open %1$s in browser</string>
     <string name="sessions_filter_sort">Filter and sort</string>
     <string name="sessions_sort_by">Sort by</string>
     <string name="sessions_sort_recent">Latest activity</string>
