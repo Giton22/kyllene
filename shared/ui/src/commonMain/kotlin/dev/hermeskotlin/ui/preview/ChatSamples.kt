@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.profiles.Profile
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.DelegatedTask
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SendCheck
 import dev.hermeskotlin.core.chat.Subagent
@@ -529,6 +530,7 @@ internal class PreviewChatActions(
     override fun removeComment(id: Long) = Unit
     override fun explain(source: CommentSource, anchor: SelectionAnchor) = Unit
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) = Unit
+    override fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>) = Unit
     override fun answer(request: InputRequest, result: JsonObject) = Unit
     override fun pickSuggestion(suggestion: SlashSuggestion) = Unit
     override suspend fun loadMedia(source: String, scope: String?): ByteArray? = mediaLoader(source)

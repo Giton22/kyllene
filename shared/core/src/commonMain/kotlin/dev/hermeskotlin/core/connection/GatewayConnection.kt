@@ -41,7 +41,7 @@ sealed interface ConnectionState {
 
     data class Connecting(val attempt: Int) : ConnectionState
 
-    data class Connected(val client: JsonRpcClient, val ready: JsonObject, val gateway: GatewayUrl) : ConnectionState
+    data class Connected(val client: JsonRpcClient, val ready: JsonObject, val gateway: GatewayUrl, val clockOffsetMillis: Long = 0) : ConnectionState
 
     /**
      * Lost or failed to connect; retrying at [retryAtMillis] (epoch ms). [failure] says why, for the words the user
@@ -132,7 +132,7 @@ class GatewayConnection(
             _state.value = ConnectionState.Connecting(attempt)
 
             val ticket = when (val result = auth.mintWsTicket(gateway)) {
-                is ApiResult.Success -> result.value.ticket
+                is ApiResult.Success -> result.value
                 ApiResult.SessionExpired -> {
                     _state.value = ConnectionState.SessionExpired
                     return
@@ -149,7 +149,7 @@ class GatewayConnection(
 
             var connectedAt: Long? = null
             val failure: Exception = try {
-                runSession(gateway, openSocket(gateway, ticket)) { connectedAt = clock() }
+                runSession(gateway, openSocket(gateway, ticket.ticket), ticket.clockOffsetMillis) { connectedAt = clock() }
             } catch (e: TimeoutCancellationException) {
                 // The ready wait gives up as a cancellation; that is a failed attempt, not a cancelled loop.
                 e
@@ -219,7 +219,7 @@ class GatewayConnection(
      * Waits for `gateway.ready`, publishes [ConnectionState.Connected], then pumps until the socket
      * dies. Never returns normally.
      */
-    private suspend fun runSession(gateway: GatewayUrl, transport: RpcTransport, onConnected: () -> Unit): Nothing = coroutineScope {
+    private suspend fun runSession(gateway: GatewayUrl, transport: RpcTransport, clockOffsetMillis: Long, onConnected: () -> Unit): Nothing = coroutineScope {
         val client = JsonRpcClient(transport, answers = InputRequest.METHODS::contains)
         // Followed for the socket's whole life, the wait for gateway.ready included: a change made then isn't lost.
         launch { _idle.collect { client.setIdle(it) } }
@@ -232,7 +232,7 @@ class GatewayConnection(
             throw e
         }
         onConnected()
-        _state.value = ConnectionState.Connected(client, ready, gateway)
+        _state.value = ConnectionState.Connected(client, ready, gateway, clockOffsetMillis)
         pump.await()
     }
 

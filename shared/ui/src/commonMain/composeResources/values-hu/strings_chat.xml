@@ -325,6 +325,24 @@
     <string name="chat_request_pill_approval">Engedély szükséges</string>
     <string name="chat_request_pill_question">Kérdés vár</string>
     <string name="chat_stop_task_button">Feladat leállítása</string>
+    <string name="chat_mcp_install">Telepíti az MCP-kiszolgálót?</string>
+    <string name="chat_mcp_allow">Telepítés engedélyezése</string>
+    <string name="chat_mcp_run">A telepítés felülírhatja az azonos nevű kiszolgáló beállításait. Az átjáró futtatja ezt a parancsot.</string>
+    <string name="chat_mcp_contact">A telepítés felülírhatja az azonos nevű kiszolgáló beállításait. Az átjáró ehhez a címhez kapcsolódik.</string>
+    <string name="chat_mcp_directory">Munkakönyvtár: %1$s</string>
+    <string name="chat_mcp_env">Környezeti változók: %1$s</string>
+    <string name="chat_mcp_desktop">Ellenőrizze és fejezze be a beállítást a Hermes Desktopban.</string>
+    <string name="chat_mcp_setup">Beállítás</string>
+    <string name="chat_mcp_required">Kötelező</string>
+    <string name="chat_mcp_installing">Telepítés…</string>
+    <string name="chat_mcp_connected">Csatlakoztatva</string>
+    <string name="chat_mcp_unavailable">A kapcsolat létrejött, de az eszközök nem érhetők el.</string>
+    <string name="chat_mcp_skipped">Kihagyva</string>
+    <string name="chat_mcp_failed">A telepítés sikertelen. Ellenőrizd a szerver adatait, és próbáld újra.</string>
+    <string name="chat_mcp_continue">Folytatás a többi szerver nélkül</string>
+    <string name="chat_mcp_continue_hint">Ezzel mindenki számára véget ér a beállítás. A már telepített szerverek megmaradnak.</string>
+    <string name="chat_mcp_waiting">Várakozás az átjáróra…</string>
+    <string name="chat_mcp_unconfirmed">A válasz nincs megerősítve. Ellenőrizze a kérést a Hermes Desktopban.</string>
     <string name="chat_approval_title">Engedélyezed ezt a parancsot?</string>
     <string name="chat_approval_tool">A Hermes ezzel futtatná: %1$s.</string>
     <string name="chat_approval_full_command">Teljes parancs megjelenítése</string>
@@ -657,4 +675,6 @@
     <string name="chat_usage_subscription_percent">%1$s% maradt · %2$s% felhasználva</string>
     <string name="chat_usage_subscription_cached">Előfizetés-használat</string>
     <string name="chat_usage_subscription_account">%1$s. fiók</string>
+    <string name="chat_mcp_expired">A kérés lejárt.</string>
+    <string name="chat_mcp_rejected">Az átjáró elutasította a választ. Ellenőrizd az adatokat és próbáld újra.</string>
 </resources>
