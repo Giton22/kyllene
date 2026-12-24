@@ -245,6 +245,12 @@
     <string name="gateways_same_machine_detail">当“%1$s”不再响应时，Kyllene 会切换到为同一台机器保存的另一个地址。</string>
     <string name="gateways_same_machine_none">无</string>
     <string name="gateways_same_machine_as">与 %1$s 是同一台机器</string>
+    <string name="gateways_home_address">在家地址</string>
+    <string name="gateways_home_address_title">在家地址</string>
+    <string name="gateways_home_address_detail">在其自身网络中访问“%1$s”所用的地址，例如局域网或 Tailnet 名称。其聊天、配置文件和登录保持不变。</string>
+    <string name="gateways_connected_at">通过 %1$s 连接</string>
+    <string name="gateways_via_home">在家地址</string>
+    <string name="gateways_via_public">公网地址</string>
     <string name="gateways_failed_over">无法连接 %1$s，已切换到 %2$s。</string>
 
     <string name="connect_welcome">欢迎使用 Kyllene</string>
