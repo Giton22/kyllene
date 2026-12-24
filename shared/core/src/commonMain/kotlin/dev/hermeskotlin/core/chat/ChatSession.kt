@@ -2973,7 +2973,7 @@ class ChatSession(
                 val runtimeId = liveRuntimeId(client) ?: ensureAttached(client)
                 client.request(method, InputRequest.pendingControlParams(request, runtimeId, result))
             } else {
-                client.respond(request.id, result)
+                client.respond(request.id, InputRequest.serverRequestResult(request, result))
             }
             _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it.id == request.id }) }
             true

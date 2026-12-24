@@ -8,11 +8,14 @@ import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -197,5 +200,96 @@ class PendingControlsTest {
         assertEquals(5L, params["execution_generation"]?.jsonPrimitive?.longOrNull)
         assertEquals("apr-1", params["prompt_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("once", params["choice"]?.jsonPrimitive?.contentOrNull)
+        assertFalse("include" in params)
+    }
+
+    @Test
+    fun batchedScheduleApprovalSendsIncludeOnAllowAndOmitsOnDeny() = runTest(timeout = 2.seconds) {
+        val gw = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> """{"session_id":"rt1","running":true,"execution_generation":6}"""
+                    "approval.respond" -> """{"status":"resolved","prompt_id":"${call.param("prompt_id")}"}"""
+                    else -> "{}"
+                }
+            }
+            http = { json("""{"session_id":"stored-1","messages":[]}""") }
+            start(awaitConnected = true)
+        }
+        val chat = ChatSession(url, "stored-1", "DM", gw.connection, SessionsApi(gw.client), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" }
+
+        gw.socket.push(
+            event(
+                "approval.request",
+                "rt1",
+                """{"kind":"approval","prompt_id":"apr-sched-1","execution_generation":6,"command":"<cronjob_manage> (schedule \"Job A\")","description":"Schedule these 2 jobs:\n1. Job A\n2. Job B","approval_kind":"schedule","jobs":[{"index":1,"name":"Job A","summary":"Daily"},{"index":2,"name":"Job B","summary":"Weekly"}],"choices":["once","deny","session","always"]}""",
+            ),
+        )
+        val allowReq = assertIs<InputRequest.Approval>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        assertTrue(chat.answer(allowReq, InputAnswers.approval(ApprovalChoice.Once)))
+
+        val allowParams = gw.sent("approval.respond").single()["params"]!!.jsonObject
+        assertEquals("apr-sched-1", allowParams["prompt_id"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("once", allowParams["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), allowParams["include"]?.jsonArray?.map { it.jsonPrimitive.int })
+
+        gw.socket.push(
+            event(
+                "approval.request",
+                "rt1",
+                """{"kind":"approval","prompt_id":"apr-sched-2","execution_generation":6,"command":"<cronjob_manage> (schedule \"Job C\")","description":"Schedule these 2 jobs","approval_kind":"schedule","jobs":[{"index":1,"name":"Job C","summary":"Daily"},{"index":2,"name":"Job D","summary":"Weekly"}],"choices":["once","deny"]}""",
+            ),
+        )
+        val denyReq = assertIs<InputRequest.Approval>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        assertTrue(chat.answer(denyReq, InputAnswers.approval(ApprovalChoice.Deny)))
+
+        val denyParams = gw.sent("approval.respond").last()["params"]!!.jsonObject
+        assertEquals("apr-sched-2", denyParams["prompt_id"]?.jsonPrimitive?.contentOrNull)
+        assertEquals("deny", denyParams["choice"]?.jsonPrimitive?.contentOrNull)
+        assertFalse("include" in denyParams)
+    }
+
+    @Test
+    fun legacyServerRequestBatchedScheduleApprovalSendsIncludeOnlyWhenJobsPresent() = runTest(timeout = 2.seconds) {
+        val gw = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { FakeGateway.QUIET_READY }
+            answer = { call ->
+                when (call.method) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    else -> "{}"
+                }
+            }
+            http = { json("""{"session_id":"stored-1","messages":[]}""") }
+            start(awaitConnected = true)
+        }
+        val chat = ChatSession(url, "stored-1", "DM", gw.connection, SessionsApi(gw.client), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" }
+
+        // Batched schedule card on legacy server-request wire: allow sends include, plain card does not.
+        gw.socket.push(
+            """{"jsonrpc":"2.0","id":"srq-batch","method":"approval","params":{"session_id":"rt1","kind":"schedule","command":"<cronjob_manage>","description":"Schedule 2 jobs","jobs":[{"index":1,"name":"Job 1","summary":"Daily"},{"index":2,"name":"Job 2","summary":"Weekly"}],"choices":["once","deny"]}}""",
+        )
+        val batchReq = assertIs<InputRequest.Approval>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        assertEquals("schedule", batchReq.approvalKind)
+        assertEquals(listOf(1, 2), batchReq.jobs.map { it.index })
+        assertTrue(chat.answer(batchReq, InputAnswers.approval(ApprovalChoice.Once)))
+        val batchReply = gw.socket.awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-batch" && "result" in it }
+        val batchResult = batchReply["result"]!!.jsonObject
+        assertEquals("once", batchResult["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), batchResult["include"]?.jsonArray?.map { it.jsonPrimitive.int })
+
+        gw.socket.push(
+            """{"jsonrpc":"2.0","id":"srq-plain","method":"approval","params":{"session_id":"rt1","command":"rm -rf tmp","choices":["once","deny"]}}""",
+        )
+        val plainReq = assertIs<InputRequest.Approval>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        assertTrue(chat.answer(plainReq, InputAnswers.approval(ApprovalChoice.Once)))
+        val plainReply = gw.socket.awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-plain" && "result" in it }
+        val plainResult = plainReply["result"]!!.jsonObject
+        assertEquals("once", plainResult["choice"]?.jsonPrimitive?.contentOrNull)
+        assertFalse("include" in plainResult)
     }
 }
