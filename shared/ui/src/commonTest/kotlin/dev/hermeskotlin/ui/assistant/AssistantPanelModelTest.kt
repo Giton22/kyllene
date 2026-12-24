@@ -562,7 +562,7 @@ class AssistantPanelModelTest {
         val model = model()
         // No gateway, so no chat to send to: the empty item Enter left stays until the send goes ahead.
         model.composer.setTextAndPlaceCursorAtEnd("- milk\n- ")
-        model.send()
+        model.send { error("A missing chat must leave the keyboard alone") }
         assertEquals("- milk\n- ", model.composer.text.toString())
         model.close()
     }

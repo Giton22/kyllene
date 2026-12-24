@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">Oldalak</string>
     <string name="settings_sidebar_pages_off">Rejtve.</string>
     <string name="settings_sidebar_pages_all">Mind látható.</string>
+    <string name="settings_hide_keyboard_after_send">Billentyűzet elrejtése küldés után</string>
     <string name="settings_running_send">Futó válasz közben a Küldés…</string>
     <string name="settings_running_send_detail">%1$s. Tartsd lenyomva a Küldést, ha egy üzenetnél másképp szeretnéd.</string>
     <string name="running_send_steer">Hozzáadja a futó válaszhoz</string>

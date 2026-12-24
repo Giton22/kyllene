@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">Pages</string>
     <string name="settings_sidebar_pages_off">Hidden.</string>
     <string name="settings_sidebar_pages_all">All shown.</string>
+    <string name="settings_hide_keyboard_after_send">Hide keyboard after sending</string>
     <string name="settings_running_send">While a reply is running, Send…</string>
     <string name="settings_running_send_detail">%1$s. Hold Send to pick another way for one message.</string>
     <string name="running_send_steer">Adds it to the running reply</string>

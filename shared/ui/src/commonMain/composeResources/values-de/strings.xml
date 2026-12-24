@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">Seiten</string>
     <string name="settings_sidebar_pages_off">Ausgeblendet.</string>
     <string name="settings_sidebar_pages_all">Alle sichtbar.</string>
+    <string name="settings_hide_keyboard_after_send">Tastatur nach dem Senden ausblenden</string>
     <string name="settings_running_send">Bei laufender Antwort: Senden …</string>
     <string name="settings_running_send_detail">%1$s. Halte Senden gedrückt, um es für eine Nachricht anders zu machen.</string>
     <string name="running_send_steer">Fügt sie der laufenden Antwort hinzu</string>

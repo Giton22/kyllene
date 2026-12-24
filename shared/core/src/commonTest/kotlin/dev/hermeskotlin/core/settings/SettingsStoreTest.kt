@@ -15,6 +15,20 @@ import kotlin.test.assertTrue
 
 class SettingsStoreTest {
 
+    @Test
+    fun hideKeyboardAfterSendDefaultsOnAndRemembersTheChoice() = runTest {
+        assertTrue(AppSettings().hideKeyboardAfterSend)
+        val disk = InMemoryKeyValueStore()
+        disk.put("settings.v1", """{"theme":"Dark"}""")
+        val store = SettingsStore(disk, backgroundScope)
+        assertTrue(store.settings.filterNotNull().first().hideKeyboardAfterSend)
+        store.update { it.copy(hideKeyboardAfterSend = false) }
+        advanceUntilIdle()
+        val reopened = SettingsStore(disk, backgroundScope).settings.filterNotNull().first()
+        assertFalse(reopened.hideKeyboardAfterSend)
+        assertEquals(ThemeMode.Dark, reopened.theme)
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun phoneToolPermissionOverridesSurviveReloadWithoutEnablingTools() = runTest {

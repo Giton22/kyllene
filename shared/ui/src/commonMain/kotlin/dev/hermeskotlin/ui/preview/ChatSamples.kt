@@ -522,7 +522,7 @@ internal class PreviewChatActions(
     private val mediaLoader: suspend (String) -> ByteArray? = { null },
 ) : ChatActions {
     override val composer = TextFieldState(text)
-    override fun send(mode: RunningSend?) = Unit
+    override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) = Unit
     override fun interrupt() = Unit
     override fun removeAttachment(id: String) = Unit
     override fun addComment(source: CommentSource, anchor: SelectionAnchor) = 0L
