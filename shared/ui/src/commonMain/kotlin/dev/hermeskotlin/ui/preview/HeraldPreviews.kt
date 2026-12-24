@@ -147,6 +147,7 @@ import dev.hermeskotlin.ui.backup.BackupStep
 import dev.hermeskotlin.ui.backup.BackupTarget
 import dev.hermeskotlin.ui.settings.GatewayInfo
 import dev.hermeskotlin.ui.settings.SettingsView
+import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.settings.StartInstructionView
 import dev.hermeskotlin.ui.settings.SidebarPagesView
 import dev.hermeskotlin.ui.SidebarPage
@@ -748,7 +749,13 @@ fun HeraldPreview(
                     SessionControlSheetView(visible = true, control = PageSamples.control, busy = null, error = null, onAction = { _, _, _ -> }, onDismiss = {})
                 }
                 PreviewScene.Settings -> SettingsView(
-                    settings = AppSettings(theme = if (dark) ThemeMode.Dark else ThemeMode.Light, accent = accent, glow = glow),
+                    settings = AppSettings(
+                        theme = if (dark) ThemeMode.Dark else ThemeMode.Light,
+                        accent = accent,
+                        glow = glow,
+                        androidSystemCalling = !isDesktop,
+                    ),
+                    showAndroidCallControls = !isDesktop,
                     info = GatewayInfo(userLabel = ChatSamples.USER, version = "0.9.0"),
                     gatewayUrl = "https://hermes.example.ts.net",
                     gatewayName = "homelab",

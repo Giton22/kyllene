@@ -33,6 +33,8 @@
     <string name="settings_opaque_composer_detail">Zeigt einen deckenden Hintergrund hinter dem Eingabefeld im Chat, damit es leichter zu lesen ist.</string>
     <string name="settings_section_chat">Chat</string>
     <string name="settings_section_voice">Stimme</string>
+    <string name="settings_system_calling">Android-Anrufsteuerung</string>
+    <string name="settings_system_calling_detail">GPT-Live-Anrufe über Android Auto, Wear OS und Bluetooth-Headsets steuern.</string>
     <string name="settings_section_notifications">Benachrichtigungen</string>
     <string name="settings_section_phone">Telefon</string>
     <string name="settings_section_privacy">Privatsphäre</string>
@@ -347,6 +349,10 @@
     <string name="managed_update_restart_title">Kyllene neu starten?</string>
     <string name="managed_update_restart_warning">Beende Anrufe und speichere deine Arbeit. Der Neustart schließt alle Fenster; ungespeicherte Änderungen und Anhänge können verloren gehen.</string>
     <string name="managed_update_restart_now">Jetzt neu starten</string>
+    <string name="voice_muted_by_android">Von Android stummgeschaltet</string>
+    <string name="voice_muted_in_kyllene">In Kyllene stummgeschaltet</string>
+    <string name="voice_error_system_activation">Android konnte den Anruf nicht aktivieren. Versuche es erneut.</string>
+    <string name="voice_error_system_pickup_timeout">Beim Verbinden des Anrufs ist die Zeit abgelaufen. Versuche es erneut.</string>
     <string name="plugin_notifications_what_desktop">Es beobachtet die Chats deiner Bots und schickt jede neue Antwort Ende-zu-Ende verschlüsselt über ntfy.sh an diesen Computer, solange Kyllene läuft.</string>
     <string name="settings_notifications_anywhere_desktop_detail">Erfahre von deinen Bots auch außerhalb des Netzes deines Gateways, Ende-zu-Ende verschlüsselt über ntfy.sh. Installiert das herald-push-Plugin auf dem Gateway. Empfängt Nachrichten, solange Kyllene läuft.</string>
     <string name="settings_live_updates">Live-Updates</string>
