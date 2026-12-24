@@ -36,6 +36,7 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.TurnUsage
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.HermesTheme
+import dev.hermeskotlin.designsystem.components.TextHighlight
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.LocalAppSettings
 import java.awt.datatransfer.DataFlavor
@@ -227,5 +228,56 @@ class ReplyMoreTest {
         onNodeWithContentDescription("More").performClick()
         more = onNodeWithContentDescription("More").fetchSemanticsNode().boundsInRoot
         assertTrue(onNodeWithText("Regenerate").fetchSemanticsNode().boundsInRoot.bottom <= more.top)
+    }
+
+    @Test
+    fun moreOffersCommentOnTheWholeReplyOnlyWhereACommentCanBeStarted() = runComposeUiTest {
+        val picked = mutableListOf<Triple<SelectionAction, CommentSource, SelectionAnchor>>()
+        val host = object : CommentHost {
+            override fun canAskAside() = false
+            override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
+                picked += Triple(action, source, anchor)
+            }
+            override fun highlights(messageKey: String) = emptyList<TextHighlight>()
+        }
+        val streaming = mutableStateOf(false)
+        val hosted = mutableStateOf(true)
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalCommentHost provides host.takeIf { hosted.value }) {
+                    AssistantReply(
+                        message = ChatMessage.Assistant(
+                            key = "reply", text = "First point. Second point.", streaming = streaming.value, reactionRowId = 3,
+                        ),
+                        onBranch = null,
+                        onRegenerate = null,
+                        last = true,
+                        onReact = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Comment").assertIsDisplayed().performClick()
+        runOnIdle {
+            val (action, source, anchor) = picked.single()
+            assertEquals(SelectionAction.Comment, action)
+            assertEquals("reply", source.messageKey)
+            assertEquals(LAST_REPLY, source.label)
+            assertEquals("First point. Second point.", anchor.text)
+            // The same card a selection makes: the reply as a whole, quoted, with no place of its own.
+            val comment = newComment(1L, source, anchor)
+            assertEquals("First point. Second point.", comment.quote)
+            assertEquals(null, comment.where)
+        }
+
+        // Where no comment can be started (the composer is covered), the menu doesn't offer it.
+        runOnIdle { hosted.value = false }
+        onNodeWithContentDescription("More").performClick()
+        onNodeWithText("Comment").assertDoesNotExist()
+        onNodeWithText("Got it").performClick()
+        runOnIdle { hosted.value = true; streaming.value = true }
+        onNodeWithContentDescription("More").assertDoesNotExist()
     }
 }
