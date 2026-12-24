@@ -191,6 +191,9 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.hermeskotlin.designsystem.components.DiagramCache
+import dev.hermeskotlin.designsystem.components.LocalDiagramCache
+import dev.hermeskotlin.designsystem.components.LocalDiagramRenderer
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Rect
@@ -680,6 +683,7 @@ fun ChatScreen(
         LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
         LocalAgentScreens provides rememberAgentScreenContext(),
         LocalResultSession provides results,
+        LocalDiagramCache provides remember(conversationKey, target.nonce) { DiagramCache() }.takeIf { screenShown },
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -3825,11 +3829,13 @@ internal fun AssistantReply(
             }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
-                MarkdownText(
-                    remember(text) { linkFileUris(text) },
-                    modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
-                    streaming = message.streaming,
-                )
+                CompositionLocalProvider(LocalDiagramRenderer provides { rememberDiagramRenderer() }) {
+                    MarkdownText(
+                        remember(text) { linkFileUris(text) },
+                        modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
+                        streaming = message.streaming,
+                    )
+                }
             }
         }
         // Screens the agent drew, under what it said and whatever the tool-activity setting: they're for the user to answer.
