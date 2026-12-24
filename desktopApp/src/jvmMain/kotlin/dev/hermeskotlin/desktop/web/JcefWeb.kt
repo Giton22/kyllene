@@ -35,6 +35,8 @@ import dev.hermeskotlin.core.auth.WebSession
 import dev.hermeskotlin.core.auth.isAuthPath
 import dev.hermeskotlin.core.auth.isGatewayApiPath
 import dev.hermeskotlin.core.auth.isLoginPath
+import dev.hermeskotlin.core.auth.isSameDocumentFragmentReload
+import dev.hermeskotlin.core.auth.nextSessionRenewalDelayMs
 import dev.hermeskotlin.core.auth.sameGateway
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.designsystem.background
@@ -93,6 +95,7 @@ import java.net.URI
 import java.util.Date
 import java.util.Vector
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Widgets and plugin pages in the Chromium the JetBrains Runtime carries; see [Jcef]. */
 internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: GatewayRepository) : DesktopWeb {
@@ -210,9 +213,10 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
         // held behind a @Volatile reference because CEF reads it on its IO thread inside onBeforeResourceLoad.
         val requestHeaders = remember(url, gateway) { GatewayRequestHeaders() }
         val lastApiRefresh = remember(url, gateway) { AtomicLong(0L) }
-        var lastRecovery by remember(url) { mutableLongStateOf(0L) }
+        val pendingBlankReload = remember(url, gateway) { AtomicReference<String?>(null) }
+        var lastRecovery by remember(url, gateway) { mutableLongStateOf(0L) }
         // A new client for another page: its handlers check against that page's gateway.
-        val client = remember(cef, url) { cef.createClient() }
+        val client = remember(cef, url, gateway) { cef.createClient() }
         val page = remember(client) { OffscreenBrowser(client, "about:blank", transparent = false) }
 
         suspend fun lend(fresh: Boolean): WebSession {
@@ -229,7 +233,20 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
         suspend fun renewAndReload(target: String) {
             unlessFailed { cookies.renew(gateway, url, force = true) }
             lend(fresh = false)
-            page.browser.loadURL(target)
+            when (planJcefReload(page.browser.url, target)) {
+                JcefReloadAction.LoadUrl -> {
+                    pendingBlankReload.set(null)
+                    page.browser.loadURL(target)
+                }
+                JcefReloadAction.ReloadIgnoreCache -> {
+                    pendingBlankReload.set(null)
+                    page.browser.reloadIgnoreCache()
+                }
+                JcefReloadAction.BounceViaBlank -> {
+                    pendingBlankReload.set(target)
+                    page.browser.loadURL("about:blank")
+                }
+            }
         }
 
         // When the lent token ran out before the app lent a new one, the gateway sends the page to its sign-in.
@@ -320,6 +337,10 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
 
                 override fun onLoadEnd(browser: CefBrowser, frame: CefFrame, httpStatusCode: Int) {
                     if (frame.isMain && ownPage(frame.url)) frame.executeJavaScript(PLUGIN_ONLY, frame.url, 0)
+                    if (frame.isMain && browser.url == "about:blank") {
+                        pendingBlankReload.getAndSet(null)?.let { browser.loadURL(it) }
+                        return
+                    }
                     if (frame.isMain && browser.url != "about:blank") scope.launch { loaded() }
                 }
 
@@ -345,22 +366,35 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
                 client.dispose()
             }
         }
-        LaunchedEffect(url) {
+        LaunchedEffect(url, gateway) {
             // The jar and request headers first, so the first navigation already carries the session.
             var session = lend(fresh = true)
             page.browser.loadURL(url)
             // Keep the lent token current: native bearer tokens refresh proactively before expiry so subresource
             // calls do not bounce; cookie sessions renew once the access cookie lapses.
+            var lastAttemptMs: Long? = null
+            var lastAdvanced = true
             while (true) {
                 val expiresAt = session.expiresAt ?: break
                 val isBearer = session.bearerToken != null
-                val renewAt = if (isBearer) expiresAt - BEARER_RENEW_BEFORE_MS else expiresAt + RENEW_AFTER_MS
-                delay((renewAt - System.currentTimeMillis()).coerceAtLeast(0))
+                delay(
+                    nextSessionRenewalDelayMs(
+                        expiresAt = expiresAt,
+                        isBearer = isBearer,
+                        nowMs = System.currentTimeMillis(),
+                        lastAttemptMs = lastAttemptMs,
+                        lastAdvanced = lastAdvanced,
+                        leadMs = BEARER_RENEW_BEFORE_MS,
+                        afterMs = RENEW_AFTER_MS,
+                        minIntervalMs = MIN_PROACTIVE_RENEW_INTERVAL_MS,
+                        retryMs = RENEW_RETRY_MS,
+                    ),
+                )
+                lastAttemptMs = System.currentTimeMillis()
                 unlessFailed { cookies.renew(gateway, url, force = isBearer) }
                 val next = lend(fresh = false)
-                val advanced = (next.expiresAt ?: 0) > expiresAt || (isBearer && next.bearerToken != session.bearerToken)
+                lastAdvanced = (next.expiresAt ?: 0) > expiresAt || (isBearer && next.bearerToken != session.bearerToken)
                 session = next
-                if (!advanced) delay(RENEW_RETRY_MS)
             }
         }
         Box(Modifier.fillMaxSize()) {
@@ -415,6 +449,8 @@ private const val PLUGIN_ONLY = """(function () {
 private const val RENEW_AFTER_MS = 2_000L
 /** Refresh native bearer tokens ahead of expiry so subresource fetches never hit 401. */
 private const val BEARER_RENEW_BEFORE_MS = 60_000L
+/** Minimum interval between consecutive proactive renewals so short-lived tokens or fast clocks never spin. */
+private const val MIN_PROACTIVE_RENEW_INTERVAL_MS = 30_000L
 private const val RENEW_RETRY_MS = 60_000L
 
 /** A second trip to the sign-in this soon after a renewal means the renewal didn't take. */
@@ -471,6 +507,22 @@ internal fun cookiesForJcef(session: WebSession): List<String> =
 /** True when a main-frame navigation on [gatewayUrl] bounced to its sign-in route (`/login` or `/auth/login`). */
 internal fun shouldRecoverBrowse(targetUrl: String, gatewayUrl: String): Boolean =
     isLoginPath(targetUrl, gatewayUrl)
+
+internal enum class JcefReloadAction {
+    LoadUrl,
+    ReloadIgnoreCache,
+    BounceViaBlank,
+}
+
+/**
+ * Chooses how JCEF should reload [targetUrl] from [currentUrl] so `#<path>` fragment URLs actually issue a
+ * network reload instead of being swallowed by Chromium as a same-document fragment navigation.
+ */
+internal fun planJcefReload(currentUrl: String?, targetUrl: String): JcefReloadAction = when {
+    !isSameDocumentFragmentReload(currentUrl, targetUrl) -> JcefReloadAction.LoadUrl
+    currentUrl == targetUrl -> JcefReloadAction.ReloadIgnoreCache
+    else -> JcefReloadAction.BounceViaBlank
+}
 
 /**
  * An inline page's client: the only thing it loads is [document] at [pageUrl]; anything else, from the network to
@@ -635,15 +687,3 @@ private fun openOutside(target: URI) {
 }
 
 private val OUTSIDE_SCHEMES = setOf("http", "https", "mailto")
-
-/** Same scheme, host and port: the gateway's origin, which the page may move around in. */
-internal fun sameOrigin(a: URI, b: URI): Boolean =
-    a.scheme.equals(b.scheme, ignoreCase = true) && a.host.equals(b.host, ignoreCase = true) && a.effectivePort == b.effectivePort
-
-/** The port, with the scheme's default filled in: `https://host` and `https://host:443` are one origin. */
-private val URI.effectivePort: Int
-    get() = port.takeIf { it != -1 } ?: when (scheme?.lowercase()) {
-        "https" -> 443
-        "http" -> 80
-        else -> -1
-    }

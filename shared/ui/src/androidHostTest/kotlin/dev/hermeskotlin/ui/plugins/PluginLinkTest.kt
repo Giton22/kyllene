@@ -23,7 +23,10 @@ import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.auth.WebCookieJar
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
+import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_ID
+import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.createHttpClient
 import dev.hermeskotlin.core.rpc.RpcTransport
@@ -242,16 +245,115 @@ class PluginLinkTest {
         assertTrue(closed)
     }
 
+    @Test
+    fun hashFragmentBounceWithAccessHeadersBouncesThroughBlankToResendHeaders() {
+        var refreshCalls = 0
+        val webView = showPage(
+            uris = object : UriHandler {
+                override fun openUri(uri: String) = Unit
+            },
+            nativeSession = NativeSession("AT1", "RT1", expiresAt = 2_000_000_000, provider = "oidc"),
+            accessToken = AccessToken("cf-id", "cf-secret"),
+            sessionAuthority = false,
+            url = "$GATEWAY/kanban#/kanban",
+            handler = { req ->
+                if (req.url.encodedPath == "/auth/native/refresh") {
+                    refreshCalls++
+                    respond(
+                        """{"access_token":"AT2","refresh_token":"RT2","expires_at":2000001000,"provider":"oidc"}""",
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                    )
+                } else {
+                    respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+                }
+            },
+        )
+
+        val shadow = Shadows.shadowOf(webView)
+        assertEquals("cf-id", shadow.lastAdditionalHttpHeaders[CF_ACCESS_CLIENT_ID], "initial load must carry access headers")
+
+        compose.runOnIdle {
+            webView.webViewClient.onPageFinished(webView, "$GATEWAY/kanban#/kanban")
+        }
+        compose.waitForIdle()
+
+        val handled = compose.runOnIdle {
+            webView.webViewClient.shouldOverrideUrlLoading(webView, request("$GATEWAY/auth/login?provider=oidc"))
+        }
+        assertTrue(handled)
+        compose.waitUntil(5_000) { refreshCalls == 1 && shadow.lastLoadedUrl == "about:blank" }
+
+        compose.runOnIdle {
+            webView.webViewClient.onPageFinished(webView, "about:blank")
+        }
+        compose.waitForIdle()
+        assertEquals("$GATEWAY/kanban#/kanban", shadow.lastLoadedUrl)
+        assertEquals("cf-id", shadow.lastAdditionalHttpHeaders[CF_ACCESS_CLIENT_ID])
+        assertEquals("cf-secret", shadow.lastAdditionalHttpHeaders[CF_ACCESS_CLIENT_SECRET])
+    }
+
+    @Test
+    fun webViewReloadPlanHandlesFragmentAndHeaderCases() {
+        val base = "$GATEWAY/kanban"
+        assertEquals(WebViewReloadAction.ReloadInPlace, planWebViewReload("$base#/kanban", "$base#/kanban", hasExtraHeaders = false))
+        assertEquals(WebViewReloadAction.BounceViaBlank, planWebViewReload("$base#/kanban", "$base#/kanban", hasExtraHeaders = true))
+        assertEquals(WebViewReloadAction.BounceViaBlank, planWebViewReload("$base#/settings", "$base#/kanban", hasExtraHeaders = false))
+        assertEquals(WebViewReloadAction.LoadUrl, planWebViewReload("about:blank", "$base#/kanban", hasExtraHeaders = true))
+        assertEquals(WebViewReloadAction.LoadUrl, planWebViewReload(base, base, hasExtraHeaders = false))
+    }
+
+    @Test
+    fun webappNativeSignInStillHandsOffDuringTransientReconnectUsingLastKnownSurface() {
+        val opened = mutableListOf<String>()
+        var closed = false
+        mountPage(
+            uris = object : UriHandler {
+                override fun openUri(uri: String) { opened += uri }
+            },
+            nativeSession = NativeSession("AT_WEBAPP", "RT1", expiresAt = 2_000_000_000, provider = "oidc"),
+            sessionAuthority = null,
+            knownWebapp = true,
+            url = "$GATEWAY/kanban#/kanban",
+            onClose = { closed = true },
+        )
+
+        assertEquals(listOf("$GATEWAY/kanban#/kanban"), opened)
+        assertTrue(closed)
+        assertNull(compose.runOnIdle { compose.activity.window.decorView.findWebView() })
+        assertTrue(isWebappGateway(ConnectionState.Reconnecting(1, 0L, "dropped"), GATEWAY, lastKnown = true))
+        assertFalse(isWebappGateway(ConnectionState.Reconnecting(1, 0L, "dropped"), GATEWAY, lastKnown = false))
+    }
+
+    @Test
+    fun webappBrowserHandoffClosesCleanlyEvenWhenUriHandlerThrows() {
+        var closed = false
+        mountPage(
+            uris = object : UriHandler {
+                override fun openUri(uri: String) { throw IllegalStateException("no browser") }
+            },
+            nativeSession = NativeSession("AT_WEBAPP", "RT1", expiresAt = 2_000_000_000, provider = "oidc"),
+            sessionAuthority = true,
+            url = "$GATEWAY/kanban#/kanban",
+            onClose = { closed = true },
+        )
+
+        assertTrue(closed, "overlay must still close cleanly when openUri throws")
+        assertNull(compose.runOnIdle { compose.activity.window.decorView.findWebView() })
+    }
+
     private fun showPage(
         uris: UriHandler,
         nativeSession: NativeSession? = null,
         passwordCookies: List<Cookie> = emptyList(),
+        accessToken: AccessToken? = null,
         sessionAuthority: Boolean? = null,
+        knownWebapp: Boolean? = null,
         url: String = "$GATEWAY/example-board",
         onClose: () -> Unit = {},
         handler: MockRequestHandler = { respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json"))) },
     ): WebView {
-        mountPage(uris, nativeSession, passwordCookies, sessionAuthority, url, onClose, handler)
+        mountPage(uris, nativeSession, passwordCookies, accessToken, sessionAuthority, knownWebapp, url, onClose, handler)
         return assertNotNull(compose.runOnIdle { compose.activity.window.decorView.findWebView() }, "no WebView on screen")
     }
 
@@ -259,16 +361,20 @@ class PluginLinkTest {
         uris: UriHandler,
         nativeSession: NativeSession? = null,
         passwordCookies: List<Cookie> = emptyList(),
+        accessToken: AccessToken? = null,
         sessionAuthority: Boolean? = null,
+        knownWebapp: Boolean? = null,
         url: String = "$GATEWAY/example-board",
         onClose: () -> Unit = {},
         handler: MockRequestHandler = { respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json"))) },
     ) {
         val store = InMemoryKeyValueStore()
         val cookies = PersistentCookiesStorage(store)
+        val access = AccessTokens(store)
         val tokens = NativeTokens(store)
         runBlocking {
             if (nativeSession != null) tokens.set(GatewayUrl.parse(GATEWAY), nativeSession)
+            if (accessToken != null) access.set("hermes.example.ts.net", accessToken)
             passwordCookies.forEach { cookies.addCookie(Url(GATEWAY), it) }
         }
         val client = createHttpClient(MockEngine { request ->
@@ -277,7 +383,7 @@ class PluginLinkTest {
             } else {
                 handler(request)
             }
-        }, cookies = cookies, bearer = tokens)
+        }, cookies = cookies, access = access, bearer = tokens)
         val auth = AuthApi(client, cookies, tokens)
         val connection = sessionAuthority?.let { authority ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).also { connectionScope = it }
@@ -292,13 +398,13 @@ class PluginLinkTest {
         }
         startKoin {
             modules(module {
-                single { WebCookieJar(cookies, AccessTokens(store), tokens, auth) }
+                single { WebCookieJar(cookies, access, tokens, auth) }
                 if (connection != null) single { connection }
             })
         }
         compose.setContent {
             HermesTheme(ColorScheme.Light) {
-                CompositionLocalProvider(LocalUriHandler provides uris) {
+                CompositionLocalProvider(LocalUriHandler provides uris, LocalWebappGateway provides knownWebapp) {
                     PluginWebView(url, GATEWAY, "Example board", onClose = onClose)
                 }
             }

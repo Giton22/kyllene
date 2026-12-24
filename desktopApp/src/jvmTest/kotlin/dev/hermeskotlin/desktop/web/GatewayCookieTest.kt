@@ -1,7 +1,6 @@
 package dev.hermeskotlin.desktop.web
 
 import dev.hermeskotlin.core.auth.WebSession
-import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -47,15 +46,6 @@ class GatewayCookieTest {
         assertNull(parseSetCookie(""))
         assertNull(parseSetCookie("novalue"))
         assertNull(parseSetCookie("=value"))
-    }
-
-    @Test
-    fun theGatewaysOriginIgnoresDefaultPortsAndCase() {
-        val gateway = URI("https://Hermes.example.com/")
-        assertTrue(sameOrigin(URI("https://hermes.example.com:443/plugins/x"), gateway))
-        assertFalse(sameOrigin(URI("http://hermes.example.com/"), gateway))
-        assertFalse(sameOrigin(URI("https://hermes.example.com:8443/"), gateway))
-        assertFalse(sameOrigin(URI("https://evil.example.com/"), gateway))
     }
 
     @Test
@@ -122,5 +112,31 @@ class GatewayCookieTest {
         assertFalse(shouldRecoverBrowse("$gateway/kanban", gateway))
         assertFalse(shouldRecoverBrowse("https://hermes.example.com/login", gateway))
         assertFalse(shouldRecoverBrowse("https://idp.example.org/auth/login", gateway))
+    }
+
+    @Test
+    fun percentEncodedAuthAndLoginPathsStripAuthorizationAndRecoverBrowse() {
+        val gateway = "https://hermes.example.com/hermes"
+        val access = mapOf("CF-Access-Client-Id" to "id")
+
+        val encodedAuth = planGatewayHeaders("$gateway/%61uth/login?provider=stub", gateway, access, "AT1")
+        assertEquals(access, encodedAuth.set)
+        assertEquals(setOf(AUTHORIZATION_HEADER), encodedAuth.strip)
+        assertTrue(shouldRecoverBrowse("$gateway/%61uth/login?provider=stub", gateway))
+
+        val encodedLogin = planGatewayHeaders("$gateway/%6cogin", gateway, access, "AT1")
+        assertEquals(access, encodedLogin.set)
+        assertEquals(setOf(AUTHORIZATION_HEADER), encodedLogin.strip)
+        assertTrue(shouldRecoverBrowse("$gateway/%6cogin", gateway))
+    }
+
+    @Test
+    fun jcefReloadPlanAvoidsSameDocumentFragmentNoOp() {
+        val base = "https://hermes.example.com/hermes/kanban"
+        assertEquals(JcefReloadAction.ReloadIgnoreCache, planJcefReload("$base#/kanban", "$base#/kanban"))
+        assertEquals(JcefReloadAction.BounceViaBlank, planJcefReload("$base#/settings", "$base#/kanban"))
+        assertEquals(JcefReloadAction.BounceViaBlank, planJcefReload(base, "$base#/kanban"))
+        assertEquals(JcefReloadAction.LoadUrl, planJcefReload("about:blank", "$base#/kanban"))
+        assertEquals(JcefReloadAction.LoadUrl, planJcefReload(base, base))
     }
 }

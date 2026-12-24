@@ -294,4 +294,135 @@ class WebCookieJarTest {
             pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net/hermes"), "/kanban#existing"),
         )
     }
+
+    @Test
+    fun percentEncodedPathsCannotBypassAuthLoginOrMountChecks() {
+        val root = "https://hermes.example.ts.net"
+        assertTrue(isAuthPath("$root/%61uth/login?provider=stub", root))
+        assertTrue(isAuthPath("$root/%41uth/callback?code=1", root))
+        assertTrue(isLoginPath("$root/%61uth/login?provider=stub", root))
+        assertTrue(isLoginPath("$root/%6cogin?next=%2Fkanban", root))
+        assertTrue(isGatewayApiPath("$root/%61pi/plugins/kanban/board", root))
+        assertTrue(sameGateway("$root/kanban/100%", root))
+
+        val mounted = "https://hermes.example.ts.net/hermes"
+        assertTrue(isAuthPath("$mounted/%61uth/callback?code=1", mounted))
+        assertTrue(isLoginPath("$mounted/%61uth/%6cogin", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes/%5c../other", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes\\..\\other", mounted))
+    }
+
+    @Test
+    fun concurrentNativeBearer401AndForcedWebRenewShareSingleRefresh() = runTest {
+        tokens.set(GatewayUrl.parse(gateway), NativeSession("AT1", "RT1", expiresAt = (now + 600_000) / 1000, provider = "oidc"))
+        var refreshCalls = 0
+        var apiCalls = 0
+        val client = createHttpClient(
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/auth/me" -> {
+                        apiCalls++
+                        if (request.headers[HttpHeaders.Authorization] == "Bearer AT1") {
+                            respond("""{"error":"expired"}""", HttpStatusCode.Unauthorized, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+                        } else {
+                            respond("""{"user_id":"u1"}""", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType to listOf("application/json")))
+                        }
+                    }
+                    "/auth/native/refresh" -> {
+                        refreshCalls++
+                        respond(
+                            """{"access_token":"AT2","refresh_token":"RT2","expires_at":${(now + 1_200_000) / 1000},"provider":"oidc"}""",
+                            HttpStatusCode.OK,
+                            headersOf(HttpHeaders.ContentType to listOf("application/json")),
+                        )
+                    }
+                    else -> error("unexpected ${request.url}")
+                }
+            },
+            cookies = cookies,
+            access = access,
+            bearer = tokens,
+        )
+        val auth = AuthApi(client, cookies, tokens)
+        val jar = WebCookieJar(cookies, access, tokens, auth) { now }
+
+        coroutineScope {
+            launch { auth.me(GatewayUrl.parse(gateway)) }
+            launch { jar.renew(gateway, page, force = true) }
+        }
+
+        assertEquals(1, refreshCalls, "nativeBearer 401 and WebCookieJar.renew must share one refresh without replaying RT1")
+        assertEquals(2, apiCalls)
+        assertEquals("AT2", jar.sessionFor(page, gateway).bearerToken)
+    }
+
+    @Test
+    fun nextSessionRenewalDelayBoundsShortLivedTokensAndFastClientClocks() {
+        val nowMs = 1_000_000L
+
+        // Normal 15-minute native token renews 60 s ahead of expiry.
+        assertEquals(
+            840_000L,
+            nextSessionRenewalDelayMs(expiresAt = nowMs + 900_000L, isBearer = true, nowMs = nowMs),
+        )
+
+        // First open with a near-expiry token (20 s left) refreshes immediately.
+        assertEquals(
+            0L,
+            nextSessionRenewalDelayMs(expiresAt = nowMs + 20_000L, isBearer = true, nowMs = nowMs, lastAttemptMs = null),
+        )
+
+        // Short-lived token (TTL <= 60 s) after a successful refresh waits at least minIntervalMs (30 s), never 0 ms.
+        assertEquals(
+            30_000L,
+            nextSessionRenewalDelayMs(
+                expiresAt = nowMs + 45_000L,
+                isBearer = true,
+                nowMs = nowMs,
+                lastAttemptMs = nowMs,
+                lastAdvanced = true,
+            ),
+        )
+
+        // Fast client clock (server expiresAt appears in the past) after a refresh still enforces the cooldown.
+        assertEquals(
+            30_000L,
+            nextSessionRenewalDelayMs(
+                expiresAt = nowMs - 120_000L,
+                isBearer = true,
+                nowMs = nowMs,
+                lastAttemptMs = nowMs,
+                lastAdvanced = true,
+            ),
+        )
+
+        // Failed renewal waits at least retryMs (60 s).
+        assertEquals(
+            60_000L,
+            nextSessionRenewalDelayMs(
+                expiresAt = nowMs + 10_000L,
+                isBearer = true,
+                nowMs = nowMs,
+                lastAttemptMs = nowMs,
+                lastAdvanced = false,
+            ),
+        )
+
+        // Cookie session renews 2 s after expiry.
+        assertEquals(
+            602_000L,
+            nextSessionRenewalDelayMs(expiresAt = nowMs + 600_000L, isBearer = false, nowMs = nowMs),
+        )
+    }
+
+    @Test
+    fun sameDocumentFragmentReloadDetectsMatchingBaseUrlsWithHash() {
+        assertTrue(isSameDocumentFragmentReload("$gateway/kanban#/kanban", "$gateway/kanban#/kanban"))
+        assertTrue(isSameDocumentFragmentReload("$gateway/kanban#/settings", "$gateway/kanban#/kanban"))
+        assertTrue(isSameDocumentFragmentReload("$gateway/kanban", "$gateway/kanban#/kanban"))
+        assertFalse(isSameDocumentFragmentReload("$gateway/kanban", "$gateway/kanban"))
+        assertFalse(isSameDocumentFragmentReload("about:blank", "$gateway/kanban#/kanban"))
+        assertFalse(isSameDocumentFragmentReload(null, "$gateway/kanban#/kanban"))
+        assertFalse(isSameDocumentFragmentReload("$gateway/other#/other", "$gateway/kanban#/kanban"))
+    }
 }

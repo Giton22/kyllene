@@ -143,19 +143,58 @@ fun sameGateway(target: String, gateway: String): Boolean = relativeGatewayPath(
 /** True when [target] is on [gateway] and points at an `/auth` or `/auth/...` route (never `/api/auth/...`). */
 fun isAuthPath(target: String, gateway: String): Boolean {
     val rel = relativeGatewayPath(target, gateway) ?: return false
-    return rel == "/auth" || rel.startsWith("/auth/")
+    return rel.equals("/auth", ignoreCase = true) || rel.startsWith("/auth/", ignoreCase = true)
 }
 
 /** True when [target] is on [gateway] and points at its sign-in bounce route (`/login` or `/auth/login`). */
 fun isLoginPath(target: String, gateway: String): Boolean {
     val rel = relativeGatewayPath(target, gateway)?.trimEnd('/') ?: return false
-    return rel == "/login" || rel == "/auth/login"
+    return rel.equals("/login", ignoreCase = true) || rel.equals("/auth/login", ignoreCase = true)
 }
 
 /** True when [target] is on [gateway] and points at an `/api` or `/api/...` route. */
 fun isGatewayApiPath(target: String, gateway: String): Boolean {
     val rel = relativeGatewayPath(target, gateway) ?: return false
     return rel == "/api" || rel.startsWith("/api/")
+}
+
+/**
+ * Computes how long to wait before the next session renewal attempt.
+ *
+ * Native bearer tokens renew ahead of [expiresAt] ([leadMs]) so subresource fetches never hit 401; cookie
+ * sessions renew shortly after [expiresAt] ([afterMs]) once the app's own jar has dropped the access cookie.
+ * After a previous attempt at [lastAttemptMs], enforces a minimum cooldown ([minIntervalMs] when the renewal
+ * succeeded, [retryMs] when it did not) so short-lived tokens (TTL <= 60 s) or a fast client clock never spin
+ * in a zero-delay refresh loop.
+ */
+fun nextSessionRenewalDelayMs(
+    expiresAt: Long,
+    isBearer: Boolean,
+    nowMs: Long,
+    lastAttemptMs: Long? = null,
+    lastAdvanced: Boolean = true,
+    leadMs: Long = 60_000L,
+    afterMs: Long = 2_000L,
+    minIntervalMs: Long = 30_000L,
+    retryMs: Long = 60_000L,
+): Long {
+    val renewAt = if (isBearer) expiresAt - leadMs else expiresAt + afterMs
+    val scheduledDelay = (renewAt - nowMs).coerceAtLeast(0L)
+    if (lastAttemptMs == null) return scheduledDelay
+    val floor = if (lastAdvanced) minIntervalMs else retryMs
+    val cooldownDelay = (lastAttemptMs + floor - nowMs).coerceAtLeast(0L)
+    return maxOf(scheduledDelay, cooldownDelay)
+}
+
+/**
+ * True when navigating from [currentUrl] to [targetUrl] would be treated by Chromium as a same-document
+ * fragment navigation (no network request and no page-load completion callback) because both share the same
+ * base URL and [targetUrl] carries a `#` fragment.
+ */
+fun isSameDocumentFragmentReload(currentUrl: String?, targetUrl: String): Boolean {
+    if (currentUrl.isNullOrBlank() || currentUrl == "about:blank") return false
+    if ('#' !in targetUrl) return false
+    return currentUrl.substringBefore('#') == targetUrl.substringBefore('#')
 }
 
 /**
@@ -196,18 +235,54 @@ private fun relativeGatewayPath(target: String, gateway: String): String? {
 private fun normalizeHost(host: String): String = host.lowercase().trim('[', ']').trimEnd('.')
 
 private fun normalizePath(raw: String): String {
-    val unescapedSlashes = raw.replace("%2f", "/", ignoreCase = true)
-    val hadTrailingSlash = unescapedSlashes.endsWith("/") && unescapedSlashes.length > 1
+    val decoded = decodePercent(raw).replace('\\', '/')
+    val hadTrailingSlash = decoded.endsWith("/") && decoded.length > 1
     val segments = ArrayDeque<String>()
-    for (part in unescapedSlashes.split('/')) {
-        val decodedDot = part.replace("%2e", ".", ignoreCase = true)
+    for (part in decoded.split('/')) {
         when {
-            part.isEmpty() || decodedDot == "." -> Unit
-            decodedDot == ".." -> if (segments.isNotEmpty()) segments.removeLast()
+            part.isEmpty() || part == "." -> Unit
+            part == ".." -> if (segments.isNotEmpty()) segments.removeLast()
             else -> segments.addLast(part)
         }
     }
     if (segments.isEmpty()) return "/"
     val joined = "/" + segments.joinToString("/")
     return if (hadTrailingSlash) "$joined/" else joined
+}
+
+private fun decodePercent(raw: String): String {
+    if ('%' !in raw) return raw
+    val bytes = ByteArray(raw.length * 3)
+    var out = 0
+    var i = 0
+    var chunkStart = 0
+    fun flushChunk(end: Int) {
+        if (end <= chunkStart) return
+        val encoded = raw.substring(chunkStart, end).encodeToByteArray()
+        encoded.copyInto(bytes, out)
+        out += encoded.size
+    }
+    while (i < raw.length) {
+        if (raw[i] == '%' && i + 2 < raw.length) {
+            val hi = hexDigit(raw[i + 1])
+            val lo = hexDigit(raw[i + 2])
+            if (hi >= 0 && lo >= 0) {
+                flushChunk(i)
+                bytes[out++] = ((hi shl 4) or lo).toByte()
+                i += 3
+                chunkStart = i
+                continue
+            }
+        }
+        i++
+    }
+    flushChunk(raw.length)
+    return bytes.decodeToString(0, out)
+}
+
+private fun hexDigit(c: Char): Int = when (c) {
+    in '0'..'9' -> c - '0'
+    in 'a'..'f' -> c - 'a' + 10
+    in 'A'..'F' -> c - 'A' + 10
+    else -> -1
 }
