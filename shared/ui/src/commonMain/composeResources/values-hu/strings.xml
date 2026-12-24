@@ -138,6 +138,8 @@
     <string name="voice_pause_long">Hosszú</string>
     <string name="settings_notifications_anywhere">Értesítések bárhol</string>
     <string name="settings_notifications_anywhere_detail">Értesülj a botjaidról a Gateway hálózatán kívül is, végpontok közötti titkosítással az ntfy.sh-n keresztül. Telepíti a herald-push bővítményt a Gateway-re. Egy csendes értesítés folyamatosan látható.</string>
+    <string name="settings_push_battery_saver">Futtatás Akkumulátorkímélő módban</string>
+    <string name="settings_push_battery_saver_detail">Az Értesítések bárhol működjenek akkor is, ha az Akkumulátorkímélő mód be van kapcsolva. Kikapcsolva szünetel, amíg a Kyllene nincs a képernyőn, megtartja a regisztrációt, és folytatódik, ha az Akkumulátorkímélő mód véget ér vagy megnyitod a Kyllene-t.</string>
     <string name="settings_notify_requests">Jóváhagyások és kérdések</string>
     <string name="settings_notify_requests_detail">Amikor az ügynök rád vár. Válaszolj közvetlenül az értesítésből.</string>
     <string name="settings_notify_replies">Befejezett válaszok</string>

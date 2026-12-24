@@ -138,6 +138,8 @@
     <string name="voice_pause_long">长</string>
     <string name="settings_notifications_anywhere">随处通知</string>
     <string name="settings_notifications_anywhere_detail">即使不在网关所在的网络中，也能收到机器人的消息，经 ntfy.sh 端到端加密传送。会在网关上安装 herald-push 插件。会保留一条静默通知。</string>
+    <string name="settings_push_battery_saver">在省电模式下运行</string>
+    <string name="settings_push_battery_saver_detail">省电模式开启时，让“随处通知”继续运行。关闭后，Kyllene 不在前台时会暂停，保留你的注册信息，并在省电模式结束或你打开 Kyllene 时恢复。</string>
     <string name="settings_notify_requests">批准与提问</string>
     <string name="settings_notify_requests_detail">代理在等你时。可直接在通知中回答。</string>
     <string name="settings_notify_replies">已完成的回复</string>
