@@ -100,7 +100,10 @@ object TranscriptRows {
      * message, a scheduled result), or as a text part of its own beside a picture or file. A row left with no
      * text still shows its pictures.
      */
-    fun promptText(row: SessionMessage): String {
+    fun promptText(row: SessionMessage): String =
+        promptBody(row).let { if (row.role == "user") it.withoutThreadContext() else it }
+
+    private fun promptBody(row: SessionMessage): String {
         val parts = (row.displayContent ?: row.content) as? JsonArray
         if (parts == null || parts.none { it.isTodoSnapshotPart() }) {
             return TODO_SNAPSHOT.find(row.text)?.let { row.text.substring(0, it.range.first).trimEnd() } ?: row.text
@@ -113,7 +116,7 @@ object TranscriptRows {
 
     fun restatedRequest(row: String): String? {
         if (row.substringBefore('\n').trimEnd('\r') != INFLIGHT_REQUEST_HEADER) return null
-        return row.substringAfter('\n', "").trim().takeIf { it.isNotEmpty() }
+        return row.substringAfter('\n', "").trim().withoutThreadContext().takeIf { it.isNotEmpty() }
     }
 
     internal fun carriesRestatedRequest(text: String): Boolean {

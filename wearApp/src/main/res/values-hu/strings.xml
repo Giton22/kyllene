@@ -121,4 +121,9 @@
     <string name="wear_history_page_too_large">A beszélgetés ezen oldala túl nagy az órához.</string>
     <string name="wear_history_transcript_changed">A beszélgetés megváltozott. Frissítsd a nézetet az olvasáshoz.</string>
     <string name="wear_history_rate_limited">Túl sok próbálkozás. Várj egy percet, majd próbáld újra.</string>
+    <string name="wear_reply_thread">Szál</string>
+    <string name="wear_reply_in_thread">Válasz a szálban</string>
+    <string name="wear_view_reply_thread">Szál megnyitása (%1$d)</string>
+    <string name="wear_reply_send">Küldés</string>
+    <string name="wear_thread_back">Vissza a csevegéshez</string>
 </resources>

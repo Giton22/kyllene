@@ -36,6 +36,7 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.replyThreadRoot
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ScreenView
 import dev.hermeskotlin.core.chat.SendOutcome
@@ -205,10 +206,16 @@ internal class ScreenViews(
 }
 
 /** Recheck before sending a tap from a card whose transcript may have changed since it was drawn. */
-internal fun ChatState.cardAnswerBoundary() = messages.lastOrNull(ScreenViews::movesOn)?.key to
-    messages.asReversed().firstNotNullOfOrNull { message ->
-        (message as? ChatMessage.Assistant)?.tools?.lastOrNull { it.agentScreen != null }
-    }
+internal data class CardAnswerBoundary(val prompt: String?, val call: ToolActivity?, val thread: Long?)
+
+internal fun ChatState.cardAnswerBoundary(): CardAnswerBoundary {
+    val prompt = messages.lastOrNull(ScreenViews::movesOn)?.key
+    return messages.asReversed().firstNotNullOfOrNull { message ->
+        (message as? ChatMessage.Assistant)?.tools?.lastOrNull { it.agentScreen != null }?.let {
+            CardAnswerBoundary(prompt, it, message.replyThreadRoot(replyThreads))
+        }
+    } ?: CardAnswerBoundary(prompt, null, null)
+}
 
 internal val LocalScreenViews = compositionLocalOf { ScreenViews(emptyMap()) }
 
