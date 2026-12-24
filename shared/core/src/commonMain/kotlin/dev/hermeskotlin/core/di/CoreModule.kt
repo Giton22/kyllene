@@ -137,6 +137,17 @@ val coreModule = module {
             network = get(),
         )
     }
+    // A chat window's own connection to its gateway, beside the app's: each window keeps streaming while the
+    // main window shows another gateway's chat. Named for [dev.hermeskotlin.desktop.ChatWindow].
+    factory(named("window")) {
+        val client = get<HttpClient>()
+        GatewayConnection(
+            auth = get(),
+            openSocket = { url, ticket -> client.openGatewaySocket(url, ticket) },
+            scope = get(),
+            network = get(),
+        )
+    }
     single { ToolRiskStore(get()) }
     single { OfflineCache(get<OfflineDatabase>().dao(), get()) { getTimeMillis() } }
     single { ActiveSessions(get(), get(), profiles = get()) }

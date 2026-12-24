@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.unit.LayoutDirection
+import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.ChatHost
@@ -41,6 +42,7 @@ import dev.hermeskotlin.core.chat.ChatLinks
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.inbox.InboxLinks
 import dev.hermeskotlin.core.inbox.InboxRun
 import dev.hermeskotlin.core.inbox.InboxStore
@@ -552,8 +554,17 @@ fun main(args: Array<String>) {
                             onDarkTheme = { titleBar?.dark(it) },
                             onBackground = { paintWindowBackground(window, it) },
                             titleBar = titleBar?.forScreens(),
-                            // Signed out of a gateway, or left for another: its chats' windows close, calls and all.
-                            onSessionEnded = { url -> chatWindows.removeAll { it.target.gateway.url == url } },
+                            // A chat window holds its own connection, so switching the main window to another
+                            // gateway (to open one of its chats) leaves the windows up. Signed out of a gateway:
+                            // its chats' windows close, calls and all.
+                            onSessionEnded = { url ->
+                                val auth = koin.get<AuthApi>()
+                                scope.launch {
+                                    if (!auth.hasStoredSession(GatewayUrl.parse(url))) {
+                                        chatWindows.removeAll { it.target.gateway.url == url }
+                                    }
+                                }
+                            },
                         )
                     }
                 }

@@ -416,6 +416,28 @@ class AppViewModel(
         }
     }
 
+    /**
+     * Opens a chat of [gateway], another signed-in gateway than the one in use: the app switches to it and opens
+     * the chat there in its picked profile, as if it was picked from that gateway's own list.
+     */
+    fun openSessionOn(gateway: SavedGateway, sessionId: String, title: String?, readUpTo: Double? = null) {
+        cancelPendingCall()
+        if (gateway.url == signedInGateway()?.url) {
+            openSession(sessionId, title, readUpTo)
+            return
+        }
+        userMoved()
+        failover.reset()
+        switching = viewModelScope.launch {
+            val saved = gateways.all().find(gateway.url) ?: gateway
+            val profile = profiles.get(saved.gatewayUrl)
+            val target = ChatTarget(saved, sessionId, title, profile = profile, readUpTo = readUpTo)
+            // The list and the next new chat show this profile: it is the one the chat runs in.
+            _chatsProfile.value = profile
+            open(saved, target = target)
+        }
+    }
+
     /** A notification leaves gateway-add for its still-owned live target, without reloading a remembered chat. */
     fun returnToChat(source: ChatSession, target: ChatTarget): Boolean {
         val route = _route.value
