@@ -69,6 +69,8 @@ internal fun ChatMenu(
     onStartFresh: (() -> Unit)? = null,
     /** Opens the stored chat a thread was started fresh into, by id and title. */
     onOpenChat: (String, String) -> Unit = { _, _ -> },
+    /** Opens Find in chat over the open chat. */
+    onFind: (() -> Unit)? = null,
     /** The desktop's options button, for the menu to hang from; null opens it at the pointer. */
     anchor: Rect? = null,
     /** The chats as the sidebar lists them, for the one to open in a deleted chat's place. */
@@ -109,6 +111,7 @@ internal fun ChatMenu(
             if (isDesktop) scope.launch { exported = media.saveOutcome(bytes, name) } else media.share(bytes, name)
         },
         onCopyId = { clipboard.setText(AnnotatedString(it.id)) },
+        onFind = onFind?.let { find -> { _: SessionSummary -> find() } },
         onUsage = { onUsage() },
         onProcesses = { onProcesses() },
         onCheckpoints = { onCheckpoints() },

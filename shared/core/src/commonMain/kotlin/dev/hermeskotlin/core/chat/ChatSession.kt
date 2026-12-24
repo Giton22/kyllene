@@ -3714,23 +3714,24 @@ class ChatSession(
 
     /**
      * Loads every older page, for what needs the whole transcript (counting rows to branch at). False when a page
-     * couldn't be read.
+     * couldn't be read. [quiet]: a page that couldn't be read puts no error over the chat (Find in chat's load, which
+     * shows what it found in what came).
      */
-    suspend fun loadAllHistory(): Boolean {
+    suspend fun loadAllHistory(quiet: Boolean = false): Boolean {
         // A saved copy says nothing of the rows before it; the gateway's transcript is needed first.
         if (_state.value.savedCopyAt != null) loadHistory()
         if (_state.value.savedCopyAt != null) {
-            _state.update { it.copy(error = "Couldn't read the whole conversation from Hermes. ${it.historyError.orEmpty()}".trim()) }
+            if (!quiet) _state.update { it.copy(error = "Couldn't read the whole conversation from Hermes. ${it.historyError.orEmpty()}".trim()) }
             return false
         }
         repeat(MAX_HISTORY_PAGES) {
             if (!_state.value.olderMessages) return true
-            if (!loadOlderPage(HISTORY_PAGE_MAX)) return false
+            if (!loadOlderPage(HISTORY_PAGE_MAX, quiet)) return false
         }
         return !_state.value.olderMessages
     }
 
-    private suspend fun loadOlderPage(limit: Int): Boolean {
+    private suspend fun loadOlderPage(limit: Int, quiet: Boolean = false): Boolean {
         val id = _state.value.storedSessionId ?: return false
         if (!_state.value.olderMessages) return true
         _state.update { it.copy(loadingOlder = true) }
@@ -3739,7 +3740,7 @@ class ChatSession(
                 // Counted back from the newest row, so it reads from just before the oldest one loaded.
                 val result = sessions.messages(gateway, id, limit = limit, profile = profile, offset = rows.size + olderSkew)
                 if (result !is ApiResult.Success) {
-                    _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
+                    if (!quiet) _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
                     return@withLock false
                 }
                 val page = result.value.messages
