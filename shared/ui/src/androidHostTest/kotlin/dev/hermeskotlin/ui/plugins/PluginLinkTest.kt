@@ -64,6 +64,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -201,7 +202,7 @@ class PluginLinkTest {
     fun authLoginBounceForcesNativeRenewAndOffersBrowserFallbackOnRepeat() {
         val opened = mutableListOf<String>()
         var closed = false
-        var refreshCalls = 0
+        val refreshCalls = AtomicInteger(0)
         val webView = showPage(
             uris = object : UriHandler {
                 override fun openUri(uri: String) { opened += uri }
@@ -212,7 +213,7 @@ class PluginLinkTest {
             onClose = { closed = true },
             handler = { req ->
                 if (req.url.encodedPath == "/auth/native/refresh") {
-                    refreshCalls++
+                    refreshCalls.incrementAndGet()
                     respond(
                         """{"access_token":"AT2","refresh_token":"RT2","expires_at":2000001000,"provider":"oidc"}""",
                         HttpStatusCode.OK,
@@ -228,9 +229,13 @@ class PluginLinkTest {
         val firstBounce = compose.runOnIdle {
             webView.webViewClient.shouldOverrideUrlLoading(webView, request("$GATEWAY/auth/login?provider=oidc&next=%2Fkanban"))
         }
-        compose.waitForIdle()
         assertTrue(firstBounce)
-        assertEquals(1, refreshCalls, "first /auth/login bounce must trigger forced native refresh")
+        // Ktor's MockEngine runs off the main thread, so wait for the forced refresh and cookie lending to complete.
+        compose.waitUntil(5_000) {
+            refreshCalls.get() == 1 &&
+                CookieManager.getInstance().getCookie("$GATEWAY/kanban")?.contains("AT2") == true
+        }
+        assertEquals(1, refreshCalls.get(), "first /auth/login bounce must trigger forced native refresh")
 
         // Second bounce inside recovery window transitions to error state with browser fallback button.
         val secondBounce = compose.runOnIdle {
@@ -247,7 +252,7 @@ class PluginLinkTest {
 
     @Test
     fun hashFragmentBounceWithAccessHeadersBouncesThroughBlankToResendHeaders() {
-        var refreshCalls = 0
+        val refreshCalls = AtomicInteger(0)
         val webView = showPage(
             uris = object : UriHandler {
                 override fun openUri(uri: String) = Unit
@@ -258,7 +263,7 @@ class PluginLinkTest {
             url = "$GATEWAY/kanban#/kanban",
             handler = { req ->
                 if (req.url.encodedPath == "/auth/native/refresh") {
-                    refreshCalls++
+                    refreshCalls.incrementAndGet()
                     respond(
                         """{"access_token":"AT2","refresh_token":"RT2","expires_at":2000001000,"provider":"oidc"}""",
                         HttpStatusCode.OK,
@@ -282,7 +287,7 @@ class PluginLinkTest {
             webView.webViewClient.shouldOverrideUrlLoading(webView, request("$GATEWAY/auth/login?provider=oidc"))
         }
         assertTrue(handled)
-        compose.waitUntil(5_000) { refreshCalls == 1 && shadow.lastLoadedUrl == "about:blank" }
+        compose.waitUntil(5_000) { refreshCalls.get() == 1 && shadow.lastLoadedUrl == "about:blank" }
 
         compose.runOnIdle {
             webView.webViewClient.onPageFinished(webView, "about:blank")
