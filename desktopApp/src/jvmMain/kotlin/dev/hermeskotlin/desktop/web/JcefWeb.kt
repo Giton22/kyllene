@@ -32,6 +32,10 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.auth.WebCookieJar
 import dev.hermeskotlin.core.auth.WebSession
+import dev.hermeskotlin.core.auth.isAuthPath
+import dev.hermeskotlin.core.auth.isGatewayApiPath
+import dev.hermeskotlin.core.auth.isLoginPath
+import dev.hermeskotlin.core.auth.sameGateway
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
@@ -88,6 +92,7 @@ import java.awt.Desktop
 import java.net.URI
 import java.util.Date
 import java.util.Vector
+import java.util.concurrent.atomic.AtomicLong
 
 /** Widgets and plugin pages in the Chromium the JetBrains Runtime carries; see [Jcef]. */
 internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: GatewayRepository) : DesktopWeb {
@@ -200,15 +205,11 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
             failed = value
             reportLoading(!value)
         }
-        val origin = remember(url) { parseUrl(url) }
-        val loginPath = remember(gateway) { (parseUrl(gateway)?.path ?: "").trimEnd('/') + "/login" }
-        fun ownPage(address: String?): Boolean {
-            val target = address?.let(::parseUrl) ?: return false
-            return origin != null && sameOrigin(target, origin)
-        }
-        // What the gateway needs beyond cookies (an access service's headers): on the page's own loads, as on the
-        // phone, and never on a request anywhere else.
-        var headers by remember(url) { mutableStateOf(emptyMap<String, String>()) }
+        fun ownPage(address: String?): Boolean = address != null && sameGateway(address, gateway)
+        // What the gateway needs beyond cookies (access headers and, for native browser sign-ins, Bearer auth):
+        // held behind a @Volatile reference because CEF reads it on its IO thread inside onBeforeResourceLoad.
+        val requestHeaders = remember(url, gateway) { GatewayRequestHeaders() }
+        val lastApiRefresh = remember(url, gateway) { AtomicLong(0L) }
         var lastRecovery by remember(url) { mutableLongStateOf(0L) }
         // A new client for another page: its handlers check against that page's gateway.
         val client = remember(cef, url) { cef.createClient() }
@@ -217,13 +218,16 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
         suspend fun lend(fresh: Boolean): WebSession {
             val session = unlessFailed { cookies.sessionFor(url, gateway) } ?: WebSession(emptyList(), emptyMap(), null)
             currentCoroutineContext().ensureActive()
-            headers = session.headers
-            CefCookieManager.getGlobalManager().put(url, session.cookies, fresh)
+            requestHeaders.current = HeaderSnapshot(session.headers, session.bearerToken)
+            val cookiesToLend = cookiesForJcef(session)
+            if (fresh || cookiesToLend.isNotEmpty()) {
+                CefCookieManager.getGlobalManager().put(url, cookiesToLend, fresh)
+            }
             return session
         }
 
         suspend fun renewAndReload(target: String) {
-            unlessFailed { cookies.renew(gateway, url) }
+            unlessFailed { cookies.renew(gateway, url, force = true) }
             lend(fresh = false)
             page.browser.loadURL(target)
         }
@@ -240,6 +244,19 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
             scope.launch { renewAndReload(url) }
         }
 
+        // When a same-gateway /api/ call returns 401 on a Bearer session, refresh in place with a bounded cooldown
+        // so subresource calls recover even if the plugin swallows the 401 without navigating to /login.
+        fun recoverApiUnauthorized() {
+            val now = System.currentTimeMillis()
+            val prev = lastApiRefresh.get()
+            if (now - prev < RECOVERY_WINDOW_MS) return
+            if (!lastApiRefresh.compareAndSet(prev, now)) return
+            scope.launch {
+                unlessFailed { cookies.renew(gateway, url, force = true) }
+                lend(fresh = false)
+            }
+        }
+
         DisposableEffect(client) {
             client.addRequestHandler(object : CefRequestHandlerAdapter() {
                 override fun onBeforeBrowse(browser: CefBrowser, frame: CefFrame, request: CefRequest, userGesture: Boolean, isRedirect: Boolean): Boolean {
@@ -248,8 +265,8 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
                     if (!frame.isMain) return false
                     if (request.url == "about:blank") return false
                     val target = parseUrl(request.url) ?: return true
-                    if (origin != null && sameOrigin(target, origin)) {
-                        if (target.path != loginPath) return false
+                    if (sameGateway(request.url, gateway)) {
+                        if (!shouldRecoverBrowse(request.url, gateway)) return false
                         scope.launch { recover() }
                         return true
                     }
@@ -269,17 +286,16 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
                     requestInitiator: String?, disableDefaultHandling: BoolRef,
                 ): CefResourceRequestHandler = object : CefResourceRequestHandlerAdapter() {
                     override fun onBeforeResourceLoad(browser: CefBrowser, frame: CefFrame, request: CefRequest): Boolean {
-                        val target = parseUrl(request.url)
-                        val own = target != null && origin != null && sameOrigin(target, origin)
-                        if (own) {
-                            headers.forEach { (name, value) -> request.setHeaderByName(name, value, true) }
-                        } else if (headers.isNotEmpty()) {
-                            // A redirect keeps the headers it started with: off the gateway, they come off.
+                        val snapshot = requestHeaders.current
+                        val plan = planGatewayHeaders(request.url, gateway, snapshot.accessHeaders, snapshot.bearerToken)
+                        if (plan.strip.isNotEmpty()) {
+                            // A redirect keeps the headers it started with: off the gateway or onto /auth/*, they come off.
                             val all = HashMap<String, String>().also { request.getHeaderMap(it) }
-                            if (all.keys.removeAll { name -> headers.keys.any { it.equals(name, ignoreCase = true) } }) {
+                            if (all.keys.removeAll { name -> plan.strip.any { it.equals(name, ignoreCase = true) } }) {
                                 request.setHeaderMap(all)
                             }
                         }
+                        plan.set.forEach { (name, value) -> request.setHeaderByName(name, value, true) }
                         return false
                     }
 
@@ -287,6 +303,10 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
                         // The gateway refusing the page (signed out, plugin gone) is a failure, not a JSON body to show.
                         if (frame.isMain && request.resourceType == CefRequest.ResourceType.RT_MAIN_FRAME && response.status >= 400) {
                             scope.launch { fail(true) }
+                            return false
+                        }
+                        if (response.status == 401 && requestHeaders.current.bearerToken != null && isGatewayApiPath(request.url, gateway)) {
+                            recoverApiUnauthorized()
                         }
                         return false
                     }
@@ -326,16 +346,21 @@ internal class JcefWeb(private val cookies: WebCookieJar, private val gateways: 
             }
         }
         LaunchedEffect(url) {
-            // The jar first, so the first navigation already carries the session.
+            // The jar and request headers first, so the first navigation already carries the session.
             var session = lend(fresh = true)
             page.browser.loadURL(url)
-            // Keep the lent token current: once it lapses, the app renews its own session and lends the new one.
+            // Keep the lent token current: native bearer tokens refresh proactively before expiry so subresource
+            // calls do not bounce; cookie sessions renew once the access cookie lapses.
             while (true) {
                 val expiresAt = session.expiresAt ?: break
-                delay((expiresAt - System.currentTimeMillis()).coerceAtLeast(0) + RENEW_AFTER_MS)
-                unlessFailed { cookies.renew(gateway, url) }
-                session = lend(fresh = false)
-                if ((session.expiresAt ?: 0) <= expiresAt) delay(RENEW_RETRY_MS)
+                val isBearer = session.bearerToken != null
+                val renewAt = if (isBearer) expiresAt - BEARER_RENEW_BEFORE_MS else expiresAt + RENEW_AFTER_MS
+                delay((renewAt - System.currentTimeMillis()).coerceAtLeast(0))
+                unlessFailed { cookies.renew(gateway, url, force = isBearer) }
+                val next = lend(fresh = false)
+                val advanced = (next.expiresAt ?: 0) > expiresAt || (isBearer && next.bearerToken != session.bearerToken)
+                session = next
+                if (!advanced) delay(RENEW_RETRY_MS)
             }
         }
         Box(Modifier.fillMaxSize()) {
@@ -388,10 +413,64 @@ private const val PLUGIN_ONLY = """(function () {
 
 /** Past the lent token's expiry, so the app's own jar has dropped it too and the next call renews. */
 private const val RENEW_AFTER_MS = 2_000L
+/** Refresh native bearer tokens ahead of expiry so subresource fetches never hit 401. */
+private const val BEARER_RENEW_BEFORE_MS = 60_000L
 private const val RENEW_RETRY_MS = 60_000L
 
 /** A second trip to the sign-in this soon after a renewal means the renewal didn't take. */
 private const val RECOVERY_WINDOW_MS = 30_000L
+
+internal const val AUTHORIZATION_HEADER = "Authorization"
+
+private data class HeaderSnapshot(
+    val accessHeaders: Map<String, String> = emptyMap(),
+    val bearerToken: String? = null,
+)
+
+private class GatewayRequestHeaders {
+    @Volatile
+    var current: HeaderSnapshot = HeaderSnapshot()
+}
+
+internal data class HeaderPlan(
+    val set: Map<String, String>,
+    val strip: Set<String>,
+)
+
+/**
+ * Computes which headers JCEF must attach or strip for [targetUrl] against [gatewayUrl].
+ * Access headers stay scoped to [sameGateway]; `Authorization: Bearer` additionally excludes `/auth/...` and `/login`
+ * and is unconditionally stripped on any off-gateway or auth redirect.
+ */
+internal fun planGatewayHeaders(
+    targetUrl: String,
+    gatewayUrl: String,
+    accessHeaders: Map<String, String>,
+    bearerToken: String?,
+): HeaderPlan {
+    if (!sameGateway(targetUrl, gatewayUrl)) {
+        return HeaderPlan(
+            set = emptyMap(),
+            strip = accessHeaders.keys + AUTHORIZATION_HEADER,
+        )
+    }
+    if (isAuthPath(targetUrl, gatewayUrl) || isLoginPath(targetUrl, gatewayUrl)) {
+        return HeaderPlan(
+            set = accessHeaders,
+            strip = setOf(AUTHORIZATION_HEADER),
+        )
+    }
+    val toSet = if (bearerToken != null) accessHeaders + (AUTHORIZATION_HEADER to "Bearer $bearerToken") else accessHeaders
+    return HeaderPlan(set = toSet, strip = emptySet())
+}
+
+/** Native bearer sessions authenticate via `Authorization` in JCEF instead of lending browser cookies. */
+internal fun cookiesForJcef(session: WebSession): List<String> =
+    if (session.bearerToken != null) emptyList() else session.cookies
+
+/** True when a main-frame navigation on [gatewayUrl] bounced to its sign-in route (`/login` or `/auth/login`). */
+internal fun shouldRecoverBrowse(targetUrl: String, gatewayUrl: String): Boolean =
+    isLoginPath(targetUrl, gatewayUrl)
 
 /**
  * An inline page's client: the only thing it loads is [document] at [pageUrl]; anything else, from the network to

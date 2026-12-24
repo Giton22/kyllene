@@ -154,6 +154,36 @@ When `hermes gateway` hosts the dashboard itself (the Webapp listener, `gateway/
 - `groups.attachment.upload` is in the legacy dispatch only from v0.22.6. The authority serves it on every tag it
   exists on.
 
+### Webapp cookie binding, Bearer auth, and plugin routing (v0.22.7 to v1.1.0)
+
+- **Gateway-suffixed cookies and sign-in binding:** When `app.state.ui_surface == "webapp"` and `auth_required == True`,
+  `hermes_cli/webapp_sign_in.py` appends `_<16hex>` (a digest of `HERMES_HOME`) to every auth cookie
+  (`hermes_session_at_<gw>`, `hermes_session_rt_<gw>`, `hermes_session_provider_<gw>`) and requires an HMAC-bound
+  `hermes_webapp_signin_<gw>` cookie on cookie-authenticated requests. Password sign-in sets all four; native RFC 8252
+  sign-in never receives `hermes_webapp_signin_<gw>`, so lending bare cookies into a WebView fails with `302 /auth/login`
+  (single-provider auto-SSO) or `302 /login` on HTML routes and `401` (`no_cookie` or `signed_out`) on `/api/*`.
+- **Bearer auth works everywhere:** `Authorization: Bearer <native_token>` short-circuits before the cookie and CSRF
+  gates (`hermes_cli/dashboard_auth/middleware.py`) across v0.22.0 to v1.1.0 on both Webapp and standalone dashboard:
+  HTML plugin routes, `/api/plugins/*` REST routes, `POST /api/webapp/socket-ticket` (Webapp plugin WS), and
+  `POST /api/auth/ws-ticket` (standalone dashboard WS).
+- **HashRouter and `defaultEnabled: false`:** Standalone `hermes dashboard` uses `BrowserRouter` (`/kanban`), while
+  Webapp (`apps/desktop/dist-webapp`) uses `HashRouter` (`#/kanban`), ships bundled Kanban with `defaultEnabled: false`
+  gated by local browser `localStorage` (`hermes.desktop.pluginDecisions.v2`), and does not load standalone
+  `/dashboard-plugins/*` bundles.
+- **Kyllene behavior:**
+  - `PersistentCookiesStorage.webCookies` excludes both bare and `_<gw>` `hermes_session_rt` cookies while still lending
+    `hermes_session_at_<gw>`, `hermes_session_provider_<gw>`, and `hermes_webapp_signin_<gw>` for password sessions.
+  - Plugin URLs append `#<relativePath>` (e.g. `/hermes/kanban#/kanban`) when no hash is present so `HashRouter` routes
+    to the plugin while `BrowserRouter` ignores the hash.
+  - **Desktop (JCEF):** Native-token sessions send `Authorization: Bearer` via a volatile header map on `sameGateway`
+    non-`/auth/*` requests without lending native cookies, strip `Authorization` on `/auth/*` or off-gateway redirects,
+    refresh proactively before expiry, and recover on `/login`, `/auth/login`, or `/api/*` 401.
+  - **Android:** Standalone `hermes dashboard` (`session_authority == false`) keeps in-app WebView cookie lending
+    (including HTTPS `__Host-` / `__Secure-` cookies) and password sessions stay in-app on both surfaces. Native-token
+    opens on Webapp (`session_authority == true`) hand off directly to the browser (`LocalUriHandler`) instead of
+    bouncing in WebView, and WebView login-bounce recovery handles both `/login` and `/auth/login` with an Open link
+    fallback on repeat failure.
+
 ## 2. Gateway API server (later / "lite" mode)
 
 All routes (`gateway/platforms/api_server.py:1749`, `api_server_runs.py:236`); `/p/<profile>/...` prefix

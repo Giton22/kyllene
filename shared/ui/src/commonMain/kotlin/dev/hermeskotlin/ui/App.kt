@@ -102,6 +102,7 @@ import dev.hermeskotlin.ui.settings.AppLockCover
 import dev.hermeskotlin.ui.settings.PhoneQuestion
 import dev.hermeskotlin.ui.settings.PhoneQuestionDialog
 import dev.hermeskotlin.ui.settings.SettingsScreen
+import dev.hermeskotlin.core.auth.pluginPageUrl
 import dev.hermeskotlin.ui.plugins.PluginWebView
 import dev.hermeskotlin.ui.signin.SignInScreen
 import dev.hermeskotlin.ui.update.LocalSupportOffer
@@ -936,7 +937,7 @@ private fun Home(
                 onOpenPlugin = { plugin ->
                     // The page lives on the gateway the app is signed in to; view it there.
                     plugin.openPath?.let { path ->
-                        pluginUrl = route.gateway.gatewayUrl.resolve(path)
+                        pluginUrl = pluginPageUrl(route.gateway.gatewayUrl, path)
                         pluginLabel = plugin.label
                     }
                 },

@@ -1,6 +1,5 @@
 package dev.hermeskotlin.ui.plugins
 
-import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -39,12 +38,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.composables.icons.lucide.ExternalLink
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.auth.WebCookieJar
 import dev.hermeskotlin.core.auth.WebSession
+import dev.hermeskotlin.core.auth.isLoginPath
+import dev.hermeskotlin.core.auth.sameGateway
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.colors
@@ -57,6 +62,7 @@ import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.chat.BarButton
 import dev.hermeskotlin.ui.resources.Res
+import dev.hermeskotlin.ui.resources.app_open_link
 import dev.hermeskotlin.ui.resources.app_try_again
 import dev.hermeskotlin.ui.resources.plugins_close_page
 import dev.hermeskotlin.ui.resources.plugins_page_failed
@@ -68,26 +74,63 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.currentKoinScope
 import org.koin.compose.koinInject
 
 /**
  * The plugin page in a WebView: the gateway's own HTML and JS for it, loaded at the gateway's origin.
  * The app lends the view its access token before the first request ([WebCookieJar]), so the gateway sees
- * the same signed-in session every other call carries, and lends a fresh one each time it renews. No
- * chrome beyond close — the page is the page.
+ * the same signed-in session every other call carries, and lends a fresh one each time it renews.
+ *
+ * When connected with a native RFC 8252 token to a gateway-hosted Hermes Webapp (`session_authority: true`),
+ * WebView cannot send `Authorization: Bearer` on subresource/POST calls and Hermes Webapp refuses bare
+ * cookies without its server-bound `hermes_webapp_signin_<gw>` cookie. Those opens hand off directly to
+ * the browser via [LocalUriHandler] and close cleanly instead of bouncing to sign-in.
  */
 @Composable
 actual fun PluginWebView(url: String, gateway: String, title: String, onClose: () -> Unit) {
     val cookies = koinInject<WebCookieJar>()
+    val koinScope = currentKoinScope()
+    val connection = remember(koinScope) { koinScope.getOrNull<GatewayConnection>() }
+    val links by rememberUpdatedState(LocalUriHandler.current)
+    val close by rememberUpdatedState(onClose)
+
+    var initialSession by remember(url, gateway) { mutableStateOf<WebSession?>(null) }
+    LaunchedEffect(url, gateway) {
+        val session = unlessFailed { cookies.sessionFor(url, gateway) } ?: WebSession(emptyList(), emptyMap(), null)
+        currentCoroutineContext().ensureActive()
+        if (shouldHandOffToBrowser(session, isWebappGateway(connection?.state?.value, gateway))) {
+            runCatching { links.openUri(url) }
+            close()
+            return@LaunchedEffect
+        }
+        initialSession = session
+    }
+
+    val ready = initialSession
+    if (ready != null) {
+        InAppPluginWebView(url, gateway, title, cookies, ready, onClose)
+    }
+}
+
+@Composable
+private fun InAppPluginWebView(
+    url: String,
+    gateway: String,
+    title: String,
+    cookies: WebCookieJar,
+    initialSession: WebSession,
+    onClose: () -> Unit,
+) {
     val context = LocalContext.current
     // Links off the gateway open like every other web link in the app: in its browser (a Custom Tab).
     val links by rememberUpdatedState(LocalUriHandler.current)
+    val close by rememberUpdatedState(onClose)
     val scope = rememberCoroutineScope()
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     // What the first load sent beyond cookies; a retry sends it again, as a plain reload wouldn't.
-    var headers by remember { mutableStateOf(emptyMap<String, String>()) }
-    val loginPath = remember(gateway) { (Uri.parse(gateway).path ?: "").trimEnd('/') + "/login" }
+    var headers by remember { mutableStateOf(initialSession.headers) }
 
     /** Puts the app's current sign-in in the view's jar; [fresh] first drops whatever the jar held. */
     suspend fun lend(fresh: Boolean): WebSession {
@@ -99,9 +142,9 @@ actual fun PluginWebView(url: String, gateway: String, title: String, onClose: (
         return session
     }
 
-    /** Renews the app's session (only if it lapsed), then lends it and opens [target] again. */
+    /** Renews the app's session (forced on bounce/retry), then lends it and opens [target] again. */
     suspend fun renewAndReload(webView: WebView, target: String) {
-        unlessFailed { cookies.renew(gateway, url) }
+        unlessFailed { cookies.renew(gateway, url, force = true) }
         lend(fresh = false)
         webView.loadUrl(target, headers)
     }
@@ -132,8 +175,9 @@ actual fun PluginWebView(url: String, gateway: String, title: String, onClose: (
                     // The gateway's own pages stay here; anywhere else is the app's browser's to show, not
                     // a page passed off under this plugin's title. Embeds (iframes) load where they are.
                     if (!request.isForMainFrame) return false
-                    if (sameOrigin(request.url, Uri.parse(url))) {
-                        if (request.url.path != loginPath) return false
+                    val target = request.url.toString()
+                    if (sameGateway(target, gateway)) {
+                        if (!isLoginPath(target, gateway)) return false
                         recover(view)
                         return true
                     }
@@ -143,7 +187,7 @@ actual fun PluginWebView(url: String, gateway: String, title: String, onClose: (
                         failed = true
                         return true
                     }
-                    runCatching { links.openUri(request.url.toString()) }
+                    runCatching { links.openUri(target) }
                     return true
                 }
 
@@ -171,17 +215,23 @@ actual fun PluginWebView(url: String, gateway: String, title: String, onClose: (
     }
     LaunchedEffect(url) {
         // The jar first, so the first navigation already carries the session.
-        var session = lend(fresh = true)
+        var session = initialSession
+        headers = session.headers
+        CookieManager.getInstance().put(url, session.cookies, fresh = true)
         webView.loadUrl(url, headers)
-        // Keep the borrowed token current: once it lapses, the app renews its own session and lends the
-        // new token, before the page needs it again.
+        // Keep the borrowed token current: once it lapses (or ahead of expiry for native tokens),
+        // the app renews its own session and lends the new token before the page needs it again.
         while (true) {
             val expiresAt = session.expiresAt ?: break
-            delay((expiresAt - System.currentTimeMillis()).coerceAtLeast(0) + RENEW_AFTER_MS)
-            unlessFailed { cookies.renew(gateway, url) }
-            session = lend(fresh = false)
+            val isBearer = session.bearerToken != null
+            val renewAt = if (isBearer) expiresAt - BEARER_RENEW_BEFORE_MS else expiresAt + RENEW_AFTER_MS
+            delay((renewAt - System.currentTimeMillis()).coerceAtLeast(0))
+            unlessFailed { cookies.renew(gateway, url, force = isBearer) }
+            val next = lend(fresh = false)
+            val advanced = (next.expiresAt ?: 0) > expiresAt || (isBearer && next.bearerToken != session.bearerToken)
+            session = next
             // Not renewed (offline, or signed out): try again in a while rather than at once.
-            if ((session.expiresAt ?: 0) <= expiresAt) delay(RENEW_RETRY_MS)
+            if (!advanced) delay(RENEW_RETRY_MS)
         }
     }
     DisposableEffect(webView) {
@@ -231,14 +281,39 @@ actual fun PluginWebView(url: String, gateway: String, title: String, onClose: (
                         val target = webView.url?.takeUnless { it == "about:blank" } ?: url
                         scope.launch { renewAndReload(webView, target) }
                     }, variant = ButtonVariant.Secondary)
+                    Button(
+                        stringResource(Res.string.app_open_link),
+                        onClick = {
+                            runCatching { links.openUri(url) }
+                            close()
+                        },
+                        variant = ButtonVariant.Secondary,
+                        leadingIcon = Lucide.ExternalLink,
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * True when [state] is a live connection to [gateway] with `session_authority: true` (gateway-hosted Webapp).
+ * Standalone `hermes dashboard` never sets `session_authority` and keeps in-app cookie lending (PR #460).
+ */
+internal fun isWebappGateway(state: ConnectionState?, gateway: String): Boolean {
+    val connected = state as? ConnectionState.Connected ?: return false
+    val parsed = GatewayUrl.parseOrNull(gateway) ?: return false
+    return connected.gateway == parsed && connected.client.sessionAuthority
+}
+
+/** True when Android should open the plugin URL in the browser instead of bouncing inside WebView. */
+internal fun shouldHandOffToBrowser(session: WebSession, isWebapp: Boolean): Boolean =
+    session.bearerToken != null && isWebapp
+
 /** Past the lent token's expiry, so the app's own jar has dropped it too and the next call renews. */
 private const val RENEW_AFTER_MS = 2_000L
+/** Refresh native tokens ahead of expiry before lending the fresh access cookie. */
+private const val BEARER_RENEW_BEFORE_MS = 60_000L
 private const val RENEW_RETRY_MS = 60_000L
 /** A second trip to the sign-in this soon after a renewal means the renewal didn't take. */
 private const val RECOVERY_WINDOW_MS = 30_000L
@@ -259,15 +334,3 @@ private suspend fun CookieManager.put(url: String, values: List<String>, fresh: 
     values.forEach { value -> suspendCancellableCoroutine { done -> setCookie(url, value) { done.resume(Unit) } } }
     flush()
 }
-
-/** Same scheme, host and port: the gateway's origin, which the page may move around in. */
-private fun sameOrigin(a: Uri, b: Uri): Boolean =
-    a.scheme.equals(b.scheme, ignoreCase = true) && a.host.equals(b.host, ignoreCase = true) && a.effectivePort == b.effectivePort
-
-/** The port, with the scheme's default filled in: `https://host` and `https://host:443` are one origin. */
-private val Uri.effectivePort: Int
-    get() = port.takeIf { it != -1 } ?: when (scheme?.lowercase()) {
-        "https" -> 443
-        "http" -> 80
-        else -> -1
-    }

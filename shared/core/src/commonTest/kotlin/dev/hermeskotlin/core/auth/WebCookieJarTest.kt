@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WebCookieJarTest {
@@ -167,5 +169,129 @@ class WebCookieJarTest {
         now += 601_000
         coroutineScope { repeat(3) { launch { jar.renew(gateway, page) } } }
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun aBrowserSignInExposesBearerTokenWhileKeepingStandaloneCookies() = runTest {
+        tokens.set(GatewayUrl.parse(gateway), NativeSession("AT1", "RT1", expiresAt = 1_900_000_000, provider = "oidc"))
+
+        val session = jar().sessionFor(page, gateway)
+
+        assertEquals("AT1", session.bearerToken)
+        assertEquals(
+            listOf("__Host-hermes_session_at=AT1; Path=/; Secure; HttpOnly", "__Host-hermes_session_provider=oidc; Path=/; Secure; HttpOnly"),
+            session.cookies,
+        )
+        assertEquals(1_900_000_000_000, session.expiresAt)
+    }
+
+    @Test
+    fun aCookieSessionHasNoBearerToken() = runTest {
+        cookies.addCookie(Url(gateway), Cookie("__Host-hermes_session_at", "at", maxAge = 600, path = "/", secure = true, httpOnly = true))
+
+        val session = jar().sessionFor(page, gateway)
+
+        assertNull(session.bearerToken)
+    }
+
+    @Test
+    fun forcedRenewRefreshesNativeTokenEvenBeforeLocalExpiryAndDeduplicatesConcurrentCalls() = runTest {
+        tokens.set(GatewayUrl.parse(gateway), NativeSession("AT1", "RT1", expiresAt = (now + 600_000) / 1000, provider = "oidc"))
+        var refreshCalls = 0
+        val jar = jar { request ->
+            assertEquals("/auth/native/refresh", request.url.encodedPath)
+            refreshCalls++
+            respond(
+                """{"access_token":"AT2","refresh_token":"RT2","expires_at":${(now + 1_200_000) / 1000},"provider":"oidc"}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType to listOf("application/json")),
+            )
+        }
+
+        // Without force, a still-valid token is not refreshed.
+        jar.renew(gateway, page)
+        assertEquals(0, refreshCalls)
+
+        // With force = true, concurrent callers serialize and refresh once.
+        coroutineScope { repeat(3) { launch { jar.renew(gateway, page, force = true) } } }
+        assertEquals(1, refreshCalls)
+
+        val updated = jar.sessionFor(page, gateway)
+        assertEquals("AT2", updated.bearerToken)
+        assertEquals(((now + 1_200_000) / 1000) * 1000, updated.expiresAt)
+    }
+
+    @Test
+    fun sameGatewayChecksOriginAndMountPrefix() {
+        val root = "https://Hermes.example.ts.net"
+        assertTrue(sameGateway("https://hermes.example.ts.net:443/kanban", root))
+        assertTrue(sameGateway("https://hermes.example.ts.net/kanban?filter={a|b}#top", root))
+        assertFalse(sameGateway("http://hermes.example.ts.net/kanban", root))
+        assertFalse(sameGateway("https://hermes.example.ts.net:8443/kanban", root))
+        assertFalse(sameGateway("https://other.example.ts.net/kanban", root))
+        assertFalse(sameGateway("about:blank", root))
+
+        val mounted = "https://hermes.example.ts.net/hermes"
+        assertTrue(sameGateway("https://hermes.example.ts.net/hermes", mounted))
+        assertTrue(sameGateway("https://hermes.example.ts.net/hermes/", mounted))
+        assertTrue(sameGateway("https://hermes.example.ts.net/hermes/kanban", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes2", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes2/kanban", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/other", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes/../other", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes/%2e%2e/other", mounted))
+        assertFalse(sameGateway("https://hermes.example.ts.net/hermes/%2e%2e%2fother", mounted))
+    }
+
+    @Test
+    fun authAndLoginPathHelpersMatchRootAndPrefixedGateways() {
+        val root = "https://hermes.example.ts.net"
+        assertTrue(isAuthPath("$root/auth", root))
+        assertTrue(isAuthPath("$root/auth/login?provider=stub&next=%2Fkanban", root))
+        assertTrue(isAuthPath("$root/auth/callback?code=1", root))
+        assertFalse(isAuthPath("$root/api/auth/me", root))
+        assertFalse(isAuthPath("$root/authorize", root))
+        assertFalse(isAuthPath("$root/login", root))
+
+        assertTrue(isLoginPath("$root/login?next=%2Fkanban", root))
+        assertTrue(isLoginPath("$root/auth/login?provider=stub&next=%2Fkanban", root))
+        assertFalse(isLoginPath("$root/auth/callback", root))
+        assertFalse(isLoginPath("$root/kanban", root))
+
+        val mounted = "https://hermes.example.ts.net/hermes"
+        assertTrue(isAuthPath("$mounted/auth/login?provider=stub", mounted))
+        assertFalse(isAuthPath("$mounted/api/auth/ws-ticket", mounted))
+        assertTrue(isLoginPath("$mounted/login", mounted))
+        assertTrue(isLoginPath("$mounted/auth/login?provider=stub", mounted))
+        assertFalse(isLoginPath("https://hermes.example.ts.net/login", mounted))
+        assertFalse(isLoginPath("https://hermes.example.ts.net/other/auth/login", mounted))
+
+        assertTrue(isGatewayApiPath("$mounted/api/plugins/kanban/board", mounted))
+        assertFalse(isGatewayApiPath("https://hermes.example.ts.net/api/plugins/kanban/board", mounted))
+        assertFalse(isGatewayApiPath("$mounted/kanban", mounted))
+    }
+
+    @Test
+    fun pluginPageUrlAppendsRelativeHashForHashRouterCompatibility() {
+        assertEquals(
+            "https://hermes.example.ts.net/kanban#/kanban",
+            pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net"), "/kanban"),
+        )
+        assertEquals(
+            "https://hermes.example.ts.net/kanban#/kanban",
+            pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net"), "kanban"),
+        )
+        assertEquals(
+            "https://hermes.example.ts.net/hermes/kanban#/kanban",
+            pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net/hermes"), "/kanban"),
+        )
+        assertEquals(
+            "https://hermes.example.ts.net/hermes/kanban?view=compact#/kanban?view=compact",
+            pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net/hermes"), "/kanban?view=compact"),
+        )
+        assertEquals(
+            "https://hermes.example.ts.net/hermes/kanban#existing",
+            pluginPageUrl(GatewayUrl.parse("https://hermes.example.ts.net/hermes"), "/kanban#existing"),
+        )
     }
 }

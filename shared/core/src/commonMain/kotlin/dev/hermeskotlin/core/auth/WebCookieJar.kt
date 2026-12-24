@@ -6,6 +6,7 @@ import dev.hermeskotlin.core.gateway.CF_ACCESS_CLIENT_SECRET
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN
 import dev.hermeskotlin.core.gateway.PANGOLIN_ACCESS_TOKEN_ID
+import io.ktor.http.URLProtocol
 import io.ktor.http.Url
 import io.ktor.http.isSecure
 import io.ktor.util.date.getTimeMillis
@@ -20,6 +21,8 @@ data class WebSession(
     val headers: Map<String, String>,
     /** When the lent access token lapses, in epoch ms; the app renews and lends a fresh one then. Null when unknown. */
     val expiresAt: Long?,
+    /** Native RFC 8252 access token for gateways signed in via browser PKCE; null for cookie sessions. */
+    val bearerToken: String? = null,
 )
 
 /**
@@ -49,26 +52,44 @@ class WebCookieJar(
         val native = tokens.forRequest(parsed)
         if (native != null) {
             val mount = runCatching { Url(GatewayUrl.parse(gateway).value).encodedPath.trimEnd('/') }.getOrDefault("")
-            return WebSession(nativeCookies(parsed, mount, native), accessHeaders(parsed), native.expiresAt.takeIf { it > 0 }?.times(1000))
+            return WebSession(
+                cookies = nativeCookies(parsed, mount, native),
+                headers = accessHeaders(parsed),
+                expiresAt = native.expiresAt.takeIf { it > 0 }?.times(1000),
+                bearerToken = native.accessToken,
+            )
         }
         val cookies = storage.webCookies(url)
         return WebSession(cookies.values, accessHeaders(parsed), cookies.accessExpiresAt)
     }
 
     /**
-     * Renews the app's session with [gateway] once its access token has lapsed: any signed-in call does,
-     * the app's client renewing on the way (the gateway rotates a cookie session itself, the bearer plugin
-     * a browser sign-in). Afterwards [sessionFor] lends the new token for [page].
+     * Renews the app's session with [gateway] once its access token has lapsed (or immediately when [force] is true,
+     * such as after a 401, a login bounce, or proactive pre-expiry renewal). Native bearer sessions refresh directly
+     * through `/auth/native/refresh` under the shared per-gateway lock; cookie sessions hit `/api/auth/me` so the
+     * gateway rotates the cookie session. Afterwards [sessionFor] lends the new token for [page].
      *
-     * One renewal at a time, and none while the token is still good: the page's timer, its trip to the
-     * sign-in and Try again all land at the same moment, and two renewals carrying one refresh token would
-     * replay it.
+     * One renewal at a time, and none while the token is still good (unless [force] is set): the page's timer, its
+     * trip to the sign-in and Try again all land at the same moment, and two renewals carrying one refresh token
+     * would replay it.
      */
-    suspend fun renew(gateway: String, page: String) = renewing.withLock {
-        val expiresAt = sessionFor(page, gateway).expiresAt
-        if (expiresAt != null && expiresAt > clock()) return@withLock
-        val url = runCatching { GatewayUrl.parse(gateway) }.getOrNull() ?: return@withLock
-        auth.me(url)
+    suspend fun renew(gateway: String, page: String, force: Boolean = false) {
+        val url = runCatching { GatewayUrl.parse(gateway) }.getOrNull() ?: return
+        val before = sessionFor(page, gateway)
+        val beforeNative = tokens.get(url)
+        renewing.withLock {
+            val current = sessionFor(page, gateway)
+            if (beforeNative != null) {
+                val currentNative = tokens.get(url) ?: return@withLock
+                if (currentNative.accessToken != beforeNative.accessToken) return@withLock
+                if (!force && current.expiresAt != null && current.expiresAt > clock()) return@withLock
+                auth.refreshNative(url, currentNative, clock)
+                return@withLock
+            }
+            if (current.cookies != before.cookies && current.cookies.isNotEmpty()) return@withLock
+            if (!force && current.expiresAt != null && current.expiresAt > clock()) return@withLock
+            auth.me(url)
+        }
     }
 
     private val renewing = Mutex()
@@ -110,4 +131,83 @@ class WebCookieJar(
             }
         }
     }
+}
+
+/**
+ * True when [target] is an http(s) URL on [gateway]'s exact scheme, host, effective port, and path-prefix mount.
+ * For example, a gateway at `https://host/hermes` matches `https://host/hermes` and `https://host/hermes/kanban`,
+ * but not `https://host/hermes2`, `https://host/other`, or path traversal out of `/hermes`.
+ */
+fun sameGateway(target: String, gateway: String): Boolean = relativeGatewayPath(target, gateway) != null
+
+/** True when [target] is on [gateway] and points at an `/auth` or `/auth/...` route (never `/api/auth/...`). */
+fun isAuthPath(target: String, gateway: String): Boolean {
+    val rel = relativeGatewayPath(target, gateway) ?: return false
+    return rel == "/auth" || rel.startsWith("/auth/")
+}
+
+/** True when [target] is on [gateway] and points at its sign-in bounce route (`/login` or `/auth/login`). */
+fun isLoginPath(target: String, gateway: String): Boolean {
+    val rel = relativeGatewayPath(target, gateway)?.trimEnd('/') ?: return false
+    return rel == "/login" || rel == "/auth/login"
+}
+
+/** True when [target] is on [gateway] and points at an `/api` or `/api/...` route. */
+fun isGatewayApiPath(target: String, gateway: String): Boolean {
+    val rel = relativeGatewayPath(target, gateway) ?: return false
+    return rel == "/api" || rel.startsWith("/api/")
+}
+
+/**
+ * Resolves a dashboard plugin's [openPath] against [gateway], appending `#<relativePath>` when [openPath] has no
+ * fragment yet. Standalone `BrowserRouter` ignores the hash while Hermes Webapp's `HashRouter` navigates directly
+ * to the plugin route instead of falling through to chat. Under a path-prefixed mount (`/hermes`), the hash stays
+ * relative (`#/kanban`, not `#/hermes/kanban`).
+ */
+fun pluginPageUrl(gateway: GatewayUrl, openPath: String): String {
+    val resolved = gateway.resolve(openPath)
+    if ('#' in openPath) return resolved
+    val relative = "/" + openPath.trimStart('/')
+    return "$resolved#$relative"
+}
+
+private fun relativeGatewayPath(target: String, gateway: String): String? {
+    val gatewayUrl = GatewayUrl.parseOrNull(gateway)?.let { runCatching { Url(it.value) }.getOrNull() } ?: return null
+    val stripped = target.trim().substringBefore('#').substringBefore('?')
+    if (!stripped.startsWith("http://", ignoreCase = true) && !stripped.startsWith("https://", ignoreCase = true)) {
+        return null
+    }
+    val targetUrl = runCatching { Url(stripped) }.getOrNull() ?: return null
+    if (targetUrl.protocol != URLProtocol.HTTP && targetUrl.protocol != URLProtocol.HTTPS) return null
+    if (targetUrl.protocol != gatewayUrl.protocol) return null
+    if (normalizeHost(targetUrl.host) != normalizeHost(gatewayUrl.host)) return null
+    if (targetUrl.port != gatewayUrl.port) return null
+
+    val prefix = normalizePath(gatewayUrl.encodedPath).trimEnd('/')
+    val path = normalizePath(targetUrl.encodedPath)
+    if (prefix.isEmpty()) return path
+    return when {
+        path == prefix -> "/"
+        path.startsWith("$prefix/") -> path.removePrefix(prefix)
+        else -> null
+    }
+}
+
+private fun normalizeHost(host: String): String = host.lowercase().trim('[', ']').trimEnd('.')
+
+private fun normalizePath(raw: String): String {
+    val unescapedSlashes = raw.replace("%2f", "/", ignoreCase = true)
+    val hadTrailingSlash = unescapedSlashes.endsWith("/") && unescapedSlashes.length > 1
+    val segments = ArrayDeque<String>()
+    for (part in unescapedSlashes.split('/')) {
+        val decodedDot = part.replace("%2e", ".", ignoreCase = true)
+        when {
+            part.isEmpty() || decodedDot == "." -> Unit
+            decodedDot == ".." -> if (segments.isNotEmpty()) segments.removeLast()
+            else -> segments.addLast(part)
+        }
+    }
+    if (segments.isEmpty()) return "/"
+    val joined = "/" + segments.joinToString("/")
+    return if (hadTrailingSlash) "$joined/" else joined
 }
