@@ -7,10 +7,13 @@ import dev.hermeskotlin.core.inbox.Following
 import dev.hermeskotlin.core.inbox.InboxGroups
 import dev.hermeskotlin.core.inbox.InboxLayout
 import dev.hermeskotlin.core.inbox.InboxRun
+import dev.hermeskotlin.core.inbox.NativeInboxItem
 import dev.hermeskotlin.ui.inbox.InboxActions
+import dev.hermeskotlin.ui.inbox.InboxBlock
 import dev.hermeskotlin.ui.inbox.InboxFilter
 import dev.hermeskotlin.ui.inbox.InboxUiState
 import dev.hermeskotlin.ui.inbox.JobChip
+import dev.hermeskotlin.ui.inbox.NativeInboxUiState
 import kotlin.time.Clock
 
 /** The Inbox from sample data: a homelab's jobs reporting over a few days, nothing real. */
@@ -119,6 +122,20 @@ internal object InboxSamples {
             .with(BRIEFING, Follow.Notify)
             .with(BACKUP, Follow.Off),
     )
+
+    /** The gateway's own Inbox, newest first: a run still going, one report unread and one read. */
+    fun gateway(now: Long = Clock.System.now().toEpochMilliseconds() / 1000): NativeInboxUiState = NativeInboxUiState(
+        supported = true,
+        items = listOf(
+            NativeInboxItem("cron_sync_1", "sync", "photo-sync", (now - 60).toDouble(), "Copying today's photos from the phone folder…", unread = false, running = true),
+            NativeInboxItem("cron_weekly_1", "weekly", "weekly-review", (now - 25 * 60).toDouble(), "**Week 51:** 4 tasks closed, 2 moved to next week.", unread = true, running = false),
+            NativeInboxItem("cron_prices_1", "prices", "price-watch", (now - 3 * 3600).toDouble(), "The coffee grinder is down to 89 €, its lowest this year.", unread = false, running = false),
+        ),
+        unreadCount = 1,
+    )
+
+    /** The Inbox with Notifications anywhere off: nothing from the followed jobs, the gateway's own reports still there. */
+    fun withoutPush(): InboxUiState = InboxUiState(loading = false, block = InboxBlock.PushOff)
 
     /** The folders and groups page, split by two groups. */
     fun groups(): InboxUiState = folders().copy(

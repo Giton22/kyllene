@@ -48,6 +48,16 @@
     <string name="inbox_ask_about_this">Perguntar sobre isto</string>
     <string name="inbox_continue_its_chat">Continuar a conversa</string>
     <string name="inbox_open_its_chat">Abrir a conversa</string>
+    <string name="inbox_gateway_title">No Gateway</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">No Gateway · %1$d não lido</item>
+        <item quantity="other">No Gateway · %1$d não lidos</item>
+    </plurals>
+    <string name="inbox_gateway_hint">O que suas tarefas entregaram à caixa de entrada do Gateway, lido ou não lido igual em todos os dispositivos. Abra um para responder a ele.</string>
+    <string name="inbox_gateway_running">Ainda em execução</string>
+    <string name="inbox_gateway_read_failed">Não foi possível mudar se esse relatório foi lido.</string>
+    <string name="inbox_gateway_load_failed">Não foi possível atualizar a caixa de entrada do Gateway.</string>
+    <string name="inbox_gateway_follow_note">Os relatórios que uma tarefa entrega à caixa de entrada do Gateway aparecem na caixa de entrada, seja qual for a sua escolha aqui. Isto define apenas o que chega a este dispositivo e o que notifica.</string>
     <string name="inbox_copy">Copiar</string>
     <string name="inbox_copy_report">Copiar relatório</string>
     <string name="inbox_open_named">Abrir %1$s</string>
@@ -68,7 +78,7 @@
     </plurals>
     <string name="inbox_failed_runs">Execuções com falha</string>
     <string name="inbox_open_failed_runs">Abrir execuções com falha</string>
-    <string name="inbox_needs_push">A caixa de entrada precisa de Notificações em qualquer lugar, que diz ao Gateway qual dispositivo é este.</string>
+    <string name="inbox_needs_push">As tarefas que você segue precisam de Notificações em qualquer lugar, que diz ao Gateway qual dispositivo é este.</string>
     <string name="inbox_needs_plugin">O plugin herald-push do Gateway precisa da versão %1$s para a caixa de entrada. Atualize-o nas Configurações.</string>
     <string name="inbox_open_settings">Abrir Configurações</string>
     <string name="inbox_loading">Carregando…</string>

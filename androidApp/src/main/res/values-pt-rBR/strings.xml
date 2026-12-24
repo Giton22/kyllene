@@ -75,6 +75,12 @@
     <string name="notification_message_bot">Mensagem para %1$s</string>
     <string name="notification_run_failed_text">A execução falhou.</string>
     <string name="notification_job_failed">%1$s falhou</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="one">%1$d novo relatório na caixa de entrada</item>
+        <item quantity="many">%1$d novos relatórios na caixa de entrada</item>
+        <item quantity="other">%1$d novos relatórios na caixa de entrada</item>
+    </plurals>
+    <string name="notification_gateway_inbox_more_text">Abra a caixa de entrada para lê-los.</string>
     <string name="notification_mark_read">Marcar como lida</string>
     <string name="notification_push_test_title">Notificações em qualquer lugar funcionam</string>
     <string name="notification_push_test_text">Isto chegou criptografado de ponta a ponta pelo ntfy, não pela conexão com o seu Gateway.</string>

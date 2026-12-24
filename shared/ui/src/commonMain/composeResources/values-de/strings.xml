@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Wenn ein Zug endet, während Kyllene im Hintergrund ist. Antworte aus der Benachrichtigung.</string>
     <string name="settings_notify_other_in_app">Bei offenem Kyllene auch für andere Chats benachrichtigen</string>
     <string name="settings_notify_other_in_app_detail">Antworten und Anfragen in anderen Chats als dem auf dem Bildschirm benachrichtigen auch, während du in Kyllene bist.</string>
+    <string name="settings_notify_gateway_inbox">Neue Berichte im Gateway-Postfach</string>
+    <string name="settings_notify_gateway_inbox_detail">Ein neuer Bericht in deinem Gateway-Postfach, während Kyllene verbunden ist.</string>
     <string name="settings_alerts_other_chats">Hinweise auf andere Chats</string>
     <string name="settings_alerts_other_chats_detail">Während du in einem Chat bist, ein Punkt an Sitzungen, wenn ein anderer Chat antwortet oder auf dich wartet.</string>
     <string name="settings_banner_other_chats">Banner für andere Chats</string>

@@ -48,6 +48,11 @@ import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.push.NtfyClient
 import dev.hermeskotlin.core.inbox.InboxLinks
 import dev.hermeskotlin.core.inbox.InboxStore
+import dev.hermeskotlin.core.inbox.NativeInboxApi
+import dev.hermeskotlin.core.inbox.NativeInboxProbe
+import dev.hermeskotlin.core.inbox.NativeInboxWatcher
+import dev.hermeskotlin.core.inbox.NativeInboxNotifier
+import dev.hermeskotlin.core.inbox.NoNativeInboxNotifier
 import dev.hermeskotlin.core.push.PushApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -180,6 +185,9 @@ val coreModule = module {
     single { NtfyClient(get(named(OUTSIDE_CLIENT))) }
     single { PushApi(get()) }
     single { InboxStore(get()) }
+    single { NativeInboxApi(get()) }
+    single { NativeInboxProbe(get(), get(), get()) }
+    single { NativeInboxWatcher(get(), get(), get(), get(), get(), get(), get()) }
     single { InboxLinks() }
     single { BackupCodec(get()) }
     single { BackupInstall(get()) }

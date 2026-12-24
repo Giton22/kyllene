@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">When a turn ends while Kyllene is in the background. Reply from the notification.</string>
     <string name="settings_notify_other_in_app">Notify for other chats while Kyllene is open</string>
     <string name="settings_notify_other_in_app_detail">Replies and requests in chats other than the one on screen notify even while you’re in Kyllene.</string>
+    <string name="settings_notify_gateway_inbox">New gateway Inbox reports</string>
+    <string name="settings_notify_gateway_inbox_detail">A new report in your gateway Inbox, while Kyllene is connected.</string>
     <string name="settings_alerts_other_chats">Alerts for other chats</string>
     <string name="settings_alerts_other_chats_detail">While you’re in a chat, a dot on Sessions when another chat replies or waits on you.</string>
     <string name="settings_banner_other_chats">Banner for other chats</string>

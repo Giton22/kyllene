@@ -48,6 +48,16 @@
     <string name="inbox_ask_about_this">Danach fragen</string>
     <string name="inbox_continue_its_chat">Seinen Chat fortsetzen</string>
     <string name="inbox_open_its_chat">Seinen Chat öffnen</string>
+    <string name="inbox_gateway_title">Auf dem Gateway</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">Auf dem Gateway · %1$d ungelesen</item>
+        <item quantity="other">Auf dem Gateway · %1$d ungelesen</item>
+    </plurals>
+    <string name="inbox_gateway_hint">Was deine Jobs im Posteingang des Gateways abgelegt haben, auf jedem Gerät gleich gelesen oder ungelesen. Öffne einen, um darauf zu antworten.</string>
+    <string name="inbox_gateway_running">Läuft noch</string>
+    <string name="inbox_gateway_read_failed">Konnte nicht ändern, ob der Bericht gelesen ist.</string>
+    <string name="inbox_gateway_load_failed">Der Posteingang des Gateways konnte nicht aktualisiert werden.</string>
+    <string name="inbox_gateway_follow_note">Berichte, die ein Job im Posteingang des Gateways ablegt, erscheinen im Posteingang, egal was du hier wählst. Das hier bestimmt nur, was bei diesem Gerät ankommt und was meldet.</string>
     <string name="inbox_copy">Kopieren</string>
     <string name="inbox_copy_report">Bericht kopieren</string>
     <string name="inbox_open_named">%1$s öffnen</string>
@@ -68,7 +78,7 @@
     </plurals>
     <string name="inbox_failed_runs">Fehlgeschlagene Läufe</string>
     <string name="inbox_open_failed_runs">Fehlgeschlagene Läufe öffnen</string>
-    <string name="inbox_needs_push">Der Posteingang braucht „Überall benachrichtigen“, damit das Gateway weiß, welches Gerät das hier ist.</string>
+    <string name="inbox_needs_push">Jobs, denen du folgst, brauchen „Überall benachrichtigen“, damit das Gateway weiß, welches Gerät das hier ist.</string>
     <string name="inbox_needs_plugin">Das herald-push-Plugin des Gateways braucht %1$s für den Posteingang. Aktualisiere es in den Einstellungen.</string>
     <string name="inbox_open_settings">Einstellungen öffnen</string>
     <string name="inbox_loading">Wird geladen…</string>

@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Quando um turno termina com o Kyllene em segundo plano. Responda pela notificação.</string>
     <string name="settings_notify_other_in_app">Notificações de outras conversas com o Kyllene aberto</string>
     <string name="settings_notify_other_in_app_detail">Respostas e pedidos em conversas que não estão na tela notificam mesmo enquanto você está no Kyllene.</string>
+    <string name="settings_notify_gateway_inbox">Novos relatórios na caixa do gateway</string>
+    <string name="settings_notify_gateway_inbox_detail">Um novo relatório na caixa do seu gateway enquanto o Kyllene está conectado.</string>
     <string name="settings_alerts_other_chats">Alertas de outras conversas</string>
     <string name="settings_alerts_other_chats_detail">Enquanto você está em uma conversa, um ponto em Sessões quando outra conversa responde ou espera por você.</string>
     <string name="settings_banner_other_chats">Banner de outras conversas</string>

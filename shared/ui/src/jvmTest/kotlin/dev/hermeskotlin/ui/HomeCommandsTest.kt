@@ -16,6 +16,7 @@ class HomeCommandsTest {
     @Test
     fun desktopPaletteOpensInboxOnlyWithPushAvailable() = runComposeUiTest {
         var pushAvailable by mutableStateOf(false)
+        var gatewayInbox by mutableStateOf(false)
         var items = emptyList<PaletteItem>()
         var shortcut: Shortcut? = null
         val commands = HomeCommands(
@@ -32,12 +33,12 @@ class HomeCommandsTest {
             fire = { shortcut = it },
         )
         setContent {
-            val entries = paletteItems(emptyList(), emptyList(), commands, pushAvailable = pushAvailable)
+            val entries = paletteItems(emptyList(), emptyList(), commands, pushAvailable = pushAvailable, gatewayInbox = gatewayInbox)
             SideEffect { items = entries }
         }
         runOnIdle {
             assertFalse(items.any { it.label == "Inbox" })
-            pushAvailable = true
+            gatewayInbox = true
         }
         runOnIdle {
             items.single { it.label == "Inbox" }.run()

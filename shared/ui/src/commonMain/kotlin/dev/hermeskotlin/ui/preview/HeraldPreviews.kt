@@ -238,6 +238,8 @@ enum class PreviewScene(val label: String) {
     Scheduled("Scheduled jobs"),
     Inbox("The Inbox's folders"),
     InboxFolder("A folder in the Inbox"),
+    InboxGateway("The gateway's own Inbox above the followed jobs"),
+    InboxGatewayOnly("The gateway's own Inbox without Notifications anywhere"),
     InboxReport("A report read in full"),
     InboxJobs("The jobs in the Inbox"),
     InboxGroups("Folders and groups"),
@@ -658,6 +660,19 @@ fun HeraldPreview(
                                 PreviewInboxActions,
                                 onBack = {},
                                 onOpenSettings = {},
+                            )
+                        }
+                    }
+                }
+                PreviewScene.InboxGateway, PreviewScene.InboxGatewayOnly -> OpenSidebar {
+                    SidebarPage {
+                        Column(Modifier.fillMaxSize()) {
+                            InboxView(
+                                if (scene == PreviewScene.InboxGateway) InboxSamples.folders() else InboxSamples.withoutPush(),
+                                PreviewInboxActions,
+                                onBack = {},
+                                onOpenSettings = {},
+                                native = InboxSamples.gateway(),
                             )
                         }
                     }

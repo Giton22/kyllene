@@ -579,14 +579,15 @@ class AppViewModel(
     /**
      * A chat about an Inbox report ([chat]): the run's own stored chat, or a new one that starts with the report.
      * Either is in the profile whose cron job ran, which [reportChatProfile] names as the app does ([launch] is the
-     * gateway's launch profile, when it said). False, opening nothing, when the report is another gateway's: the
-     * app moved on while it was being fetched.
+     * gateway's launch profile, when it said). One from the gateway's own Inbox names no profile, and opens as the
+     * gateway's own chat. False, opening nothing, when the report is another gateway's: the app moved on while it
+     * was being fetched.
      */
     fun openReportChat(chat: ReportChat, launch: String? = null): Boolean {
         val gateway = signedInGateway()?.takeIf { it.gatewayUrl.value == chat.gatewayUrl } ?: return false
         // As every other way into a chat: a call still being looked up goes, spinner and all.
         cancelPendingCall()
-        val profile = reportChatProfile(chat.profile, currentProfile(), launch)
+        val profile = chat.profile?.let { reportChatProfile(it, currentProfile(), launch) }
         val open = (_route.value as? Route.Chat)?.target
         val stored = chat.storedSessionId
         _route.value = when {

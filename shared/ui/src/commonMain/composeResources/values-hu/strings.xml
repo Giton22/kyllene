@@ -144,6 +144,8 @@
     <string name="settings_notify_replies_detail">Amikor egy kör véget ér, miközben a Kyllene a háttérben van. Válaszolj az értesítésből.</string>
     <string name="settings_notify_other_in_app">Értesítés más csevegésekről, amíg a Kyllene nyitva van</string>
     <string name="settings_notify_other_in_app_detail">A képernyőn lévőn kívüli csevegések válaszai és kérései akkor is értesítenek, amikor a Kyllene-ben vagy.</string>
+    <string name="settings_notify_gateway_inbox">Új jelentések a gateway postaládájában</string>
+    <string name="settings_notify_gateway_inbox_detail">Egy új jelentés a gateway postaládádban, miközben a Kyllene kapcsolódik.</string>
     <string name="settings_alerts_other_chats">Jelzés más csevegésekről</string>
     <string name="settings_alerts_other_chats_detail">Amíg egy csevegésben vagy, egy pont a Munkamenetek gombon, ha egy másik csevegés válaszol vagy rád vár.</string>
     <string name="settings_banner_other_chats">Értesítősáv más csevegésekről</string>

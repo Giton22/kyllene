@@ -37,6 +37,9 @@ import dev.hermeskotlin.core.chat.choicesAway
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.inbox.InboxNotice
 import dev.hermeskotlin.core.inbox.InboxNotices
+import dev.hermeskotlin.core.inbox.NativeInboxItem
+import dev.hermeskotlin.core.inbox.NativeInboxNotifier
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.phone.AgentCall
 import dev.hermeskotlin.core.phone.CallOpeners
 import dev.hermeskotlin.core.phone.CallOutcome
@@ -63,7 +66,7 @@ class ChatNotifications(
     private val context: Context,
     /** Why the agent called, for a call picked up on the watch to open with. */
     private val openers: CallOpeners = CallOpeners(),
-) : InboxNotices {
+) : InboxNotices, NativeInboxNotifier {
 
     private val manager = NotificationManagerCompat.from(context)
 
@@ -962,6 +965,66 @@ class ChatNotifications(
         InboxNotices.toCancel(shown, gatewayUrl, keys).forEach { manager.cancel(it, INBOX_ID) }
     }
 
+    override val available = true
+
+    fun nativeTag(gateway: GatewayUrl, sessionId: String) = "native:" + gateway.value + ":" + sessionId
+    fun nativeSummaryTag(gateway: GatewayUrl) = "native-summary:" + gateway.value
+
+    override fun post(gateway: GatewayUrl, item: NativeInboxItem) {
+        val body = item.preview.toPlainText().take(MAX_PREVIEW).ifBlank { finished }
+        val text = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: body
+        val notification = base(CHANNEL_INBOX)
+            .setContentTitle(item.title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(openNativeInbox(item.sessionId, gateway.value))
+            .addExtras(Bundle().apply {
+                putString(EXTRA_OPEN_NATIVE_INBOX, item.sessionId)
+                putString(EXTRA_INBOX_GATEWAY, gateway.value)
+            })
+            .build()
+        synchronized(inboxNotices) { post(nativeTag(gateway, item.sessionId), INBOX_ID, notification) }
+    }
+
+    override fun postSummary(gateway: GatewayUrl, count: Int) {
+        val notification = base(CHANNEL_INBOX)
+            .setContentTitle(context.resources.getQuantityString(R.plurals.notification_gateway_inbox_more_title, count, count))
+            .setContentText(str(R.string.notification_gateway_inbox_more_text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(openNativeInbox("", gateway.value))
+            .addExtras(Bundle().apply {
+                putString(EXTRA_OPEN_NATIVE_INBOX, "")
+                putString(EXTRA_INBOX_GATEWAY, gateway.value)
+            })
+            .build()
+        synchronized(inboxNotices) { post(nativeSummaryTag(gateway), INBOX_ID, notification) }
+    }
+
+    override fun cancel(gateway: GatewayUrl, sessionId: String) {
+        synchronized(inboxNotices) { manager.cancel(nativeTag(gateway, sessionId), INBOX_ID) }
+    }
+
+    override fun cancelSummary(gateway: GatewayUrl) {
+        synchronized(inboxNotices) { manager.cancel(nativeSummaryTag(gateway), INBOX_ID) }
+    }
+
+    override fun cancelAll() {
+        synchronized(inboxNotices) {
+            runCatching { manager.activeNotifications }.getOrDefault(emptyList())
+                .filter { it.id == INBOX_ID && (it.tag?.startsWith("native:") == true || it.tag?.startsWith("native-summary:") == true) }
+                .forEach { manager.cancel(it.tag, it.id) }
+        }
+    }
+
+    private fun openNativeInbox(sessionId: String, gatewayUrl: String): PendingIntent {
+        val intent = appIntent()
+            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_OPEN_NATIVE_INBOX, sessionId)
+            .putExtra(EXTRA_INBOX_GATEWAY, gatewayUrl)
+        return PendingIntent.getActivity(context, "native-inbox:".hashCode() + sessionId.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
     private fun openInbox(key: String): PendingIntent {
         val intent = appIntent()
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -1060,6 +1123,7 @@ class ChatNotifications(
 
         /** With [EXTRA_OPEN_INBOX] on an Inbox notification's Mark read, and in its extras: the gateway the run is of. */
         const val EXTRA_INBOX_GATEWAY = "inbox_gateway"
+        const val EXTRA_OPEN_NATIVE_INBOX = "open_native_inbox"
         const val CALL_ID = 9
         const val READ_ALOUD_ID = 10
         const val SIGN_IN_ID = 11

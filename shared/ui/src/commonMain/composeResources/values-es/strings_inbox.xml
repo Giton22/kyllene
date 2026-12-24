@@ -48,6 +48,16 @@
     <string name="inbox_ask_about_this">Preguntar sobre esto</string>
     <string name="inbox_continue_its_chat">Continuar su chat</string>
     <string name="inbox_open_its_chat">Abrir su chat</string>
+    <string name="inbox_gateway_title">En el Gateway</string>
+    <plurals name="inbox_gateway_title_unread">
+        <item quantity="one">En el Gateway · %1$d sin leer</item>
+        <item quantity="other">En el Gateway · %1$d sin leer</item>
+    </plurals>
+    <string name="inbox_gateway_hint">Lo que tus tareas entregaron a la bandeja de entrada del Gateway, leído o sin leer igual en todos los dispositivos. Abre uno para responderle.</string>
+    <string name="inbox_gateway_running">Aún en ejecución</string>
+    <string name="inbox_gateway_read_failed">No se pudo cambiar si ese informe está leído.</string>
+    <string name="inbox_gateway_load_failed">No se pudo actualizar la bandeja de entrada del Gateway.</string>
+    <string name="inbox_gateway_follow_note">Los informes que una tarea entrega a la bandeja de entrada del Gateway aparecen en la bandeja de entrada elijas lo que elijas aquí. Esto solo define lo que llega a este dispositivo y lo que avisa.</string>
     <string name="inbox_copy">Copiar</string>
     <string name="inbox_copy_report">Copiar informe</string>
     <string name="inbox_open_named">Abrir %1$s</string>
@@ -68,7 +78,7 @@
     </plurals>
     <string name="inbox_failed_runs">Ejecuciones fallidas</string>
     <string name="inbox_open_failed_runs">Abrir ejecuciones fallidas</string>
-    <string name="inbox_needs_push">La bandeja de entrada necesita Notificaciones en cualquier lugar, que le dice al Gateway qué dispositivo es este.</string>
+    <string name="inbox_needs_push">Las tareas que sigues necesitan Notificaciones en cualquier lugar, que le dice al Gateway qué dispositivo es este.</string>
     <string name="inbox_needs_plugin">La bandeja de entrada necesita la versión %1$s del plugin herald-push del Gateway. Actualízalo en Ajustes.</string>
     <string name="inbox_open_settings">Abrir Ajustes</string>
     <string name="inbox_loading">Cargando…</string>

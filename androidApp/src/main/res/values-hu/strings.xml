@@ -74,6 +74,11 @@
     <string name="notification_message_bot">Üzenet neki: %1$s</string>
     <string name="notification_run_failed_text">A futás sikertelen volt.</string>
     <string name="notification_job_failed">Sikertelen: %1$s</string>
+    <plurals name="notification_gateway_inbox_more_title">
+        <item quantity="one">%1$d új jelentés a postaládában</item>
+        <item quantity="other">%1$d új jelentés a postaládában</item>
+    </plurals>
+    <string name="notification_gateway_inbox_more_text">Nyisd meg a postaládát az elolvasásukhoz.</string>
     <string name="notification_mark_read">Olvasottnak jelölés</string>
     <string name="notification_push_test_title">Az Értesítések bárhol működik</string>
     <string name="notification_push_test_text">Ez végpontok közötti titkosítással, az ntfy-on keresztül érkezett, nem a Gateway-kapcsolatodon.</string>

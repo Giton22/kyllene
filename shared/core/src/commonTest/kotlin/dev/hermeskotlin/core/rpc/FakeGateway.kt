@@ -131,6 +131,7 @@ class FakeGateway(private val scope: CoroutineScope, private val reconnects: Boo
 
     companion object {
         val URL = GatewayUrl.parse("https://hermes.example.ts.net")
+        val URL2 = GatewayUrl.parse("https://other.example.ts.net")
 
         /** `gateway.ready` without the heartbeat, so moving the test clock never trips it. */
         const val QUIET_READY = """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}"""
