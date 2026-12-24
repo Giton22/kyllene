@@ -102,6 +102,10 @@ import dev.hermeskotlin.ui.settings.AppLockCover
 import dev.hermeskotlin.ui.settings.PhoneQuestion
 import dev.hermeskotlin.ui.settings.PhoneQuestionDialog
 import dev.hermeskotlin.ui.settings.SettingsScreen
+import dev.hermeskotlin.core.auth.pluginPageUrl
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.ui.plugins.LocalWebappGateway
 import dev.hermeskotlin.ui.plugins.PluginWebView
 import dev.hermeskotlin.ui.signin.SignInScreen
 import dev.hermeskotlin.ui.update.LocalSupportOffer
@@ -114,6 +118,7 @@ import kotlinx.coroutines.launch
 import dev.hermeskotlin.core.inbox.InboxLink
 import dev.hermeskotlin.core.inbox.InboxLinks
 import dev.hermeskotlin.core.rooms.RoomLinks
+import org.koin.compose.currentKoinScope
 import org.koin.compose.koinInject
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -545,6 +550,17 @@ private fun Home(
     // A plugin's page open over everything, served by the gateway itself; null when none is open.
     var pluginUrl by rememberSaveable { mutableStateOf<String?>(null) }
     var pluginLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    // Remember whether this gateway is a gateway-hosted Webapp across transient WebSocket reconnects.
+    val homeKoinScope = currentKoinScope()
+    val gatewayConnection = remember(homeKoinScope) { homeKoinScope.getOrNull<GatewayConnection>() }
+    var knownWebappGateway by rememberSaveable(route.gateway.url) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(gatewayConnection, route.gateway.url) {
+        gatewayConnection?.state?.collect { state ->
+            if (state is ConnectionState.Connected && state.gateway == route.gateway.gatewayUrl) {
+                knownWebappGateway = state.client.sessionAuthority
+            }
+        }
+    }
     var menuOpen by remember { mutableStateOf(false) }
     // The chat bar's options button, which the desktop's menu hangs from when it opened the menu.
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -936,7 +952,7 @@ private fun Home(
                 onOpenPlugin = { plugin ->
                     // The page lives on the gateway the app is signed in to; view it there.
                     plugin.openPath?.let { path ->
-                        pluginUrl = route.gateway.gatewayUrl.resolve(path)
+                        pluginUrl = pluginPageUrl(route.gateway.gatewayUrl, path)
                         pluginLabel = plugin.label
                     }
                 },
@@ -1283,11 +1299,13 @@ private fun Home(
     val openPluginUrl = pluginUrl
     val openPluginTitle = pluginLabel
     if (openPluginUrl != null && openPluginTitle != null) {
-        PluginWebView(
-            url = openPluginUrl,
-            gateway = route.gateway.url,
-            title = openPluginTitle,
-            onClose = { pluginUrl = null; pluginLabel = null },
-        )
+        CompositionLocalProvider(LocalWebappGateway provides knownWebappGateway) {
+            PluginWebView(
+                url = openPluginUrl,
+                gateway = route.gateway.url,
+                title = openPluginTitle,
+                onClose = { pluginUrl = null; pluginLabel = null },
+            )
+        }
     }
 }

@@ -83,7 +83,7 @@ class PersistentCookiesStorage(
             val now = clock()
             val cookies = load()
             if (cookies.removeAll { it.isExpired(now) }) save(cookies)
-            val lent = cookies.filter { it.matches(parsed, anyPath = true) && it.bareName != SESSION_RT }
+            val lent = cookies.filter { it.matches(parsed, anyPath = true) && !it.isSessionCookie(SESSION_RT) }
             WebCookies(
                 values = lent.map { cookie ->
                     buildString {
@@ -94,7 +94,7 @@ class PersistentCookiesStorage(
                         if (cookie.httpOnly) append("; HttpOnly")
                     }
                 },
-                accessExpiresAt = lent.firstOrNull { it.bareName == SESSION_AT }?.expiresAt,
+                accessExpiresAt = lent.filter { it.isSessionCookie(SESSION_AT) }.mapNotNull { it.expiresAt }.minOrNull(),
             )
         }
     }
@@ -129,6 +129,12 @@ internal const val SESSION_RT = "hermes_session_rt"
 internal const val SESSION_PROVIDER = "hermes_session_provider"
 
 private val StoredCookie.bareName get() = name.removePrefix("__Host-").removePrefix("__Secure-")
+
+/** Matches both bare names (`hermes_session_at`) and Webapp gateway-suffixed names (`hermes_session_at_<gw>`). */
+private fun StoredCookie.isSessionCookie(baseName: String): Boolean {
+    val bare = bareName
+    return bare == baseName || bare.startsWith("${baseName}_")
+}
 
 private fun StoredCookie.isExpired(now: Long) = expiresAt != null && expiresAt <= now
 
