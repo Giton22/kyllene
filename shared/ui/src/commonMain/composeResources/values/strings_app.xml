@@ -261,12 +261,13 @@
     <string name="connect_add_gateway">Add a gateway</string>
     <string name="connect_add_gateway_detail">Connect to another Hermes Agent gateway. You stay signed in to the ones you saved.</string>
     <string name="connect_address">Gateway address</string>
-    <string name="connect_address_detail">Where your hermes dashboard runs: LAN, Tailscale or HTTPS.</string>
+    <string name="connect_address_detail">Where Hermes runs: LAN, Tailscale or HTTPS. The port is 9120 for hermes webapp, 9119 for hermes dashboard.</string>
     <string name="connect_url_required">Gateway URL is required.</string>
     <string name="connect_url_scheme">Gateway URL must be http:// or https://, got %1$s</string>
     <string name="connect_url_invalid">Gateway URL is not valid: %1$s</string>
     <string name="connect_url_no_host">Gateway URL has no host.</string>
-    <string name="connect_start_dashboard">If the dashboard isn’t running yet, run this on the server:</string>
+    <string name="connect_start_dashboard">If Hermes isn’t set up for other devices yet, run these on the server:</string>
+    <string name="connect_start_dashboard_legacy">On Hermes older than 1.0, run this instead:</string>
     <string name="connect_exposed">This address isn’t private and doesn’t use https://, so your password and chats would cross the internet unencrypted. Use https://, Tailscale or your own network instead.</string>
     <string name="connect_which_address">Which address do I use?</string>
     <string name="connect_behind_access">Behind Cloudflare Access?</string>
@@ -309,14 +310,14 @@
     <string name="connect_sign_in_unsupported">Unsupported</string>
     <string name="connect_profiles">Profiles</string>
     <string name="connect_no_sign_in">No sign-in the app can use</string>
-    <string name="connect_no_sign_in_detail">This dashboard offers neither a username/password provider nor browser sign-in. Update Hermes, or configure the username/password provider on the server.</string>
+    <string name="connect_no_sign_in_detail">This dashboard offers neither a username/password provider nor browser sign-in. Update Hermes, or configure the username/password provider on the server. On Hermes 1.0 or newer, run hermes webapp password there, then restart the gateway.</string>
     <string name="connect_auth_off">Auth gate is off</string>
-    <string name="connect_auth_off_detail">The dashboard is bound to loopback, so other devices won’t be allowed to chat. Bind it with --host 0.0.0.0 and configure a password provider.</string>
+    <string name="connect_auth_off_detail">Hermes only listens on its own machine, so other devices won’t be allowed to chat. Run hermes webapp password, then hermes webapp --host 0.0.0.0. If you use hermes dashboard, start it with --host 0.0.0.0 and configure a password provider.</string>
     <string name="connect_guide_local">Same Wi-Fi or local network</string>
-    <string name="connect_guide_local_detail">Use the server’s local address and port, like 192.168.1.20:9119. Start the dashboard with --host 0.0.0.0 so other devices can reach it.</string>
-    <string name="connect_guide_tailscale_detail">Turn on Tailscale on this phone and use the server’s Tailscale address, like 100.64.0.1:9119 or its .ts.net name. Works away from home too.</string>
-    <string name="connect_guide_tailscale_detail_desktop">Turn on Tailscale on this computer and use the server’s Tailscale address, like 100.64.0.1:9119 or its .ts.net name. Works away from home too.</string>
-    <string name="connect_guide_https_detail">Use your https:// address when the dashboard sits behind a proxy with a certificate. The proxy must also pass WebSocket upgrades on /api/ws.</string>
+    <string name="connect_guide_local_detail">Use the server’s local address and port, like 192.168.1.20:9120. Start hermes webapp (or hermes dashboard, port 9119) with --host 0.0.0.0 so other devices can reach it.</string>
+    <string name="connect_guide_tailscale_detail">Turn on Tailscale on this phone and use the server’s Tailscale address, like 100.64.0.1:9120 or its .ts.net name. Works away from home too.</string>
+    <string name="connect_guide_tailscale_detail_desktop">Turn on Tailscale on this computer and use the server’s Tailscale address, like 100.64.0.1:9120 or its .ts.net name. Works away from home too.</string>
+    <string name="connect_guide_https_detail">Use your https:// address when Hermes sits behind Tailscale Serve or a proxy with a certificate. For hermes webapp, run hermes webapp password, set webapp.public_url to that address and restart the gateway. A proxy must also pass WebSocket upgrades on /api/ws.</string>
 
     <string name="signin_title">Sign in</string>
     <string name="signin_detail_browser">Sign in to %1$s in your browser, with the account its dashboard uses.</string>
@@ -392,14 +393,14 @@
     <string name="check_fix_allow_upgrades">Behind a proxy, allow WebSocket upgrades on /api/ws.</string>
     <string name="check_fix_allow_upgrades_or_retry">Behind a proxy, allow WebSocket upgrades on /api/ws; otherwise try again.</string>
     <string name="check_fix_client_cert">Attach the client certificate this server asks for to the gateway (its system-store alias), then check again.</string>
-    <string name="check_fix_dashboard_port">Use the dashboard’s own port, 9119 by default. Behind a proxy, check that it forwards to the dashboard.</string>
+    <string name="check_fix_dashboard_port">Use the port Hermes serves on: 9120 by default for hermes webapp, 9119 for hermes dashboard. Behind Tailscale Serve or a proxy, check that it forwards to that port and, for hermes webapp, that webapp.public_url is your https:// address.</string>
     <string name="check_fix_check_access_token">Check the Client ID and Client Secret, and that the Access application has a Service Auth policy that includes this token.</string>
     <string name="check_fix_add_access_token">Add a Cloudflare Access service token for this gateway, and give the Access application a Service Auth policy that includes it.</string>
     <string name="check_fix_check_pangolin_token">Check the Pangolin Token ID and Token Secret, and that the token allows access to this resource.</string>
     <string name="check_fix_loopback">This address points at this phone, not the server. Use the server’s local network or Tailscale address instead.</string>
     <string name="check_fix_tailscale">Turn on Tailscale on this phone, and check that the server is online in the same tailnet.</string>
     <string name="check_fix_https">Check that the domain points to the server, its certificate is valid, and the proxy forwards to the dashboard.</string>
-    <string name="check_fix_local_network">Join the same Wi-Fi or network as the server, and start the dashboard with --host 0.0.0.0 so other devices can reach it.</string>
+    <string name="check_fix_local_network">Join the same Wi-Fi or network as the server, and start hermes webapp (or hermes dashboard) with --host 0.0.0.0 so other devices can reach it.</string>
     <string name="check_fix_reachable">Check the address and port, and that the server is reachable from this phone.</string>
 
     <!-- Imported desktop client certificates. -->
