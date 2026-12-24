@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -197,7 +199,40 @@ class SessionWatcherTest {
         assertTrue(watcher.answer("srq-1", buildJsonObject { put("choice", "once") }))
         val response = sockets.last().awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-1" && "result" in it }
         assertEquals("once", (response["result"] as JsonObject)["choice"]?.jsonPrimitive?.contentOrNull)
+        assertFalse("include" in (response["result"] as JsonObject))
         assertNull(watcher.find("srq-1"))
+    }
+
+    @Test
+    fun batchedScheduleApprovalFromNotificationSendsIncludeInBothModes() = runTest {
+        live.value = listOf(Row("a", "working"))
+        val watcher = setup(authority = true).watcher
+        watcher.chats.first { "a" in it }
+
+        // Session-authority pending control
+        sockets.last().push(
+            event(
+                "approval.request",
+                "rt-a",
+                """{"kind":"approval","prompt_id":"prm-batch","execution_generation":3,"command":"<cronjob_manage>","approval_kind":"schedule","jobs":[{"index":1,"name":"A","summary":"Daily"},{"index":2,"name":"B","summary":"Weekly"}],"choices":["once","deny"]}""",
+            ),
+        )
+        watcher.chats.first { it["a"]?.requests?.any { r -> r.id == "prm-batch" } == true }
+        assertTrue(watcher.answer("prm-batch", InputAnswers.approval(ApprovalChoice.Once)))
+        val authParams = sentMethods("approval.respond").single()["params"]!!.jsonObject
+        assertEquals("once", authParams["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), authParams["include"]?.jsonArray?.map { it.jsonPrimitive.int })
+
+        // Legacy server request with jobs
+        sockets.last().push(
+            """{"jsonrpc":"2.0","id":"srq-batch","method":"approval","params":{"session_id":"rt-a","kind":"schedule","command":"<cronjob_manage>","jobs":[{"index":1,"name":"A","summary":"Daily"},{"index":2,"name":"B","summary":"Weekly"}],"choices":["once","deny"]}}""",
+        )
+        watcher.chats.first { it["a"]?.requests?.any { r -> r.id == "srq-batch" } == true }
+        assertTrue(watcher.answer("srq-batch", InputAnswers.approval(ApprovalChoice.Once)))
+        val legacyResp = sockets.last().awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-batch" && "result" in it }
+        val legacyResult = legacyResp["result"] as JsonObject
+        assertEquals("once", legacyResult["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), legacyResult["include"]?.jsonArray?.map { it.jsonPrimitive.int })
     }
 
     /**
