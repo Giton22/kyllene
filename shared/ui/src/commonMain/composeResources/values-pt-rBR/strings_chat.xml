@@ -127,8 +127,12 @@
 
     <string name="chat_sessions_tooltip">%1$s (%2$s)</string>
     <string name="chat_sessions_tooltip_next">%1$s (%2$s) · Clique direito para o próximo</string>
+    <string name="chat_sessions_tooltip_mark_all_read">%1$s (%2$s) · Clique com o botão direito para marcar todas as respostas como lidas</string>
     <string name="chat_sessions_open">Abrir sessões</string>
     <string name="chat_sessions_next">Próxima conversa que precisa de você</string>
+    <string name="chat_sessions_mark_all_read_title">Marcar todas as sessões não lidas como lidas?</string>
+    <string name="chat_sessions_mark_all_read_message">As respostas não lidas de outras sessões serão marcadas como lidas. Sessões aguardando sua resposta continuarão pendentes.</string>
+    <string name="chat_sessions_mark_all_read_action">Marcar tudo como lido</string>
 
     <string name="chat_gateway_screen_title">Solicitação de uma ferramenta do gateway</string>
     <string name="chat_screen_waiting">Aguardando sua resposta</string>

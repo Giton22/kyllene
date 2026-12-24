@@ -675,10 +675,11 @@ fun SessionsSidebar(
     }
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
+    val beingRead by rememberUpdatedState(chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
     val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
     // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
     val readMarkOf: (SessionSummary) -> Boolean? = { s ->
-        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
+        statuses[s.id].readMark(open = s.id in beingRead)
     }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
@@ -1273,6 +1274,9 @@ fun SessionsSidebar(
                                     runningCount = runningCount,
                                     needsAttentionCount = needsAttentionCount,
                                     onSelectAttention = viewModel::setAttentionFilter,
+                                    onMarkAllRead = remember(activeSessions, statuses, beingRead, gateway, profile) {
+                                        viewModel.prepareListedRead(activeSessions, statuses) { beingRead }
+                                    },
                                     projectsAsChips = isDesktop && !projectsAsDropdown,
                                 )
                             }
@@ -3096,6 +3100,26 @@ internal fun ThreadActionsSheet(
         if (above != null || below != null) SheetAction(stringResource(Res.string.sessions_reorder), Lucide.GripVertical, { onDismiss(); onReorder() })
         SheetAction(stringResource(Res.string.sessions_remove_thread), Lucide.X, act(onRemove))
     }
+}
+
+@Composable
+internal fun MarkAllReadDialog(confirmRead: (() -> Unit)?, onDismiss: () -> Unit) {
+    Dialog(
+        visible = confirmRead != null,
+        onDismissRequest = onDismiss,
+        title = stringResource(Res.string.chat_sessions_mark_all_read_title),
+        message = stringResource(Res.string.chat_sessions_mark_all_read_message),
+        actions = {
+            Button(stringResource(Res.string.common_cancel), onClick = onDismiss, variant = ButtonVariant.Ghost)
+            Button(
+                stringResource(Res.string.chat_sessions_mark_all_read_action),
+                onClick = {
+                    onDismiss()
+                    confirmRead?.invoke()
+                },
+            )
+        },
+    )
 }
 
 /** Names a thread, and its chat the same. A thread always has a name, so Save waits for one. */

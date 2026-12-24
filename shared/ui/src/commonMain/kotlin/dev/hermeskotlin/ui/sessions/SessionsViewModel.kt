@@ -894,6 +894,29 @@ class SessionsViewModel(
         call = { url, profile -> api.setPinned(url, session.id, !session.pinned, profile) },
     )
 
+    /** The yellow counter uses the visible list, even when other-chat alerts are off. */
+    internal fun prepareListedRead(
+        rows: List<SessionSummary>, statuses: Map<String, RowStatus>, open: () -> Set<String>,
+    ): (() -> Unit)? {
+        val scope = bound.value ?: return null
+        val replies = rows.filter { row ->
+            val status = statuses[row.id]
+            status?.newReply == true && status.waiting == null && row.id !in open()
+        }
+        if (replies.isEmpty()) return null
+        return confirm@{
+            if (!visible.value || bound.value != scope) return@confirm
+            val current = _state.value.listed.associateBy { it.id }
+            for (reply in replies) {
+                val id = reply.id
+                val row = current[id] ?: continue
+                if (row.activityAt != reply.activityAt || id in open() || seen.value?.isUnread(row) != true) continue
+                if (id in waiting.value || id in requestsByChat.value || running.value[id] == true) continue
+                setUnread(row, false)
+            }
+        }
+    }
+
     /**
      * Marks [session] unread, or read, here and on the gateway, which shares it with every client. The row shows it
      * at once and goes back if the gateway says no. A gateway too old to keep read state takes the call without

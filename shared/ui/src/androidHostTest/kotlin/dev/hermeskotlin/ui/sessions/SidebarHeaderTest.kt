@@ -2,6 +2,7 @@ package dev.hermeskotlin.ui.sessions
 
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import dev.hermeskotlin.ui.bots.BotActions
 import dev.hermeskotlin.ui.bots.BotsRoster
 import dev.hermeskotlin.ui.bots.BotsUiState
 import dev.hermeskotlin.ui.bots.NeedsYou
+import dev.hermeskotlin.ui.chat.SessionsButton
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-xhdpi")
@@ -56,6 +58,60 @@ class SidebarHeaderTest {
     // The library has no manifest declaring the activity that hosts the menu.
     @get:Rule
     val rules: TestRule = RuleChain.outerRule(RegisterHostActivity()).around(composeRule)
+
+    @Test
+    fun yellowNeedsYouCounterOffersMarkAllReadOnLongPress() {
+        var marked = 0
+        val filters = mutableListOf<AttentionFilter>()
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                MobileContextRow(
+                    projects = emptyList(), selectedProject = null, onSelectProject = {}, onNewProject = null,
+                    onProjectOptions = { _, _ -> }, attentionFilter = AttentionFilter.All,
+                    runningCount = 0, needsAttentionCount = 2, onSelectAttention = { filters += it },
+                    onMarkAllRead = { marked++ },
+                )
+            }
+        }
+        val counter = composeRule.onNode(hasClickAction())
+        counter.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Mark all read").assertIsDisplayed()
+        assertTrue(filters.isEmpty())
+        assertEquals(0, marked)
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, marked)
+        counter.performTouchInput { longClick() }
+        composeRule.onNodeWithText("Mark all read").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, marked)
+        counter.performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(listOf(AttentionFilter.NeedsAttention), filters)
+    }
+
+    @Test
+    fun sessionsLongPressAsksToMarkRepliesOrGoesToTheNextRequest() {
+        val badge = mutableStateOf(SessionsBadge()) // An unread reply from before launch is not news.
+        val actions = mutableListOf<String>()
+        composeRule.setContent {
+            HermesTheme(ColorScheme.Light) {
+                SessionsButton(badge.value, { actions += "open" }, { actions += "next" },
+                    if (badge.value.waiting == 0) ({ actions += "confirm" }) else null)
+            }
+        }
+        val button = composeRule.onNode(hasClickAction())
+        button.performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(listOf("confirm"), actions)
+        badge.value = SessionsBadge(waiting = 1)
+        composeRule.waitForIdle()
+        button.performTouchInput { longClick() }
+        button.performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertEquals(listOf("confirm", "next", "open"), actions)
+    }
 
     private var picked: Profile? = null
     private var accountOpened = 0

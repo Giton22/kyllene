@@ -791,6 +791,10 @@ private fun Home(
         )
     }
     val sessionsBadge by others.badge.collectAsStateWithLifecycle()
+    // The dot counts news only; a reply from before launch is still unread.
+    val hasUnreadReplies by remember(others) {
+        others.others.map { it.chats.values.any(OtherChat::replied) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(false)
     val banner by others.banner.collectAsStateWithLifecycle()
     val haptics = LocalHapticFeedback.current
     val vibrate = alerts && settings.otherChatsVibrate
@@ -1039,6 +1043,9 @@ private fun Home(
                                 openOther(next.id, next.title, next.bot)
                             }
                             return next != null
+                        },
+                        prepareMarkAllRead = if (alerts && !hasUnreadReplies) null else {
+                            { others.prepareMarkAllRead(bots::chatMarkedRead) }
                         },
                         greetingPlaces = greetingPlaces,
                     )

@@ -22,6 +22,7 @@ import dev.hermeskotlin.core.threads.ThreadsRepository
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -31,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -73,6 +75,11 @@ class OtherChatsViewModelTest {
 
     /** How often the chat list was read. */
     private var listReads = 0
+    private val writes = mutableListOf<Pair<String, String?>>()
+    private var reject: String? = null
+    private val botReads = mutableListOf<String>()
+
+    private suspend fun OtherChatsViewModel.prepareRead() = assertNotNull(prepareMarkAllRead { _, _, id, _ -> botReads += id })
 
     private val titles = mutableMapOf<String, String>()
     private val readAt = mutableMapOf<String, Double>()
@@ -118,6 +125,16 @@ class OtherChatsViewModelTest {
         config.addHandler { request ->
             val path = request.url.encodedPath
             when {
+                path.endsWith("/mutation-snapshot") -> respond(
+                    """{"exists":true,"runtime_revision":1,"runtime_generation":1}""", HttpStatusCode.OK, json,
+                )
+                request.method.value == "PATCH" -> {
+                    val id = path.substringAfterLast('/')
+                    val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    assertEquals("false", body["unread"]?.jsonPrimitive?.content)
+                    writes += id to body["profile"]?.jsonPrimitive?.content
+                    respond("{}", if (id == reject) HttpStatusCode.ServiceUnavailable else HttpStatusCode.OK, json)
+                }
                 path == "/api/sessions" -> {
                     listReads++
                     respond(
@@ -222,6 +239,150 @@ class OtherChatsViewModelTest {
             assertEquals(SessionsBadge(replies = 1), vm.badge.value)
             assertEquals("b", vm.nextChat()?.id)
         }
+    }
+
+    @Test
+    fun markAllFromSidebarWithoutAlertsOnlyMarksUnchangedFinishedReplies() = runTest(dispatcher) {
+        activity["d"] = 500.0
+        activity["e"] = 500.0
+        val vm = viewModel(FakeSocket(mutableMapOf("b" to "waiting", "d" to "working")))
+        vm.setOtherChats(enabled = false, banner = false)
+        sessions.bind(gateway)
+        sessions.setVisible(true)
+        sessions.statuses.launchIn(backgroundScope)
+        advanceTimeBy(SETTLED)
+        activity.keys.forEach { activity[it] = LOOKED + 100 }
+        sessions.refresh()
+        advanceTimeBy(QUIET)
+        assertEquals(SessionsBadge(), vm.badge.value)
+        val confirm = assertNotNull(sessions.prepareListedRead(sessions.state.value.listed, sessions.statuses.value) { setOf("a") })
+        activity["e"] = LOOKED + 200
+        sessions.refresh()
+        advanceTimeBy(QUIET)
+        confirm()
+        advanceTimeBy(QUIET)
+        assertEquals(listOf("c"), writes.map { it.first })
+    }
+
+    @Test
+    fun markAllFromTopBarWithoutAlertsChecksOnceAndDoesNotStartWatching() = runTest(dispatcher) {
+        val socket = FakeSocket(mutableMapOf("b" to "waiting", "d" to "working"))
+        activity["d"] = 500.0
+        activity.keys.forEach { activity[it] = LOOKED + 100 }
+        val vm = viewModel(socket)
+        sessions.bind(gateway)
+        vm.setOpenChat(setOf("a"))
+        vm.setChatShown(true)
+        advanceTimeBy(SETTLED)
+        assertEquals(0, socket.polls)
+        val confirm = vm.prepareRead()
+        assertTrue(writes.isEmpty())
+        confirm()
+        advanceTimeBy(30_000)
+        assertEquals(listOf("c"), writes.map { it.first })
+        assertEquals(1, socket.polls)
+        assertTrue(previewReads.isEmpty())
+        assertNull(vm.banner.value)
+        assertEquals(SessionsBadge(), vm.badge.value)
+    }
+
+    @Test
+    fun markAllUnreadAsReadMarksEveryOtherUnreadChat() = runTest(dispatcher) {
+        val vm = watching()
+        replies["c"] = "Done too."
+        activity["b"] = LOOKED + 100
+        activity["c"] = LOOKED + 200
+        sessions.refresh()
+        advanceTimeBy(QUIET)
+
+        assertEquals(SessionsBadge(replies = 2), vm.badge.value)
+        vm.prepareRead().invoke()
+        advanceTimeBy(QUIET)
+
+        val rows = sessions.state.value.sessions.associateBy { it.id }
+        assertEquals(false, assertNotNull(rows["b"]).unread)
+        assertEquals(false, assertNotNull(rows["c"]).unread)
+        assertEquals(listOf("b", "c"), writes.map { it.first }.sorted())
+        assertEquals(SessionsBadge(), vm.badge.value)
+        assertNull(vm.nextChat())
+    }
+
+    @Test
+    fun markAllSkipsOpenWaitingAndRunningChats() = runTest(dispatcher) {
+        activity["d"] = 500.0
+        val vm = watching(FakeSocket(mutableMapOf("b" to "waiting", "d" to "working")))
+        activity.keys.forEach { activity[it] = LOOKED + 100 }
+        sessions.refresh()
+        advanceTimeBy(QUIET)
+        assertEquals(SessionsBadge(waiting = 1, replies = 1), vm.badge.value)
+        vm.prepareRead().invoke()
+        advanceTimeBy(QUIET)
+        assertEquals(listOf("c"), writes.map { it.first })
+        assertEquals(SessionsBadge(waiting = 1), vm.badge.value)
+        assertEquals("b", vm.nextChat()?.id)
+    }
+
+    @Test
+    fun markAllRestoresTheOriginalWatermarkOnFailure() = runTest(dispatcher) {
+        readAt["b"] = LOOKED
+        val vm = watching()
+        replyIn("b")
+        reject = "b"
+        vm.prepareRead().invoke()
+        advanceTimeBy(QUIET)
+        assertEquals(listOf("b"), writes.map { it.first })
+        assertEquals(LOOKED, vm.openListed("b"))
+        assertEquals(SessionsBadge(replies = 1), vm.badge.value)
+    }
+
+    @Test
+    fun markAllLeavesNewAndChangedRepliesUnread() = runTest(dispatcher) {
+        val vm = watching()
+        replyIn("b")
+        val confirm = vm.prepareRead()
+        activity["b"] = LOOKED + 200
+        replyIn("c")
+        confirm()
+        advanceTimeBy(QUIET)
+        assertTrue(writes.isEmpty())
+        assertEquals(SessionsBadge(replies = 2), vm.badge.value)
+    }
+
+    @Test
+    fun markAllIncludesBotReplies() = runTest(dispatcher) {
+        val vm = watching()
+        vm.setBotChats(listOf(botRow(false)))
+        advanceTimeBy(QUIET)
+        vm.setBotChats(listOf(botRow(true)))
+        advanceTimeBy(QUIET)
+        assertEquals(SessionsBadge(replies = 1), vm.badge.value)
+        vm.prepareRead().invoke()
+        advanceTimeBy(QUIET)
+        assertEquals(listOf<Pair<String, String?>>("bot-b" to "rex"), writes)
+        assertEquals(listOf("bot-b"), botReads)
+    }
+
+    @Test
+    fun markAllCannotCrossProfiles() = runTest(dispatcher) {
+        val vm = watching()
+        replyIn("b")
+        val confirm = vm.prepareRead()
+        sessions.bind(gateway, profile = "work")
+        advanceTimeBy(SETTLED)
+        confirm()
+        advanceTimeBy(QUIET)
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun markAllRechecksTheOpenChatOnConfirmation() = runTest(dispatcher) {
+        val vm = watching()
+        replyIn("b")
+        val confirm = vm.prepareRead()
+        vm.setOpenChat(setOf("b"))
+        confirm()
+        advanceTimeBy(QUIET)
+        assertTrue(writes.isEmpty())
     }
 
     @Test
@@ -513,6 +674,10 @@ class OtherChatsViewModelTest {
             assertNull(vm.banner.value)
             assertEquals(SessionsBadge(), vm.badge.value)
             assertNull(vm.nextChat())
+            assertTrue(vm.others.value.chats.values.any(OtherChat::replied))
+            vm.prepareRead().invoke()
+            advanceTimeBy(QUIET)
+            assertEquals(listOf("b"), writes.map { it.first })
         }
     }
 

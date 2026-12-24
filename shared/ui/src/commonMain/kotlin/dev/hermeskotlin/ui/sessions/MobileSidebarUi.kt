@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.sessions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -126,6 +127,7 @@ internal fun MobileContextRow(
     needsAttentionCount: Int,
     onSelectAttention: (AttentionFilter) -> Unit,
     projectsAsChips: Boolean = false,
+    onMarkAllRead: (() -> Unit)? = null,
 ) {
     val showProjects = projects.isNotEmpty() || onNewProject != null
     val showNeeds = needsAttentionCount > 0 || attentionFilter == AttentionFilter.NeedsAttention
@@ -137,6 +139,9 @@ internal fun MobileContextRow(
     val showDropdown = showProjects && !projectsAsChips
     val splitRows = showDropdown && projects.isNotEmpty() && showStatusPills
 
+    // Keep the action (and its original rows) from the press, not a later recomposition.
+    var confirmRead by remember { mutableStateOf<(() -> Unit)?>(null) }
+    MarkAllReadDialog(confirmRead) { confirmRead = null }
     val statusPills: @Composable () -> Unit = {
         if (showNeeds) {
             val active = attentionFilter == AttentionFilter.NeedsAttention
@@ -148,6 +153,7 @@ internal fun MobileContextRow(
                 activeFill = Theme[colors][warningSoft],
                 spokenLabel = if (needsAttentionCount > 0) "$labelText, $needsAttentionCount" else labelText,
                 spinning = false,
+                onLongClick = onMarkAllRead?.let { action -> { confirmRead = action } },
                 onClick = { onSelectAttention(if (active) AttentionFilter.All else AttentionFilter.NeedsAttention) },
             )
         }
@@ -210,6 +216,7 @@ internal fun MobileContextRow(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun StatusFilterPill(
     count: Int,
@@ -218,6 +225,7 @@ private fun StatusFilterPill(
     activeFill: Color,
     spokenLabel: String,
     spinning: Boolean,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -229,7 +237,12 @@ private fun StatusFilterPill(
             .widthIn(min = MinTouchTarget)
             .heightIn(min = MinTouchTarget)
             .handCursor()
-            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .then(if (isDesktop && onLongClick != null) Modifier.onSecondaryPress(onPress = onLongClick) else Modifier)
+            .combinedClickable(
+                interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = if (onLongClick != null) stringResource(Res.string.chat_sessions_mark_all_read_action) else null,
+            )
             .semantics {
                 selected = active
                 contentDescription = spokenLabel
