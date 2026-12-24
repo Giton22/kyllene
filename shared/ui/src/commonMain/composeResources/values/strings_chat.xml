@@ -128,6 +128,7 @@
     <string name="chat_comment_remove">Remove comment %1$d</string>
     <string name="chat_select_comment">Comment</string>
     <string name="chat_select_explain">Explain</string>
+    <string name="chat_select_web_search">Web search</string>
     <string name="chat_select_ask_aside">Ask aside</string>
 
     <!-- Find in chat -->

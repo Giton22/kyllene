@@ -116,6 +116,7 @@
     <string name="chat_comment_remove">Remover o comentário %1$d</string>
     <string name="chat_select_comment">Comentar</string>
     <string name="chat_select_explain">Explicar</string>
+    <string name="chat_select_web_search">Pesquisar na web</string>
     <string name="chat_select_ask_aside">Perguntar à parte</string>
 
     <string name="chat_find_placeholder">Buscar nesta conversa</string>

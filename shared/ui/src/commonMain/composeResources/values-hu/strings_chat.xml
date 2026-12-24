@@ -116,6 +116,7 @@
     <string name="chat_comment_remove">%1$d. megjegyzés eltávolítása</string>
     <string name="chat_select_comment">Megjegyzés</string>
     <string name="chat_select_explain">Magyarázat</string>
+    <string name="chat_select_web_search">Keresés a weben</string>
     <string name="chat_select_ask_aside">Kérdezz mellékesen</string>
 
     <string name="chat_find_placeholder">Keresés ebben a csevegésben</string>
