@@ -78,21 +78,35 @@ class WebCookieJar(
         val before = sessionFor(page, gateway)
         val beforeNative = tokens.get(url)
         renewing.withLock {
+            val now = clock()
             val current = sessionFor(page, gateway)
             if (beforeNative != null) {
                 val currentNative = tokens.get(url) ?: return@withLock
                 if (currentNative.accessToken != beforeNative.accessToken) return@withLock
-                if (!force && current.expiresAt != null && current.expiresAt > clock()) return@withLock
-                auth.refreshNative(url, currentNative, clock)
+                val slotRefreshedAt = tokens.refreshSlotFor(url.value).refreshedAt
+                val recentRefresh = listOfNotNull(lastForcedRenewAt[url.value], slotRefreshedAt).maxOrNull()
+                if (force && recentRefresh != null && (now - recentRefresh) in 0 until FORCED_RENEW_DEBOUNCE_MS) {
+                    return@withLock
+                }
+                if (!force && current.expiresAt != null && current.expiresAt > now) return@withLock
+                if (auth.refreshNative(url, currentNative, clock)) {
+                    lastForcedRenewAt[url.value] = clock()
+                }
                 return@withLock
             }
             if (current.cookies != before.cookies && current.cookies.isNotEmpty()) return@withLock
-            if (!force && current.expiresAt != null && current.expiresAt > clock()) return@withLock
+            val lastForced = lastForcedRenewAt[url.value]
+            if (force && lastForced != null && (now - lastForced) in 0 until FORCED_RENEW_DEBOUNCE_MS) {
+                return@withLock
+            }
+            if (!force && current.expiresAt != null && current.expiresAt > now) return@withLock
             auth.me(url)
+            if (force) lastForcedRenewAt[url.value] = clock()
         }
     }
 
     private val renewing = Mutex()
+    private val lastForcedRenewAt = mutableMapOf<String, Long>()
 
     /**
      * The access token and provider hint, under the names the gateway sets and reads itself: bare over plain
@@ -132,6 +146,8 @@ class WebCookieJar(
         }
     }
 }
+
+private const val FORCED_RENEW_DEBOUNCE_MS = 5_000L
 
 /**
  * True when [target] is an http(s) URL on [gateway]'s exact scheme, host, effective port, and path-prefix mount.

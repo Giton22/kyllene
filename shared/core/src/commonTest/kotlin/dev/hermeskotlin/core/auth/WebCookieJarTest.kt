@@ -18,6 +18,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -212,13 +214,23 @@ class WebCookieJarTest {
         jar.renew(gateway, page)
         assertEquals(0, refreshCalls)
 
-        // With force = true, concurrent callers serialize and refresh once.
+        // With force = true, concurrent callers serialize and refresh once even if the first finishes
+        // before the next reads the token store.
         coroutineScope { repeat(3) { launch { jar.renew(gateway, page, force = true) } } }
+        assertEquals(1, refreshCalls)
+
+        // A sequential duplicate forced renew inside the debounce window is also skipped.
+        jar.renew(gateway, page, force = true)
         assertEquals(1, refreshCalls)
 
         val updated = jar.sessionFor(page, gateway)
         assertEquals("AT2", updated.bearerToken)
         assertEquals(((now + 1_200_000) / 1000) * 1000, updated.expiresAt)
+
+        // Once the debounce window elapses, a subsequent forced renew runs again.
+        now += 10_000
+        jar.renew(gateway, page, force = true)
+        assertEquals(2, refreshCalls)
     }
 
     @Test
@@ -317,6 +329,8 @@ class WebCookieJarTest {
         tokens.set(GatewayUrl.parse(gateway), NativeSession("AT1", "RT1", expiresAt = (now + 600_000) / 1000, provider = "oidc"))
         var refreshCalls = 0
         var apiCalls = 0
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
         val client = createHttpClient(
             MockEngine { request ->
                 when (request.url.encodedPath) {
@@ -330,6 +344,8 @@ class WebCookieJarTest {
                     }
                     "/auth/native/refresh" -> {
                         refreshCalls++
+                        refreshStarted.complete(Unit)
+                        releaseRefresh.await()
                         respond(
                             """{"access_token":"AT2","refresh_token":"RT2","expires_at":${(now + 1_200_000) / 1000},"provider":"oidc"}""",
                             HttpStatusCode.OK,
@@ -347,8 +363,12 @@ class WebCookieJarTest {
         val jar = WebCookieJar(cookies, access, tokens, auth) { now }
 
         coroutineScope {
-            launch { auth.me(GatewayUrl.parse(gateway)) }
-            launch { jar.renew(gateway, page, force = true) }
+            val apiJob = launch { auth.me(GatewayUrl.parse(gateway)) }
+            refreshStarted.await()
+            val renewJob = launch(start = CoroutineStart.UNDISPATCHED) { jar.renew(gateway, page, force = true) }
+            releaseRefresh.complete(Unit)
+            apiJob.join()
+            renewJob.join()
         }
 
         assertEquals(1, refreshCalls, "nativeBearer 401 and WebCookieJar.renew must share one refresh without replaying RT1")

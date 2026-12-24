@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.http.Url
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -80,6 +81,9 @@ internal class NativeRefreshSlot {
     val mutex = Mutex()
     var failedToken: String? = null
     var failedAt: Long = 0L
+    /** Epoch ms (from the refresh caller's clock) when this gateway's native token last succeeded in refreshing. */
+    @Volatile
+    var refreshedAt: Long? = null
 }
 
 /** Host and port: http:// and https:// default ports differ, so a gateway is one or the other. */

@@ -116,8 +116,9 @@ internal suspend fun refreshNativeSession(
         if (outcome == NativeRefreshOutcome.Unreachable) {
             slot.failedToken = current.accessToken
             slot.failedAt = clock()
-        } else if (slot.failedToken == current.accessToken) {
-            slot.failedToken = null
+        } else {
+            if (slot.failedToken == current.accessToken) slot.failedToken = null
+            if (outcome is NativeRefreshOutcome.Done) slot.refreshedAt = clock()
         }
         outcome
     }
