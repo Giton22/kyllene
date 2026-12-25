@@ -201,7 +201,8 @@ internal data class ChatTranscript(
     val session: ChatSession? = null,
 )
 
-internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
+/** [visit] goes up when the open chat is opened again at another position; the first answer for a chat is visit 0. */
+internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?, val visit: Int = 0)
 
 /**
  * Where the reader was in the open chat's list when it last left the screen: the screen rebuilt (on waking the phone
@@ -370,7 +371,9 @@ class ChatViewModel(
             // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
             readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
-            _readPosition.value = ChatReadPosition(owner, position)
+            val before = _readPosition.value
+            val visit = if (before == null) 0 else if (before.readUpTo == position) before.visit else before.visit + 1
+            _readPosition.value = ChatReadPosition(owner, position, visit)
         }
     }
 
