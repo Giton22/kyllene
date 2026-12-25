@@ -995,23 +995,37 @@ class ChatSession(
         var read = false
         repeat(DELIVERY_LOOKS) { look ->
             if (look > 0) delay(DELIVERY_LOOK_INTERVAL_MS)
-            when (val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)) {
-                is ApiResult.Success -> {
-                    // Counted over the same stretch as the prompts shown: the loaded rows, brought up to date.
-                    val stored = rows.afterNewestPage(result.value.messages) ?: return@repeat
-                    read = true
-                    if (hiddenCopiesBefore != null) {
-                        if (stored.hiddenPromptCount(visible) > hiddenCopiesBefore) return true
-                        return@repeat
+            var failure: ApiResult<*>? = null
+            val page = readDisplayablePage(
+                fetch = { offset, limit ->
+                    when (val result = sessions.messages(gateway, id, limit = limit, offset = offset, profile = profile)) {
+                        is ApiResult.Success -> result.value.messages
+                        else -> {
+                            failure = result
+                            null
+                        }
                     }
-                    val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>().filterNot { it.hidden }
-                    // Any prompt past the ones shown before it: later prompts may follow it by a later check.
-                    // A file sent with no words: every text contains "", so only a prompt with attachments of its own counts.
-                    if (prompts.drop(before).any { it.text.contains(visible) && (visible.isNotEmpty() || it.attachments.isNotEmpty()) }) return true
+                },
+                need = HISTORY_PAGE,
+                limit = HISTORY_PAGE,
+                maxPages = FIND_TRANSCRIPT_PAGES,
+            )
+            if (page != null) {
+                // Counted over the same stretch as the prompts shown: the loaded rows, brought up to date.
+                val stored = rows.afterNewestPage(page) ?: return@repeat
+                read = true
+                if (hiddenCopiesBefore != null) {
+                    if (stored.hiddenPromptCount(visible) > hiddenCopiesBefore) return true
+                    return@repeat
                 }
+                val prompts = historyToMessages(stored).filterIsInstance<ChatMessage.User>().filterNot { it.hidden }
+                // Any prompt past the ones shown before it: later prompts may follow it by a later check.
+                // A file sent with no words: every text contains "", so only a prompt with attachments of its own counts.
+                if (prompts.drop(before).any { it.text.contains(visible) && (visible.isNotEmpty() || it.attachments.isNotEmpty()) }) return true
+            } else {
+                val result = failure
                 // A new chat's stored row only appears with its first prompt.
-                is ApiResult.Failed -> if (result.status == 404 && !rowExists) read = true
-                else -> {}
+                if (result is ApiResult.Failed && result.status == 404 && !rowExists) read = true
             }
         }
         return if (read) false else null
@@ -2203,10 +2217,15 @@ class ChatSession(
      */
     private suspend fun currentRows(): List<SessionMessage>? {
         val id = _state.value.storedSessionId ?: return null
-        val page = (sessions.messages(gateway, id, limit = HISTORY_PAGE_MAX, profile = profile) as? ApiResult.Success)?.value?.messages
-            ?: return null
-        if (rows.isEmpty() && page.size >= HISTORY_PAGE_MAX) return null
-        return rows.afterNewestPage(page, HISTORY_PAGE_MAX)
+        val page = readDisplayablePage(
+            fetch = { offset, limit ->
+                (sessions.messages(gateway, id, limit = limit, offset = offset, profile = profile) as? ApiResult.Success)?.value?.messages
+            },
+            need = HISTORY_PAGE_MAX,
+            limit = HISTORY_PAGE_MAX,
+        ) ?: return null
+        if (rows.isEmpty() && !page.exhausted) return null
+        return rows.afterNewestPage(page)
     }
 
     /** The id of the [keep]th of [rows] `session.branch` counts; null when there are fewer. */
@@ -3570,52 +3589,66 @@ class ChatSession(
         }
         val shownBeforeRead = _state.value.messages
         val heldBeforeRead = heldReactions.value
-        val result = sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile)
-        val flagged = risks?.all().orEmpty()
-        when (result) {
-            is ApiResult.Success -> {
-                // The saved copy may be out of date before the page too (an undo, a compression): start over.
-                if (_state.value.savedCopyAt != null) rows = emptyList()
-                val page = result.value.messages
-                val full = page.size >= HISTORY_PAGE
-                val joined = if (full && rows.isNotEmpty()) rows.withNewestFull(page) else null
-                val older = if (joined != null) _state.value.olderMessages else full
-                rows = joined ?: if (full) page.fromFirstTurn() else page
-                rowsSessionId = result.value.sessionId
-                olderSkew = 0
-                showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
-                saveCopy(id, rows, rowsSessionId)
-                // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
-                if (heldReactions.value.isNotEmpty()) scope.launch {
-                    streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
-                }
-            }
-            else -> {
-                val gone = result is ApiResult.Failed && result.status == HTTP_NOT_FOUND
-                if (gone) {
-                    // A write still under way would bring it back.
-                    saveJob?.cancel()
-                    savedCopyKey = null
-                    latestSavedRows = null
-                    forgetLocalSteers(deleted = true)
-                    cache?.forgetChat(gateway, profile, id)
-                    // The saved copy is of a chat that no longer exists.
-                    if (_state.value.savedCopyAt != null) {
-                        rows = emptyList()
-                        showRows(flagged, older = false)
+        var pageSessionId: String? = null
+        var failure: ApiResult<*>? = null
+        val page = readDisplayablePage(
+            fetch = { offset, limit ->
+                when (val read = sessions.messages(gateway, id, limit = limit, offset = offset, profile = profile)) {
+                    is ApiResult.Success -> {
+                        pageSessionId = read.value.sessionId
+                        read.value.messages
+                    }
+                    else -> {
+                        failure = read
+                        null
                     }
                 }
-                _state.update {
-                    val nextRunning = it.running && !gone
-                    it.copy(
-                        historyLoaded = true,
-                        historyError = result.errorMessage,
-                        // Gone from the gateway (deleted elsewhere, or with its bot): nothing of it is still running.
-                        running = nextRunning,
-                        turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> nextRunning },
-                        turnStartSource = if (nextRunning) it.turnStartSource else TurnStartSource.None,
-                    )
+            },
+            need = HISTORY_PAGE,
+            limit = HISTORY_PAGE,
+        )
+        val flagged = risks?.all().orEmpty()
+        if (page != null) {
+            // The saved copy may be out of date before the page too (an undo, a compression): start over.
+            if (_state.value.savedCopyAt != null) rows = emptyList()
+            val full = !page.exhausted
+            val joined = if (full && rows.isNotEmpty()) rows.withNewestFull(page.rows) else null
+            val older = if (joined != null) _state.value.olderMessages else full
+            rows = joined ?: if (full) page.rows.fromFirstTurn() else page.rows
+            rowsSessionId = pageSessionId
+            olderSkew = 0
+            showRows(flagged, older, freshRows = page.rows.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
+            saveCopy(id, rows, rowsSessionId)
+            // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
+            if (heldReactions.value.isNotEmpty()) scope.launch {
+                streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
+            }
+        } else {
+            val result = failure
+            val gone = result is ApiResult.Failed && result.status == HTTP_NOT_FOUND
+            if (gone) {
+                // A write still under way would bring it back.
+                saveJob?.cancel()
+                savedCopyKey = null
+                latestSavedRows = null
+                forgetLocalSteers(deleted = true)
+                cache?.forgetChat(gateway, profile, id)
+                // The saved copy is of a chat that no longer exists.
+                if (_state.value.savedCopyAt != null) {
+                    rows = emptyList()
+                    showRows(flagged, older = false)
                 }
+            }
+            _state.update {
+                val nextRunning = it.running && !gone
+                it.copy(
+                    historyLoaded = true,
+                    historyError = result?.errorMessage,
+                    // Gone from the gateway (deleted elsewhere, or with its bot): nothing of it is still running.
+                    running = nextRunning,
+                    turnStartedAtMillis = it.turnStartedAtMillis.takeIf { _ -> nextRunning },
+                    turnStartSource = if (nextRunning) it.turnStartSource else TurnStartSource.None,
+                )
             }
         }
     }
@@ -3692,13 +3725,26 @@ class ChatSession(
             if (!_state.value.historyRead) return
             // A newer saved copy (from a history load) can land while the refresh reads the gateway.
             val previousSave = historyMutex.withLock { saveJob }
-            val page = (sessions.messages(gateway, id, limit = HISTORY_PAGE, profile = profile) as? ApiResult.Success)?.value ?: return
+            var sessionId: String? = null
+            val page = readDisplayablePage(
+                fetch = { offset, limit ->
+                    when (val read = sessions.messages(gateway, id, limit = limit, offset = offset, profile = profile)) {
+                        is ApiResult.Success -> {
+                            sessionId = read.value.sessionId
+                            read.value.messages
+                        }
+                        else -> null
+                    }
+                },
+                need = HISTORY_PAGE,
+                limit = HISTORY_PAGE,
+            ) ?: return
             historyMutex.withLock {
                 if (!_state.value.historyRead || _state.value.storedSessionId != id || saveJob !== previousSave) return
-                val full = page.messages.size >= HISTORY_PAGE
-                val newest = if (full) page.messages.fromFirstTurn() else page.messages
-                val joined = (if (full) rows.withNewestFull(page.messages) else null) ?: newest
-                saveCopy(id, joined, page.sessionId)
+                val full = !page.exhausted
+                val newest = if (full) page.rows.fromFirstTurn() else page.rows
+                val joined = (if (full) rows.withNewestFull(page.rows) else null) ?: newest
+                saveCopy(id, joined, sessionId)
             }
         }
     }
@@ -3723,32 +3769,46 @@ class ChatSession(
             _state.update { it.copy(error = "Couldn't read the whole conversation from Hermes. ${it.historyError.orEmpty()}".trim()) }
             return false
         }
-        repeat(MAX_HISTORY_PAGES) {
-            if (!_state.value.olderMessages) return true
-            if (!loadOlderPage(HISTORY_PAGE_MAX)) return false
+        val budget = PageBudget(MAX_HISTORY_PAGES)
+        while (_state.value.olderMessages && budget.remaining > 0) {
+            if (!loadOlderPage(HISTORY_PAGE_MAX, budget)) return false
         }
         return !_state.value.olderMessages
     }
 
-    private suspend fun loadOlderPage(limit: Int): Boolean {
+    private suspend fun loadOlderPage(limit: Int, budget: PageBudget? = null): Boolean {
         val id = _state.value.storedSessionId ?: return false
         if (!_state.value.olderMessages) return true
         _state.update { it.copy(loadingOlder = true) }
         try {
             return historyMutex.withLock {
                 // Counted back from the newest row, so it reads from just before the oldest one loaded.
-                val result = sessions.messages(gateway, id, limit = limit, profile = profile, offset = rows.size + olderSkew)
-                if (result !is ApiResult.Success) {
-                    _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
+                var failure: ApiResult<*>? = null
+                val page = readDisplayablePage(
+                    fetch = { offset, pageLimit ->
+                        when (val result = sessions.messages(gateway, id, limit = pageLimit, offset = offset, profile = profile)) {
+                            is ApiResult.Success -> result.value.messages
+                            else -> {
+                                failure = result
+                                null
+                            }
+                        }
+                    },
+                    need = limit,
+                    limit = limit,
+                    startOffset = rows.size + olderSkew,
+                    budget = budget,
+                )
+                if (page == null) {
+                    _state.update { it.copy(error = "Couldn't load earlier messages. ${failure?.errorMessage}".trim()) }
                     return@withLock false
                 }
-                val page = result.value.messages
-                val full = page.size >= limit
+                val full = !page.exhausted
                 val known = rows.mapNotNullTo(HashSet()) { it.id }
                 // Rows already loaded come again when the transcript grew since: skip them, and past them next time.
-                val fresh = (if (full) page.fromFirstTurn() else page).filter { it.id == null || it.id !in known }
+                val fresh = (if (full) page.rows.fromFirstTurn() else page.rows).filter { it.id == null || it.id !in known }
                 // Past only those: rows before the page's first prompt that aren't loaded yet come with the next page.
-                if (fresh.isEmpty() && full) olderSkew += page.count { it.id != null && it.id in known }
+                if (fresh.isEmpty() && full) olderSkew += page.rows.count { it.id != null && it.id in known }
                 val startedAt = turnStart()
                 val shownBefore = historyToMessages(rows, rowsSessionId, startedAt).mapTo(HashSet()) { it.key }
                 rows = fresh + rows
@@ -4485,9 +4545,6 @@ class ChatSession(
         const val MAX_UNCLAIMED = 8
         const val MAX_HELD_REACTIONS = 8
 
-        /** Bounds [loadAllHistory]: 50 pages of the dashboard's most is 25,000 rows. */
-        const val MAX_HISTORY_PAGES = 50
-
         /** Uploads of several MB over a phone link take a while. */
         const val UPLOAD_TIMEOUT_MS = 120_000L
 
@@ -4520,6 +4577,9 @@ class ChatSession(
         /** Looks at the transcript for a prompt sent without a reply: about 7 s in all. */
         const val DELIVERY_LOOKS = 4
         const val DELIVERY_LOOK_INTERVAL_MS = 2_500L
+
+        /** Bounds the raw pages one delivery look reads through hidden wake rows. */
+        const val FIND_TRANSCRIPT_PAGES = 5
 
         val ANSI_ESCAPE = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
 

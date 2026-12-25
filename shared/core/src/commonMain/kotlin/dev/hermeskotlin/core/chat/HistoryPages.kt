@@ -11,9 +11,128 @@ internal const val HISTORY_PAGE = 60
 /** The most rows the dashboard hands out at once, for loading everything (to count rows for a branch). */
 internal const val HISTORY_PAGE_MAX = 500
 
+/** Bounds how many raw pages one displayable page read fetches: 50 pages of the dashboard's most is 25,000 rows. */
+internal const val MAX_HISTORY_PAGES = 50
+
+/** Displayable rows in [rows]: visible messages, steps and their tool results; hidden/wake rows don't count. */
+internal fun List<SessionMessage>.displayableMessageCount(): Int = displayableIndices().size
+
+/** A shared raw-page allowance so nested paging calls stay within one total bound. */
+internal class PageBudget(var remaining: Int) {
+    fun take(): Boolean {
+        if (remaining <= 0) return false
+        remaining--
+        return true
+    }
+}
+
+/**
+ * Raw rows fetched for one displayable page, newest last: [rows] are all fetched rows in transcript order,
+ * [rawCount] is how many raw rows from the requested offset they cover, [exhausted] says history started.
+ */
+internal data class DisplayablePage(
+    val rows: List<SessionMessage>,
+    val rawCount: Int,
+    val exhausted: Boolean,
+) {
+    val hasOlderRaw: Boolean get() = !exhausted
+}
+
+/**
+ * Reads raw pages until [need] displayable messages, history start or [maxPages]/[budget]; null on a failed read.
+ * Repeated pages or a gateway ignoring offset end as history start. The kept rows are cut deterministically at the
+ * quota and turn boundary so a page doesn't overshoot.
+ */
+internal suspend fun readDisplayablePage(
+    fetch: suspend (offset: Int, limit: Int) -> List<SessionMessage>?,
+    need: Int,
+    limit: Int,
+    startOffset: Int = 0,
+    maxPages: Int = MAX_HISTORY_PAGES,
+    budget: PageBudget? = null,
+): DisplayablePage? {
+    if (need <= 0 || limit <= 0) return DisplayablePage(emptyList(), 0, exhausted = true)
+    var accumulated: List<SessionMessage> = emptyList()
+    var offset = startOffset
+    var pages = 0
+    var rawExhausted = false
+    var previous: List<SessionMessage>? = null
+    while (pages < maxPages) {
+        if (budget != null && !budget.take()) break
+        val page = fetch(offset, limit) ?: return null
+        pages++
+        if (page.isEmpty()) {
+            rawExhausted = true
+            break
+        }
+        val firstId = page.firstOrNull()?.id
+        if (page == previous || (firstId != null && firstId == previous?.firstOrNull()?.id)) {
+            rawExhausted = true
+            break
+        }
+        accumulated = page + accumulated
+        previous = page
+        if (page.size < limit) {
+            rawExhausted = true
+            break
+        }
+        if (accumulated.displayableMessageCount() >= need) break
+        val nextOffset = offset + page.size
+        if (nextOffset <= offset) {
+            rawExhausted = true
+            break
+        }
+        offset = nextOffset
+    }
+    val indices = accumulated.displayableIndices()
+    var cut = false
+    val startIndex = if (indices.size > need) {
+        var start = indices[indices.size - need]
+        if (!accumulated[start].isTurnStart()) {
+            for (index in start - 1 downTo 0) {
+                if (accumulated[index].isTurnStart()) {
+                    start = index
+                    break
+                }
+            }
+        }
+        if (start > 0) cut = true
+        start
+    } else 0
+    val rows = if (startIndex > 0) accumulated.drop(startIndex) else accumulated
+    return DisplayablePage(rows, rows.size, exhausted = rawExhausted && !cut)
+}
+
+private fun List<SessionMessage>.displayableIndices(): List<Int> {
+    val visibleCalls = HashSet<String>()
+    for (row in this) {
+        if (row.role == "assistant" && row.displayKind != "failed_turn" &&
+            historyToMessages(listOf(row)).any { it is ChatMessage.Assistant }
+        ) {
+            row.storedToolCalls.forEach { call -> call.id?.let { visibleCalls += it } }
+        }
+    }
+    return indices.filter { index ->
+        val row = this[index]
+        when (row.role) {
+            "user", "assistant" -> row.isVisibleInTranscript()
+            "tool" -> row.toolCallId != null && row.toolCallId in visibleCalls
+            else -> false
+        }
+    }
+}
+
 // A submitted prompt starts a turn even when hidden. Other hidden context can arrive mid-turn.
 internal fun SessionMessage.isHiddenSubmission(): Boolean =
     role == "user" && isHidden && !displayMetadataObject(displayMetadata).string("submission_id").isNullOrBlank()
+
+/**
+ * Whether this row starts a turn: a visible prompt, a hidden submitted prompt, or a hidden reaction prompt. A user
+ * row the chat leaves out (a compaction reminder mid-turn, say) isn't one.
+ */
+private fun SessionMessage.isTurnStart(): Boolean =
+    isHiddenSubmission() || isHiddenReactionPrompt() ||
+        role == "user" && !isHidden && !TranscriptRows.leavesOut(this)
 
 /**
  * A full page from its first prompt on: the rows before it are the tail of a turn the page cut in two. Shown, that
@@ -21,10 +140,7 @@ internal fun SessionMessage.isHiddenSubmission(): Boolean =
  * left out, it comes whole with that page. A page without a prompt (one very long turn) is kept as it is.
  */
 internal fun List<SessionMessage>.fromFirstTurn(): List<SessionMessage> {
-    // A user row the chat leaves out (a compaction reminder mid-turn, say) isn't a prompt.
-    val first = indexOfFirst {
-        it.isHiddenSubmission() || it.isHiddenReactionPrompt() || it.role == "user" && !it.isHidden && !TranscriptRows.leavesOut(it)
-    }
+    val first = indexOfFirst { it.isTurnStart() }
     return if (first > 0) drop(first) else this
 }
 
@@ -55,3 +171,7 @@ internal fun List<SessionMessage>.withNewestFull(page: List<SessionMessage>): Li
  */
 internal fun List<SessionMessage>.afterNewestPage(page: List<SessionMessage>, limit: Int = HISTORY_PAGE): List<SessionMessage>? =
     if (page.size < limit) page else withNewestFull(page)
+
+/** The loaded rows after [page], the newest displayable page now, whole when the transcript ended. */
+internal fun List<SessionMessage>.afterNewestPage(page: DisplayablePage): List<SessionMessage>? =
+    if (page.exhausted) page.rows else withNewestFull(page.rows)
