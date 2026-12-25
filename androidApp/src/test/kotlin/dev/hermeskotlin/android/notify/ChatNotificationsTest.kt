@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.WatchedTurnEnd
 import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.CallReason
+import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -331,20 +332,54 @@ class ChatNotificationsTest {
         assertEquals(context.getString(R.string.notification_turn_failed_text), preview())
     }
 
-    @Test
-    fun aWatchedTurnWhoseReplyWasntAtHandSaysItFinished() {
-        val end = WatchedTurnEnd("chat", "Bot chat", text = null, outcome = TurnOutcome.Complete, error = null)
-        notifications.postReply("chat", "Bot chat", end.replyText(notifications.finished), failed = false)
+    private fun deliver(end: WatchedTurnEnd, visible: Boolean = false, prefs: AppSettings = AppSettings()) =
+        deliverWatchedTurnEnd(
+            end = end,
+            visible = visible,
+            prefs = prefs,
+            openChat = null,
+            sideChats = emptySet(),
+            botChat = false,
+            roomTurn = false,
+            notifications = notifications,
+        )
 
-        assertEquals(context.getString(R.string.notification_finished), preview())
+    @Test
+    fun aWatchedTurnWhoseReplyWasntAtHandIsNotTold() {
+        val end = WatchedTurnEnd("chat", "Bot chat", text = null, outcome = TurnOutcome.Complete, error = null)
+        assertNull(end.replyText())
+
+        deliver(end)
+
+        assertEquals(0, posted.activeNotifications.size)
     }
 
     @Test
     fun aWatchedTurnThatEndedInSilenceStaysUntold() {
         val end = WatchedTurnEnd("chat", "Bot chat", text = "", outcome = TurnOutcome.Complete, error = null)
-        notifications.postReply("chat", "Bot chat", end.replyText(notifications.finished), failed = false)
+        assertEquals("", end.replyText())
+
+        deliver(end)
 
         assertEquals(0, posted.activeNotifications.size)
+    }
+
+    @Test
+    fun aFailedWatchedTurnStillTellsItsError() {
+        val end = WatchedTurnEnd("chat", "Bot chat", text = null, outcome = TurnOutcome.Error, error = "boom")
+
+        assertEquals("boom", end.replyText())
+        deliver(end)
+        assertEquals("boom", preview())
+    }
+
+    @Test
+    fun aWatchedReplyWithWordsIsStillTold() {
+        val end = WatchedTurnEnd("chat", "Bot chat", text = "Done.", outcome = TurnOutcome.Complete, error = null)
+
+        deliver(end)
+
+        assertEquals("Done.", preview())
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
