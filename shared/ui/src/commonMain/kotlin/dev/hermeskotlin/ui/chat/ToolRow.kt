@@ -1,6 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,23 +9,32 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -42,6 +52,7 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.ToolResult
 import dev.hermeskotlin.core.chat.ToolRisk
 import dev.hermeskotlin.designsystem.background
 import dev.hermeskotlin.designsystem.caption
@@ -53,6 +64,7 @@ import dev.hermeskotlin.designsystem.components.highlightColor
 import dev.hermeskotlin.designsystem.components.withHighlights
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.HorizontalScrollbar
+import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.designsystem.danger
@@ -91,7 +103,7 @@ internal fun ToolRow(tool: ToolActivity, messageKey: String? = null) {
                 when {
                     tool.running -> Spinner(Modifier.size(14.dp))
                     tool.failed -> UnstyledIcon(Lucide.CircleX, contentDescription = stringResource(Res.string.chat_tool_failed), tint = Theme[colors][danger], modifier = Modifier.size(14.dp))
-                    tool.summary != null || tool.durationSeconds != null || tool.output != null ->
+                    !tool.outcomeUnknown && (tool.summary != null || tool.durationSeconds != null || tool.output != null) ->
                         UnstyledIcon(Lucide.Check, contentDescription = null, tint = Theme[colors][success], modifier = Modifier.size(14.dp))
                     else -> UnstyledIcon(Lucide.Wrench, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(14.dp))
                 }
@@ -146,15 +158,61 @@ internal fun ToolDetailsContent(tool: ToolActivity, messageKey: String?, modifie
         val what = tool.detail?.lineSequence()?.firstOrNull()?.trim()?.takeIf { d -> d.isNotEmpty() }?.let { d -> " (“${d.take(80)}”)" }.orEmpty()
         CommentSource(it, "the $part of your ${tool.name} tool call$what", code = true)
     }
+    val rest = rememberRestOfResult(tool)
+    val whole = rest?.read as? ToolResult.Whole
+    val output = whole?.output ?: tool.output
+    val failed = whole?.failed ?: tool.failed
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         tool.risk?.let { RiskNote(it) }
         tool.input?.let { Block(stringResource(Res.string.chat_tool_input), it, source = source("input")) }
         tool.diff?.let { Block(stringResource(Res.string.chat_tool_changes), it, diff = true, source = source("changes")) }
-        tool.output?.let {
-            Block(stringResource(if (tool.failed) Res.string.chat_tool_error else Res.string.chat_tool_output), it, source = source(if (tool.failed) "error" else "output"))
+        output?.let {
+            Block(stringResource(if (failed) Res.string.chat_tool_error else Res.string.chat_tool_output), it, source = source(if (failed) "error" else "output"))
         }
+        if (rest != null) RestOfResultLine(rest)
         if (tool.running && tool.output == null) {
             Text(stringResource(Res.string.chat_tool_still_running), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+        }
+    }
+}
+
+/** Reads the whole result of a call the chat has only the beginning of, by its stored row; null where nothing can (previews). */
+internal val LocalToolResults = staticCompositionLocalOf<(suspend (Long) -> ToolResult?)?> { null }
+
+/** The rest of a cut result: [read] is null while it's on its way. */
+private class RestOfResult(val read: ToolResult?, val retry: () -> Unit)
+
+/** Asks for the whole result of [tool] now that it's open; null when what the chat has is all there is. */
+@Composable
+private fun rememberRestOfResult(tool: ToolActivity): RestOfResult? {
+    val row = tool.cutRow ?: return null
+    val load = LocalToolResults.current ?: return null
+    var attempt by remember(row) { mutableIntStateOf(0) }
+    var read by remember(row) { mutableStateOf<ToolResult?>(null) }
+    LaunchedEffect(row, attempt) {
+        read = null
+        read = load(row) ?: ToolResult.Failed(null)
+    }
+    return RestOfResult(read) { attempt++ }
+}
+
+/** Under the beginning of a cut result: that the rest is coming, or why it isn't. */
+@Composable
+private fun RestOfResultLine(rest: RestOfResult) {
+    when (val read = rest.read) {
+        is ToolResult.Whole -> Unit
+        null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spinner(Modifier.size(12.dp))
+            Text(stringResource(Res.string.chat_tool_loading_rest), style = Theme[typography][caption], color = Theme[colors][textTertiary])
+        }
+        is ToolResult.Failed -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                listOfNotNull(stringResource(Res.string.chat_tool_rest_failed), read.message?.takeIf { it.isNotBlank() }).joinToString(" "),
+                modifier = Modifier.weight(1f, fill = false),
+                style = Theme[typography][caption],
+                color = Theme[colors][textSecondary],
+            )
+            RetryChip(stringResource(Res.string.chat_try_again), onClick = rest.retry)
         }
     }
 }
@@ -196,8 +254,9 @@ private fun Block(title: String, content: String, diff: Boolean = false, source:
             CopyButton(content)
         }
         val sideways = rememberScrollState()
+        val pieces = remember(content) { if (content.length > PIECE_CHARS) content.inPieces() else null }
         Box {
-        Box(
+        if (pieces != null) LongText(pieces, source, sideways, shape) else Box(
             Modifier
                 .fillMaxWidth()
                 .heightIn(max = 260.dp)
@@ -219,6 +278,52 @@ private fun Block(title: String, content: String, diff: Boolean = false, source:
         // The desktop's bar along the foot, for the long lines.
         if (isDesktop) Box(Modifier.matchParentSize()) { HorizontalScrollbar(sideways, Modifier.align(Alignment.BottomStart).fillMaxWidth()) }
         }
+    }
+}
+
+/** A whole result can run to megabytes, which laid out as one text would freeze the screen: only the pieces in view are. */
+@Composable
+private fun LongText(pieces: List<String>, source: CommentSource?, sideways: ScrollState, shape: Shape) {
+    val state = rememberLazyListState()
+    ScrollbarBox(
+        state,
+        Modifier.fillMaxWidth().heightIn(max = 260.dp).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][background], shape),
+    ) {
+        LazyColumn(Modifier.horizontalScroll(sideways), state, contentPadding = PaddingValues(10.dp)) {
+            items(pieces) { piece ->
+                CommentableSelection(source) {
+                    BasicText(
+                        AnnotatedString(piece).withHighlights(LocalTextHighlights.current, highlightColor()),
+                        style = Theme[typography][code].copy(color = Theme[colors][text]),
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The longest text laid out at once, the length tool output has been shown at until now. */
+private const val PIECE_CHARS = 8_000
+
+/** The text in pieces of whole lines, up to [PIECE_CHARS] each; a longer line is broken, never inside a character. */
+internal fun String.inPieces(): List<String> = buildList {
+    var start = 0
+    while (start < length) {
+        var end = (start + PIECE_CHARS).coerceAtMost(length)
+        var next = end
+        if (end < length) {
+            val lineEnd = lastIndexOf('\n', end)
+            if (lineEnd > start) {
+                end = lineEnd
+                next = lineEnd + 1
+            } else if (this@inPieces[end - 1].isHighSurrogate()) {
+                end--
+                next = end
+            }
+        }
+        add(substring(start, end))
+        start = next
     }
 }
 

@@ -177,6 +177,8 @@ data class SessionMessage(
     @SerialName("display_commentary") val displayCommentary: List<String>? = null,
     @SerialName("message_uid") val messageUid: String? = null,
     @SerialName("absorbed_message_uids") val absorbedMessageUids: JsonElement? = null,
+    /** [content] is only the beginning of a long tool result ([SessionsApi.messages]); [SessionsApi.message] has it whole. */
+    @SerialName("content_truncated") @Serializable(with = LenientBooleanSerializer::class) val contentTruncated: Boolean = false,
 ) {
     /** A merged compaction carrier has its own UID and names the request it absorbed separately. */
     internal val requestUids: List<String>
@@ -264,6 +266,9 @@ data class SessionMessagesPage(
     @SerialName("session_id") val sessionId: String,
     val messages: List<SessionMessage> = emptyList(),
 )
+
+@Serializable
+internal data class SessionMessageResponse(val message: SessionMessage)
 
 private val IMAGE_PART_TYPES = setOf("image_url", "image", "input_image")
 

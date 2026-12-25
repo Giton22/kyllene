@@ -148,6 +148,8 @@
     <string name="chat_tool_duration">耗时：%1$s</string>
     <string name="chat_tool_completion_unknown">未确认完成</string>
     <string name="chat_tool_still_running">仍在运行…</string>
+    <string name="chat_tool_loading_rest">正在加载其余内容…</string>
+    <string name="chat_tool_rest_failed">无法加载其余内容。</string>
     <string name="chat_tool_risk">这段输出看起来想操纵智能体或获取机密。已告知智能体不要信任它。</string>
     <string name="chat_tool_risk_found">发现：%1$s</string>
     <string name="chat_tool_redacted">其中部分内容已被隐去。</string>

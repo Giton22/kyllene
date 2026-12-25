@@ -327,6 +327,7 @@ import dev.hermeskotlin.core.chat.asMedia
 import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.ToolResult
 import dev.hermeskotlin.core.chat.TodoList
 import dev.hermeskotlin.core.chat.TodoStatus
 import dev.hermeskotlin.core.chat.TurnOutcome
@@ -675,11 +676,13 @@ fun ChatScreen(
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
         }
     }
+    val toolResults: suspend (Long) -> ToolResult? = remember(viewModel, target) { { row -> viewModel.loadToolResult(target, row) } }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
         LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
         LocalAgentScreens provides rememberAgentScreenContext(),
         LocalResultSession provides results,
+        LocalToolResults provides toolResults,
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -3073,7 +3076,7 @@ internal fun offlineTitle(place: String?): String = place?.takeIf { it.isNotBlan
 
 /** A small pill button, drawn 30dp tall with the full touch height around it. */
 @Composable
-private fun RetryChip(text: String, onClick: () -> Unit) {
+internal fun RetryChip(text: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier

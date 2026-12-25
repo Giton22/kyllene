@@ -161,7 +161,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 
 ### 5. Tool activity
 - [x] Tool rows in the reply: name, what it is doing, running spinner → done (`tool.start`, `tool.complete` summary)
-- [x] Completed tool calls expand into a timeline with status icons and relative start times when observed live. Selecting a call opens its details with arguments, output, and errors. Calls can stay expanded together, docked beside the chat when a desktop window has room. The live activity still follows `tool.generating`.
+- [x] Completed tool calls expand into a timeline with status icons and relative start times when observed live. Selecting a call opens its details with arguments, output, and errors. A long result comes with the transcript as its beginning only (`tool_preview_chars`), and opening the call reads the whole of it (`GET /api/sessions/{id}/messages/{row}`); gateways up to v0.23.6 send every result whole. Calls can stay expanded together, docked beside the chat when a desktop window has room. The live activity still follows `tool.generating`.
 - [x] Completion details: duration, error flag, output preview, diffs (`tool.complete`)
 - [x] Output-risk warnings (`tool.output_risk`)
 - [x] Todo list updates (`todo.updated`)

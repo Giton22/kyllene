@@ -2715,6 +2715,35 @@ class ChatSession(
         }
     }
 
+    /** The whole tool results read so far, by stored row, so closing a call and opening it again doesn't ask again. */
+    private val toolResults = MutableStateFlow<Map<Long, ToolResult.Whole>>(emptyMap())
+
+    /** Reads the whole result of a call the transcript has only the beginning of ([ToolActivity.cutRow]). */
+    suspend fun toolResult(rowId: Long): ToolResult {
+        toolResults.value[rowId]?.let { return it }
+        val id = _state.value.storedSessionId ?: return ToolResult.Failed(null)
+        val read = sessions.message(gateway, id, rowId, profile)
+        if (read !is ApiResult.Success) return ToolResult.Failed(read.errorMessage)
+        val content = read.value.content
+        // Making a result of several MB readable takes a while.
+        val whole = withContext(Dispatchers.Default) { ToolResult.Whole(ToolDetails.output(content), ToolDetails.failed(content)) }
+        toolResults.update { it + (rowId to whole) }
+        _state.update { it.copy(messages = it.messages.withReadOutcomes()) }
+        return whole
+    }
+
+    /** Calls whose whole result was read show how that says they ended, whatever its beginning could tell. */
+    private fun List<ChatMessage>.withReadOutcomes(): List<ChatMessage> {
+        val read = toolResults.value
+        if (read.isEmpty()) return this
+        return map { message ->
+            if (message !is ChatMessage.Assistant || message.tools.none { it.cutRow in read }) message
+            else message.copy(tools = message.tools.map { tool ->
+                read[tool.cutRow]?.let { tool.copy(failed = it.failed, outcomeUnknown = false) } ?: tool
+            })
+        }
+    }
+
     /** Read a delegated child's stored transcript through this chat's attached parent session. */
     suspend fun subagentTranscript(subagentId: String, cursor: String?): SubagentTranscriptRead? {
         val client = connectedClient() ?: return null
@@ -3761,7 +3790,7 @@ class ChatSession(
                         messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
                             .withToolTimings(state.messages.observedToolTimings())
                             .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
-                            .withSavedStepsFolded(),
+                            .withSavedStepsFolded().withReadOutcomes(),
                         olderMessages = full,
                     )
                 }
@@ -3859,7 +3888,7 @@ class ChatSession(
         // Moving live rows after the saved transcript can bring identical notices together.
         val liveRows = pending.withoutStoredSteers(rows).coalescingLiveNotices()
         // Steps of the running turn are saved as it goes, and the live copy repeats them: show them once.
-        val messages = (stored + liveRows).withSavedStepsFolded()
+        val messages = (stored + liveRows).withSavedStepsFolded().withReadOutcomes()
         // Never promote from a stale offline cache: only the gateway's transcript refines the live clock.
         val (refinedStart, refinedSource) = if (savedCopyAt == null) {
             refineTurnStartFromMessages(state, messages)
@@ -4682,6 +4711,14 @@ internal fun List<ChatMessage>.withSavedStepsInLiveReply(
                 !shown.completed && tool.completed -> tool.copy(startedAt = shown.startedAt)
                 // The live copy can look stopped if it was folded before the turn start was known.
                 tool.running && !shown.running && !shown.completed -> tool.copy(startedAt = shown.startedAt)
+                // Both ended. The live copy has the timing and summary, but its result can be shortened: the saved row
+                // has it whole, or names the row that does.
+                tool.completed -> shown.copy(
+                    output = if (tool.cutRow == null) tool.output ?: shown.output else shown.output,
+                    cutRow = tool.cutRow,
+                    failed = shown.failed || tool.failed,
+                    outcomeUnknown = shown.outcomeUnknown && tool.outcomeUnknown,
+                )
                 else -> shown
             }
         } +

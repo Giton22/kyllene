@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.chat
 
+import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.distinctCommentary
@@ -110,9 +111,11 @@ private fun ChatState.fold(event: GatewayEvent, payload: JsonObject?, now: Doubl
                         summary = payload.string("summary"),
                         durationSeconds = payload.double("duration_s"),
                         input = it.input ?: ToolDetails.input(payload?.get("args")),
-                        output = ToolDetails.output(payload?.get("result"), payload.string("result_text")),
+                        // Under /verbose `result_text` repeats only the end of a long result.
+                        output = ToolDetails.output(payload?.get("result")) ?: ToolDetails.output(null, payload.string("result_text")),
                         diff = payload.string("inline_diff")?.takeIf { d -> d.isNotBlank() },
-                        failed = ToolDetails.failed(payload?.get("result")),
+                        // The session authority shortens a long result, and says apart from it whether the call failed.
+                        failed = payload.boolean("is_error") == true || ToolDetails.failed(payload?.get("result")),
                         tasks = if (it.name != DELEGATE_TOOL) it.tasks else delegatedTasks(
                             args = payload?.get("args"),
                             result = payload?.get("result") ?: payload?.get("result_text") ?: JsonPrimitive(""),
@@ -854,14 +857,23 @@ fun historyToMessages(rows: List<SessionMessage>, liveSessionId: String? = null,
                 val tools = row.storedToolCalls.mapIndexed { i, call ->
                     val resultRow = call.id?.let(results::get)
                     val result = resultRow?.content
+                    val cut = resultRow?.contentTruncated == true
+                    val failed = when {
+                        // The device's copy left the result out, and with it how the call ended.
+                        resultRow?.text == OfflineCache.TOO_BIG_NOTE -> null
+                        cut -> ToolDetails.failedBeforeCut(result)
+                        else -> ToolDetails.failed(result)
+                    }
                     ToolActivity(
                         id = call.id ?: "$key-$i",
                         name = call.name,
                         running = runningTurn && call.id != null && resultRow == null,
                         completed = resultRow != null,
                         input = ToolDetails.input(call.arguments),
-                        output = ToolDetails.output(result),
-                        failed = ToolDetails.failed(result),
+                        output = if (cut) ToolDetails.beginning(result) else ToolDetails.output(result),
+                        cutRow = resultRow?.id.takeIf { cut },
+                        failed = failed == true,
+                        outcomeUnknown = failed == null,
                         tasks = if (call.name == DELEGATE_TOOL) delegatedTasks(call.arguments, result) else emptyList(),
                         delegationIds = if (call.name == DELEGATE_TOOL) delegationIds(result) else emptyList(),
                         generatedImage = if (storedToolName(call.name, call.arguments) == IMAGE_GENERATE_TOOL) GeneratedImage.from(result) else null,

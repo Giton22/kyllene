@@ -426,4 +426,37 @@ class SessionsApiTest {
         val api = api { respond("""{"detail":"Not authenticated"}""", HttpStatusCode.Unauthorized, json) }
         assertEquals(ApiResult.SessionExpired, api.delete(url, "s1"))
     }
+
+    @Test
+    fun aTranscriptPageAsksForLongToolResultsCut() = runTest {
+        val asked = mutableListOf<String?>()
+        val api = api { request ->
+            asked += request.url.parameters["tool_preview_chars"]
+            respond(
+                """{"session_id":"s1","messages":[
+                   {"id":1,"role":"tool","content":"the beginn","content_truncated":true,"content_bytes":90000,"content_chars":90000},
+                   {"id":2,"role":"tool","content":"all of it"}]}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        val messages = assertIs<ApiResult.Success<SessionMessagesPage>>(api.messages(url, "s1")).value.messages
+        assertEquals(listOf(true, false), messages.map { it.contentTruncated })
+        api.messages(url, "s1", wholeToolResults = true)
+        assertEquals(listOf("8192", null), asked)
+    }
+
+    @Test
+    fun oneStoredRowIsReadWhole() = runTest {
+        var path: String? = null
+        val api = api { request ->
+            path = request.url.encodedPathAndQuery
+            respond("""{"session_id":"s/1","profile":"work","message":{"id":7,"role":"tool","content":"all of it"}}""", HttpStatusCode.OK, json)
+        }
+
+        val row = assertIs<ApiResult.Success<SessionMessage>>(api.message(url, "s/1", 7, profile = "work")).value
+        assertEquals("/api/sessions/s%2F1/messages/7?profile=work", path)
+        assertEquals("all of it", row.text)
+        assertFalse(row.contentTruncated)
+    }
 }

@@ -35,12 +35,15 @@ private val handle = Regex("[A-Za-z0-9_-]{1,64}")
 private val pluginName = Regex("[a-z0-9_-]{1,64}")
 private val filename = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 
+/** The longest result a handle is looked for in: docs/plugin-chat-results.md keeps such a result under 8 KiB. */
+internal const val PLUGIN_RESULT_CHARS = 8192
+
 internal fun pluginResultId(result: JsonElement?): String? {
     val obj = when (result) {
         is JsonObject -> result
         is JsonPrimitive -> {
             val text = result.content
-            if (text.length > 8192 || "kyllene_result_v1" !in text) return null
+            if (text.length > PLUGIN_RESULT_CHARS || "kyllene_result_v1" !in text) return null
             runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
         }
         else -> null

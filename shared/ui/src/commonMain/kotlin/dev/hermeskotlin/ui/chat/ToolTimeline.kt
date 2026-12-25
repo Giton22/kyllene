@@ -166,9 +166,9 @@ internal fun Tools(
                 }
             }
             val limit = if (inlineDetails) tools.size else INLINE_TOOL_LIMIT
-            // Keep early failures in a silent summary, with offsets measured from the first call.
+            // Keep early failures, and calls that may be one, in a silent summary, with offsets measured from the first call.
             val visible = remember(tools, limit, silent) {
-                tools.indices.filter { it >= tools.size - limit || (silent && tools[it].failed) }
+                tools.indices.filter { it >= tools.size - limit || (silent && (tools[it].failed || tools[it].outcomeUnknown)) }
             }
             val offsets = remember(tools) { toolTimelineOffsets(tools) }
             val showOffsets = visible.any { offsets[it] != null }
@@ -314,6 +314,7 @@ private fun ToolActivity.title() =
 private fun ToolActivity.statusColor() = when {
     running -> Theme[colors][accentText]
     failed -> Theme[colors][danger]
+    outcomeUnknown -> Theme[colors][textTertiary]
     completed -> Theme[colors][success]
     else -> Theme[colors][textTertiary]
 }
@@ -322,6 +323,7 @@ private fun ToolActivity.statusColor() = when {
 private fun ToolActivity.statusLabel() = stringResource(when {
     failed -> Res.string.chat_tool_failed
     running -> Res.string.chat_tool_still_running
+    outcomeUnknown -> Res.string.chat_tool_completion_unknown
     completed -> Res.string.chat_tool_completed
     else -> Res.string.chat_tool_completion_unknown
 })
