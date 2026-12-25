@@ -85,6 +85,7 @@
     <string name="chat_widget_empty">此小组件为空。</string>
     <string name="chat_widget_slow">小组件加载超时。</string>
     <string name="chat_widget_unreadable">无法读取此小组件。</string>
+    <string name="chat_genui_unavailable">此 GenUI 面板不可用。</string>
     <string name="chat_widget_not_loaded">无法从网关加载此小组件。</string>
     <string name="chat_widget_not_fetched">无法从网关获取此小组件。</string>
     <string name="chat_widget_retry_tap">%1$s 点按重试。</string>

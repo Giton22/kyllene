@@ -28,6 +28,7 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.media.FileText
 import dev.hermeskotlin.core.media.GatewayFile
+import dev.hermeskotlin.core.plugins.GenUiPage
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.background
@@ -51,6 +52,7 @@ internal data class WidgetFiles(
     val load: suspend (GatewayFile) -> FileLoad,
     val download: suspend (GatewayFile) -> FileDownload,
     val cache: WidgetPreviewCache = WidgetPreviewCache(),
+    val loadGenUi: (suspend (String) -> GenUiPage)? = null,
 )
 
 internal data class WidgetPreviewKey(val messageKey: String, val file: GatewayFile)
@@ -133,12 +135,7 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
             }
         }
     }
-    fun css(color: Color) = cssColor(color.toArgb())
-    val theme = WidgetTheme(
-        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
-        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
-        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
-    )
+    val theme = currentWidgetTheme()
     InlineFilePreviewFrame(item, maxWidth = READING_WIDTH, download = { downloadWidget(files, file) }) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val width = maxWidth
@@ -177,6 +174,16 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
                 }.padding(12.dp))
         }
     }
+}
+
+@Composable
+internal fun currentWidgetTheme(): WidgetTheme {
+    fun css(color: Color) = cssColor(color.toArgb())
+    return WidgetTheme(
+        css(Theme[colors][text]), css(Theme[colors][textTertiary]), css(Theme[colors][accent]),
+        css(Theme[colors][stroke]), css(Theme[colors][surface]), Theme[colors][background].luminance() < 0.5f,
+        Theme[typography][bodySmall].fontSize.value * LocalDensity.current.fontScale,
+    )
 }
 
 @Composable

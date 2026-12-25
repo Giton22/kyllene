@@ -88,6 +88,7 @@
     <string name="chat_widget_empty">Dieses Widget ist leer.</string>
     <string name="chat_widget_slow">Das Widget hat zu lange zum Laden gebraucht.</string>
     <string name="chat_widget_unreadable">Dieses Widget ließ sich nicht lesen.</string>
+    <string name="chat_genui_unavailable">Dieses GenUI-Board ist nicht verfügbar.</string>
     <string name="chat_widget_not_loaded">Dieses Widget ließ sich nicht vom Gateway laden.</string>
     <string name="chat_widget_not_fetched">Dieses Widget ließ sich nicht vom Gateway abrufen.</string>
     <string name="chat_widget_retry_tap">%1$s Tippe, um es erneut zu versuchen.</string>
