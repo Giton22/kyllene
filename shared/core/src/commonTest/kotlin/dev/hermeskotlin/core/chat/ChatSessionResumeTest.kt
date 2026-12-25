@@ -1016,6 +1016,19 @@ class ChatSessionResumeTest {
 
     private fun ChatState.keys() = messages.map { it.key }
 
+    private fun hiddenRange(ids: LongRange): List<String> = ids.map { id ->
+        when ((id - ids.first) % 3) {
+            0L -> """{"id":$id,"role":"assistant","content":"[SILENT]","display_kind":"hidden"}"""
+            1L -> """{"id":$id,"role":"tool","content":"Result"}"""
+            else -> """{"id":$id,"role":"user","content":"Message from scheduler: Wake up","display_kind":"internal_notification"}"""
+        }
+    }
+
+    private fun visibleRange(ids: LongRange): List<String> = ids.map { id ->
+        if (id % 2 == 1L) """{"id":$id,"role":"user","content":"p$id"}"""
+        else """{"id":$id,"role":"assistant","content":"a$id"}"""
+    }
+
     @Test
     fun aLongChatOpensOnItsNewestPageFromATurnStart() = runTest {
         val (chat, _) = longChat(backgroundScope, 150)
@@ -1125,6 +1138,114 @@ class ChatSessionResumeTest {
         assertEquals("row-1", state.messages.first().key)
         assertEquals(1_200, state.messages.size)
         assertTrue(reads.drop(1).all { it.startsWith("$HISTORY_PAGE_MAX/") })
+    }
+
+    @Test
+    fun aNewestRawPageOfSilentWakeRowsStillShowsTheEarlierTranscript() = runTest {
+        transcript = rowsUpTo(4) + hiddenRange(5L..66L)
+        val (chat, _) = longChat(backgroundScope, 0, transcript)
+
+        val state = chat.state.value
+        assertEquals(
+            listOf("p1", "a2", "p3", "a4"),
+            state.messages.map { message ->
+                when (message) {
+                    is ChatMessage.User -> message.text
+                    is ChatMessage.Assistant -> message.text
+                    else -> ""
+                }
+            },
+        )
+        assertEquals(listOf("$HISTORY_PAGE/0", "$HISTORY_PAGE/$HISTORY_PAGE"), reads)
+        assertTrue(state.messages.none { it.key.startsWith("row-5") })
+        assertFalse(state.olderMessages)
+    }
+
+    @Test
+    fun aPageHoldsSixtyDisplayableMessagesSkippingWakeRows() = runTest {
+        val all = buildList {
+            for (turn in 1..50) {
+                val base = (turn - 1) * 3L + 1
+                add("""{"id":$base,"role":"user","content":"p$turn"}""")
+                add("""{"id":${base + 1},"role":"assistant","content":"a$turn"}""")
+                add("""{"id":${base + 2},"role":"user","content":"Message from scheduler: Wake up","display_kind":"internal_notification"}""")
+            }
+        }
+        val (chat, _) = longChat(backgroundScope, 0, all)
+
+        val state = chat.state.value
+        assertEquals(HISTORY_PAGE, state.messages.size)
+        assertEquals("row-61", state.messages.first().key)
+        assertTrue(state.olderMessages)
+        assertEquals(listOf("$HISTORY_PAGE/0", "$HISTORY_PAGE/$HISTORY_PAGE"), reads)
+
+        chat.loadOlder()
+
+        val allState = chat.state.value
+        assertEquals(100, allState.messages.size)
+        assertEquals("row-1", allState.messages.first().key)
+        assertFalse(allState.olderMessages)
+    }
+
+    @Test
+    fun olderMessagesIgnoresARemainderOfOnlyHiddenRows() = runTest {
+        transcript = hiddenRange(1L..20L) + visibleRange(21L..80L)
+        val (chat, _) = longChat(backgroundScope, 0, transcript)
+
+        val state = chat.state.value
+        assertEquals(60, state.messages.size)
+        assertEquals("row-21", state.messages.first().key)
+        assertEquals("row-80", state.messages.last().key)
+        assertTrue(state.olderMessages)
+
+        chat.loadOlder()
+        val after = chat.state.value
+        assertEquals(state.keys(), after.keys())
+        assertFalse(after.olderMessages)
+        assertEquals(2, reads.size)
+
+        chat.loadOlder()
+        assertEquals(2, reads.size)
+    }
+
+    @Test
+    fun anOlderPageOfSilentWakeRowsLoadsThroughToThePreviousVisibleTurn() = runTest {
+        transcript = visibleRange(1L..20L) + hiddenRange(21L..150L) + visibleRange(151L..210L)
+        val (chat, _) = longChat(backgroundScope, 0, transcript)
+        val shown = chat.state.value.keys()
+        assertEquals(60, shown.size)
+
+        chat.loadOlder()
+
+        val state = chat.state.value
+        assertEquals(listOf("$HISTORY_PAGE/0", "$HISTORY_PAGE/60", "$HISTORY_PAGE/120", "$HISTORY_PAGE/180"), reads)
+        assertEquals(80, state.messages.size)
+        assertEquals("row-1", state.messages.first().key)
+        assertEquals(shown, state.messages.takeLast(shown.size).map { it.key })
+        assertFalse(state.olderMessages)
+        assertEquals(2, state.messages.count { it.key == "row-19" || it.key == "row-20" })
+    }
+
+    @Test
+    fun loadingAllHistoryStillReadsEveryVisibleMessageWithHiddenRows() = runTest {
+        val all = buildList {
+            for (turn in 1..150) {
+                val base = (turn - 1) * 3L + 1
+                add("""{"id":$base,"role":"user","content":"p$turn"}""")
+                add("""{"id":${base + 1},"role":"assistant","content":"a$turn"}""")
+                add("""{"id":${base + 2},"role":"user","content":"Message from scheduler: Wake up","display_kind":"internal_notification"}""")
+            }
+        }
+        val (chat, _) = longChat(backgroundScope, 0, all)
+
+        assertTrue(chat.loadAllHistory())
+
+        val state = chat.state.value
+        assertFalse(state.olderMessages)
+        assertEquals(300, state.messages.size)
+        assertEquals("row-1", state.messages.first().key)
+        assertEquals("row-449", state.messages.last().key)
+        assertTrue(reads.drop(2).all { it.startsWith("$HISTORY_PAGE_MAX/") })
     }
 
     /** Sends [text] on a long chat whose gateway takes the prompt but drops the link before answering. */

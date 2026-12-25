@@ -3,6 +3,19 @@ package dev.hermeskotlin.core.chat
 import dev.hermeskotlin.core.sessions.SEEN_SLACK_SECONDS
 import dev.hermeskotlin.core.sessions.SessionMessage
 
+/** Whether this laid-out message is something the transcript visibly shows. */
+internal fun ChatMessage.isDisplayable(): Boolean = when (this) {
+    is ChatMessage.User -> !hidden
+    is ChatMessage.Assistant -> text.isNotEmpty() || commentary.isNotEmpty() || reasoning.isNotEmpty() ||
+        tools.isNotEmpty() || streaming
+    is ChatMessage.Event, is ChatMessage.Notice -> true
+    else -> false
+}
+
+/** Whether [row] shows as a message on its own (hidden/noise/tool rows don't). */
+internal fun SessionMessage.isVisibleInTranscript(): Boolean =
+    historyToMessages(listOf(this)).any { it.isDisplayable() }
+
 /** Reply notifications require words the user can read. */
 fun String.replyTextOrNull(): String? = trim().takeIf { it.isNotEmpty() && !TranscriptRows.isSilence(it) }
 
