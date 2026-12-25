@@ -622,10 +622,12 @@
         <item quantity="one">%1$d ferramenta executada</item>
         <item quantity="other">%1$d ferramentas executadas</item>
     </plurals>
+    <string name="chat_tools_ran_partial">%1$d+ ferramentas executadas</string>
     <plurals name="chat_earlier_steps">
         <item quantity="one">%1$d passo anterior</item>
         <item quantity="other">%1$d passos anteriores</item>
     </plurals>
+    <string name="chat_earlier_steps_partial">%1$d+ passos anteriores</string>
 
     <string name="chat_composer_reconnecting">Reconectando ao Hermes…</string>
     <string name="chat_composer_anything_else">Mais alguma coisa? (opcional)</string>

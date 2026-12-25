@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -188,6 +190,32 @@ class ToolTimelineTest {
         onNode(expandsCall("Call 1")).performClick()
         onNodeWithText("Result 1").assertExists()
         onNode(expandsCall("Call 12")).assertExists()
+    }
+
+    @Test
+    fun aPartOfATurnSaysThereAreMoreCallsUntilTheRestIsLoaded() = runComposeUiTest {
+        var partial by mutableStateOf(true)
+        setContent { HermesTheme(ColorScheme.Dark) { Tools(tools, "long-turn", partial = partial) } }
+        onNodeWithText("Ran 2+ tools").assertExists()
+        // The time of these calls isn't the turn's.
+        onNodeWithText("· 2s").assertDoesNotExist()
+
+        partial = false
+        waitForIdle()
+        onNodeWithText("Ran 2 tools").assertExists()
+        onNodeWithText("· 2s").assertExists()
+    }
+
+    @Test
+    fun aPartOfARunningTurnSaysThereAreMoreEarlierSteps() = runComposeUiTest {
+        val calls = (1..6).map { ToolActivity("call-$it", "terminal", detail = "Call $it", completed = true) }
+        var partial by mutableStateOf(true)
+        setContent { HermesTheme(ColorScheme.Dark) { LiveSteps(calls, "long-turn", partial) } }
+        onNodeWithText("2+ earlier steps").assertExists()
+
+        partial = false
+        waitForIdle()
+        onNodeWithText("2 earlier steps").assertExists()
     }
 
     @Test

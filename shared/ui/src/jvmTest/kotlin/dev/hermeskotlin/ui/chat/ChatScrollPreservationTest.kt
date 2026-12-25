@@ -76,11 +76,12 @@ class ChatScrollPreservationTest {
         pinned = pinned,
         readUpTo = null,
         savedCopy = false,
+        visit = null,
+        fillDecided = true,
         readerNavigated = true,
         unreadSettled = false,
         positioned = true,
         unreadFrom = null,
-        unreadPagesLoaded = 0,
     )
 
     @Test
@@ -249,20 +250,15 @@ class ChatScrollPreservationTest {
     }
 
     @Test
-    fun unreadPlacementWaitsForTheBoundaryAndDoesNotMarkTheTailRead() = runComposeUiTest {
-        var state by mutableStateOf(ChatState(messages = messages.drop(40), historyLoaded = true, olderMessages = true))
+    fun openingAtTheUnreadLineDoesNotMarkTheTailRead() = runComposeUiTest {
+        var state by mutableStateOf(ChatState(messages = messages.drop(40), historyLoaded = true, savedCopyAt = 1L))
         var reads = 0
-        setContent { Chat(state, readUpTo = 100.0, saved = { null }, onSave = {}, onReadLatest = { reads++ }) }
+        setContent { Chat(state, readUpTo = 100.0, saved = { null }, onSave = {}, onReadLatest = if (state.historyRead) ({ reads++ }) else null) }
         waitForIdle()
         onNodeWithText("New messages").assertDoesNotExist()
         assertEquals(0, reads)
 
-        state = state.copy(messages = messages.drop(20))
-        waitForIdle()
-        onNodeWithText("New messages").assertDoesNotExist()
-        assertEquals(0, reads)
-
-        state = state.copy(messages = messages, olderMessages = false)
+        state = state.copy(messages = messages, savedCopyAt = null)
         waitForIdle()
         val marker = onNodeWithText("New messages")
         marker.assertIsDisplayed()

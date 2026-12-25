@@ -622,10 +622,12 @@
         <item quantity="one">%1$d eszköz futott</item>
         <item quantity="other">%1$d eszköz futott</item>
     </plurals>
+    <string name="chat_tools_ran_partial">%1$d+ eszköz futott</string>
     <plurals name="chat_earlier_steps">
         <item quantity="one">%1$d korábbi lépés</item>
         <item quantity="other">%1$d korábbi lépés</item>
     </plurals>
+    <string name="chat_earlier_steps_partial">%1$d+ korábbi lépés</string>
 
     <string name="chat_composer_reconnecting">Újracsatlakozás a Hermeshez…</string>
     <string name="chat_composer_anything_else">Még valami? (nem kötelező)</string>

@@ -603,9 +603,11 @@
     <plurals name="chat_tools_ran">
         <item quantity="other">运行了 %1$d 个工具</item>
     </plurals>
+    <string name="chat_tools_ran_partial">运行了 %1$d+ 个工具</string>
     <plurals name="chat_earlier_steps">
         <item quantity="other">之前的 %1$d 个步骤</item>
     </plurals>
+    <string name="chat_earlier_steps_partial">之前的 %1$d+ 个步骤</string>
 
     <string name="chat_composer_reconnecting">正在重新连接 Hermes…</string>
     <string name="chat_composer_anything_else">还有别的吗？（可选）</string>

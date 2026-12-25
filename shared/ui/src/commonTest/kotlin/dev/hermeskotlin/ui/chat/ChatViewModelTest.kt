@@ -965,7 +965,7 @@ class ChatViewModelTest {
         vm.open(target)
         val key = "s1-list"
         vm.saveViewport(TranscriptViewport(key, "m13", 0, pinned = false, readUpTo = null, savedCopy = false,
-            readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null, unreadPagesLoaded = 0))
+            visit = 0, fillDecided = true, readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null))
         assertNotNull(vm.viewportFor(key, target))
 
         // Reopened from a notification: the screen asks before open() has run, and the list opens afresh.
@@ -986,7 +986,7 @@ class ChatViewModelTest {
         vm.addAttachments(listOf(attachment("old")))
         val key = "s1-list"
         vm.saveViewport(TranscriptViewport(key, "m13", 0, pinned = false, readUpTo = null, savedCopy = false,
-            readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null, unreadPagesLoaded = 0))
+            visit = 0, fillDecided = true, readerNavigated = true, unreadSettled = true, positioned = true, unreadFrom = null))
 
         // Picked in the share sheet while it's the chat on screen: the list stays where it was read to.
         val shared = target.copy(draft = ComposeDraft(text = "shared", attachments = listOf(attachment("p"))))
@@ -1257,11 +1257,12 @@ class ChatViewModelTest {
             pinned = false,
             readUpTo = 1200.0,
             savedCopy = false,
+            visit = 0,
+            fillDecided = true,
             readerNavigated = true,
             unreadSettled = true,
             positioned = true,
             unreadFrom = "row-2",
-            unreadPagesLoaded = 0,
         )
         vm.saveViewport(saved)
 

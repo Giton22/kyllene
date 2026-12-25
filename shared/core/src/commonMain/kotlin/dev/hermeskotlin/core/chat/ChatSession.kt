@@ -4167,11 +4167,17 @@ class ChatSession(
 
     /**
      * Loads the page of the transcript before the loaded rows, when there is one, as the reader nears the top.
-     * Its messages go above the ones shown, which keep their keys, so the list stays where it was.
+     * Its messages go above the ones shown, which keep their keys, so the list stays where it was. A page of only
+     * rows the chat leaves out (notices to the agent that it answered with silence) adds none: the ones before it are
+     * read too, up to [MAX_READ_BACK_PAGES].
      */
     suspend fun loadOlder() {
         if (_state.value.loadingOlder) return
-        loadOlderPage(HISTORY_PAGE)
+        repeat(MAX_READ_BACK_PAGES) { page ->
+            val before = _state.value.messages
+            if (!loadOlderPage(if (page == 0) HISTORY_PAGE else HISTORY_PAGE_MAX)) return
+            if (!_state.value.olderMessages || _state.value.messages != before) return
+        }
     }
 
     /**
