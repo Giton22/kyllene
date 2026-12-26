@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class NextPromptApiTest {
 
@@ -154,6 +155,50 @@ class NextPromptApiTest {
 
         assertEquals(listOf<String?>("toggle", "install"), setup.actions())
         assertEquals(2, setup.rescans.size)
+    }
+
+    @Test
+    fun aListReadBeforeThePluginLoadedIsReadAgainWhenItsRouteAnswers() = runTest {
+        var listed = false
+        val calls = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/dashboard/plugins" -> {
+                    calls += "list"
+                    respond(if (listed) """[{"name":"next-prompt","version":"0.3.1"}]""" else "[]", HttpStatusCode.OK, json)
+                }
+                "/api/dashboard/plugins/rescan" -> {
+                    calls += "rescan"
+                    listed = true
+                    respond("""{"ok":true,"count":1}""", HttpStatusCode.OK, json)
+                }
+                else -> {
+                    calls += "state"
+                    respond("""{"suggestion":null,"error":null}""", HttpStatusCode.OK, json)
+                }
+            }
+        }
+
+        val plugin = assertIs<ApiResult.Success<DashboardPlugin?>>(api(engine).pluginWithFreshList(url, "work")).value
+
+        assertEquals("0.3.1", plugin?.version)
+        assertEquals(listOf("list", "state", "rescan", "list"), calls)
+    }
+
+    @Test
+    fun aListWithoutThePluginIsTrustedWhenItsRouteIsMissing() = runTest {
+        val calls = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            calls += path
+            when (path) {
+                "/api/dashboard/plugins" -> respond("[]", HttpStatusCode.OK, json)
+                else -> respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+            }
+        }
+
+        assertNull(assertIs<ApiResult.Success<DashboardPlugin?>>(api(engine).pluginWithFreshList(url, null)).value)
+        assertTrue(calls.none { it == "/api/dashboard/plugins/rescan" })
     }
 
     @Test
