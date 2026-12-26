@@ -50,6 +50,7 @@ class ChatOpeningPositionTest {
         ))
         var owner by mutableStateOf("first-owner")
         var readUpTo by mutableStateOf<Double?>(50.0)
+        var visit by mutableStateOf<Any?>("first-visit")
         val shortcuts = ShortcutBus()
         var pages = 0
         val actions = object : ChatActions by PreviewChatActions() {
@@ -67,7 +68,7 @@ class ChatOpeningPositionTest {
         setContent {
             hermesTheme(AccentPalette.Blue)(if (dark) ColorScheme.Dark else ColorScheme.Light) {
                 CompositionLocalProvider(LocalDesktopLayout provides true, LocalShortcuts provides history.shortcuts) {
-                    Box(Modifier.size(360.dp, 640.dp)) { Conversation(history.state, history.actions, history.readUpTo, history.owner) }
+                    Box(Modifier.size(360.dp, 640.dp)) { Conversation(history.state, history.actions, history.readUpTo, history.owner, history.visit) }
                 }
             }
         }
@@ -108,6 +109,45 @@ class ChatOpeningPositionTest {
 
         onNodeWithText("New messages").assertDoesNotExist()
         onNodeWithText("Reply 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun theUnreadLineIsPlacedOnceTheReadPositionArrives() = runComposeUiTest {
+        val history = History(1..40)
+        show(history, readUpTo = null)
+        onNodeWithText("Reply 40").assertIsDisplayed()
+        onNodeWithText("New messages").assertDoesNotExist()
+        runOnIdle { history.readUpTo = 150.0 }
+        waitForIdle()
+
+        onNodeWithText("New messages").assertIsDisplayed()
+        onNodeWithText("Reply 16").assertIsDisplayed()
+    }
+
+    @Test
+    fun aReaderWhoMovedStaysThereWhenTheReadPositionArrives() = runComposeUiTest {
+        val history = History(1..40)
+        show(history, readUpTo = null)
+        onNode(hasScrollToIndexAction()).performMouseInput { moveTo(center); scroll(-10000f) }
+        waitForIdle()
+        onNodeWithText("Reply 1").assertIsDisplayed()
+        runOnIdle { history.readUpTo = 250.0 }
+        waitForIdle()
+
+        onNodeWithText("Reply 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun aPromptSentBeforeTheReadPositionArrivesStaysInView() = runComposeUiTest {
+        val history = History(1..40)
+        show(history, readUpTo = null)
+        runOnIdle { history.state = history.state.copy(messages = rows(1..40) + ChatMessage.User("local-1", "New prompt", rowId = 41)) }
+        waitForIdle()
+        runOnIdle { history.readUpTo = 150.0 }
+        waitForIdle()
+
+        onNodeWithText("New prompt").assertIsDisplayed()
+        onNodeWithText("New messages").assertDoesNotExist()
     }
 
     @Test
@@ -243,7 +283,10 @@ class ChatOpeningPositionTest {
         show(history, readUpTo = 150.0)
         runOnIdle { history.shortcuts.fire(Shortcut.ScrollTop) }
         waitForIdle()
-        runOnIdle { history.readUpTo = 250.0 }
+        runOnIdle {
+            history.readUpTo = 250.0
+            history.visit = "second-visit"
+        }
         waitForIdle()
 
         onNodeWithText("New messages").assertIsDisplayed()
@@ -308,12 +351,12 @@ class ChatOpeningPositionTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun Conversation(state: ChatState, actions: ChatActions, readUpTo: Double?, owner: String) {
+    private fun Conversation(state: ChatState, actions: ChatActions, readUpTo: Double?, owner: String, visit: Any?) {
         ChatView(
             title = "Conversation", state = state, conversationKey = owner to state.storedSessionId, picker = ModelPickerState(), connected = true,
             attachments = emptyList(), attachmentError = null, voiceChat = VoiceChatState(),
             dictation = DictationState(), suggestions = emptyList(), sprite = null,
-            placeholder = "Message", notice = null, actions = actions, readUpTo = readUpTo,
+            placeholder = "Message", notice = null, actions = actions, readUpTo = readUpTo, visit = visit,
             onOpenSidebar = {}, onNewChat = null, onOpenMenu = null, onOpenModels = {},
             onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {},
         )

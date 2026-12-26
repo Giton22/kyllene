@@ -689,7 +689,8 @@ fun ChatScreen(
         titleFace = LocalBotFaces.current.let { faces ->
             faces.find(target.bot?.name)?.let { bot -> { BotAvatar(bot, faces.picture(bot), size = 22.dp) } }
         },
-        state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
+        // Not held back for the read position: the saved copy shows at once, and the "New messages" line follows.
+        state = if (ownsTranscript) state else state.copy(historyLoaded = false),
         conversationKey = conversationKey,
         agentScreenChat = state.storedSessionId?.let {
             desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
@@ -739,7 +740,10 @@ fun ChatScreen(
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
-        readUpTo = readPosition?.readUpTo?.takeIf { state.storedSessionId == target.storedSessionId },
+        // Until the gateway says how far it was read, the chat list's own idea of it.
+        readUpTo = (if (readPosition == null) target.readUpTo else readPosition.readUpTo)
+            ?.takeIf { state.storedSessionId == target.storedSessionId },
+        visit = readPosition?.visit ?: 0,
         onReadLatest = if (readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
             { viewModel.readLatest(target, state) }
         } else null,
@@ -931,6 +935,8 @@ internal fun ChatView(
     editing: String? = null,
     /** How far this chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** Changes when the open chat is opened again at another position; [readUpTo] alone may only be a better answer. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
     onOpenSidebar: () -> Unit,
     onNewChat: (() -> Unit)?,
@@ -1451,6 +1457,7 @@ internal fun ChatView(
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
+                                    visit = visit,
                                     onReadLatest = onReadLatest,
                                     reading = readAloud.key,
                                     readingPaused = readAloud.paused,
@@ -2313,6 +2320,8 @@ private fun Messages(
     replaceable: Set<String> = emptySet(),
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** What the reader does holds for one visit, also when a better [readUpTo] arrives during it. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
     /** The reply being read aloud, by its key. */
     reading: String? = null,
@@ -2365,9 +2374,10 @@ private fun Messages(
         if (!showPreviews) previews.clear()
         else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
     }
-    var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
+    var readerNavigated by remember(visit) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
-    var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
+    var sentThisVisit by remember(visit) { mutableStateOf(false) }
+    var unreadSettled by remember(readUpTo) { mutableStateOf(sentThisVisit || restored(sameCopy = false)?.unreadSettled ?: false) }
     // The opening jump is done; only then may reaching the end mark the chat read. A saved copy giving way to
     // current history looks for the unread line again, so it waits for that too.
     var positioned by remember(readUpTo, savedCopy) {
@@ -2394,7 +2404,7 @@ private fun Messages(
         }
     }
     // The composer folds by how near the end the list stands; scrolling back up lets go of one opened by a tap.
-    DisposableEffect(listState, fold, readUpTo) {
+    DisposableEffect(listState, fold, visit) {
         fold.list = listState
         fold.onNavigate = { readerNavigated = true }
         onDispose {
@@ -2419,6 +2429,7 @@ private fun Messages(
         // A fast submit can acknowledge the local prompt before the screen ever draws it pending.
         val sentHere = newest is ChatMessage.User && (newest.pending || newest.key.startsWith("local-"))
         if (sentHere) {
+            sentThisVisit = true
             unreadSettled = true
             positioned = true
         }
@@ -2526,7 +2537,7 @@ private fun Messages(
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(readUpTo) {
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(visit) {
         awaitPointerEventScope {
             var down: Offset? = null
             while (true) {
@@ -2754,7 +2765,7 @@ private fun Messages(
         VerticalScrollbar(
             listState,
             Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(top = windowControlsHeight() + 4.dp, bottom = bottomInset + 4.dp, end = 2.dp)
-                .pointerInput(readUpTo) {
+                .pointerInput(visit) {
                     awaitPointerEventScope {
                         while (true) {
                             if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) readerNavigated = true
