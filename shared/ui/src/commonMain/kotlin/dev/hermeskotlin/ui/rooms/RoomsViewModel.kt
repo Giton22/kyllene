@@ -599,7 +599,7 @@ class RoomsViewModel(
         val held = mutableListOf<dev.hermeskotlin.core.sessions.SessionMessage>()
         for (page in 0 until CONTEXT_PAGES) {
             val rows = sessions.messages(url, session, limit = CONTEXT_PAGE, profile = profile, offset = held.size,
-                inlineImages = false, includeCompacted = false).orThrow().messages
+                inlineImages = false, includeCompacted = false, wholeToolResults = true).orThrow().messages
             held += rows
             if (rows.size < CONTEXT_PAGE) return estimateContextTokens(held)
         }

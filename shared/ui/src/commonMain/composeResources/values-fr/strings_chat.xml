@@ -151,6 +151,8 @@
     <string name="chat_tool_duration">Durée : %1$s</string>
     <string name="chat_tool_completion_unknown">Fin non confirmée</string>
     <string name="chat_tool_still_running">Toujours en cours…</string>
+    <string name="chat_tool_loading_rest">Chargement de la suite…</string>
+    <string name="chat_tool_rest_failed">Impossible de charger la suite.</string>
     <string name="chat_tool_risk">Cette sortie semble chercher à orienter l’agent ou à atteindre des secrets. L’agent a reçu l’ordre de ne pas s’y fier.</string>
     <string name="chat_tool_risk_found">Trouvé : %1$s</string>
     <string name="chat_tool_redacted">Certaines parties ont été masquées.</string>

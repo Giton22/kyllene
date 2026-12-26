@@ -167,6 +167,8 @@
     <string name="chat_tool_duration">Duration: %1$s</string>
     <string name="chat_tool_completion_unknown">Completion unconfirmed</string>
     <string name="chat_tool_still_running">Still running…</string>
+    <string name="chat_tool_loading_rest">Loading the rest…</string>
+    <string name="chat_tool_rest_failed">Couldn’t load the rest.</string>
     <string name="chat_tool_risk">This output looks like it’s trying to steer the agent or reach secrets. The agent was told not to trust it.</string>
     <string name="chat_tool_risk_found">Found: %1$s</string>
     <string name="chat_tool_redacted">Parts of it were redacted.</string>

@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
@@ -31,6 +33,7 @@ import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.ToolResult
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
@@ -39,6 +42,7 @@ import dev.hermeskotlin.ui.LocalDesktopBack
 import dev.hermeskotlin.ui.preview.PreviewChatActions
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.VoiceChatState
+import kotlinx.coroutines.CompletableDeferred
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -304,5 +308,84 @@ class ToolTimelineTest {
         runOnIdle { assertTrue(back.back()) }
         onNodeWithText("Tool details").assertDoesNotExist()
         onNode(opensDetails("Check backup snapshots")).assertIsDisplayed()
+    }
+
+    private val cut = ToolActivity("log", "terminal", summary = "Read the build log", output = "Build started", completed = true, cutRow = 7)
+
+    @Test
+    fun aCutResultIsReadWhenTheCallIsOpenedAndNotBefore() = runComposeUiTest {
+        val asked = mutableListOf<Long>()
+        val answer = CompletableDeferred<ToolResult>()
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                CompositionLocalProvider(LocalToolResults provides { row -> asked += row; answer.await() }) {
+                    Tools(tools + cut, "build-reply")
+                }
+            }
+        }
+        onNodeWithText("Ran 3 tools").performClick()
+        onNode(opensDetails("Check backup snapshots")).performClick()
+        waitForIdle()
+        assertEquals(emptyList(), asked)
+
+        onNode(expandsCall("Read the build log")).performClick()
+        waitForIdle()
+        assertEquals(listOf(7L), asked)
+        // What came with the transcript shows at once.
+        onNodeWithText("Build started").assertExists()
+        onNodeWithText("Loading the rest…").assertExists()
+
+        answer.complete(ToolResult.Whole("Build started\nBuild failed", failed = true))
+        waitForIdle()
+        onNodeWithText("Build started\nBuild failed").assertExists()
+        onNodeWithText("Loading the rest…").assertDoesNotExist()
+    }
+
+    @Test
+    fun aCallThatMayHaveFailedDoesNotShowAsCompleted() = runComposeUiTest {
+        var call by mutableStateOf(cut.copy(outcomeUnknown = true))
+        fun state(label: String) = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label) and hasText("Read the build log")
+        setContent { HermesTheme(ColorScheme.Dark) { ToolDetailsViewer(listOf(call), "build-reply", "log", docked = true) {} } }
+        onNode(state("Completion unconfirmed")).assertExists()
+        call = cut.copy(failed = true)
+        waitForIdle()
+        onNode(state("Failed")).assertExists()
+        call = cut
+        waitForIdle()
+        onNode(state("Completed")).assertExists()
+    }
+
+    @Test
+    fun aCutResultThatCantBeReadKeepsItsBeginningAndTriesAgain() = runComposeUiTest {
+        var answer: ToolResult = ToolResult.Failed("Message not found")
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                CompositionLocalProvider(LocalToolResults provides { answer }) { ToolDetailsContent(cut, "build-reply") }
+            }
+        }
+        onNodeWithText("Build started").assertExists()
+        onNodeWithText("Couldn’t load the rest. Message not found").assertExists()
+
+        answer = ToolResult.Whole("Build started\nBuild finished", failed = false)
+        onNodeWithText("Try again").performClick()
+        waitForIdle()
+        onNodeWithText("Build started\nBuild finished").assertExists()
+    }
+
+    @Test
+    fun aResultOfMegabytesShowsItsStartWithoutLayingItAllOut() = runComposeUiTest {
+        // Short lines, and one with no line breaks at all.
+        val lines = (1..100_000).joinToString("\n") { "row $it of the log" }
+        for (output in listOf(lines, "row 1 of the log" + "x".repeat(2_000_000))) {
+            assertEquals(output.replace("\n", ""), output.inPieces().joinToString("").replace("\n", ""))
+            assertTrue(output.inPieces().all { it.length <= 8_000 })
+        }
+        var output by mutableStateOf(lines)
+        setContent { HermesTheme(ColorScheme.Dark) { ToolDetailsContent(cut.copy(output = output, cutRow = null), "build-reply") } }
+        onNodeWithText("row 1 of the log", substring = true).assertIsDisplayed()
+        onNodeWithText("row 100000 of the log", substring = true).assertDoesNotExist()
+        output = "row 1 of the log" + "x".repeat(2_000_000)
+        waitForIdle()
+        onNodeWithText("row 1 of the log", substring = true).assertIsDisplayed()
     }
 }

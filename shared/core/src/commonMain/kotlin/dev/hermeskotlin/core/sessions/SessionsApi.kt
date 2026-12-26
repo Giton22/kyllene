@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.sessions
 
+import dev.hermeskotlin.core.chat.PLUGIN_RESULT_CHARS
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
@@ -107,6 +108,10 @@ class SessionsApi(private val client: HttpClient) {
     /**
      * `GET /api/sessions/{id}/messages` — the newest [limit] rows, in chronological order, skipping the newest
      * [offset] (`order=latest` counts the offset back from the end, so a larger one reaches older rows).
+     *
+     * Long tool results come cut to [TOOL_PREVIEW_CHARS] ([SessionMessage.contentTruncated]); [message] has the
+     * whole one. The gateway never cuts the results cards are made from (edits, pictures, subagents). One that
+     * doesn't know the parameter, as any up to v0.23.6, ignores it and sends every result whole.
      */
     suspend fun messages(
         url: GatewayUrl,
@@ -117,6 +122,8 @@ class SessionsApi(private val client: HttpClient) {
         inlineImages: Boolean = true,
         /** Rows a compression archived too, as a transcript shows them; false for only what the model still holds. */
         includeCompacted: Boolean = true,
+        /** Every tool result whole, for what measures them rather than shows them. */
+        wholeToolResults: Boolean = false,
     ): ApiResult<SessionMessagesPage> = apiCall {
         client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/messages")) {
             profile?.let { parameter("profile", it) }
@@ -125,8 +132,16 @@ class SessionsApi(private val client: HttpClient) {
             parameter("order", "latest")
             parameter("include_compacted", includeCompacted)
             if (!inlineImages) parameter("inline_images", false)
+            if (!wholeToolResults) parameter("tool_preview_chars", TOOL_PREVIEW_CHARS)
         }
     }.map { it.body<SessionMessagesPage>() }
+
+    /** `GET /api/sessions/{id}/messages/{row}` — one stored row with its whole content, for a tool result [messages] cut. */
+    suspend fun message(url: GatewayUrl, sessionId: String, rowId: Long, profile: String? = null): ApiResult<SessionMessage> = apiCall {
+        client.get(url.resolve("api/sessions/${sessionId.encodeURLPathPart()}/messages/$rowId")) {
+            profile?.let { parameter("profile", it) }
+        }
+    }.map { it.body<SessionMessageResponse>().message }
 
     /**
      * Hermes's timeline route verifies the exact stored ID and continuation under [profile].
@@ -262,6 +277,12 @@ class SessionsApi(private val client: HttpClient) {
 
     companion object {
         const val PAGE_SIZE = 50
+
+        /**
+         * How much of a long tool result a transcript page brings. A plugin card's handle can stand anywhere in a
+         * result of up to [PLUGIN_RESULT_CHARS], so nothing shorter is cut.
+         */
+        const val TOOL_PREVIEW_CHARS = PLUGIN_RESULT_CHARS
 
         /** How many times a write that keeps losing races with other changes to its row is sent. */
         private const val MUTATION_ATTEMPTS = 2

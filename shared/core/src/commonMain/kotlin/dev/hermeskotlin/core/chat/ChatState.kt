@@ -17,12 +17,16 @@ data class ToolActivity(
     val durationSeconds: Double? = null,
     /** What it was given: a command or query as itself, else the arguments as JSON. */
     val input: String? = null,
-    /** What it gave back, clipped. */
+    /** What it gave back. */
     val output: String? = null,
+    /** The stored row with the whole result, when the gateway sent only its beginning ([ChatSession.toolResult] reads it). */
+    val cutRow: Long? = null,
     /** The edit a file tool made, as a unified diff. */
     val diff: String? = null,
     /** It reported an error (the turn may still have carried on). */
     val failed: Boolean = false,
+    /** What's here of its result doesn't say whether the call worked, so it shows as neither until the whole is read. */
+    val outcomeUnknown: Boolean = false,
     /** Its output was scanned and looked like a prompt injection or a leaked secret. */
     val risk: ToolRisk? = null,
     /** For `delegate_task`: the tasks it handed out to subagents. */
@@ -42,6 +46,14 @@ data class ToolActivity(
     /** Stored before a compression, or under a session the chat moved on from: the live agent no longer holds it. */
     val earlier: Boolean = false,
 )
+
+/** What reading a call's whole result ([ChatSession.toolResult]) gave. */
+sealed interface ToolResult {
+    data class Whole(val output: String?, val failed: Boolean) : ToolResult
+
+    /** [message] is the gateway's or the connection's reason, when there is one. */
+    data class Failed(val message: String?) : ToolResult
+}
 
 /** Why a tool's output was flagged (`tool.output_risk`): the scanner's finding ids. Advisory; nothing was blocked. */
 @Serializable

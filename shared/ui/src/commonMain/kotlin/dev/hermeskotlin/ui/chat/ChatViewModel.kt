@@ -26,6 +26,7 @@ import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.SessionControl
 import dev.hermeskotlin.core.chat.TodoList
+import dev.hermeskotlin.core.chat.ToolResult
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -1756,6 +1757,14 @@ class ChatViewModel(
             target?.sameChatIdentity() == owner.sameChatIdentity()
         if (!stillOwnsChat()) return null
         return chat.subagentTranscript(id, cursor).takeIf { stillOwnsChat() }
+    }
+
+    /** The whole result of a tool call [owner]'s chat has only the beginning of; null once another chat is open. */
+    internal suspend fun loadToolResult(owner: ChatTarget, rowId: Long): ToolResult? {
+        val chat = session.value ?: return null
+        fun stillOwnsChat() = session.value === chat && target?.sameChatIdentity() == owner.sameChatIdentity()
+        if (!stillOwnsChat()) return null
+        return chat.toolResult(rowId).takeIf { stillOwnsChat() }
     }
 
     override fun stopSubagent(subagentId: String) {
