@@ -3585,9 +3585,7 @@ class ChatSession(
                 olderSkew = 0
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
-                // A steer's row can sit on an older page than the newest one in a long chat: read back for it
-                // instead of keeping the steer's bubble at the end until the person scrolls there.
-                loadSteerPages()
+                loadEarlierRowsIfNeeded()
                 if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
                 if (heldReactions.value.isNotEmpty()) scope.launch {
@@ -3785,12 +3783,15 @@ class ChatSession(
     }
 
     /**
-     * Reads older pages until the pending steers' stored rows are loaded, or [MAX_STEER_PAGES] pages were read.
-     * The history lock is already held.
+     * A page of silent wakes can leave nothing to scroll, and a pending steer's row can be further back.
+     * Read past either while holding the history lock, within one shared limit.
      */
-    private suspend fun loadSteerPages() {
-        repeat(MAX_STEER_PAGES) {
-            if (_state.value.messages.none { it is ChatMessage.User && it.steerAfter != null }) return
+    private suspend fun loadEarlierRowsIfNeeded() {
+        repeat(MAX_READ_BACK_PAGES) {
+            val state = _state.value
+            if (!state.olderMessages) return
+            val visible = state.messages.any { it !is ChatMessage.User || !it.hidden }
+            if (visible && state.messages.none { it is ChatMessage.User && it.steerAfter != null }) return
             if (!loadOlderPageLocked(HISTORY_PAGE_MAX)) return
         }
     }
@@ -4510,8 +4511,8 @@ class ChatSession(
         /** Bounds [loadAllHistory]: 50 pages of the dashboard's most is 25,000 rows. */
         const val MAX_HISTORY_PAGES = 50
 
-        /** Bounds how far back the newest read goes to find a pending steer's row: 8 pages is 4,000 rows. */
-        const val MAX_STEER_PAGES = 8
+        /** Bounds automatic reads for visible history and pending steers: 8 pages is 4,000 rows. */
+        const val MAX_READ_BACK_PAGES = 8
 
         /** Uploads of several MB over a phone link take a while. */
         const val UPLOAD_TIMEOUT_MS = 120_000L
