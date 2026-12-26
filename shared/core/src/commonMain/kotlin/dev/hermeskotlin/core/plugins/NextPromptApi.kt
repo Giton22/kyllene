@@ -67,6 +67,20 @@ class NextPromptApi(
     suspend fun plugin(url: GatewayUrl, profile: String?): ApiResult<DashboardPlugin?> =
         plugins.list(url, profile).map { list -> list.firstOrNull { it.name == PLUGIN } }
 
+    /**
+     * [plugin], and when the gateway's list has no Next Prompt while the plugin's own route answers, the list is read
+     * afresh once first: a gateway keeps the dashboard plugin list it last read until it is asked to read it again,
+     * so a plugin loaded since then (a gateway restart, an install in another profile) is not in the list yet (#814).
+     * Null means the plugin isn't there.
+     */
+    suspend fun pluginWithFreshList(url: GatewayUrl, profile: String?): ApiResult<DashboardPlugin?> {
+        val listed = plugin(url, profile)
+        if (listed !is ApiResult.Success || listed.value != null) return listed
+        if (state(url, "", profile) !is ApiResult.Success) return listed
+        rescan(url, profile)
+        return plugin(url, profile)
+    }
+
     suspend fun state(url: GatewayUrl, storedSessionId: String, profile: String?): ApiResult<NextPromptState> = apiCall {
         client.get(url.resolve("api/plugins/$PLUGIN/suggestion")) {
             parameter("session_id", storedSessionId)
@@ -119,13 +133,18 @@ class NextPromptApi(
         }
     }
 
-    /** Has the dashboard read its plugin list afresh (it keeps it until asked); true when it then lists this one. */
-    private suspend fun rescanned(url: GatewayUrl, profile: String?): Boolean {
+    /** Asks the gateway's dashboard to read its plugin list afresh (it keeps the list it read until asked). */
+    suspend fun rescan(url: GatewayUrl, profile: String?) {
         apiCall {
             client.get(url.resolve("api/dashboard/plugins/rescan")) {
                 profile?.let { parameter("profile", it) }
             }
         }
+    }
+
+    /** Has the dashboard read its plugin list afresh; true when it then lists this one. */
+    private suspend fun rescanned(url: GatewayUrl, profile: String?): Boolean {
+        rescan(url, profile)
         return (installed(url, profile) as? ApiResult.Success)?.value == true
     }
 

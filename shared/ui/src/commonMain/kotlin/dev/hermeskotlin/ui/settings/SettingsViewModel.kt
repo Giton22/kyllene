@@ -150,7 +150,7 @@ class SettingsViewModel(
     }
 
     private suspend fun lookUpSuggestions(url: GatewayUrl, profile: String?): SuggestionsPlugin {
-        val found = nextPrompt.plugin(url, profile) as? ApiResult.Success ?: return SuggestionsPlugin.Unknown
+        val found = nextPrompt.pluginWithFreshList(url, profile) as? ApiResult.Success ?: return SuggestionsPlugin.Unknown
         val plugin = found.value ?: return SuggestionsPlugin.Missing
         // Listed but not served: a gateway before Hermes's hot mount only adds a plugin's routes when it starts.
         if (!nextPrompt.served(url, profile)) return SuggestionsPlugin.NeedsRestart
