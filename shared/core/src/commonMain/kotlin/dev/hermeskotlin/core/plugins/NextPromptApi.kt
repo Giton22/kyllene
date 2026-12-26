@@ -71,14 +71,20 @@ class NextPromptApi(
      * [plugin], and when the gateway's list has no Next Prompt while the plugin's own route answers, the list is read
      * afresh once first: a gateway keeps the dashboard plugin list it last read until it is asked to read it again,
      * so a plugin loaded since then (a gateway restart, an install in another profile) is not in the list yet (#814).
-     * Null means the plugin isn't there.
+     * Only a missing route confirms an absent listing. Contradictory results leave Settings able to check again.
      */
     suspend fun pluginWithFreshList(url: GatewayUrl, profile: String?): ApiResult<DashboardPlugin?> {
         val listed = plugin(url, profile)
         if (listed !is ApiResult.Success || listed.value != null) return listed
-        if (state(url, "", profile) !is ApiResult.Success) return listed
+        val probe = state(url, "", profile)
+        if (probe is ApiResult.Failed && probe.status == 404) return listed
+        if (probe !is ApiResult.Success) return probe.map { null }
         rescan(url, profile)
-        return plugin(url, profile)
+        val refreshed = plugin(url, profile)
+        if (refreshed is ApiResult.Success && refreshed.value == null) {
+            return ApiResult.Unavailable("Next Prompt answered but is absent from the dashboard list")
+        }
+        return refreshed
     }
 
     suspend fun state(url: GatewayUrl, storedSessionId: String, profile: String?): ApiResult<NextPromptState> = apiCall {
@@ -134,7 +140,7 @@ class NextPromptApi(
     }
 
     /** Asks the gateway's dashboard to read its plugin list afresh (it keeps the list it read until asked). */
-    suspend fun rescan(url: GatewayUrl, profile: String?) {
+    private suspend fun rescan(url: GatewayUrl, profile: String?) {
         apiCall {
             client.get(url.resolve("api/dashboard/plugins/rescan")) {
                 profile?.let { parameter("profile", it) }

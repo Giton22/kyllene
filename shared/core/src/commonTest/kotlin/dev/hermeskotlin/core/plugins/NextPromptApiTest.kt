@@ -202,6 +202,31 @@ class NextPromptApiTest {
     }
 
     @Test
+    fun aFailedSuggestionProbeDoesNotConfirmThePluginIsMissing() = runTest {
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/dashboard/plugins" -> respond("[]", HttpStatusCode.OK, json)
+                else -> respond("unavailable", HttpStatusCode.ServiceUnavailable)
+            }
+        }
+
+        assertIs<ApiResult.Unavailable>(api(engine).pluginWithFreshList(url, "work"))
+    }
+
+    @Test
+    fun aServingPluginStillAbsentAfterRescanIsNotOfferedForInstall() = runTest {
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/dashboard/plugins" -> respond("[]", HttpStatusCode.OK, json)
+                "/api/dashboard/plugins/rescan" -> respond("""{"ok":true}""", HttpStatusCode.OK, json)
+                else -> respond("""{"suggestion":null}""", HttpStatusCode.OK, json)
+            }
+        }
+
+        assertIs<ApiResult.Unavailable>(api(engine).pluginWithFreshList(url, "work"))
+    }
+
+    @Test
     fun servedIsFalseOnlyForAMissingRoute() = runTest {
         val notMounted = api(MockEngine { respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json) })
         assertEquals(false, notMounted.served(url, null))
