@@ -541,6 +541,7 @@ internal class PreviewChatActions(
     override fun checkDelivery(key: String) = Unit
     override fun resend(key: String) = Unit
     override fun editMessage(key: String) = Unit
+    override fun dismissUnconfirmedSend(key: String) = Unit
     override fun retry() = Unit
     override fun dismissError() = Unit
     override fun dismissAttachmentError() = Unit
