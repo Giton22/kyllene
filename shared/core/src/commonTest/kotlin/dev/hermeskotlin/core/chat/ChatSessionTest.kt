@@ -57,6 +57,103 @@ import kotlin.test.assertTrue
 
 class ChatSessionTest {
     @Test
+    fun aReviewReopenedOnAnotherSocketRequiresANewSelection() = runTest {
+        val snapshot = """{"session_id":"rt1","running":true,"execution_generation":2,"prompts":[
+            {"kind":"clarify","prompt_id":"p1","execution_generation":2,"question":"[Review v1] Draft\n1. Heading"}]}"""
+        val (connection, sockets) = reconnectingSetup(backgroundScope, mapOf(
+            "session.resume" to snapshot,
+            "clarify.respond" to """{"status":"resolved","prompt_id":"p1"}""",
+        ))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        val before = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        val old = sockets.last()
+        old.serverClose(1006)
+        val reopened = chat.state.first { sockets.last() !== old && it.inputRequests.firstOrNull()?.let { req -> req !== before } == true }
+        val after = assertIs<InputRequest.Clarify>(reopened.inputRequests.single())
+        assertFalse(chat.answer(before, InputAnswers.clarify(before, listOf(listOf("Old feedback")))))
+        assertTrue(chat.answer(after, InputAnswers.clarify(after, listOf(listOf("New feedback")))))
+        assertEquals("New feedback", sockets.last().sent.value.single { it.isCall("clarify.respond") }.param("answer"))
+    }
+
+    @Test
+    fun aClassicReviewAnswersOnlyItsRequestIdOnce() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        transport.push("""{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"rt1","questions":[{"qid":"q0","question":"[Review v1] Round 2\n1. Map"}]}}""")
+        val question = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        val answer = InputAnswers.clarify(question, listOf(listOf("Map — Change")))
+        assertTrue(chat.answer(question, answer))
+        assertFalse(chat.answer(question, answer))
+        val frame = transport.sent.value.single { it["id"]?.jsonPrimitive?.contentOrNull == "srq-1" }
+        assertEquals(answer, frame["result"])
+        assertTrue(chat.state.value.inputRequests.isEmpty())
+    }
+
+    @Test
+    fun reviewResponsesAreBoundToTheOpenRequestAndNeverSubmittedAsChat() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, mapOf(
+            "clarify.respond" to """{"prompt_id":"p1","status":"resolved"}""",
+        ))
+        val payload = """{"prompt_id":"p1","execution_generation":7,"question":"[Review v1] Round 1\n1. Caption\n2. Title"}"""
+        transport.push(event("clarify.request", "rt2", payload))
+        transport.push(event("clarify.request", "rt1", payload))
+        val request = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        val round = checkNotNull(request.review)
+        val text = checkNotNull(round.feedback(listOf(ReviewRound.Decision.Change, ReviewRound.Decision.Skip), listOf("Shorter", "")))
+        val answer = InputAnswers.clarify(request, listOf(listOf(text)))
+        assertFalse(chat.answer(request.copy(), answer))
+        assertTrue(chat.answer(request, answer))
+        assertFalse(chat.answer(request, answer))
+        val sent = transport.sent.value.single { it.isCall("clarify.respond") }
+        assertEquals("rt1", sent.param("session_id"))
+        assertEquals("p1", sent.param("prompt_id"))
+        assertEquals("7", sent.param("execution_generation"))
+        assertEquals(text, sent.param("answer"))
+        assertTrue(chat.state.value.inputRequests.isEmpty())
+        assertFalse(transport.sent.value.any { it.isCall("approval.respond") || it.isCall("prompt.submit") || it.isCall("prompt.steer") })
+    }
+
+    @Test
+    fun aMissingGenerationCannotSendReviewFeedback() = runTest {
+        val (chat, transport) = resumedChat(backgroundScope, emptyMap())
+        transport.push(event("clarify.request", "rt1", """{"prompt_id":"p1","question":"[Review v1] Round 1\n1. Caption"}"""))
+        val question = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        assertFalse(chat.answer(question, InputAnswers.clarify(question, listOf(listOf("Caption — Skip")))))
+        assertFalse(transport.sent.value.any { it.isCall("clarify.respond") })
+    }
+
+    @Test
+    fun anUnconfirmedReviewCannotBeReplayedByAnotherClick() = runTest {
+        for ((reply, status) in listOf(
+            """{"status":"already_resolved","prompt_id":"p1"}""" to ReviewRound.Status.Closed,
+            """{"status":"resolved","prompt_id":"another"}""" to ReviewRound.Status.Unknown,
+            SILENT to ReviewRound.Status.Unknown,
+        )) {
+            val (chat, transport) = resumedChat(backgroundScope, mapOf("clarify.respond" to reply))
+            transport.push(event("clarify.request", "rt1", """{"prompt_id":"p1","execution_generation":3,"question":"[Review v1] Round 1\n1. Caption"}"""))
+            val question = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+            val answer = InputAnswers.clarify(question, listOf(listOf("Caption — Approve")))
+            assertFalse(chat.answer(question, answer))
+            assertEquals(status, question.review?.status?.value)
+            assertFalse(chat.answer(question, answer))
+            assertEquals(1, transport.sent.value.count { it.isCall("clarify.respond") })
+        }
+    }
+
+    @Test
+    fun aReviewCannotAnswerAfterTheGatewayClosedIt() = runTest {
+        val (connection, transport) = setup(backgroundScope, mapOf("session.resume" to """{"session_id":"rt1","running":true}"""))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" }
+        transport.push("""{"jsonrpc":"2.0","id":"srq-1","method":"clarify","params":{"session_id":"rt1","questions":[{"qid":"q0","question":"[Review v1] Round 1\n1. Caption"}]}}""")
+        val request = assertIs<InputRequest.Clarify>(chat.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single())
+        transport.push(event("request.cancel", "rt1", """{"id":"srq-1","method":"clarify","reason":"resolved"}"""))
+        chat.state.first { it.inputRequests.isEmpty() }
+        assertFalse(chat.answer(request, InputAnswers.clarify(request, listOf(listOf("Caption — Change")))))
+    }
+
+    @Test
     fun pluginResultUsesOnlyTheCanonicalConversationConfirmedByResume() = runTest {
         val method = "plugin.studio.chat_result.v1"
         val (connection, transport) = setup(backgroundScope, mapOf(

@@ -93,6 +93,21 @@ Server→client requests: **`approval`** (`{session_id, request_id, command, des
 **`clarify`** (1–5 questions → answers), **`sudo`**, **`secret`** (masked input), `vault.*`,
 desktop-only ones (`preview.*`, `terminal.read`, `window.read`, `tour`) → reply "unsupported".
 
+Kyllene can present one open-ended `clarify` question as a feedback card. For example, send
+the following question without choices, keeping the line breaks.
+
+```text
+[Review v1] Travel guide
+1. Shorten the introduction
+2. Add the rail map
+```
+
+Use a title and one to five consecutively numbered items, each up to 160 characters.
+A person picks Approve, Change or Skip for each item and can add notes. Submit sends
+one text answer to that clarification, with quoted labels and notes. These choices
+give feedback only and never authorize execution. Other clients can show the same
+question as text. Ask a new question with a fresh request ID for the next round.
+
 Key schemas: `PromptSubmitParams`, `MessageCompletePayload` (`text, usage, status, reasoning, warning, ...`),
 `ToolStartPayload` (`tool_id, name, context, args, args_text, preview, labels`), `SessionCreateParams`,
 `SessionResumeParams` (`lazy, defer_history, omit_messages, inline_images, ...`).

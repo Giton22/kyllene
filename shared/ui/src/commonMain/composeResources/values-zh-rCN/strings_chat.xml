@@ -332,6 +332,16 @@
     <string name="chat_clarify_title">Hermes 想问</string>
     <string name="chat_clarify_answer">你的回答</string>
     <string name="chat_clarify_other">其他…</string>
+    <string name="chat_review_title">审核反馈</string>
+    <string name="chat_review_hint">仅提供反馈，不授权任何操作。</string>
+    <string name="chat_review_approve">认可</string>
+    <string name="chat_review_change">修改</string>
+    <string name="chat_review_note">第 %1$s 项备注（可选）</string>
+    <string name="chat_review_submit">提交反馈</string>
+    <string name="chat_review_invalid">请与发送者确认格式和长度。</string>
+    <string name="chat_review_limit">请缩短反馈，每条备注最多 500 个字符。</string>
+    <string name="chat_review_unknown">尚未确认送达，请与发送者核实后再提交。</string>
+    <string name="chat_review_closed">此请求已关闭。</string>
     <string name="chat_skip">跳过</string>
     <string name="chat_send">发送</string>
     <string name="chat_next">下一步</string>

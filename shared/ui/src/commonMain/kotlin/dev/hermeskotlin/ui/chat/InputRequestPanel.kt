@@ -1,5 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.hermeskotlin.core.chat.ReviewRound
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -162,6 +164,8 @@ internal fun InputRequestPanel(
     // it doesn't fold back when that one goes.
     if (minimizedWith != null && !isMinimized(minimizedWith, requests)) SideEffect { minimizedWith = null }
     // Out here, so what was started on a question outlives the card while it's a pill.
+    val round = (request as? InputRequest.Clarify)?.review
+    val reviewDraft = remember(round) { round?.let(::ReviewDraft) }
     val draft = remember(request.id) { (request as? InputRequest.Clarify)?.let { ClarifyDraft(it.questions) } }
     val more = (requests.size - 1).takeIf { it > 0 }?.let { stringResource(Res.string.chat_requests_more, it) }
     if (isMinimized(minimizedWith, requests)) {
@@ -187,13 +191,17 @@ internal fun InputRequestPanel(
     ) {
         Column(
             Modifier.heightIn(max = 460.dp).verticalScrollWithBar().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (round == null) 12.dp else 7.dp),
         ) {
             // Keyed, so nothing carries over to the next request: a password shown with the eye stays hidden.
-            key(request.id) {
+            key(round ?: request.id) {
                 when (request) {
                     is InputRequest.Approval -> ApprovalContent(request, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
-                    is InputRequest.Clarify -> if (draft != null) {
+                    is InputRequest.Clarify -> if (round != null && reviewDraft != null) {
+                        ReviewContent(round, reviewDraft, connected, onMinimize) { feedback ->
+                            onAnswer(request, InputAnswers.clarify(request, listOf(listOf(feedback))))
+                        }
+                    } else if (draft != null) {
                         ClarifyContent(request, draft, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
                     }
                     is InputRequest.Secret -> SecretContent(request, more, connected, onStop.takeIf { connected }) { onAnswer(request, it) }
@@ -565,6 +573,77 @@ internal class ClarifyDraft(questions: List<ClarifyQuestion>) {
     var index by mutableStateOf(0)
     val picked = questions.map { mutableStateListOf<String>() }
     val typed = questions.map { TextFieldState() }
+}
+
+private class ReviewDraft(round: ReviewRound) {
+    val decisions = mutableStateListOf<ReviewRound.Decision?>().apply { repeat(round.items.size) { add(null) } }
+    val notes = round.items.map { TextFieldState() }
+}
+
+@Composable
+private fun ReviewContent(
+    round: ReviewRound,
+    draft: ReviewDraft,
+    connected: Boolean,
+    onMinimize: (() -> Unit)?,
+    submit: (String) -> Unit,
+) {
+    Header(Lucide.MessageCircleQuestion, Theme[colors][accentText], Theme[colors][accentSoft],
+        stringResource(Res.string.chat_review_title), null, subtitle = round.title.ifBlank { null }, onMinimize = onMinimize)
+    if (round.items.isEmpty()) {
+        Text(stringResource(Res.string.chat_review_invalid), color = Theme[colors][textColor])
+        return
+    }
+    val status by round.status.collectAsStateWithLifecycle()
+    val editable = status == ReviewRound.Status.Open
+    Text(stringResource(when (status) {
+        ReviewRound.Status.Unknown -> Res.string.chat_review_unknown
+        ReviewRound.Status.Closed -> Res.string.chat_review_closed
+        else -> Res.string.chat_review_hint
+    }), style = Theme[typography][bodySmall], color = Theme[colors][textSecondary])
+    round.items.forEachIndexed { index, item ->
+        Text("${index + 1}. $item", style = Theme[typography][body], color = Theme[colors][textColor])
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ReviewRound.Decision.entries.forEach { decision ->
+                val label = stringResource(when (decision) {
+                    ReviewRound.Decision.Approve -> Res.string.chat_review_approve
+                    ReviewRound.Decision.Change -> Res.string.chat_review_change
+                    ReviewRound.Decision.Skip -> Res.string.chat_skip
+                })
+                val selected = draft.decisions[index] == decision
+                val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+                Text(
+                    label,
+                    modifier = Modifier.clip(shape)
+                        .background(Theme[colors][if (selected) accentSoft else input])
+                        .border(1.dp, Theme[colors][if (selected) accent else stroke], shape)
+                        .selectable(selected, enabled = editable, role = Role.RadioButton) { draft.decisions[index] = decision }
+                        .semantics { contentDescription = "$item, $label" }
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    style = Theme[typography][bodySmall].copy(fontWeight = FontWeight.Medium),
+                    color = Theme[colors][if (selected) accentText else textColor],
+                )
+            }
+        }
+        val note = stringResource(Res.string.chat_review_note, (index + 1).toString())
+        TextField(
+            state = draft.notes[index], placeholder = note, enabled = editable,
+            modifier = Modifier.semantics { contentDescription = note },
+            singleLine = false, maxLines = 3,
+        )
+    }
+    val notes = draft.notes.map { it.text.toString() }
+    val feedback = round.feedback(draft.decisions, notes)
+    if (notes.any { it.length > 500 } || (feedback == null && draft.decisions.none { it == null })) {
+        Text(stringResource(Res.string.chat_review_limit), color = Theme[colors][textColor])
+    }
+    Button(
+        stringResource(Res.string.chat_review_submit),
+        onClick = { feedback?.let(submit) },
+        modifier = Modifier.fillMaxWidth(),
+        enabled = connected && feedback != null && editable,
+        loading = status == ReviewRound.Status.Sending,
+    )
 }
 
 @Composable

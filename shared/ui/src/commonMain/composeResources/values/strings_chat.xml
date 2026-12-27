@@ -364,6 +364,16 @@
     <string name="chat_clarify_title">Hermes asks</string>
     <string name="chat_clarify_answer">Your answer</string>
     <string name="chat_clarify_other">Something else…</string>
+    <string name="chat_review_title">Review feedback</string>
+    <string name="chat_review_hint">Feedback only. This does not authorize any action.</string>
+    <string name="chat_review_approve">Approve</string>
+    <string name="chat_review_change">Change</string>
+    <string name="chat_review_note">Note for item %1$s (optional)</string>
+    <string name="chat_review_submit">Submit feedback</string>
+    <string name="chat_review_invalid">Check the review format and length with the sender.</string>
+    <string name="chat_review_limit">Keep each note within 500 characters and shorten long feedback.</string>
+    <string name="chat_review_unknown">Delivery unconfirmed. Check with the sender before submitting again.</string>
+    <string name="chat_review_closed">This request has already closed.</string>
     <string name="chat_skip">Skip</string>
     <string name="chat_send">Send</string>
     <string name="chat_next">Next</string>

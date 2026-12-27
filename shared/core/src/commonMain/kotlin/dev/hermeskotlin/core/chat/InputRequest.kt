@@ -92,6 +92,7 @@ sealed interface InputRequest {
         override val id: String,
         val questions: List<ClarifyQuestion>,
         override val delivery: InputRequestDelivery = InputRequestDelivery.ServerRequest,
+        val review: ReviewRound? = ReviewRound.parse(id, questions, delivery),
     ) : InputRequest {
         val batch: Boolean get() = questions.any { it.qid != null }
     }

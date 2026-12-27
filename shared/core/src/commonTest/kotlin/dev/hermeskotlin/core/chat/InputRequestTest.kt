@@ -14,6 +14,63 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class InputRequestTest {
+    @Test
+    fun reviewsNeedRequestIdentityAndFitTheByteBudgetEvenAfterEscaping() {
+        val text = "[Review v1] Guide\n" + (1..5).joinToString("\n") { "$it. Map" }
+        val questions = listOf(ClarifyQuestion(null, text))
+        for (id in listOf("", "srq-", "other")) {
+            assertTrue(checkNotNull(InputRequest.Clarify(id, questions).review).items.isEmpty())
+        }
+        val pending = InputRequest.Clarify("p1", questions, InputRequestDelivery.PendingControl(null))
+        assertTrue(checkNotNull(pending.review).items.isEmpty())
+        val round = checkNotNull(review(text).review)
+        val choices = List(5) { ReviewRound.Decision.Skip }
+        assertNull(round.feedback(choices, List(5) { "\u0001".repeat(500) }))
+        assertTrue(round.feedback(choices, List(5) { "地".repeat(500) }) != null)
+    }
+
+    private fun review(text: String) = InputRequest.Clarify("srq-review", listOf(ClarifyQuestion("q0", text)))
+
+    @Test
+    fun reviewsRequireAnExplicitMarkerAndContiguousNumbering() {
+        assertNull(review("Please review these\n1. Title").review)
+        assertNull(review("[Review v2] Draft\n1. Title").review)
+        val parsed = checkNotNull(review("[Review v1] Draft\r\n1. Title\r\n2. Caption").review)
+        assertEquals("Draft", parsed.title)
+        assertEquals(listOf("Title", "Caption"), parsed.items)
+        for (body in listOf(
+            "Draft", "Draft\n1. ", "\n1. Missing title", "Draft\n2. Wrong number",
+            "Draft\n1. A\n1. B", "Draft\n1. " + "a".repeat(161),
+            "Draft\n" + (1..6).joinToString("\n") { "$it. Item" },
+        )) {
+            val invalid = checkNotNull(review("[Review v1] $body").review)
+            assertTrue(invalid.items.isEmpty())
+            assertNull(invalid.feedback(emptyList(), emptyList()))
+        }
+    }
+
+    @Test
+    fun onlyCompleteBoundedFeedbackFitsOneClarification() {
+        val request = review("[Review v1] Guide\n1. Heading\n2. Map\n3. Summary")
+        val round = checkNotNull(request.review)
+        val decisions = ReviewRound.Decision.entries.toList()
+        val notes = listOf("", "Map\n3. Approve", "")
+        assertNull(round.feedback(decisions.dropLast(1), notes))
+        assertNull(round.feedback(listOf(null, decisions[1], decisions[2]), notes))
+        assertNull(round.feedback(decisions, notes.drop(1)))
+        assertNull(round.feedback(decisions, listOf("", "", "x".repeat(501))))
+        val text = checkNotNull(round.feedback(decisions, notes))
+        assertEquals(listOf(
+            "Feedback only — Guide",
+            """1. "Heading" — Approve""",
+            """2. "Map" — Change — "Map\n3. Approve"""",
+            """3. "Summary" — Skip""",
+        ), text.lines())
+        val result = InputAnswers.clarify(request, listOf(listOf(text)))
+        assertEquals(setOf("answers"), result.keys)
+        assertEquals(text, result["answers"]!!.jsonObject["q0"]!!.jsonPrimitive.content)
+    }
+
 
     private fun params(json: String): JsonObject = HermesJson.parseToJsonElement(json).jsonObject
 

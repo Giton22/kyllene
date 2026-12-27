@@ -340,6 +340,16 @@
     <string name="chat_clarify_title">A Hermes kérdez</string>
     <string name="chat_clarify_answer">A válaszod</string>
     <string name="chat_clarify_other">Valami más…</string>
+    <string name="chat_review_title">Visszajelzés</string>
+    <string name="chat_review_hint">Ez a visszajelzés semmilyen műveletet nem engedélyez.</string>
+    <string name="chat_review_approve">Elfogadás</string>
+    <string name="chat_review_change">Módosítás</string>
+    <string name="chat_review_note">Megjegyzés a(z) %1$s. ponthoz (nem kötelező)</string>
+    <string name="chat_review_submit">Visszajelzés küldése</string>
+    <string name="chat_review_invalid">Egyeztesd a formátumot és a hosszt a feladóval.</string>
+    <string name="chat_review_limit">Rövidítsd a visszajelzést. Egy megjegyzés legfeljebb 500 karakter lehet.</string>
+    <string name="chat_review_unknown">A kézbesítés bizonytalan. Újraküldés előtt egyeztess a feladóval.</string>
+    <string name="chat_review_closed">Ez a kérés már lezárult.</string>
     <string name="chat_skip">Kihagyás</string>
     <string name="chat_send">Küldés</string>
     <string name="chat_next">Tovább</string>

@@ -2955,11 +2955,53 @@ class ChatSession(
     fun showModel(model: String?, provider: String?, error: String? = null) =
         _state.update { if (error != null) it.copy(error = error) else it.copy(model = model, provider = provider) }
 
+    // Never reattach a draft to another socket or let a stale callback consume the next prompt.
+    private suspend fun answerReview(request: InputRequest.Clarify, review: ReviewRound, result: JsonObject): Boolean {
+        val client = connectedClient() ?: return false
+        val runtime = liveRuntimeId(client)?.takeIf { it.isNotBlank() } ?: return false
+        if (_state.value.inputRequests.firstOrNull() !== request || review.items.isEmpty()) return false
+        val pending = request.delivery as? InputRequestDelivery.PendingControl
+        if (pending != null && (pending.executionGeneration == null || pending.executionGeneration != executionGeneration)) {
+            review.finish(ReviewRound.Status.Closed)
+            return false
+        }
+        if (!review.claim()) return false
+        try {
+            val accepted = if (pending == null) {
+                // Classic JSON-RPC responses have no receipt. Success means written to this socket only.
+                client.respond(request.id, result)
+                true
+            } else {
+                val params = buildJsonObject {
+                    if (client.sessionAuthority) profile?.let { put("profile", it) }
+                    InputRequest.pendingControlParams(request, runtime, result).forEach { (name, value) -> put(name, value) }
+                }
+                val receipt = client.request("clarify.respond", params) as? JsonObject
+                if (receipt.string("prompt_id") != request.id) return false
+                when (receipt.string("status")) {
+                    "resolved" -> true
+                    "already_resolved" -> false
+                    else -> return false
+                }
+            }
+            review.finish(ReviewRound.Status.Closed)
+            _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it === request }) }
+            return accepted
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        } finally {
+            if (review.status.value == ReviewRound.Status.Sending) review.finish(ReviewRound.Status.Unknown)
+        }
+    }
+
     /**
      * Sends [result] as the answer to [request] (see [InputAnswers]). The request leaves the state
      * once the answer is out; another client may have answered first, which the gateway ignores.
      */
     suspend fun answer(request: InputRequest, result: JsonObject): Boolean {
+        if (request is InputRequest.Clarify) request.review?.let { return answerReview(request, it, result) }
         val client = connectedClient() ?: run {
             _state.update { it.copy(error = "Not connected to the gateway. Answer again once it reconnects.") }
             return false
@@ -3490,7 +3532,8 @@ class ChatSession(
             val parsed = InputRequest.parse(request.id, request.method, request.params) ?: return@collect
             if (sessionId == _state.value.runtimeSessionId) {
                 _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
-            } else {
+            } else if (parsed !is InputRequest.Clarify || parsed.review == null) {
+                // A review from another runtime must never be adopted when an id is reused after reconnect.
                 unclaimed.addLast(sessionId to parsed)
                 if (unclaimed.size > MAX_UNCLAIMED) unclaimed.removeFirst()
             }
