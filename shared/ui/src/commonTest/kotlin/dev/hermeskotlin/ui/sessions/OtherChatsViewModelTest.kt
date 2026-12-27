@@ -225,6 +225,19 @@ class OtherChatsViewModelTest {
     }
 
     @Test
+    fun slowHistoryCheckDoesNotConsumeTheNewReplyBeforeItsBanner() = runTest(dispatcher) {
+        val vm = watching()
+        readAt["b"] = LOOKED
+        transcript = """[{"id":1,"role":"assistant","content":"Ready","timestamp":1100}]"""
+        previewGate = CompletableDeferred()
+        replyIn("b")
+        assertNull(vm.banner.value)
+        previewGate?.complete(Unit)
+        advanceTimeBy(QUIET)
+        assertEquals("Ready", vm.banner.value?.preview)
+    }
+
+    @Test
     fun aToolOnlyTurnDoesNotRepeatAnUnreadReply() = toolOnlyTurnDoesNotRepeatAReply(bot = false)
 
     @Test
