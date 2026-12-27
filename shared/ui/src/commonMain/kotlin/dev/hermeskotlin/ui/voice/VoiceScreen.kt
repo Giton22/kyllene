@@ -82,6 +82,12 @@ import com.composables.icons.lucide.Captions
 import com.composables.icons.lucide.CaptionsOff
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.Keyboard
+import com.composables.icons.lucide.Camera
+import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.designsystem.components.Button
+import dev.hermeskotlin.designsystem.components.ButtonVariant
+import dev.hermeskotlin.designsystem.components.Dialog
+import dev.hermeskotlin.ui.chat.rememberAttachmentPicker
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.MicOff
@@ -175,7 +181,9 @@ internal fun VoiceScreen(
                 val output = state.audioOutput.takeIf { active }
                 val routes = output?.state?.collectAsState()?.value
                 RingButton(Lucide.ChevronDown, stringResource(Res.string.voice_show_chat), onMinimize)
-                if ((routes?.routes?.size ?: 0) >= 2) Spacer(Modifier.size(MinTouchTarget))
+                val photo = state.photo.takeIf { active && state.phase != VoicePhase.Connecting }
+                if (photo != null) androidx.compose.runtime.key(photo) { CallCamera(photo) }
+                else if ((routes?.routes?.size ?: 0) >= 2) Spacer(Modifier.size(MinTouchTarget))
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(Res.string.voice_chat), style = Theme[typography][body].copy(fontSize = 14.sp, lineHeight = 18.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(chatTitle, style = Theme[typography][caption].copy(fontSize = 12.sp, lineHeight = 16.sp), color = Theme[colors][textTertiary], maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -204,7 +212,7 @@ internal fun VoiceScreen(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(label(state), style = Theme[typography][body].copy(fontSize = 17.sp, lineHeight = 22.sp), fontWeight = FontWeight.SemiBold, color = Theme[colors][textColor], textAlign = TextAlign.Center, maxLines = 1)
-                    Text(hintText(state), style = Theme[typography][bodySmall].copy(fontSize = 13.sp), color = Theme[colors][textTertiary], textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(state.photo?.notice() ?: hintText(state), style = Theme[typography][bodySmall].copy(fontSize = 13.sp), color = Theme[colors][textTertiary], textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     AnimatedVisibility(state.working != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                         WorkingChip(state.working.orEmpty())
                     }
@@ -443,3 +451,30 @@ internal fun tail(text: String, max: Int): String {
 
 private val BAR_HEIGHTS = listOf(18, 34, 24, 40, 20)
 private val BAR_ALPHAS = listOf(0.8f, 1f, 0.9f, 1f, 0.8f)
+
+@Composable
+private fun CallCamera(photo: CallPhoto) {
+    val picker = rememberAttachmentPicker(photo::picked, photo::failed)
+    RingButton(Lucide.Camera, stringResource(Res.string.chat_attach_camera)) {
+        if (photo.begin()) picker.takePhoto()
+    }
+    Dialog(
+        visible = photo.pending != null,
+        onDismissRequest = photo::dismiss,
+        title = stringResource(Res.string.voice_photo_confirm),
+        message = stringResource(Res.string.voice_photo_limit),
+        actions = {
+            Button(stringResource(Res.string.common_cancel), onClick = photo::dismiss, variant = ButtonVariant.Ghost)
+            Button(stringResource(Res.string.chat_send), onClick = photo::confirm)
+        },
+    )
+}
+
+@Composable
+private fun CallPhoto.notice(): String? = error ?: when {
+    sending -> stringResource(Res.string.chat_to_bot_sending)
+    outcome == SendOutcome.NotSent -> stringResource(Res.string.voice_error_send)
+    outcome == SendOutcome.Unsettled -> stringResource(Res.string.chat_delivery_unknown)
+    outcome == SendOutcome.Sent -> stringResource(Res.string.voice_photo_sent)
+    else -> null
+}

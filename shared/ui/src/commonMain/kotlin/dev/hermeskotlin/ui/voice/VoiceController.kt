@@ -100,6 +100,7 @@ data class VoiceChatState(
     /** Talking over the reply cuts in (the profile's `voice.barge_in`). */
     val bargeIn: Boolean = false,
     val audioOutput: LiveAudioOutput? = null,
+    internal val photo: CallPhoto? = null,
 )
 
 data class DictationState(
@@ -403,8 +404,13 @@ class VoiceController(
         val status = audio.voiceLiveStatus(gateway, profile)
         if (status !is ApiResult.Success || !status.value.live) return false
         val call = calls.create() ?: return false
-        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, audioOutput = call.audioOutput)
+        // Opening the system camera backgrounds us. Without the foreground service that ends the call.
+        val owner = currentCoroutineContext().job
         val conversation = LiveConversation(call, session, _chat, deviceLock, opener?.liveOpener(), onConnectionResult)
+        val photo = if (dev.hermeskotlin.ui.isDesktop || !held) null else CallPhoto(scope, {
+            session.state.value.takeIf { held && owner.isActive && chatJob === owner && _chat.value.phase != VoicePhase.Thinking }
+        }, conversation::sendPhoto)
+        _chat.value = VoiceChatState(VoicePhase.Connecting, live = true, audioOutput = call.audioOutput, photo = photo)
         live = conversation
         var error: String? = null
         try {

@@ -58,6 +58,7 @@ actual fun rememberAttachmentPicker(
     val failed by rememberUpdatedState(onError)
     // Survives the activity being recreated while the camera app is in front.
     var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
+    var readingPhoto by remember { mutableStateOf(false) }
 
     fun read(uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -79,10 +80,12 @@ actual fun rememberAttachmentPicker(
             file.delete()
             return@rememberLauncherForActivityResult
         }
+        readingPhoto = true
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { readAttachment(context, Uri.fromFile(file), MAX_PICK_BYTES) }.also { file.delete() }
             }
+            readingPhoto = false
             result.onSuccess { picked(listOf(it)) }
             result.exceptionOrNull()?.let { failed(said(it, Res.string.android_attach_photo_failed)) }
         }
@@ -94,12 +97,12 @@ actual fun rememberAttachmentPicker(
                 photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 
             override fun takePhoto() {
-                val dir = File(context.cacheDir, CAMERA_DIR).apply { mkdirs() }
-                val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
-                cameraFile = file.absolutePath
-                val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", file)
+                if (cameraFile != null || readingPhoto) return
                 try {
-                    camera.launch(uri)
+                    val dir = File(context.cacheDir, CAMERA_DIR).apply { mkdirs() }
+                    val file = File(dir, "photo-${System.currentTimeMillis()}.jpg")
+                    cameraFile = file.absolutePath
+                    camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.attachments", file))
                 } catch (e: Exception) {
                     cameraFile = null
                     scope.launch { failed(getString(Res.string.android_attach_no_camera)) }
