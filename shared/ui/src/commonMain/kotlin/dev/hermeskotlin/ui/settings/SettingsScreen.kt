@@ -183,6 +183,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import dev.hermeskotlin.designsystem.components.ButtonSize
 import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.components.Dialog
+import dev.hermeskotlin.designsystem.components.DropdownMenu
+import dev.hermeskotlin.designsystem.components.MenuChoice
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.SegmentedControl
 import dev.hermeskotlin.designsystem.components.Spinner
@@ -895,6 +897,31 @@ internal fun SettingsView(
                             )
                         }
                         Divider()
+                        if (!isDesktop && settings.dictationEngine == DictationEngine.Device) {
+                            var expanded by remember { mutableStateOf(false) }
+                            val system = stringResource(Res.string.settings_language_system)
+                            val picked = AppLanguages.firstOrNull { it.tag == settings.dictationLanguage }
+                            DropdownMenu(
+                                expanded = expanded,
+                                onExpandedChange = { expanded = it },
+                                items = {
+                                    (listOf(null) + AppLanguages).forEach { option ->
+                                        MenuChoice(option?.endonym ?: system, Lucide.Languages, selected = option == picked, onClick = {
+                                            expanded = false
+                                            onUpdate { it.copy(dictationLanguage = option?.tag) }
+                                        })
+                                    }
+                                },
+                            ) {
+                                NavRow(
+                                    title = stringResource(Res.string.settings_dictation_language),
+                                    detail = picked?.endonym ?: system,
+                                    icon = Lucide.Languages,
+                                    onClick = { expanded = true },
+                                )
+                            }
+                            Divider()
+                        }
                     }
                     Field(stringResource(Res.string.settings_voice_pause), detail = stringResource(Res.string.settings_voice_pause_detail)) {
                         // The control takes its labels as a plain lambda, so the words are resolved first.

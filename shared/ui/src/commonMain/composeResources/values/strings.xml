@@ -127,6 +127,7 @@
     <string name="settings_suggestions_install_row">Install Next Prompt on the gateway</string>
     <string name="settings_dictation">Dictation</string>
     <string name="settings_dictation_detail">A mic in the composer to talk instead of type. Off, the model name gets its room.</string>
+    <string name="settings_dictation_language">Dictation language</string>
     <string name="settings_dictate_with">Dictate with</string>
     <string name="settings_dictate_device">The phone’s speech recognizer writes as you talk. Falls back to the gateway on a phone without one.</string>
     <string name="settings_dictate_gateway">The profile’s speech-to-text on the gateway, once you stop talking.</string>
