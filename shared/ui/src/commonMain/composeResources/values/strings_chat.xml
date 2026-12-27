@@ -713,4 +713,9 @@
     <string name="chat_reply_thread_link_unconfirmed">The thread link couldn’t be confirmed. Check Bot Chat for the reply.</string>
     <string name="chat_threads_empty">No threads yet. Reply to a message to start one.</string>
     <string name="chat_threads_older">Load older threads</string>
+    <string name="plugin_recipient">Send feedback to %1$s</string>
+    <string name="plugin_sending">Sending…</string>
+    <string name="plugin_sent">Feedback sent</string>
+    <string name="plugin_unknown">Delivery unconfirmed. Check with the plugin before trying again.</string>
+    <string name="plugin_expired">This form has expired.</string>
 </resources>

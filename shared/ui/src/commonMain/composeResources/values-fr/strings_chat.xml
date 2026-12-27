@@ -680,4 +680,9 @@
     <string name="chat_reply_thread_link_unconfirmed">Le lien avec le fil n’a pas pu être confirmé. Consultez la conversation du bot pour voir la réponse.</string>
     <string name="chat_threads_empty">Aucun fil pour le moment. Répondez à un message pour en créer un.</string>
     <string name="chat_threads_older">Charger les fils plus anciens</string>
+    <string name="plugin_recipient">Envoyer un avis à %1$s</string>
+    <string name="plugin_sending">Envoi en cours…</string>
+    <string name="plugin_sent">Avis envoyé</string>
+    <string name="plugin_unknown">Envoi non confirmé. Vérifiez auprès du module avant de réessayer.</string>
+    <string name="plugin_expired">Ce formulaire a expiré.</string>
 </resources>

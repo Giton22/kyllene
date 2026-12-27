@@ -660,4 +660,9 @@
     <string name="chat_reply_thread_link_unconfirmed">无法确认消息是否已关联到讨论串。请在机器人聊天中查看回复。</string>
     <string name="chat_threads_empty">暂无话题。回复一条消息即可开始。</string>
     <string name="chat_threads_older">加载更早的话题</string>
+    <string name="plugin_recipient">向 %1$s 发送反馈</string>
+    <string name="plugin_sending">正在发送…</string>
+    <string name="plugin_sent">反馈已发送</string>
+    <string name="plugin_unknown">无法确认是否送达。请先在插件中检查再重试。</string>
+    <string name="plugin_expired">此表单已过期。</string>
 </resources>
