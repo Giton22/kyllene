@@ -181,4 +181,9 @@
     <string name="notification_live_waiting">Attend votre réponse</string>
     <string name="notification_live_open">Ouvrir</string>
     <string name="notification_live_review">Consulter dans la conversation</string>
+
+    <!-- The home screen widget -->
+    <string name="widget_description">Nouvelle conversation, Dicter et Appeler Hermes, et vos Gateways pour passer de l’un à l’autre</string>
+    <string name="widget_gateway_in_use">%1$s, en cours d’utilisation</string>
+    <string name="widget_gateway_switch">Passer à %1$s</string>
 </resources>

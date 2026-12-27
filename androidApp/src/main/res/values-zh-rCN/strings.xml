@@ -177,4 +177,9 @@
     <string name="notification_live_waiting">需要你处理</string>
     <string name="notification_live_open">打开</string>
     <string name="notification_live_review">在聊天中查看</string>
+
+    <!-- The home screen widget -->
+    <string name="widget_description">新对话、听写和呼叫 Hermes，以及可切换的网关</string>
+    <string name="widget_gateway_in_use">%1$s，正在使用</string>
+    <string name="widget_gateway_switch">切换到 %1$s</string>
 </resources>
