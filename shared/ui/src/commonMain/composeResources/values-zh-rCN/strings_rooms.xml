@@ -101,6 +101,14 @@
     <string name="bots_pin">置顶</string>
     <string name="bots_unhide">取消隐藏</string>
     <string name="bots_hide">隐藏</string>
+    <string name="bots_browse">浏览会话</string>
+    <string name="bots_background">后台</string>
+    <string name="bots_canonical">机器人聊天</string>
+    <string name="bots_more">加载更多</string>
+    <string name="bots_no_sessions">此视图中没有其他会话。</string>
+    <string name="bots_subagent">子代理</string>
+    <string name="bots_tool">工具</string>
+    <string name="bots_oneshot">单次运行</string>
     <string name="bots_open_recent">打开最近的会话</string>
     <string name="bots_new_chat_with">与 %1$s 新建对话</string>
     <string name="bots_routines">例行任务</string>

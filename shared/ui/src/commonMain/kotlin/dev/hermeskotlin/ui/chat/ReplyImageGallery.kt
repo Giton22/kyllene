@@ -147,8 +147,15 @@ internal class ViewerGallery(
     var images by mutableStateOf(images)
         private set
 
+    var mediaScope by mutableStateOf<String?>(null)
+        private set
+
     fun updateImages(images: List<ReplyMedia>) {
         this.images = images
+    }
+
+    fun updateMediaScope(scope: String?) {
+        mediaScope = scope
     }
 
     val selected: ReplyMedia
@@ -223,7 +230,11 @@ internal fun Modifier.gallerySwipe(
 @Composable
 private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
     val gallery = remember(state) { ViewerGallery(images, state) }
-    SideEffect { gallery.updateImages(images) }
+    val mediaScope = LocalMediaScope.current
+    SideEffect {
+        gallery.updateImages(images)
+        gallery.updateMediaScope(mediaScope)
+    }
     val selected = gallery.selected
     if (state.chosenSource == null) SideEffect { gallery.select(selected) }
     val hasThumbnails = gallery.images.size > 1
@@ -302,9 +313,15 @@ private fun GalleryThumbnail(item: ReplyMedia, gallery: ViewerGallery) {
     val load = LocalMediaLoader.current
     val bitmap = gallery.thumbnail(item) ?: if (gallery.canLoad(item)) {
         val cache = LocalCachedMedia.current
-        val cached = remember(cache, item.source) { cache(item.source) }
-        val bytes by produceState<ByteArray?>(cached, item.source, gallery.loadAttempt(item)) {
-            if (value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+        val mediaScope = effectiveMediaScope(item.source, LocalMediaScope.current, item.generated)
+        val cached = remember(cache, item.source, mediaScope) { cache(item.source) }
+        val bytes by produceState<ByteArray?>(cached, item.source, gallery.loadAttempt(item), mediaScope) {
+            if (cached != null) {
+                value = cached
+            } else if (value == null || mediaScope != null) {
+                val loaded = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+                if (loaded != null || value == null) value = loaded
+            }
         }
         bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
     } else null

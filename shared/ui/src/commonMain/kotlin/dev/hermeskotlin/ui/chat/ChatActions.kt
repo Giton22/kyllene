@@ -30,7 +30,7 @@ interface ChatActions {
      * Sends the composer. Mid-turn it goes the way [mode] says (steered in, queued, or sent after a stop),
      * or as [runningSend] says when no mode was picked for this message.
      */
-    fun send(mode: RunningSend? = null)
+    fun send(mode: RunningSend? = null, hideKeyboard: () -> Unit = {})
 
     /** What Send does while a reply runs, from Settings. */
     val runningSend: StateFlow<RunningSend> get() = DefaultRunningSend
@@ -71,10 +71,13 @@ interface ChatActions {
     fun dismissSuggestedReply() {}
 
     /** Already loaded bytes for the first frame of a gallery returning to the screen. */
-    fun cachedMedia(source: String): ByteArray? = null
+    fun cachedMedia(source: String, scope: String? = null): ByteArray? = null
 
     /** The bytes behind a picture or file in the chat, or null when it can't be had. */
-    suspend fun loadMedia(source: String): ByteArray?
+    suspend fun loadMedia(source: String, scope: String? = null): ByteArray?
+
+    /** Fetches a delivered file fresh (never from the in-memory image cache), for Save and Share. */
+    suspend fun downloadMedia(source: String): ByteArray? = loadMedia(source)
 
     /** Webpage metadata and thumbnail, or null when unavailable. */
     suspend fun loadLinkPreview(url: String): LinkPreview? = null
@@ -117,6 +120,9 @@ interface ChatActions {
 
     /** Takes an unsettled prompt back into the composer to change it. */
     fun editMessage(key: String)
+
+    /** Dismisses the local copy when a standalone thread prompt's delivery could not be confirmed. */
+    fun dismissUnconfirmedSend(key: String)
 
     fun retry()
 

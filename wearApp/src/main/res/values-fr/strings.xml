@@ -121,4 +121,9 @@
     <string name="wear_history_page_too_large">Cette page de la conversation est trop volumineuse pour la montre.</string>
     <string name="wear_history_transcript_changed">La conversation a changé. Actualisez-la pour la relire.</string>
     <string name="wear_history_rate_limited">Trop de tentatives. Attendez une minute et réessayez.</string>
+    <string name="wear_reply_thread">Fil</string>
+    <string name="wear_reply_in_thread">Répondre dans le fil</string>
+    <string name="wear_view_reply_thread">Voir le fil (%1$d)</string>
+    <string name="wear_reply_send">Envoyer</string>
+    <string name="wear_thread_back">Retour à la conversation</string>
 </resources>

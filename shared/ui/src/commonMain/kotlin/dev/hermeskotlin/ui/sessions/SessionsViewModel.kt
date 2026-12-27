@@ -45,6 +45,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -339,6 +340,9 @@ class SessionsViewModel(
     private val _state = MutableStateFlow(SessionsUiState())
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
 
+    private val unreadChats = UnreadChats(api)
+    internal fun checkedChats(rows: Flow<List<SessionSummary>>) = unreadChats.watch(rows, seen, bound, listReads)
+
     /** Whether the list is on screen ([setVisible]): the sidebar stays composed while closed. */
     private val visible = MutableStateFlow(false)
 
@@ -349,9 +353,10 @@ class SessionsViewModel(
      */
     val statuses: StateFlow<Map<String, RowStatus>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
-        combine(_state, waiting, seen, running) { state, waiting, seen, running ->
-            (state.sessions + state.searchResults.orEmpty() + state.projectSessions.orEmpty()).mapNotNull { session ->
-                RowStatus(waiting[session.id], seen?.isUnread(session) == true, running[session.id] == true)
+        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() })
+        combine(chats, waiting, running) { checked, waiting, running ->
+            checked.rows.mapNotNull { session ->
+                RowStatus(waiting[session.id], session.id in checked.unread, running[session.id] == true)
                     .takeIf { it.needsAttention || it.running }?.let { session.id to it }
             }.toMap()
         }
@@ -1436,14 +1441,16 @@ class SessionsViewModel(
             // Nothing showing yet: the list as last read, while the gateway is asked.
             val saved = if (_state.value.sessions.isEmpty()) cache?.savedList(url, profile, filter) else null
             if (saved != null) {
-                _state.update { state ->
-                    if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
-                        state
-                    } else {
-                        savedShownAt = saved.savedAt
-                        // A list saved before the pins were left out may still hold them.
-                        val rows = saved.sessions.filter(filter::shows)
-                        state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                // A list saved before pins or empty untitled rows were left out may still hold them.
+                val rows = saved.sessions.filter(filter::shows)
+                if (rows.isNotEmpty()) {
+                    _state.update { state ->
+                        if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
+                            state
+                        } else {
+                            savedShownAt = saved.savedAt
+                            state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                        }
                     }
                 }
             }
@@ -1568,9 +1575,15 @@ private val ApiResult<*>.isExpired: Boolean get() = this == ApiResult.SessionExp
 
 /**
  * Whether [row] belongs in this list. The gateway appends every pinned chat a page missed to each page, archived or
- * not, so that a pin stays in reach from Recent; on Archived, the ones that aren't archived don't belong.
+ * not, so that a pin stays in reach from Recent; on Archived, the ones that aren't archived don't belong. On Recent,
+ * empty untitled placeholders (such as rows from an offline cache saved before `min_messages=1` was sent) are left
+ * out too.
  */
-private fun SessionListFilter.shows(row: SessionSummary): Boolean = this != SessionListFilter.Archived || row.archived
+private fun SessionListFilter.shows(row: SessionSummary): Boolean = when (this) {
+    SessionListFilter.Recent -> !row.isEmptyUntitled
+    SessionListFilter.Archived -> row.archived
+    SessionListFilter.BotSessions -> true
+}
 
 /** Whether [row] is one the gateway pages through for this list, and not only one of the pins it appends. */
 private fun SessionListFilter.pages(row: SessionSummary): Boolean = row.archived == (this == SessionListFilter.Archived)

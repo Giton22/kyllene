@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.http.Url
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -34,6 +35,11 @@ class NativeTokens(private val store: KeyValueStore) {
 
     private val mutex = Mutex()
     private var cache: Map<String, NativeSession>? = null
+    private val refreshSlots = mutableMapOf<String, NativeRefreshSlot>()
+    private val refreshSlotsGuard = Mutex()
+
+    internal suspend fun refreshSlotFor(baseUrl: String): NativeRefreshSlot =
+        refreshSlotsGuard.withLock { refreshSlots.getOrPut(baseUrl) { NativeRefreshSlot() } }
 
     suspend fun get(gateway: GatewayUrl): NativeSession? = mutex.withLock { load()[gateway.value] }
 
@@ -68,6 +74,16 @@ class NativeTokens(private val store: KeyValueStore) {
         const val KEY = "native_tokens.v1"
         val SERIALIZER = MapSerializer(String.serializer(), NativeSession.serializer())
     }
+}
+
+/** Per-gateway serialization and temporary failure backoff shared between [nativeBearer] and [WebCookieJar]. */
+internal class NativeRefreshSlot {
+    val mutex = Mutex()
+    var failedToken: String? = null
+    var failedAt: Long = 0L
+    /** Epoch ms (from the refresh caller's clock) when this gateway's native token last succeeded in refreshing. */
+    @Volatile
+    var refreshedAt: Long? = null
 }
 
 /** Host and port: http:// and https:// default ports differ, so a gateway is one or the other. */

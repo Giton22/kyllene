@@ -2,9 +2,14 @@ package dev.hermeskotlin.core.wear
 
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.BotReplyThreadsApi
 import dev.hermeskotlin.core.chat.ShownAttachment
 import dev.hermeskotlin.core.chat.TranscriptRows
+import dev.hermeskotlin.core.chat.historyToMessages
 import dev.hermeskotlin.core.chat.isHiddenReactionPrompt
+import dev.hermeskotlin.core.chat.replyThreadRoot
+import dev.hermeskotlin.core.chat.replyThreadRowId
 import dev.hermeskotlin.core.chat.parseDelegationReport
 import dev.hermeskotlin.core.chat.skillInvocationText
 import dev.hermeskotlin.core.chat.splitAttachmentRefs
@@ -49,6 +54,7 @@ class WatchTranscriptReader(
         var connecting = false
         return try {
             withTimeoutOrNull(25_000) {
+                var replyThreads: BotReplyThreads? = null
                 val stored = if (request.botProfile != null) {
                     connecting = true
                     connection.start(gateway)
@@ -64,6 +70,7 @@ class WatchTranscriptReader(
                     if (!current()) return@withTimeoutOrNull failed(HistoryFailure.SelectionChanged)
                     val bot = bots.roster().bots.firstOrNull { it.name == request.botProfile }
                         ?: return@withTimeoutOrNull failed(HistoryFailure.BotUnavailable)
+                    replyThreads = BotReplyThreadsApi.fromProfile(bot)
                     bot.canonicalSession?.openId ?: return@withTimeoutOrNull failed(HistoryFailure.NoBotHistory)
                 } else request.chatId?.takeIf { it.isNotBlank() }
                     ?: return@withTimeoutOrNull failed(HistoryFailure.ChooseChat)
@@ -77,10 +84,15 @@ class WatchTranscriptReader(
                     ApiResult.RateLimited -> return@withTimeoutOrNull failed(HistoryFailure.RateLimited)
                     else -> return@withTimeoutOrNull failed(HistoryFailure.ReadFailed)
                 }
+                replyThreads = replyThreads?.withHistory(page.messages)
                 val prompts = mutableSetOf<String>()
                 val legacyPrompts = mutableSetOf<String>()
                 val promptsByUid = mutableMapOf<String, MutableSet<String>>()
                 val legacyIds = mutableMapOf<String, Int>()
+                // The phone already associates stored steers and their preceding steps with the prompt.
+                val steered = if (replyThreads != null && page.messages.any { it.displayKind == "steer" }) {
+                    historyToMessages(page.messages).associate { it.replyThreadRowId() to it.replyThreadRoot(replyThreads) }
+                } else emptyMap()
                 val rows = page.messages.mapIndexedNotNull { index, row ->
                     if (row.isHidden || row.isHiddenReactionPrompt() || row.displayKind == "failed_turn" ||
                         (row.role != "user" && row.role != "assistant")) {
@@ -135,8 +147,13 @@ class WatchTranscriptReader(
                             legacyIds[id] = seen + 1
                             if (seen == 0) id else "$id:$seen"
                         }
-                    HistoryMessage("${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}",
-                        row.role, clipForWatch(text))
+                    val threadRow = row.id?.takeIf { replyThreads != null }
+                    HistoryMessage(
+                        "${row.sessionId ?: page.sessionId}:${row.id?.toString() ?: legacy}", row.role, clipForWatch(text),
+                        replyThreadRow = threadRow?.let { replyThreads?.threadId(it) },
+                        replyThreadRoot = threadRow?.let { replyThreads?.rootOf(it) ?: steered[it] },
+                        replyThreadCount = threadRow?.let { replyThreads?.membersOf(it)?.size } ?: 0,
+                    )
                 }
                 // Gateway offsets count every raw row, including the hidden/tool rows omitted above.
                 HistoryPage(request, page.sessionId, rows,

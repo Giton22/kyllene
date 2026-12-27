@@ -103,6 +103,14 @@
     <string name="bots_pin">Épingler en haut</string>
     <string name="bots_unhide">Afficher</string>
     <string name="bots_hide">Masquer</string>
+    <string name="bots_browse">Parcourir les sessions</string>
+    <string name="bots_background">Arrière-plan</string>
+    <string name="bots_canonical">Chat du bot</string>
+    <string name="bots_more">Charger plus</string>
+    <string name="bots_no_sessions">Aucune autre session dans cette vue.</string>
+    <string name="bots_subagent">Sous-agent</string>
+    <string name="bots_tool">Outil</string>
+    <string name="bots_oneshot">Exécution unique</string>
     <string name="bots_open_recent">Ouvrir la session récente</string>
     <string name="bots_new_chat_with">Nouvelle conversation avec %1$s</string>
     <string name="bots_routines">Routines</string>
