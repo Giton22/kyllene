@@ -3979,7 +3979,11 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
-    val threadAction = onOpenReplyThread?.let {
+    val toolsExpanded = rememberSaveable(message.key) { mutableStateOf(false) }
+    val hasReply = text.replyTextOrNull() != null || media.isNotEmpty() || generatedMedia.isNotEmpty()
+    val threadAction = onOpenReplyThread?.takeIf {
+        threadCount > 0 || hasReply || (showTools && toolsExpanded.value)
+    }?.let {
         val label = if (threadCount > 0) stringResource(Res.string.chat_view_reply_thread, threadCount)
             else stringResource(Res.string.chat_reply_in_thread)
         RowMenuItem(label, Lucide.MessageSquare, run = it)
@@ -4023,7 +4027,7 @@ internal fun AssistantReply(
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
             else Tools(
-                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                listedTools, message.key, silent = message.silentBackground, routine = routine, expansion = toolsExpanded,
                 reasoning = message.reasoning.takeIf { routine != null && showReasoning },
             )
         }
