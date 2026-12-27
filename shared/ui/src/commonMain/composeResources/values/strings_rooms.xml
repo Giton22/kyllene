@@ -106,6 +106,14 @@
     <string name="bots_pin">Pin to top</string>
     <string name="bots_unhide">Unhide</string>
     <string name="bots_hide">Hide</string>
+    <string name="bots_browse">Browse sessions</string>
+    <string name="bots_background">Background</string>
+    <string name="bots_canonical">Bot Chat</string>
+    <string name="bots_more">Load more</string>
+    <string name="bots_no_sessions">No other sessions in this view.</string>
+    <string name="bots_subagent">Subagent</string>
+    <string name="bots_tool">Tool</string>
+    <string name="bots_oneshot">One-shot</string>
     <string name="bots_open_recent">Open recent session</string>
     <string name="bots_new_chat_with">New chat with %1$s</string>
     <string name="bots_routines">Routines</string>

@@ -31,6 +31,20 @@
     <string name="chat_kind_text">Texto</string>
     <string name="chat_kind_picture">Imagem</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Imagens</string>
+    <string name="chat_shared_other_files">Outros arquivos</string>
+    <string name="chat_shared_no_images">Não há imagens nesta conversa.</string>
+    <string name="chat_shared_no_files">Não há outros arquivos nesta conversa.</string>
+    <string name="chat_shared_no_images_yet">Não há imagens nas mensagens carregadas até agora.</string>
+    <string name="chat_shared_no_files_yet">Não há outros arquivos nas mensagens carregadas até agora.</string>
+    <string name="chat_shared_on_device">Neste dispositivo</string>
+    <string name="chat_shared_from_chat">Da conversa</string>
+    <string name="chat_shared_show_more">Mostrar mais</string>
+    <string name="chat_shared_no_device_files">Não há arquivos salvos nesta aba.</string>
+    <string name="chat_shared_device_unavailable">Não foi possível ler os arquivos salvos.</string>
+    <string name="chat_shared_earlier_failed">Não foi possível carregar as mensagens anteriores.</string>
+    <string name="chat_shared_unavailable">Imagem indisponível</string>
+    <string name="chat_shared_web_image">Imagem externa</string>
     <string name="chat_kind_file">Arquivo</string>
 
     <string name="chat_file_line">linha %1$d</string>
@@ -652,9 +666,18 @@
     <string name="chat_cmd_profile_already">Você já está em %1$s.</string>
     <string name="chat_cmd_help_failed">Não foi possível carregar a lista de comandos. Digite / para tentar de novo.</string>
     <string name="chat_cmd_help_group">Comandos</string>
+    <string name="chat_reply_button">Responder</string>
     <string name="chat_usage_subscription_unavailable">Indisponível</string>
     <string name="chat_usage_subscription_limited">Conta limitada</string>
     <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
     <string name="chat_usage_subscription_cached">Uso da assinatura</string>
     <string name="chat_usage_subscription_account">Conta %1$s</string>
+    <string name="chat_reply_in_thread">Responder no tópico</string>
+    <string name="chat_view_thread_button">Ver (%1$d)</string>
+    <string name="chat_view_reply_thread">Ver tópico (%1$d)</string>
+    <string name="chat_reply_thread">Tópico</string>
+    <string name="chat_reply_thread_sync_failed">A mensagem foi enviada. Sincronize o tópico novamente.</string>
+    <string name="chat_reply_thread_link_unconfirmed">Não foi possível confirmar o vínculo com o tópico. Confira a resposta no chat do bot.</string>
+    <string name="chat_threads_empty">Ainda não há tópicos. Responda a uma mensagem para iniciar um.</string>
+    <string name="chat_threads_older">Carregar tópicos anteriores</string>
 </resources>

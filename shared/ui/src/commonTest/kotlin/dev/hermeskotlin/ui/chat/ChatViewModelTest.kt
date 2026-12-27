@@ -152,6 +152,128 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun lateAcceptanceKeepsTheKeyboardForANewAttachment() = runTest(dispatcher) {
+        val vm = acceptAfterDraftChange { it.addAttachments(listOf(attachment("next"))) }
+        assertEquals("next", vm.attachments.value.single().id)
+    }
+
+    @Test
+    fun lateAcceptanceKeepsTheKeyboardForANewComment() = runTest(dispatcher) {
+        val vm = acceptAfterDraftChange {
+            it.addComment(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Approved"), 0, 0, 0, 8))
+        }
+        assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
+    fun lateAcceptanceHidesTheKeyboardForAnEmptyDraft() = runTest(dispatcher) {
+        acceptAfterDraftChange(expectedHides = 1) {}
+    }
+
+    private suspend fun TestScope.acceptAfterDraftChange(
+        expectedHides: Int = 0,
+        change: (ChatViewModel) -> Unit,
+    ): ChatViewModel {
+        val (vm, _) = viewModel { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+        var hides = 0
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.send(null) { hides++ }
+        runCurrent()
+        assertEquals(0, hides)
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        change(vm)
+        assertTrue(vm.composer.text.isEmpty())
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"started"}}""")
+        runCurrent()
+        assertEquals(expectedHides, hides)
+        return vm
+    }
+
+    @Test
+    fun queuedSendHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        for (enabled in listOf(true, false)) {
+            sent.clear()
+            val (vm, _) = viewModel(authority = true, hideKeyboardAfterSend = enabled) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"s1","running":true,"revision":1,"execution_generation":2}"""
+                    "prompt.submit" -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat"))
+            vm.state.first { it.runtimeSessionId == "s1" && it.running }
+            var hides = 0
+            vm.composer.setTextAndPlaceCursorAtEnd("second")
+            vm.send(RunningSend.Queue) { hides++ }
+            runCurrent()
+            assertEquals(0, hides)
+            val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+            socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"queued","admission_id":"adm-2","execution_generation":2}}""")
+            runCurrent()
+            assertEquals(if (enabled) 1 else 0, hides)
+        }
+    }
+
+    @Test
+    fun steerHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.Steer, listOf("session.steer"))
+    }
+
+    @Test
+    fun stopAndSendHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.StopAndSend, listOf("session.interrupt", "prompt.submit"))
+    }
+
+    private suspend fun TestScope.checkRunningSend(mode: RunningSend, route: List<String>) {
+        for (enabled in listOf(true, false)) for (accepted in listOf(true, false)) {
+            sent.clear()
+            val (vm, _) = viewModel(hideKeyboardAfterSend = enabled) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    "session.interrupt" -> """{"status":"interrupted"}"""
+                    "session.steer", "prompt.submit" -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat"))
+            vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+            var hides = 0
+            vm.composer.setTextAndPlaceCursorAtEnd("second")
+            vm.send(mode) { hides++ }
+            runCurrent()
+            if (mode == RunningSend.StopAndSend) {
+                assertEquals(0, hides)
+                socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"rt1","payload":{"status":"interrupted"}}}""")
+                runCurrent()
+            }
+            assertEquals(route, sentMethods().filter { it in setOf("session.steer", "session.interrupt", "prompt.submit") })
+            assertTrue(vm.composer.text.isEmpty())
+            assertEquals(0, hides)
+            val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == route.last() }
+            val status = if (mode == RunningSend.Steer) "queued" else "started"
+            val reply = if (accepted) """"result":{"status":"$status"}""" else """"error":{"code":4001,"message":"refused"}"""
+            socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},$reply}""")
+            runCurrent()
+            assertEquals(if (enabled && accepted) 1 else 0, hides)
+            assertEquals(if (accepted) "" else "second", vm.composer.text.toString())
+        }
+    }
+
+    @Test
     fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
         val (vm, host) = viewModel {
             when (it) {
@@ -350,6 +472,7 @@ class ChatViewModelTest {
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
+        hideKeyboardAfterSend: Boolean = true,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -372,7 +495,7 @@ class ChatViewModelTest {
         val vm = ChatViewModel(
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
-            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
+            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend, hideKeyboardAfterSend = hideKeyboardAfterSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
             NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
             object : VoiceKeepAlive {
                 override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false
@@ -1640,7 +1763,7 @@ class ChatViewModelTest {
         runCurrent()
         vm.composer.setTextAndPlaceCursorAtEnd("first")
         vm.addAttachments(listOf(attachment("one")))
-        vm.send(null)
+        vm.send(null) { error("A refusal must leave the keyboard alone") }
         runCurrent()
         val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.create" }
         vm.open(fresh.copy(nonce = 2))
@@ -1701,6 +1824,56 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals("first\n\nlater", vm.composer.text.toString())
         assertEquals(listOf("one"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
+    fun deliveredFilesKeepTheirLiteralPathAndProfileAfterSwitchingChats() = runTest(dispatcher) {
+        val requests = mutableListOf<List<String?>>()
+        val (vm, _) = viewModel(readState = { request ->
+            val url = request.url
+            if (url.encodedPath.startsWith("/api/fs/")) {
+                requests.add(listOf(url.host, url.parameters["profile"], url.encodedPath, url.parameters["path"]))
+            }
+            null
+        })
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "writer")
+        vm.open(owner)
+        runCurrent()
+        val files = assertNotNull(vm.transcript.value.widgetFiles)
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example"), profile = "other"))
+        runCurrent()
+
+        val path = "E:/reports/a%20b.txt#L12"
+        val file = assertNotNull(dev.hermeskotlin.core.media.GatewayFile.fromDelivery(path))
+        assertTrue(files.load(file) is FileLoad.Ready)
+        assertTrue(files.downloadSharedFile(file) is FileDownload.Ready)
+        assertEquals<List<List<String?>>>(
+            listOf("/api/fs/read-text", "/api/fs/download").map { listOf("hermes.example.ts.net", "writer", it, path) },
+            requests,
+        )
+    }
+
+    @Test
+    fun filesReadsFreshBytesFromItsOwnerWithoutChangingTheCurrentChatsCache() = runTest(dispatcher) {
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "work")
+        val path = "/tmp/photo.png"
+        val hosts = mutableListOf<String>()
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download") {
+                hosts.add(request.url.host)
+                respond(byteArrayOf(hosts.size.toByte()), HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(owner)
+        runCurrent()
+        assertEquals(listOf<Byte>(1), vm.loadMedia(path)?.toList())
+        assertEquals(listOf<Byte>(2), vm.fetchMediaBytes(path, owner)?.toList())
+        assertEquals(listOf<Byte>(1), vm.cachedMedia(path)?.toList())
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example")))
+        runCurrent()
+        assertEquals(listOf<Byte>(3), vm.fetchMediaBytes(path, owner)?.toList())
+        assertNull(vm.cachedMedia(path))
+        assertEquals(List(3) { "hermes.example.ts.net" }, hosts)
     }
 
     @Test
