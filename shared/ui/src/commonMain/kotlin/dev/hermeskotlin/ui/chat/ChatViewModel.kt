@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
@@ -1052,6 +1053,15 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
+    /** Files has its own history cursor so it never pages the open transcript. */
+    internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
+        val gateway = owner.gateway.gatewayUrl
+        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+            (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
+                as? ApiResult.Success)?.value?.messages
+        }
+    }
+
     private data class MediaCacheKey(
         val gateway: GatewayUrl?,
         val profile: String?,
@@ -1072,11 +1082,11 @@ class ChatViewModel(
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
     @OptIn(ExperimentalEncodingApi::class)
-    private suspend fun fetchMediaBytes(source: String): ByteArray? = when {
+    internal suspend fun fetchMediaBytes(source: String, owner: ChatTarget? = target): ByteArray? = when {
         source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
         source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
         else -> {
-            val gateway = target?.gateway?.gatewayUrl ?: return null
+            val gateway = owner?.gateway?.gatewayUrl ?: return null
             (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
         }
     }
