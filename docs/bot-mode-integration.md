@@ -97,7 +97,14 @@ Activity tab for what needs you, plus Android's conversation notifications and s
 - **Order:** pinned first, then the newest of activity and creation. *(Done.)* Hidden bots go to a collapsed
   "Hidden N" section at the bottom.
 - **Long-press menu** (an anchored dropdown, not a sheet): Pin, Hide, Edit, Duplicate, New chat with this bot,
-  Open recent session, Delete (with a destructive confirm; not offered for `default`).
+  Open recent session, Browse sessions, Delete (with a destructive confirm; not offered for `default`).
+- **Browse sessions** opens the bot’s history in the sidebar. Long-press the bot on Android or right-click it
+  on desktop. Bot Chat stays at the top while you scroll. Opening another session leaves Bot Chat in place.
+  Back returns to the roster.
+  - Chats and Background filter the loaded sessions by their original source, falling back to the current
+    source on older gateways. All also shows sessions with no known source.
+  - Load more reads the next page for that profile, including archived sessions. The gateway decides whether
+    to list subagent runs.
 - **Inside a Bot Chat:**
   - the bot's face and name in the header;
   - an empty state with a large face and "Say something to get started.";

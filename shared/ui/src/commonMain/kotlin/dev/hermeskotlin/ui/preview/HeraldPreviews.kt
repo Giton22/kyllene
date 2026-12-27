@@ -98,6 +98,9 @@ import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.ui.sessions.MobileSidebarTab
 import dev.hermeskotlin.ui.sessions.SessionsSidebarSample
 import dev.hermeskotlin.ui.sessions.BotsSidebarSample
+import dev.hermeskotlin.ui.sessions.BotSessions
+import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.sessions.SessionPage
 import dev.hermeskotlin.core.rooms.Room
 import dev.hermeskotlin.core.rooms.RoomPendingAction
 import dev.hermeskotlin.ui.bots.BotFaces
@@ -204,6 +207,7 @@ enum class PreviewScene(val label: String) {
     SidebarProfiles("The sidebar's profile menu"),
     SupportCard("The sidebar asking once for a star or a tip"),
     Bots("The bots and rooms"),
+    BotSessions("Sessions with a bot"),
     Room("A room of bots"),
     NewRoom("A new room"),
     BotEditor("Editing a bot"),
@@ -403,6 +407,15 @@ fun HeraldPreview(
                         needsYou = BotSamples.needsYou,
                         rooms = BotSamples.rooms,
                     )
+                }
+                PreviewScene.BotSessions -> OpenSidebar {
+                    SidebarPage {
+                        BotSessions(
+                            bot = BotSamples.roster.bots.first(), selectedId = "s1", notice = null,
+                            load = { ApiResult.Success(SessionPage(ChatSamples.sessions().map { it.copy(source = "desktop") })) },
+                            onBack = {}, onOpenBot = {}, onOpen = { _, _ -> }, onExpired = {},
+                        )
+                    }
                 }
                 PreviewScene.Room -> {
                     val faces = remember { BotFaces(BotSamples.roster.all) }

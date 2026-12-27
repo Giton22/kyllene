@@ -46,6 +46,7 @@ import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
+import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionsApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -286,6 +287,9 @@ class BotsViewModel(
         active?.unwatchProfiles(this)
         super.onCleared()
     }
+
+    internal suspend fun sessionPage(url: GatewayUrl, bot: Bot, offset: Int) =
+        sessions.list(url, offset = offset, filter = SessionListFilter.BotSessions, profile = bot.name)
 
     fun bind(url: GatewayUrl) {
         if (gateway.value == url) return
