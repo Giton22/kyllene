@@ -3,6 +3,11 @@ package dev.hermeskotlin.core.chat
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.sessions.SessionMessage
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -128,6 +133,51 @@ class SubagentsTest {
 
         assertEquals(2, attempts)
         assertEquals(false, result)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun transcriptPollingPausesWhileIdleAndResumesImmediatelyOnReturn() = runTest {
+        val idle = MutableStateFlow(false)
+        val first = SessionMessage(id = 1, role = "assistant", content = JsonPrimitive("Step 1"))
+        val second = SessionMessage(id = 2, role = "assistant", content = JsonPrimitive("Step 2"))
+        var loads = 0
+        val cursors = mutableListOf<String?>()
+        var latestRows = emptyList<SessionMessage>()
+        val job = launch {
+            pollSubagentTranscript(
+                load = { cursor ->
+                    cursors += cursor
+                    when (++loads) {
+                        1 -> SubagentTranscriptPage(listOf(first), "c1", reset = false, available = true, running = true, hasRows = true)
+                        2 -> SubagentTranscriptPage(emptyList(), "c1", reset = false, available = true, running = true, hasRows = false)
+                        3 -> SubagentTranscriptPage(listOf(second), "c2", reset = false, available = true, running = false, hasRows = true)
+                        else -> SubagentTranscriptPage(emptyList(), "c2", reset = false, available = true, running = false, hasRows = false)
+                    }
+                },
+                isChildLive = { true },
+                idle = idle,
+            ) { _, rows -> latestRows = rows }
+        }
+
+        // First load advances to c1, second stalls on c1 and enters the 2 s wait.
+        runCurrent()
+        assertEquals(2, loads)
+        assertEquals(listOf(first), latestRows)
+
+        // Going idle pauses the 2 s poll completely while keeping cursor and rows intact.
+        idle.value = true
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(2, loads)
+
+        // Leaving idle polls immediately with cursor c1, advances to c2, and finishes cleanly.
+        idle.value = false
+        runCurrent()
+        assertEquals(4, loads)
+        assertEquals(listOf(null, "c1", "c1", "c2"), cursors)
+        assertEquals(listOf(first, second), latestRows)
+        assertTrue(job.isCompleted)
     }
 
     @Test

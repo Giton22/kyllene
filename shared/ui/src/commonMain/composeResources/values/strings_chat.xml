@@ -685,9 +685,18 @@
     <string name="chat_cmd_profile_already">Already in %1$s.</string>
     <string name="chat_cmd_help_failed">Couldn’t load the command list. Type / to try again.</string>
     <string name="chat_cmd_help_group">Commands</string>
+    <string name="chat_reply_button">Reply</string>
     <string name="chat_usage_subscription_unavailable">Unavailable</string>
     <string name="chat_usage_subscription_limited">Account limited</string>
     <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
     <string name="chat_usage_subscription_cached">Subscription usage</string>
     <string name="chat_usage_subscription_account">Account %1$s</string>
+    <string name="chat_reply_in_thread">Reply in thread</string>
+    <string name="chat_view_thread_button">View (%1$d)</string>
+    <string name="chat_view_reply_thread">View thread (%1$d)</string>
+    <string name="chat_reply_thread">Thread</string>
+    <string name="chat_reply_thread_sync_failed">The message was sent. Sync the thread again.</string>
+    <string name="chat_reply_thread_link_unconfirmed">The thread link couldn’t be confirmed. Check Bot Chat for the reply.</string>
+    <string name="chat_threads_empty">No threads yet. Reply to a message to start one.</string>
+    <string name="chat_threads_older">Load older threads</string>
 </resources>

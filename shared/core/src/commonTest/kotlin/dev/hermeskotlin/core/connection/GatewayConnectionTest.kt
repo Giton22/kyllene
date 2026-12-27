@@ -174,7 +174,9 @@ class GatewayConnectionTest {
         testScheduler.runCurrent()
 
         // The socket is open and its client built, but gateway.ready hasn't come yet: the screen goes off now.
+        assertFalse(connection.idle.value)
         connection.setIdle(true)
+        assertTrue(connection.idle.value)
         transport.push(FakeTransport.READY)
         connection.state.first { it is ConnectionState.Connected }
 
@@ -182,6 +184,8 @@ class GatewayConnectionTest {
         testScheduler.advanceTimeBy(59_000)
         testScheduler.runCurrent()
         assertEquals(0, transport.sent.value.count { it["method"]?.jsonPrimitive?.contentOrNull == "gateway.ping" })
+        connection.setIdle(false)
+        assertFalse(connection.idle.value)
         connection.stop()
     }
 

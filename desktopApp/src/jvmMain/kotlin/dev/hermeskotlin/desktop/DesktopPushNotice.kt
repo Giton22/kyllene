@@ -34,6 +34,7 @@ internal suspend fun desktopPushNotice(
             if (foreground || !notifyReplies || hiddenBots == null || bot in hiddenBots) return null
             val session = message.session?.takeIf { SESSION.matches(it) } ?: return null
             val label = cleanLabel(message.label).ifBlank { bot }
+            if (message.text?.let { it.replyTextOrNull() == null } == true) return null
             val reply = desktopReplyBody(message.text)
             PushNotice(DesktopNotice(label, reply ?: getString(Res.string.notice_reply_in), session, label, replyPreview = desktopReplyPreview(message.text)),
                 bot.takeUnless { it == "default" }, PushDestination.Bot(bot, label, session))
