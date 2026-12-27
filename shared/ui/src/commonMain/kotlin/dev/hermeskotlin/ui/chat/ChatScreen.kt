@@ -596,6 +596,7 @@ fun ChatScreen(
             ) {
                 BotReplyThreadPane(
                     state, root, draft, connected, viewModel, onClose = closeThreads,
+                    connectionIdle = viewModel.connectionIdle,
                     onBack = if (threadList) ({ replyThread = null }) else null,
                     onSend = { text, steerKey, result -> viewModel.sendReplyInThread(target, root, text, steerKey, result) },
                     onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
@@ -947,13 +948,7 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
-    val viewerMediaCache = remember(viewModel) {
-        object : MediaCache {
-            override fun cached(source: String, scope: String?) = viewModel.cachedMedia(source, scope)
-            override suspend fun load(source: String, scope: String?) = viewModel.loadMedia(source, scope)
-            override suspend fun download(source: String) = viewModel.downloadMedia(source)
-        }
-    }
+    val viewerMediaCache = rememberChatMediaCache(viewModel)
     val viewerMediaLoader = remember<suspend (String) -> ByteArray?>(viewModel) { { source -> viewModel.loadMedia(source) } }
     val viewerCachedMedia = remember<(String) -> ByteArray?>(viewModel) { { source -> viewModel.cachedMedia(source) } }
     viewing?.let { image ->
@@ -989,6 +984,15 @@ fun ChatScreen(
         onConfirm = { viewModel.selectModel(it, confirmed = true) },
         onDismiss = viewModel::dismissConfirm,
     )
+}
+
+@Composable
+internal fun rememberChatMediaCache(actions: ChatActions): MediaCache = remember(actions) {
+    object : MediaCache {
+        override fun cached(source: String, scope: String?) = actions.cachedMedia(source, scope)
+        override suspend fun load(source: String, scope: String?) = actions.loadMedia(source, scope)
+        override suspend fun download(source: String) = actions.downloadMedia(source)
+    }
 }
 
 /**
@@ -1163,13 +1167,7 @@ internal fun ChatView(
         val selected = selectedSubagentKey ?: return@remember null
         selectedDelegationRow(state.messages, subagents, reply, selected)
     }
-    val mediaCache = remember(actions) {
-        object : MediaCache {
-            override fun cached(source: String, scope: String?) = actions.cachedMedia(source, scope)
-            override suspend fun load(source: String, scope: String?) = actions.loadMedia(source, scope)
-            override suspend fun download(source: String) = actions.downloadMedia(source)
-        }
-    }
+    val mediaCache = rememberChatMediaCache(actions)
     val mediaLoader = remember<suspend (String) -> ByteArray?>(actions) { { source -> actions.loadMedia(source) } }
     val cachedMedia = remember<(String) -> ByteArray?>(actions) { { source -> actions.cachedMedia(source) } }
     val subagentInspector: (@Composable () -> Unit)? = inspected?.let { row ->

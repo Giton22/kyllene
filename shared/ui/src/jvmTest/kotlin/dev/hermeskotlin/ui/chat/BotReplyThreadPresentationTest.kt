@@ -41,11 +41,15 @@ import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.AgentScreen
 import dev.hermeskotlin.core.chat.SHOW_UI_TOOL
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.BotReplyThreads
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.DelegatedTask
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.SubagentStatus
+import dev.hermeskotlin.core.chat.SubagentTranscriptPage
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.AccentPalette
@@ -58,12 +62,46 @@ import dev.hermeskotlin.ui.ShortcutBus
 import dev.hermeskotlin.ui.preview.PreviewChatActions
 import dev.hermeskotlin.ui.voice.DictationState
 import dev.hermeskotlin.ui.voice.VoiceChatState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class BotReplyThreadPresentationTest {
+    @Test
+    fun threadInspectorResumesFromItsCursorOnWake() = runComposeUiTest {
+        val idle = MutableStateFlow(false)
+        val reads = mutableListOf<String?>()
+        val task = DelegatedTask("Audit", SubagentStatus.Done, transcriptId = "child")
+        val tool = ToolActivity("call", "delegate_task", tasks = listOf(task))
+        val reply = ChatMessage.Assistant("reply", "Audit result", tools = listOf(tool), reactionRowId = 1)
+        val chat = ChatState(historyLoaded = true, attachment = Attachment.Attached("runtime"), messages = listOf(reply))
+        setContent {
+            DesktopChat {
+                BotReplyThreadPane(chat, 1, remember { TextFieldState() }, true, remember { PreviewChatActions() },
+                    onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {},
+                    connectionIdle = idle,
+                    loadSubagentTranscript = { _, cursor ->
+                        reads += cursor
+                        if (cursor == null) idle.value = true
+                        SubagentTranscriptPage(
+                            emptyList(), "next", reset = false, available = true, running = cursor == null, hasRows = cursor == null,
+                        )
+                    })
+            }
+        }
+        onNodeWithText("1 subagent").performClick()
+        onNodeWithText("Done").performClick()
+        mainClock.advanceTimeBy(4_100)
+        runOnIdle {
+            assertEquals(listOf<String?>(null), reads)
+            idle.value = false
+        }
+        mainClock.advanceTimeBy(100)
+        runOnIdle { assertEquals(listOf(null, "next"), reads) }
+    }
+
     @Test
     fun lateThreadLinkClearsTheDotWhileTheSameReplyIsStillVisible() = runComposeUiTest {
         val reply = ChatMessage.Assistant("live", "Just finished", reactionRowId = 8, replyThreadRoot = 1)

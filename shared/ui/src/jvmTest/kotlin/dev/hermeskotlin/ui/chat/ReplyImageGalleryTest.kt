@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.width
 import com.composeunstyled.Text
 import dev.hermeskotlin.core.chat.AttachmentKind
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.GeneratedImage
 import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.ShownAttachment
@@ -54,6 +56,7 @@ import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.preview.HeraldPreview
+import dev.hermeskotlin.ui.preview.PreviewChatActions
 import dev.hermeskotlin.ui.preview.PreviewScene
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -72,6 +75,43 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ReplyImageGalleryTest {
+    @Test
+    fun dockedThreadKeepsSamePathImagesSeparate() = threadImages(true)
+
+    @Test
+    fun fullPageThreadKeepsSamePathImagesSeparate() = threadImages(false)
+
+    private fun threadImages(docked: Boolean) = runDesktopComposeUiTest(width = 480, height = 1100) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val first = ChatMessage.Assistant("first", "First\nMEDIA:$path", reactionRowId = 1)
+        val second = ChatMessage.Assistant("second", "Second\nMEDIA:$path", replyThreadRoot = 1)
+        var chat by mutableStateOf(ChatState(historyLoaded = true, messages = listOf(first)))
+        val cache = mutableMapOf<String?, ByteArray>()
+        var bytes = png(64, 64, 0xFF0000)
+        val actions = object : ChatActions by PreviewChatActions() {
+            override fun cachedMedia(source: String, scope: String?) = cache[scope]
+            override suspend fun loadMedia(source: String, scope: String?) = cache.getOrPut(scope) { bytes }
+        }
+        setContent {
+            HermesTheme {
+                CompositionLocalProvider(LocalDesktopLayout provides docked, LocalMediaLoader provides { actions.loadMedia(it) }) {
+                    BotReplyThreadPane(chat, 1, remember { TextFieldState() }, true, actions,
+                        onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {}, docked = docked)
+                }
+            }
+        }
+        val images = onAllNodes(hasContentDescription("repro.png") and !isSelectable())
+        waitUntil { images.fetchSemanticsNodes().size == 1 }
+        assertTrue(centerPixel(images[0].captureToImage().toPixelMap()).red > 0.8f)
+        runOnIdle {
+            bytes = png(64, 64, 0x0000FF)
+            chat = chat.copy(messages = listOf(first, second))
+        }
+        waitUntil { images.fetchSemanticsNodes().size == 2 }
+        assertTrue(centerPixel(images[0].captureToImage().toPixelMap()).red > 0.8f)
+        assertTrue(centerPixel(images[1].captureToImage().toPixelMap()).blue > 0.8f, "Second reply reused the first image")
+    }
+
     @Test
     fun galleryCentersAndResizesWithTheConversation() = runDesktopComposeUiTest(width = 900, height = 1250) {
         val width = mutableStateOf(900.dp)

@@ -62,6 +62,8 @@ import dev.hermeskotlin.ui.voice.ReadAloudState
 import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -90,6 +92,7 @@ internal fun BotReplyThreadPane(
     readAloud: ReadAloudState = ReadAloudState(),
     canReadAloud: Boolean = false,
     onReadLatest: (() -> Unit)? = null,
+    connectionIdle: StateFlow<Boolean> = remember { MutableStateFlow(false) },
     loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
     openFile: (GatewayFile) -> Unit = {},
     fileDetail: (@Composable (GatewayFile, () -> Unit) -> Unit)? = null,
@@ -262,7 +265,7 @@ internal fun BotReplyThreadPane(
                 SubagentInspector(
                     selected = requireNotNull(subagent), runtimeId = state.runtimeSessionId.takeIf { connected },
                     load = loadSubagentTranscript, onStop = actions::stopSubagent, onDismiss = closeDetail,
-                    desktop = docked, modifier = Modifier.fillMaxSize(),
+                    desktop = docked, modifier = Modifier.fillMaxSize(), idle = connectionIdle,
                 )
             }
             is ThreadDetail.Reasoning -> Column(Modifier.fillMaxSize().padding(12.dp)) {
@@ -276,6 +279,7 @@ internal fun BotReplyThreadPane(
         }
     }
     CompositionLocalProvider(
+        LocalMediaCache provides rememberChatMediaCache(actions),
         LocalFileLinks provides { link ->
             GatewayFile.fromLink(link)?.let { file ->
                 if (file.kind == GatewayFileKind.Image || fileDetail == null) openFile(file)
