@@ -138,6 +138,8 @@
     <string name="voice_pause_long">Lang</string>
     <string name="settings_notifications_anywhere">Überall benachrichtigen</string>
     <string name="settings_notifications_anywhere_detail">Erfahre von deinen Bots auch außerhalb des Netzes deines Gateways, Ende-zu-Ende verschlüsselt über ntfy.sh. Installiert das herald-push-Plugin auf dem Gateway. Hält eine stille Benachrichtigung.</string>
+    <string name="settings_push_battery_saver">Im Energiesparmodus ausführen</string>
+    <string name="settings_push_battery_saver_detail">„Überall benachrichtigen“ auch im Energiesparmodus weiterlaufen lassen. Aus: Es pausiert, solange Kyllene nicht zu sehen ist, die Registrierung bleibt erhalten, und es läuft weiter, wenn der Energiesparmodus endet oder du Kyllene öffnest.</string>
     <string name="settings_notify_requests">Freigaben und Fragen</string>
     <string name="settings_notify_requests_detail">Wenn der Agent auf dich wartet. Antworte direkt aus der Benachrichtigung.</string>
     <string name="settings_notify_replies">Fertige Antworten</string>

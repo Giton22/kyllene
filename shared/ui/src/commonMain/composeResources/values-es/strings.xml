@@ -138,6 +138,8 @@
     <string name="voice_pause_long">Larga</string>
     <string name="settings_notifications_anywhere">Notificaciones en cualquier lugar</string>
     <string name="settings_notifications_anywhere_detail">Recibe noticias de tus bots incluso fuera de la red de tu Gateway, cifradas de extremo a extremo a través de ntfy.sh. Instala el plugin herald-push en el Gateway. Mantiene una notificación silenciosa.</string>
+    <string name="settings_push_battery_saver">Ejecutar con el ahorro de batería</string>
+    <string name="settings_push_battery_saver_detail">Mantén Notificaciones en cualquier lugar activas mientras el ahorro de batería está activado. Desactivado, se pausa mientras Kyllene no está a la vista, conserva tu registro y se reanuda cuando termina el ahorro de batería o abres Kyllene.</string>
     <string name="settings_notify_requests">Aprobaciones y preguntas</string>
     <string name="settings_notify_requests_detail">Cuando el agente te espera. Responde desde la notificación.</string>
     <string name="settings_notify_replies">Respuestas terminadas</string>

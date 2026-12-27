@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
 import dev.hermeskotlin.android.notify.AppVisibility
+import dev.hermeskotlin.android.notify.BatterySaver
 import dev.hermeskotlin.android.notify.BotNotifier
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.android.notify.ChatNotifier
@@ -21,6 +22,7 @@ import dev.hermeskotlin.android.wear.WearCompanion
 import dev.hermeskotlin.android.wear.WearRequests
 import dev.hermeskotlin.android.wear.wearModule
 import dev.hermeskotlin.android.wear.wearPlatformModule
+import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.phone.PhoneToolsBridge
 import dev.hermeskotlin.core.push.PushSetup
@@ -39,6 +41,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.get
@@ -65,7 +69,7 @@ class HermesApplication : Application() {
         }.koin
         // Before anything the Pebble app hands over is read: only the picked Pebble app is heard.
         PebbleApps.choose(this, koin.get())
-        slowHeartbeatWhenUnused(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        slowHeartbeatWhenUnused(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
         koin.get<WearRequests>().start()
         koin.get<PebbleRequests>().start()
         val wear = koin.get<WearCompanion>()
@@ -89,24 +93,33 @@ class HermesApplication : Application() {
      * voice chat, call or watch turn on, nobody waits on the socket: its heartbeat slows down
      * ([GatewayConnection.setIdle]), so Notifications anywhere doesn't wake the phone every few seconds all night. Idle
      * from the start, so a process woken after a reboot or by a push keeps its socket quiet.
+     *
+     * While Battery Saver has paused Notifications anywhere ([BatterySaver.paused]) the socket is closed too, once no
+     * turn is running either, and opened again when Herald is used or Battery Saver ends.
      */
     private fun slowHeartbeatWhenUnused(
         connection: GatewayConnection,
         visibility: AppVisibility,
         voice: VoiceCallKeeper,
         watch: WatchRelay,
+        saver: BatterySaver,
+        host: ChatHost,
         scope: CoroutineScope,
     ) {
         scope.launch(Dispatchers.Main.immediate) {
-            combine(visibility.visible, visibility.assistant, voice.held, watch.busy) { inSight, panel, talking, watchTurn ->
+            val unused = combine(visibility.visible, visibility.assistant, voice.held, watch.busy) { inSight, panel, talking, watchTurn ->
                 !(inSight || panel || talking || watchTurn)
             }
+            // A turn in the open chat still needs the socket to finish, in sight or not.
+            val turnRunning = host.session.flatMapLatest { it?.state?.map { chat -> chat.running } ?: flowOf(false) }
+            combine(unused, saver.paused, turnRunning) { idle, paused, running -> idle to (idle && paused && !running) }
                 .distinctUntilChanged()
-                .collectLatest { idle ->
+                .collectLatest { (idle, paused) ->
                     // A screen rebuilt (rotation, night mode) stops before its new copy starts: going idle waits a
                     // moment, so that gap doesn't wake the heartbeat for a ping.
                     if (idle) delay(2_000)
                     connection.setIdle(idle)
+                    connection.setPaused(paused)
                 }
         }
     }
