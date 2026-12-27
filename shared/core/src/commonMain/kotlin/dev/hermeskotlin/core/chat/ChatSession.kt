@@ -3614,6 +3614,8 @@ class ChatSession(
                 olderSkew = 0
                 showRows(flagged, older, freshRows = page.mapNotNullTo(HashSet()) { it.id }, shownBeforeRead = shownBeforeRead)
                 saveCopy(id, rows, rowsSessionId)
+                loadEarlierRowsIfNeeded()
+                if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
                 // In the event order, so a reaction that arrives meanwhile isn't overwritten by an older one.
                 if (heldReactions.value.isNotEmpty()) scope.launch {
                     streamMutex.withLock { landHeldReactions(nowSeconds(), keepUnshown = true, readAfter = heldBeforeRead) }
@@ -3760,45 +3762,66 @@ class ChatSession(
     }
 
     private suspend fun loadOlderPage(limit: Int): Boolean {
-        val id = _state.value.storedSessionId ?: return false
         if (!_state.value.olderMessages) return true
         _state.update { it.copy(loadingOlder = true) }
         try {
-            return historyMutex.withLock {
-                // Counted back from the newest row, so it reads from just before the oldest one loaded.
-                val result = sessions.messages(gateway, id, limit = limit, profile = profile, offset = rows.size + olderSkew)
-                if (result !is ApiResult.Success) {
-                    _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
-                    return@withLock false
-                }
-                val page = result.value.messages
-                val full = page.size >= limit
-                val known = rows.mapNotNullTo(HashSet()) { it.id }
-                // Rows already loaded come again when the transcript grew since: skip them, and past them next time.
-                val fresh = (if (full) page.fromFirstTurn() else page).filter { it.id == null || it.id !in known }
-                // Past only those: rows before the page's first prompt that aren't loaded yet come with the next page.
-                if (fresh.isEmpty() && full) olderSkew += page.count { it.id != null && it.id in known }
-                val startedAt = turnStart()
-                val shownBefore = historyToMessages(rows, rowsSessionId, startedAt).mapTo(HashSet()) { it.key }
-                rows = fresh + rows
-                val flagged = risks?.all().orEmpty()
-                _state.update { state ->
-                    // The stored rows lead the list; what follows them (the live turn, local notes) stays as it is.
-                    val stored = state.messages.takeWhile { it.key in shownBefore }.size
-                    state.copy(
-                        // The live reply took in the turn's saved steps, which this page brings again.
-                        messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
-                            .withToolTimings(state.messages.observedToolTimings())
-                            .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
-                            .withSavedStepsFolded().withReadOutcomes(),
-                        olderMessages = full,
-                    )
-                }
-                if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
-                true
-            }
+            return historyMutex.withLock { loadOlderPageLocked(limit) }
         } finally {
             _state.update { it.copy(loadingOlder = false) }
+        }
+    }
+
+    /**
+     * Reads an older page of [limit] rows into [rows], the history lock already held. A pending steer's stored row
+     * can be on one of those older pages, so it is matched as soon as it comes in.
+     */
+    private suspend fun loadOlderPageLocked(limit: Int): Boolean {
+        val id = _state.value.storedSessionId ?: return false
+        if (!_state.value.olderMessages) return true
+        // Counted back from the newest row, so it reads from just before the oldest one loaded.
+        val result = sessions.messages(gateway, id, limit = limit, profile = profile, offset = rows.size + olderSkew)
+        if (result !is ApiResult.Success) {
+            _state.update { it.copy(error = "Couldn't load earlier messages. ${result.errorMessage}".trim()) }
+            return false
+        }
+        val page = result.value.messages
+        val full = page.size >= limit
+        val known = rows.mapNotNullTo(HashSet()) { it.id }
+        // Rows already loaded come again when the transcript grew since: skip them, and past them next time.
+        val fresh = (if (full) page.fromFirstTurn() else page).filter { it.id == null || it.id !in known }
+        // Past only those: rows before the page's first prompt that aren't loaded yet come with the next page.
+        if (fresh.isEmpty() && full) olderSkew += page.count { it.id != null && it.id in known }
+        val startedAt = turnStart()
+        val shownBefore = historyToMessages(rows, rowsSessionId, startedAt).mapTo(HashSet()) { it.key }
+        rows = fresh + rows
+        val flagged = risks?.all().orEmpty()
+        _state.update { state ->
+            // The stored rows lead the list; what follows them (the live turn, local notes) stays as it is.
+            val stored = state.messages.takeWhile { it.key in shownBefore }.size
+            state.copy(
+                // The live reply took in the turn's saved steps, which this page brings again.
+                messages = (historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
+                    .withToolTimings(state.messages.observedToolTimings())
+                    .keepShownAgentReactions(state.messages) + state.messages.drop(stored).withoutStoredSteers(rows))
+                    .withSavedStepsFolded().withReadOutcomes(),
+                olderMessages = full,
+            )
+        }
+        if (savedCopyKey?.steers?.isNotEmpty() == true) saveSteers()
+        return true
+    }
+
+    /**
+     * A page of silent wakes can leave nothing to scroll, and a pending steer's row can be further back.
+     * Read past either while holding the history lock, within one shared limit.
+     */
+    private suspend fun loadEarlierRowsIfNeeded() {
+        repeat(MAX_READ_BACK_PAGES) {
+            val state = _state.value
+            if (!state.olderMessages) return
+            val visible = state.messages.any { it !is ChatMessage.User || !it.hidden }
+            if (visible && state.messages.none { it is ChatMessage.User && it.steerAfter != null }) return
+            if (!loadOlderPageLocked(HISTORY_PAGE_MAX)) return
         }
     }
 
@@ -4516,6 +4539,9 @@ class ChatSession(
 
         /** Bounds [loadAllHistory]: 50 pages of the dashboard's most is 25,000 rows. */
         const val MAX_HISTORY_PAGES = 50
+
+        /** Bounds automatic reads for visible history and pending steers: 8 pages is 4,000 rows. */
+        const val MAX_READ_BACK_PAGES = 8
 
         /** Uploads of several MB over a phone link take a while. */
         const val UPLOAD_TIMEOUT_MS = 120_000L

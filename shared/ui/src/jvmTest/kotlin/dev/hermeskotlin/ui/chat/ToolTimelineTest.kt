@@ -388,4 +388,14 @@ class ToolTimelineTest {
         waitForIdle()
         onNodeWithText("row 1 of the log", substring = true).assertIsDisplayed()
     }
+
+    @Test
+    fun aLongResultShowsWithoutTerminalEscapesEvenWhereItIsCut() = runComposeUiTest {
+        // The second sequence lies across the end of the first piece.
+        val start = "\u001B[32mrow 1\u001B[0m of the log "
+        val output = start + "x".repeat(8_000 - start.length - 2) + "\u001B[31mred\u001B[0m" + "y".repeat(8_000)
+        setContent { HermesTheme(ColorScheme.Dark) { ToolDetailsContent(cut.copy(output = output, cutRow = null), "build-reply") } }
+        onNodeWithText("row 1 of the log", substring = true).assertIsDisplayed()
+        for (left in listOf("\u001B", "[32m", "31m")) onNodeWithText(left, substring = true).assertDoesNotExist()
+    }
 }

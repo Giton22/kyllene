@@ -103,6 +103,7 @@ class SessionsViewModelTest {
         rows: String = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta"}""",
         /** The list's rows at each read, for a list that changes; [rows] by default. */
         rowsNow: () -> String = { rows },
+        history: suspend (Int) -> String = { "" },
         /** The whole `/api/sessions` body for each read (its `archived`, `offset` and `limit`), in place of [rowsNow]. */
         listPage: ((archived: String?, offset: Int, limit: Int) -> String)? = null,
         /** The `archived` filter and `offset` of each `/api/sessions` read, in order. */
@@ -127,6 +128,10 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
+                request.url.encodedPath == "/api/sessions/a/messages" -> {
+                    val messages = history(request.url.parameters["offset"]?.toInt() ?: 0)
+                    respond("""{"session_id":"a","messages":[$messages]}""", HttpStatusCode.OK, json)
+                }
                 request.url.encodedPath == "/api/auth/me" ->
                     respond("""{"display_name":"${accountName(request.url.host)}"}""", HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/sessions" -> {
@@ -1838,6 +1843,122 @@ class SessionsViewModelTest {
         runCurrent()
         assertEquals("cron", relaunched.state.value.source)
         assertFalse(relaunched.state.value.hideScheduled)
+    }
+
+    @Test
+    fun sharedReadTimeIgnoresSilentWakesButKeepsEarlierUnreadReplies() = runTest(dispatcher) {
+        var activity = 1300
+        var checks = 0
+        val wake = """{"role":"user","display_kind":"hidden","content":"wake","timestamp":1210},
+            {"role":"tool","content":"internal","timestamp":1220},
+            {"role":"assistant","content":"[SILENT]","timestamp":1300}"""
+        val vm = viewModel(
+            socket = LiveGateway(emptyMap()),
+            rowsNow = {
+                """{"id":"a","last_active":$activity,"unread":true,"last_read_at":1200,"message_count":4}"""
+            },
+            history = {
+                checks++
+                val at = if (activity == 1300) 1100 else 1205
+                """{"role":"assistant","content":"Hello","timestamp":$at},$wake"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+        assertEquals(1, checks)
+        vm.refresh()
+        runCurrent()
+        assertEquals(1, checks)
+        activity++
+        vm.refresh()
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        assertEquals(2, checks)
+    }
+
+    @Test
+    fun checksPastSilentPagesAndHonoursMarkUnread() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val offsets = mutableListOf<Int>()
+        val vm = viewModel(
+            seen = seen,
+            rows = """{"id":"a","last_active":1400,"last_read_at":1200,"message_count":61}""",
+            history = { offset ->
+                offsets += offset
+                if (offset == 0) List(60) { """{"role":"assistant","content":"NO_REPLY","timestamp":1300}""" }.joinToString()
+                else """{"role":"assistant","content":"Read","timestamp":1200}"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(listOf(0, 60), offsets)
+        assertNull(vm.statuses.value["a"])
+        seen.markUnread(gateway.gatewayUrl, "a", 1200.0)
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        assertEquals(2, offsets.size)
+    }
+
+    @Test
+    fun silentHistoryDoesNotCarryAcrossProfilesOrHideVisiblePrompts() = runTest(dispatcher) {
+        var message = """{"role":"assistant","content":"NO_REPLY","timestamp":1300}"""
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1300,"last_read_at":1200}""",
+            history = { message },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+        message = """{"role":"user","content":"Question","timestamp":1300}"""
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+    }
+
+    @Test
+    fun incompleteHistoryKeepsUnreadUntilTheNextSuccessfulRefresh() = runTest(dispatcher) {
+        val read = """{"role":"assistant","content":"Read","timestamp":1200}"""
+        val silent = """{"role":"assistant","content":"NO_REPLY","timestamp":1300}"""
+        var page = "$read,$silent"
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1400,"last_read_at":1200,"message_count":3}""",
+            history = { page },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        page += """,{"role":"assistant","content":"","timestamp":1400}"""
+        vm.refresh()
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+    }
+
+    @Test
+    fun visibleCommentaryIsUnreadEvenWithoutFinalText() = runTest(dispatcher) {
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1300,"last_read_at":1200}""",
+            history = { """{"role":"assistant","display_commentary":["Checking."],"timestamp":1300}""" },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
     }
 
     @Test

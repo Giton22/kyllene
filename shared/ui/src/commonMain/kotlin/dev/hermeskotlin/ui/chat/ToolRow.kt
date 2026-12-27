@@ -254,7 +254,8 @@ private fun Block(title: String, content: String, diff: Boolean = false, source:
             CopyButton(content)
         }
         val sideways = rememberScrollState()
-        val pieces = remember(content) { if (content.length > PIECE_CHARS) content.inPieces() else null }
+        // Stripped before it's cut, as an escape sequence can lie across two pieces.
+        val pieces = remember(content) { if (content.length > PIECE_CHARS) stripAnsiEscapes(content).inPieces() else null }
         Box {
         if (pieces != null) LongText(pieces, source, sideways, shape) else Box(
             Modifier
@@ -269,7 +270,7 @@ private fun Block(title: String, content: String, diff: Boolean = false, source:
         ) {
             CommentableSelection(source) {
                 BasicText(
-                    (if (diff) diffText(content) else AnnotatedString(content)).withHighlights(LocalTextHighlights.current, highlightColor()),
+                    (if (diff) diffText(content) else AnnotatedString(stripAnsiEscapes(content))).withHighlights(LocalTextHighlights.current, highlightColor()),
                     style = Theme[typography][code].copy(color = Theme[colors][text]),
                     softWrap = false,
                 )
@@ -334,7 +335,7 @@ private fun diffText(diff: String): AnnotatedString {
     val removed = Theme[colors][danger]
     val quiet = Theme[colors][textTertiary]
     return buildAnnotatedString {
-        diff.lines().forEachIndexed { i, line ->
+        stripAnsiEscapes(diff).lines().forEachIndexed { i, line ->
             if (i > 0) append('\n')
             val color = when {
                 line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") -> quiet
@@ -352,3 +353,12 @@ internal fun formatDuration(seconds: Double): String = when {
     seconds < 60 -> "${seconds.toInt()}s"
     else -> "${(seconds / 60).toInt()}m ${(seconds % 60).toInt()}s"
 }
+
+private val ANSI_ESCAPE = Regex("\u001B\\[[0-?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)|\u001B[@-Z\\\\-_]")
+
+/**
+ * [text] without terminal escape sequences (colours, cursor moves, hyperlinks): a tool's diff or output can carry
+ * them when the command wrote them for a terminal (#808). Other text is left as it is.
+ */
+internal fun stripAnsiEscapes(text: String): String =
+    if (text.indexOf('\u001B') < 0) text else ANSI_ESCAPE.replace(text, "")
