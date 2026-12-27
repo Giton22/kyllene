@@ -57,6 +57,52 @@ import kotlin.test.assertTrue
 
 class ChatSessionTest {
     @Test
+    fun classicReviewsRequireTheResumedRuntimeEvenOnReopen() = runTest {
+        fun entry(id: Int, session: String) =
+            """{"id":"srq-$id","method":"clarify","params":{$session"question":"[Review v1] Draft\n1. Map"}}"""
+        val open = listOf(entry(1, "\"session_id\":\"other\","), entry(2, ""), entry(3, "\"session_id\":\"rt1\","))
+        val (connection, _) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":true,"open_requests":$open}""",
+        ))
+        suspend fun reopen(): InputRequest {
+            val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+            chat.start()
+            return chat.state.first { it.runtimeSessionId == "rt1" }.inputRequests.single().also { chat.stop() }
+        }
+        val first = reopen()
+        assertEquals("srq-3", first.id)
+        assertTrue(first !== reopen())
+    }
+
+    @Test
+    fun onlyThisAttachmentsClassicReviewsSurviveResume() = runTest {
+        val (connection, sockets) = reconnectingSetup(backgroundScope, mapOf("session.resume" to SILENT))
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        suspend fun attach(runtime: String) {
+            val socket = sockets.last()
+            val call = socket.awaitSent { it.isCall("session.resume") }
+            socket.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"session_id":"$runtime","running":true}}""")
+            chat.state.first { it.runtimeSessionId == runtime }
+        }
+        connection.state.first { it is ConnectionState.Connected }
+        val old = sockets.last()
+        old.awaitSent { it.isCall("session.resume") }
+        for (runtime in listOf("rt1", "rt1", "rt2")) {
+            old.push("""{"jsonrpc":"2.0","id":"srq-$runtime","method":"clarify","params":{"session_id":"$runtime","question":"[Review v1] Draft\n1. Map"}}""")
+        }
+        testScheduler.runCurrent()
+        attach("rt1")
+        val first = chat.state.value.inputRequests.single()
+        assertEquals("srq-rt1", first.id)
+        old.serverClose(1006)
+        connection.state.first { it is ConnectionState.Connected && sockets.last() !== old }
+        attach("rt2")
+        assertTrue(chat.state.value.inputRequests.isEmpty())
+        assertFalse(chat.answer(first, JsonObject(emptyMap())))
+    }
+
+    @Test
     fun aReviewReopenedOnAnotherSocketRequiresANewSelection() = runTest {
         val snapshot = """{"session_id":"rt1","running":true,"execution_generation":2,"prompts":[
             {"kind":"clarify","prompt_id":"p1","execution_generation":2,"question":"[Review v1] Draft\n1. Heading"}]}"""

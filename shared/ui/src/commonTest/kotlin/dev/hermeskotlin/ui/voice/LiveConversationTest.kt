@@ -449,6 +449,10 @@ class LiveConversationTest {
     @Test
     fun aLoneQuestionSentAsABatchIsAskedAndAnsweredUnderItsId() = runTest {
         val (socket, _, call, voice) = callWithATurn()
+        socket.push("""{"jsonrpc":"2.0","id":"srq-88","method":"clarify","params":{"session_id":"rt9","question":"[Review v1] Draft\n1. Map"}}""")
+        testScheduler.advanceTimeBy(1000)
+        testScheduler.runCurrent()
+        assertTrue(call.sent.value.none { it.toString().contains("Review v1") })
         socket.push("""{"jsonrpc":"2.0","id":"srq-3","method":"clarify","params":{"session_id":"rt9","questions":[{"qid":"q1","question":"Which color?","choices":["Red","Blue"]}]}}""")
         call.sent.first { sent -> sent.any { it["content"]?.jsonPrimitive?.contentOrNull?.contains("Which color?") == true } }
 

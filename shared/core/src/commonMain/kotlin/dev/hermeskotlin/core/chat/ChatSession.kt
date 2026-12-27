@@ -209,6 +209,7 @@ class ChatSession(
      * `session.resume`/`session.create` and us reading that reply. Claimed once the id is known.
      */
     private val unclaimed = ArrayDeque<Pair<String, InputRequest>>()
+    private var resumingClient: JsonRpcClient? = null
 
     /** The stored rows loaded so far, oldest first: the newest page and any older ones scrolled back to. */
     private var rows: List<SessionMessage> = emptyList()
@@ -2959,7 +2960,7 @@ class ChatSession(
     private suspend fun answerReview(request: InputRequest.Clarify, review: ReviewRound, result: JsonObject): Boolean {
         val client = connectedClient() ?: return false
         val runtime = liveRuntimeId(client)?.takeIf { it.isNotBlank() } ?: return false
-        if (_state.value.inputRequests.firstOrNull() !== request || review.items.isEmpty()) return false
+        if (jobs.isEmpty() || _state.value.inputRequests.firstOrNull() !== request || review.items.isEmpty()) return false
         val pending = request.delivery as? InputRequestDelivery.PendingControl
         if (pending != null && (pending.executionGeneration == null || pending.executionGeneration != executionGeneration)) {
             review.finish(ReviewRound.Status.Closed)
@@ -3527,15 +3528,19 @@ class ChatSession(
     }
 
     private suspend fun followServerRequests() {
-        connection.serverRequests.collect { request ->
-            val sessionId = request.sessionId ?: return@collect
-            val parsed = InputRequest.parse(request.id, request.method, request.params) ?: return@collect
-            if (sessionId == _state.value.runtimeSessionId) {
-                _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
-            } else if (parsed !is InputRequest.Clarify || parsed.review == null) {
-                // A review from another runtime must never be adopted when an id is reused after reconnect.
-                unclaimed.addLast(sessionId to parsed)
-                if (unclaimed.size > MAX_UNCLAIMED) unclaimed.removeFirst()
+        connection.state.collectLatest { state ->
+            val client = (state as? ConnectionState.Connected)?.client ?: return@collectLatest
+            client.serverRequests.collect { request ->
+                if (connectedClient() !== client) return@collect
+                val sessionId = request.params.string("session_id") ?: return@collect
+                val parsed = InputRequest.parse(request.id, request.method, request.params) ?: return@collect
+                val review = parsed is InputRequest.Clarify && parsed.review != null
+                if (sessionId == liveRuntimeId(client)) {
+                    _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
+                } else if (!review || resumingClient === client) {
+                    unclaimed.addLast(sessionId to parsed)
+                    if (unclaimed.size > MAX_UNCLAIMED) unclaimed.removeFirst()
+                }
             }
         }
     }
@@ -4096,9 +4101,13 @@ class ChatSession(
         if (reuse) liveRuntimeId(client)?.let { return@withLock it }
         // History and the attach mutex can both wait long enough for a newer live list to arrive.
         if (canRetryLive?.invoke() == false) throw StaleResume()
+        resumingClient = client
         try {
             resume(client, reconnected, afterGap, liveRetry = canRetryLive != null)
         } finally {
+            // Only this attach attempt may claim a classic review received while its reply was in flight.
+            resumingClient = null
+            unclaimed.removeAll { (_, request) -> request is InputRequest.Clarify && request.review != null }
             if (reconnected && !afterGap) withContext(NonCancellable) {
                 streamMutex.withLock {
                     pendingResume?.let { client.endResume(it.boundary) }
@@ -4234,7 +4243,7 @@ class ChatSession(
                 messages = nextMessages,
                 // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
                 responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
-                inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
+                inputRequests = open.plusNew(claimUnclaimed(runtimeId).distinctBy { it.id }),
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
                 .withPendingAdmissions(result["pending"])

@@ -27,6 +27,24 @@ import kotlin.test.Test
 @OptIn(ExperimentalTestApi::class)
 class ClarifyChoiceTest {
     @Test
+    fun reviewHeaderStopsTheTaskWithoutAnsweringTheQueue() = runComposeUiTest {
+        val question = InputRequest.Clarify("srq-1", listOf(ClarifyQuestion(null, "[Review v1] Draft\n1. Map")))
+        val next = InputRequest.Clarify("srq-2", listOf(ClarifyQuestion(null, "Color?")))
+        val current = mutableStateOf(question)
+        var stops = 0
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                InputRequestPanel(listOf(current.value, next), true, { _, _ -> error("Unexpected reply") }, { stops++ })
+            }
+        }
+        onNodeWithText("+1 more").assertExists()
+        onNodeWithText("Stop task").performClick()
+        runOnIdle { current.value = InputRequest.Clarify("srq-3", listOf(ClarifyQuestion(null, "[Review v1]"))) }
+        onNodeWithText("Stop task").performClick()
+        runOnIdle { assertEquals(2, stops) }
+    }
+
+    @Test
     fun reviewWaitsForEveryChoiceAndStartsAFreshRound() = runComposeUiTest {
         val first = InputRequest.Clarify("srq-p1", listOf(ClarifyQuestion(null, "[Review v1] Draft\n1. Title\n2. Map")))
         val remaining = InputRequest.Clarify("srq-p2", listOf(ClarifyQuestion(null, "[Review v1] Revision\n1. Map")))

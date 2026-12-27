@@ -33,13 +33,13 @@ class ReviewRound private constructor(val title: String, val items: List<String>
     }
 
     companion object {
-        private const val MARKER = "[Review v1]"
+        internal const val MARKER = "[Review v1]"
 
         /** Reserved but malformed requests stay visible without offering a free-text submission. */
         internal fun parse(id: String, questions: List<ClarifyQuestion>, delivery: InputRequestDelivery): ReviewRound? {
-            val q = questions.singleOrNull() ?: return null
-            if (!q.question.startsWith(MARKER)) return null
+            if (questions.none { it.question.startsWith(MARKER) }) return null
             val invalid = ReviewRound("", emptyList())
+            val q = questions.singleOrNull() ?: return invalid
             if (id.isBlank()) return invalid
             when (delivery) {
                 InputRequestDelivery.ServerRequest -> if (!id.startsWith("srq-") || id.length == 4) return invalid

@@ -39,6 +39,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import dev.hermeskotlin.ui.JvmOnly
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -143,6 +144,20 @@ class VoiceChatMuteTest {
             socket.event("message.complete")
         }
         return socket to voice
+    }
+
+    @Test
+    @JvmOnly
+    fun aReviewStaysOnScreenDuringVoiceChat() = runTest {
+        val recorder = MidSentence()
+        val (socket, voice) = chat(recorder, answer = false)
+        socket.event("message.start")
+        voice.chat.first { it.phase == VoicePhase.Thinking }
+        socket.push("""{"jsonrpc":"2.0","id":"srq-88","method":"clarify","params":{"session_id":"rt9","question":"[Review v1] Draft\n1. Map"}}""")
+        val prompt = voice.chat.first { it.phase == VoicePhase.Speaking }
+        assertEquals("Hermes needs something typed in the chat to go on.", prompt.caption)
+        assertEquals(1, recorder.recordings)
+        voice.stopChat()
     }
 
     /** Muted while Hermes asks aloud: the microphone waits for unmute, rather than opening and closing on and on. */

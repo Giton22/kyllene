@@ -15,6 +15,20 @@ import kotlin.test.assertTrue
 
 class InputRequestTest {
     @Test
+    fun aMarkedBatchCannotLoseItsMarkerOrItsNeighbors() {
+        val marked = """{"qid":"q","question":"[Review v1] Draft\n1. Map"}"""
+        val plain = """{"qid":"p","question":"Color?"}"""
+        fun parse(items: String) = assertIs<InputRequest.Clarify>(
+            InputRequest.parse("srq-1", "clarify", params("""{"questions":[$items]}""")),
+        )
+        for (items in listOf("$plain,$marked", "$marked,null", "$marked,{}", marked.replace("\"qid\"", "\"missing\"") + ",$plain")) {
+            assertTrue(checkNotNull(parse(items).review).items.isEmpty())
+        }
+        assertEquals(listOf("Map"), parse(marked).review?.items)
+        assertNull(parse("$plain,{}").review)
+    }
+
+    @Test
     fun reviewsNeedRequestIdentityAndFitTheByteBudgetEvenAfterEscaping() {
         val text = "[Review v1] Guide\n" + (1..5).joinToString("\n") { "$it. Map" }
         val questions = listOf(ClarifyQuestion(null, text))

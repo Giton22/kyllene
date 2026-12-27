@@ -198,7 +198,7 @@ internal fun InputRequestPanel(
                 when (request) {
                     is InputRequest.Approval -> ApprovalContent(request, more, connected, onStop.takeIf { connected }, onMinimize) { onAnswer(request, it) }
                     is InputRequest.Clarify -> if (round != null && reviewDraft != null) {
-                        ReviewContent(round, reviewDraft, connected, onMinimize) { feedback ->
+                        ReviewContent(round, reviewDraft, more, connected, onStop.takeIf { connected }, onMinimize) { feedback ->
                             onAnswer(request, InputAnswers.clarify(request, listOf(listOf(feedback))))
                         }
                     } else if (draft != null) {
@@ -584,12 +584,14 @@ private class ReviewDraft(round: ReviewRound) {
 private fun ReviewContent(
     round: ReviewRound,
     draft: ReviewDraft,
+    more: String?,
     connected: Boolean,
+    onStop: (() -> Unit)?,
     onMinimize: (() -> Unit)?,
     submit: (String) -> Unit,
 ) {
     Header(Lucide.MessageCircleQuestion, Theme[colors][accentText], Theme[colors][accentSoft],
-        stringResource(Res.string.chat_review_title), null, subtitle = round.title.ifBlank { null }, onMinimize = onMinimize)
+        stringResource(Res.string.chat_review_title), more, onStop, subtitle = round.title.ifBlank { null }, onMinimize = onMinimize)
     if (round.items.isEmpty()) {
         Text(stringResource(Res.string.chat_review_invalid), color = Theme[colors][textColor])
         return
