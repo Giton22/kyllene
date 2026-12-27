@@ -14,6 +14,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import kotlin.system.exitProcess
 
@@ -49,7 +50,7 @@ internal object DesktopUpdater : UpdateInstaller {
         }
     }
 
-    private suspend fun download(url: String): File = withContext(Dispatchers.IO) {
+    internal suspend fun download(url: String): File = withContext(Dispatchers.IO) {
         val client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(20))
@@ -57,7 +58,10 @@ internal object DesktopUpdater : UpdateInstaller {
         val name = url.substringAfterLast('/').substringBefore('?').ifBlank { "herald-update" }
         val dir = File(System.getProperty("java.io.tmpdir"), "herald-update").apply { mkdirs() }
         val part = File(dir, "$name.part")
-        val response = client.send(HttpRequest.newBuilder(URI(url)).GET().build(), HttpResponse.BodyHandlers.ofFile(part.toPath()))
+        val body = HttpResponse.BodyHandlers.ofFile(
+            part.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING,
+        )
+        val response = client.send(HttpRequest.newBuilder(URI(url)).GET().build(), body)
         if (response.statusCode() !in 200..299) {
             part.delete()
             error("HTTP ${response.statusCode()}")

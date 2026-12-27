@@ -17,6 +17,7 @@ object CatalogueWatchCallWords : WatchCallWords {
         WatchCallLine.TargetChanged -> Res.string.watch_call_target_changed
         WatchCallLine.Unreachable -> Res.string.watch_call_unreachable
         WatchCallLine.BotUnavailable -> Res.string.watch_call_bot_unavailable
+        WatchCallLine.IncomingChatUnavailable -> Res.string.incoming_call_chat_unavailable
         WatchCallLine.BotChatFailed -> Res.string.watch_call_bot_chat_failed
         WatchCallLine.TargetInvalid -> Res.string.watch_call_target_invalid
         WatchCallLine.TargetBotGone -> Res.string.watch_call_target_bot_gone

@@ -57,6 +57,7 @@
     <string name="watch_call_conversation_changed">Die Unterhaltung hat sich geändert. Wähle sie auf deiner Uhr erneut.</string>
     <string name="watch_call_unreachable">Kyllene erreicht dein Gateway gerade nicht.</string>
     <string name="watch_call_bot_unavailable">Dieser Bot ist nicht mehr verfügbar. Wähle eine andere Unterhaltung.</string>
+    <string name="incoming_call_chat_unavailable">Die Unterhaltung für diesen Anruf konnte nicht geöffnet werden.</string>
     <string name="watch_call_bot_chat_failed">Die Unterhaltung des Bots ließ sich nicht öffnen.</string>
     <string name="watch_call_target_invalid">Ungültiges Standard-Anrufziel. Wähle es auf deinem Telefon erneut.</string>
     <string name="watch_call_target_bot_gone">Diesen Bot gibt es nicht mehr. Wähle auf deinem Telefon ein anderes Ziel.</string>

@@ -49,6 +49,7 @@ class SkillsHubViewModelTest {
         var previewStatus = HttpStatusCode.OK
         /** Called with the identifier before a preview or scan answers; a test can hold one here. */
         var gate: suspend (String) -> Unit = {}
+        var searchStatus = HttpStatusCode.OK
         var sourcesStatus = HttpStatusCode.OK
         /** Called before a sources read answers; a test can hold one here. */
         var sourcesGate: suspend () -> Unit = {}
@@ -63,7 +64,7 @@ class SkillsHubViewModelTest {
                         respond(sources, sourcesStatus, json)
                     }
                     path.endsWith("hub/official") -> respond(official, HttpStatusCode.OK, json)
-                    path.endsWith("hub/search") -> respond(search, HttpStatusCode.OK, json)
+                    path.endsWith("hub/search") -> respond(search, searchStatus, json)
                     path.endsWith("hub/scan") -> {
                         gate(request.url.parameters["identifier"].orEmpty())
                         respond(scan, scanStatus, json)
@@ -120,6 +121,22 @@ class SkillsHubViewModelTest {
         assertEquals(1, rig.count("hub/search"))
         assertTrue("q=pdf" in rig.log.single { "hub/search" in it })
         assertEquals(1, vm.state.value.results?.items?.size)
+    }
+
+    @Test
+    fun retryAfterAFailedSearchRepeatsTheQuery() = runTest(dispatcher) {
+        val rig = rig().apply { searchStatus = HttpStatusCode.ServiceUnavailable }
+        val vm = vm(rig)
+        vm.bound(null)
+        vm.query.edit { append("pdf") }
+        vm.search(vm.query.text.toString())
+        advanceTimeBy(401)
+        assertNotNull(vm.state.value.results?.error)
+        rig.searchStatus = HttpStatusCode.OK
+        vm.refresh()
+        advanceTimeBy(401)
+        assertEquals(2, rig.count("hub/search?q=pdf"))
+        assertEquals(listOf("pdf"), vm.state.value.results?.items?.map { it.name })
     }
 
     @Test

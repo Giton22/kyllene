@@ -88,6 +88,7 @@ class DesktopAgentScreenLifecycleTest {
             name: String,
             modifier: Modifier,
             keepsWheel: (String?, Boolean) -> Boolean,
+            onTitle: (String?) -> Unit,
             onFailure: (String) -> Unit,
         ) = Unit
 

@@ -3,6 +3,7 @@ package dev.hermeskotlin.core.phone
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.push.PluginUpdate
 import dev.hermeskotlin.core.settings.AppSettings
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
@@ -97,6 +98,9 @@ interface PhoneToolRunner {
     /** Desktop requests are bound to the socket that delivered them. */
     suspend fun run(tool: PhoneTool, args: JsonObject, session: String, origin: JsonRpcClient?): JsonElement =
         run(tool, args, session)
+
+    suspend fun runCall(args: JsonObject, session: String, owner: WatchScope?): JsonElement =
+        run(PhoneTool.CallMe, args, session)
 }
 
 /** One time the agent used a phone tool: shown on the Phone tools page, so nothing happens unseen. */

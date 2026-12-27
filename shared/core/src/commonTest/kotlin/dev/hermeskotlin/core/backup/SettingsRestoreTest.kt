@@ -68,16 +68,16 @@ class SettingsRestoreTest {
         val install = TestInstall(this)
         install.current()
         install.settings.update {
-            it.copy(zoom = 125, sidebarWidth = 280, closeToTray = true, quickEntry = false, projectsAsDropdown = true, language = "de", wrapCode = true)
+            it.copy(zoom = 125, sidebarWidth = 280, detailRailWidth = 420, closeToTray = true, quickEntry = false, projectsAsDropdown = true, language = "de", wrapCode = true)
         }
 
         val written = SettingsSection(install.settings, install.checks, install.gateways).export().jsonObject
-        for (key in listOf("zoom", "sidebarWidth", "closeToTray", "quickEntry", "projectsAsDropdown", "language")) assertFalse(key in written, key)
+        for (key in listOf("zoom", "sidebarWidth", "detailRailWidth", "closeToTray", "quickEntry", "projectsAsDropdown", "language")) assertFalse(key in written, key)
         assertTrue("wrapCode" in written)
 
         // A backup that has them anyway (written by hand, or before a field was marked) doesn't reach them.
-        val here = AppSettings(zoom = 125, sidebarWidth = 280, closeToTray = true, quickEntry = false, projectsAsDropdown = true, language = "de")
-        val plan = plan(here, """{"zoom":100,"sidebarWidth":304,"closeToTray":false,"quickEntry":true,"projectsAsDropdown":false,"language":"fr","wrapCode":true}""")
+        val here = AppSettings(zoom = 125, sidebarWidth = 280, detailRailWidth = 420, closeToTray = true, quickEntry = false, projectsAsDropdown = true, language = "de")
+        val plan = plan(here, """{"zoom":100,"sidebarWidth":304,"detailRailWidth":510,"closeToTray":false,"quickEntry":true,"projectsAsDropdown":false,"language":"fr","wrapCode":true}""")
         assertEquals(here.copy(wrapCode = true), plan.settings)
         assertTrue(plan.unknownKeys.isEmpty())
     }

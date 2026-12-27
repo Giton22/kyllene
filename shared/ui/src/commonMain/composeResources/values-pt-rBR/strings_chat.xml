@@ -14,6 +14,7 @@
     <string name="chat_stop">Parar</string>
     <string name="chat_restore">Restaurar</string>
     <string name="chat_remove_named">Remover %1$s</string>
+    <string name="chat_detail_rail_width">Largura do painel de detalhes</string>
     <string name="chat_hide_details">Ocultar detalhes</string>
     <string name="chat_show_details">Mostrar detalhes</string>
     <string name="chat_details_shown">Detalhes visíveis</string>
@@ -30,6 +31,20 @@
     <string name="chat_kind_text">Texto</string>
     <string name="chat_kind_picture">Imagem</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Imagens</string>
+    <string name="chat_shared_other_files">Outros arquivos</string>
+    <string name="chat_shared_no_images">Não há imagens nesta conversa.</string>
+    <string name="chat_shared_no_files">Não há outros arquivos nesta conversa.</string>
+    <string name="chat_shared_no_images_yet">Não há imagens nas mensagens carregadas até agora.</string>
+    <string name="chat_shared_no_files_yet">Não há outros arquivos nas mensagens carregadas até agora.</string>
+    <string name="chat_shared_on_device">Neste dispositivo</string>
+    <string name="chat_shared_from_chat">Da conversa</string>
+    <string name="chat_shared_show_more">Mostrar mais</string>
+    <string name="chat_shared_no_device_files">Não há arquivos salvos nesta aba.</string>
+    <string name="chat_shared_device_unavailable">Não foi possível ler os arquivos salvos.</string>
+    <string name="chat_shared_earlier_failed">Não foi possível carregar as mensagens anteriores.</string>
+    <string name="chat_shared_unavailable">Imagem indisponível</string>
+    <string name="chat_shared_web_image">Imagem externa</string>
     <string name="chat_kind_file">Arquivo</string>
 
     <string name="chat_file_line">linha %1$d</string>
@@ -144,6 +159,11 @@
     <string name="chat_tool_changes">Alterações</string>
     <string name="chat_tool_error">Erro</string>
     <string name="chat_tool_output">Saída</string>
+    <string name="chat_tool_no_output">Nenhuma saída foi registrada.</string>
+    <string name="chat_tool_details_page">Detalhes das ferramentas</string>
+    <string name="chat_tool_completed">Concluída</string>
+    <string name="chat_tool_duration">Duração: %1$s</string>
+    <string name="chat_tool_completion_unknown">Conclusão não confirmada</string>
     <string name="chat_tool_still_running">Ainda em execução…</string>
     <string name="chat_tool_risk">Esta saída parece tentar conduzir o agente ou chegar a segredos. O agente foi instruído a não confiar nela.</string>
     <string name="chat_tool_risk_found">Encontrado: %1$s</string>
@@ -163,6 +183,15 @@
     <string name="chat_plan_done_of">%1$d de %2$d concluídas</string>
     <string name="chat_stop_task">Parar a tarefa</string>
 
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d subagente</item>
+        <item quantity="other">%1$d subagentes</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Transcrição do subagente</string>
+    <string name="chat_subagent_open_transcript">Abrir transcrição</string>
+    <string name="chat_subagent_instructions">Instruções da tarefa</string>
+    <string name="chat_subagent_transcript_unavailable">Transcrição completa indisponível</string>
+    <string name="chat_subagent_transcript_empty">Ainda não há mensagens na transcrição</string>
     <string name="chat_subagent_activity">Atividade</string>
     <string name="chat_subagent_result">Resultado</string>
     <string name="chat_subagent_what_went_wrong">O que deu errado</string>
@@ -191,7 +220,7 @@
     <string name="chat_checkpoint">Ponto de restauração</string>
     <string name="chat_checkpoints_unchanged">A pasta está igual a este ponto de restauração.</string>
 
-    <string name="chat_processes_title">Processos em segundo plano</string>
+    <string name="chat_processes_title">Subagentes e processos</string>
     <string name="chat_processes_subtitle">Iniciados pelo agente nesta conversa</string>
     <string name="chat_processes_none_running">Nenhum em execução</string>
     <plurals name="chat_processes_running">
@@ -215,6 +244,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">Modelo</string>
+    <string name="chat_quick_model_title">Escolher modelo</string>
+    <string name="chat_quick_model_effort">Nível de raciocínio</string>
+    <string name="chat_quick_model_favorites">Favoritos</string>
+    <string name="chat_quick_model_providers">Provedores</string>
+    <string name="chat_quick_model_unsupported">O nível de raciocínio deste modelo não pode ser ajustado.</string>
     <string name="chat_model_for_this_chat">Para esta conversa</string>
     <string name="chat_model_saving">Salvando…</string>
     <string name="chat_model_thinking">Raciocínio</string>
@@ -576,6 +610,14 @@
     <string name="chat_done_delegated_with">Delegado com %1$s</string>
     <string name="chat_done_messaged_with">Mensagem enviada com %1$s</string>
     <string name="chat_done_used">Usou %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">Sem alerta · %1$d ferramenta</item>
+        <item quantity="other">Sem alerta · %1$d ferramentas</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="one">A rotina “%1$s” foi executada · Sem alerta · %2$d ferramenta</item>
+        <item quantity="other">A rotina “%1$s” foi executada · Sem alerta · %2$d ferramentas</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">%1$d ferramenta executada</item>
         <item quantity="other">%1$d ferramentas executadas</item>
@@ -624,4 +666,18 @@
     <string name="chat_cmd_profile_already">Você já está em %1$s.</string>
     <string name="chat_cmd_help_failed">Não foi possível carregar a lista de comandos. Digite / para tentar de novo.</string>
     <string name="chat_cmd_help_group">Comandos</string>
+    <string name="chat_reply_button">Responder</string>
+    <string name="chat_usage_subscription_unavailable">Indisponível</string>
+    <string name="chat_usage_subscription_limited">Conta limitada</string>
+    <string name="chat_usage_subscription_percent">%1$s% restante · %2$s% usado</string>
+    <string name="chat_usage_subscription_cached">Uso da assinatura</string>
+    <string name="chat_usage_subscription_account">Conta %1$s</string>
+    <string name="chat_reply_in_thread">Responder no tópico</string>
+    <string name="chat_view_thread_button">Ver (%1$d)</string>
+    <string name="chat_view_reply_thread">Ver tópico (%1$d)</string>
+    <string name="chat_reply_thread">Tópico</string>
+    <string name="chat_reply_thread_sync_failed">A mensagem foi enviada. Sincronize o tópico novamente.</string>
+    <string name="chat_reply_thread_link_unconfirmed">Não foi possível confirmar o vínculo com o tópico. Confira a resposta no chat do bot.</string>
+    <string name="chat_threads_empty">Ainda não há tópicos. Responda a uma mensagem para iniciar um.</string>
+    <string name="chat_threads_older">Carregar tópicos anteriores</string>
 </resources>

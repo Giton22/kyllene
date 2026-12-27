@@ -75,11 +75,6 @@ import org.jetbrains.compose.resources.stringResource
  */
 @Composable
 internal fun ToolRow(tool: ToolActivity, messageKey: String? = null) {
-    // The input, changes and output can each be commented on, named after the call so the agent finds it.
-    fun source(part: String) = messageKey?.let {
-        val what = tool.detail?.lineSequence()?.firstOrNull()?.trim()?.takeIf { d -> d.isNotEmpty() }?.let { d -> " (“${d.take(80)}”)" }.orEmpty()
-        CommentSource(it, "the $part of your ${tool.name} tool call$what", code = true)
-    }
     val hasDetails = tool.input != null || tool.output != null || tool.diff != null || tool.risk != null
     // Saved: what was opened stays open when the activity is made again, as on unfolding a foldable.
     var expanded by rememberSaveable(tool.id) { mutableStateOf(false) }
@@ -139,17 +134,27 @@ internal fun ToolRow(tool: ToolActivity, messageKey: String? = null) {
             }
         }
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.padding(start = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tool.risk?.let { RiskNote(it) }
-                tool.input?.let { Block(stringResource(Res.string.chat_tool_input), it, source = source("input")) }
-                tool.diff?.let { Block(stringResource(Res.string.chat_tool_changes), it, diff = true, source = source("changes")) }
-                tool.output?.let {
-                    Block(stringResource(if (tool.failed) Res.string.chat_tool_error else Res.string.chat_tool_output), it, source = source(if (tool.failed) "error" else "output"))
-                }
-                if (tool.running && tool.output == null) {
-                    Text(stringResource(Res.string.chat_tool_still_running), style = Theme[typography][caption], color = Theme[colors][textTertiary])
-                }
-            }
+            ToolDetailsContent(tool, messageKey, Modifier.padding(start = 24.dp))
+        }
+    }
+}
+
+@Composable
+internal fun ToolDetailsContent(tool: ToolActivity, messageKey: String?, modifier: Modifier = Modifier) {
+    // The input, changes and output can each be commented on, named after the call so the agent finds it.
+    fun source(part: String) = messageKey?.let {
+        val what = tool.detail?.lineSequence()?.firstOrNull()?.trim()?.takeIf { d -> d.isNotEmpty() }?.let { d -> " (“${d.take(80)}”)" }.orEmpty()
+        CommentSource(it, "the $part of your ${tool.name} tool call$what", code = true)
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        tool.risk?.let { RiskNote(it) }
+        tool.input?.let { Block(stringResource(Res.string.chat_tool_input), it, source = source("input")) }
+        tool.diff?.let { Block(stringResource(Res.string.chat_tool_changes), it, diff = true, source = source("changes")) }
+        tool.output?.let {
+            Block(stringResource(if (tool.failed) Res.string.chat_tool_error else Res.string.chat_tool_output), it, source = source(if (tool.failed) "error" else "output"))
+        }
+        if (tool.running && tool.output == null) {
+            Text(stringResource(Res.string.chat_tool_still_running), style = Theme[typography][caption], color = Theme[colors][textTertiary])
         }
     }
 }
@@ -205,7 +210,7 @@ private fun Block(title: String, content: String, diff: Boolean = false, source:
         ) {
             CommentableSelection(source) {
                 BasicText(
-                    (if (diff) diffText(content) else AnnotatedString(content)).withHighlights(LocalTextHighlights.current, highlightColor()),
+                    (if (diff) diffText(content) else AnnotatedString(stripAnsiEscapes(content))).withHighlights(LocalTextHighlights.current, highlightColor()),
                     style = Theme[typography][code].copy(color = Theme[colors][text]),
                     softWrap = false,
                 )
@@ -224,7 +229,7 @@ private fun diffText(diff: String): AnnotatedString {
     val removed = Theme[colors][danger]
     val quiet = Theme[colors][textTertiary]
     return buildAnnotatedString {
-        diff.lines().forEachIndexed { i, line ->
+        stripAnsiEscapes(diff).lines().forEachIndexed { i, line ->
             if (i > 0) append('\n')
             val color = when {
                 line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") -> quiet
@@ -242,3 +247,12 @@ internal fun formatDuration(seconds: Double): String = when {
     seconds < 60 -> "${seconds.toInt()}s"
     else -> "${(seconds / 60).toInt()}m ${(seconds % 60).toInt()}s"
 }
+
+private val ANSI_ESCAPE = Regex("\u001B\\[[0-?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(?:\u0007|\u001B\\\\)|\u001B[@-Z\\\\-_]")
+
+/**
+ * [text] without terminal escape sequences (colours, cursor moves, hyperlinks): a tool's diff or output can carry
+ * them when the command wrote them for a terminal (#808). Other text is left as it is.
+ */
+internal fun stripAnsiEscapes(text: String): String =
+    if (text.indexOf('\u001B') < 0) text else ANSI_ESCAPE.replace(text, "")

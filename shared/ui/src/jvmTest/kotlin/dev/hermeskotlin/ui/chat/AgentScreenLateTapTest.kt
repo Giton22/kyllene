@@ -63,7 +63,14 @@ class AgentScreenLateTapTest {
         }
 
         @Composable
-        override fun Widget(document: String, name: String, modifier: Modifier, keepsWheel: (String?, Boolean) -> Boolean, onFailure: (String) -> Unit) = Unit
+        override fun Widget(
+            document: String,
+            name: String,
+            modifier: Modifier,
+            keepsWheel: (String?, Boolean) -> Boolean,
+            onTitle: (String?) -> Unit,
+            onFailure: (String) -> Unit,
+        ) = Unit
 
         @Composable
         override fun PluginPage(url: String, gateway: String, title: String, onClose: () -> Unit) = Unit

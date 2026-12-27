@@ -88,7 +88,8 @@ class PushListener(
     private suspend fun receive(device: PushStore.Device, event: NtfyEvent) {
         // Only the gateway Herald is signed in to may speak: not one it left, not one it never pinned. One look at
         // which that is, so what it says goes to the gateway that signed it even if the app switches meanwhile.
-        val gatewayUrl = gateways.current()?.gatewayUrl?.value
+        val gateway = gateways.current()?.gatewayUrl
+        val gatewayUrl = gateway?.value
         val signer = gatewayUrl?.let(store::pinned)
         val message = signer?.let { withContext(Dispatchers.Default) { open(device, event, it) } }
         if (event.time > 0) store.sinceSeconds = event.time
@@ -101,8 +102,8 @@ class PushListener(
             PushMessage.PHONE_REQUEST -> phoneTools.wake()
             // The agent calls: it rings now, from the push, even with no way to the gateway. One that comes late (a
             // backlog read after a restart) is past its time and doesn't ring.
-            PushMessage.PHONE_CALL -> phoneTools.ring(message)
-            PushMessage.CRON_RUN -> showCronRun(message, gatewayUrl ?: return)
+            PushMessage.PHONE_CALL -> phoneTools.ring(message, gateway)
+            PushMessage.CRON_RUN -> showCronRun(message, gatewayUrl)
         }
     }
 

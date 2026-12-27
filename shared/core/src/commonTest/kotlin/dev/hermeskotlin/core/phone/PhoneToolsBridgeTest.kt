@@ -20,6 +20,7 @@ import dev.hermeskotlin.core.rpc.FakeTransport
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
@@ -104,13 +105,14 @@ class PhoneToolsBridgeTest {
         /** The gateway's clock, epoch seconds, told with `pending`; null as a plugin before 0.3.3, which doesn't say it. */
         var now: Long? = GATEWAY_NOW
 
-        fun call(id: String, tool: String, args: JsonObject = JsonObject(emptyMap()), expires: Long = GATEWAY_NOW + 120) {
+        fun call(id: String, tool: String, args: JsonObject = JsonObject(emptyMap()), expires: Long = GATEWAY_NOW + 120, profile: String? = null) {
             waiting += buildJsonObject {
                 put("id", id)
                 put("tool", tool)
                 put("args", args)
                 put("session", "chat-1")
                 put("expires", expires)
+                profile?.let { put("profile", it) }
             }
         }
 
@@ -931,6 +933,12 @@ class PhoneToolsBridgeTest {
     private class CallRunner : PhoneToolRunner {
         val calls = mutableListOf<Pair<PhoneTool, JsonObject>>()
         val ringing = CompletableDeferred<Unit>()
+        val owner = CompletableDeferred<WatchScope?>()
+
+        override suspend fun runCall(args: JsonObject, session: String, owner: WatchScope?): JsonElement {
+            this.owner.complete(owner)
+            return run(PhoneTool.CallMe, args, session)
+        }
 
         override suspend fun run(tool: PhoneTool, args: JsonObject, session: String): JsonElement {
             calls += tool to args
@@ -940,10 +948,28 @@ class PhoneToolsBridgeTest {
     }
 
     @Test
+    fun aPushedCallRunsInTheOriginatingProfile() = runTest {
+        val runner = CallRunner()
+        val s = setup(runner, on = listOf(PhoneTool.CallMe))
+        s.bridge.ring(ringPush("e".repeat(32)).copy(profile = "assistant"), GatewayUrl.parse(URL))
+        assertEquals(WatchScope(URL, "assistant"), withTimeout(5_000) { runner.owner.await() })
+    }
+
+    @Test
+    fun aPendingCallKeepsTheExplicitDefaultProfile() = runTest {
+        val runner = CallRunner()
+        val s = setup(runner, on = listOf(PhoneTool.CallMe))
+        val plugin = Plugin()
+        plugin.call("e".repeat(32), PhoneTool.CallMe.id, profile = "default")
+        connect(s, plugin)
+        assertEquals(WatchScope(URL, "default"), withTimeout(10_000) { runner.owner.await() })
+    }
+
+    @Test
     fun aRingInAPushRingsWithoutTheGateway() = runTest {
         val runner = CallRunner()
         val s = setup(runner, on = listOf(PhoneTool.CallMe))
-        s.bridge.ring(ringPush("e".repeat(32)))
+        s.bridge.ring(ringPush("e".repeat(32)), GatewayUrl.parse(URL))
         until { runner.calls.isNotEmpty() }
         assertTrue(s.connection.state.value !is ConnectionState.Connected)
         assertEquals(PhoneTool.CallMe, runner.calls.single().first)
@@ -955,7 +981,7 @@ class PhoneToolsBridgeTest {
         val runner = CallRunner().apply { ringing.complete(Unit) }
         val s = setup(runner, on = listOf(PhoneTool.CallMe))
         val id = "e".repeat(32)
-        s.bridge.ring(ringPush(id))
+        s.bridge.ring(ringPush(id), GatewayUrl.parse(URL))
         until { runner.calls.isNotEmpty() }
         // Back on the network well past the least wait, still before the gateway gives up: the answer goes through.
         delay(40_000)
@@ -976,7 +1002,7 @@ class PhoneToolsBridgeTest {
         connect(s, plugin)
         until { plugin.reports.isNotEmpty() }
         // The gateway lists it too: it doesn't ring a second time, and the answer gets there.
-        s.bridge.ring(ringPush(id))
+        s.bridge.ring(ringPush(id), GatewayUrl.parse(URL))
         plugin.call(id, PhoneTool.CallMe.id, expires = GATEWAY_NOW + 75)
         s.bridge.wake()
         until { runner.calls.isNotEmpty() }
@@ -992,11 +1018,11 @@ class PhoneToolsBridgeTest {
     fun aRingPastItsTimeOrWithoutAReasonDoesntRing() = runTest {
         val runner = CallRunner()
         val s = setup(runner, on = listOf(PhoneTool.CallMe))
-        s.bridge.ring(ringPush("e".repeat(32), expires = GATEWAY_NOW + 5))
-        s.bridge.ring(ringPush("f".repeat(32), reason = " "))
-        s.bridge.ring(ringPush("not-an-id"))
+        s.bridge.ring(ringPush("e".repeat(32), expires = GATEWAY_NOW + 5), GatewayUrl.parse(URL))
+        s.bridge.ring(ringPush("f".repeat(32), reason = " "), GatewayUrl.parse(URL))
+        s.bridge.ring(ringPush("not-an-id"), GatewayUrl.parse(URL))
         // Read an hour after it was sent (this phone's clock is at 0): the agent gave up on it long ago.
-        s.bridge.ring(ringPush("d".repeat(32), ts = -3_600, expires = -3_600 + 75))
+        s.bridge.ring(ringPush("d".repeat(32), ts = -3_600, expires = -3_600 + 75), GatewayUrl.parse(URL))
         delay(1_000)
         assertTrue(runner.calls.isEmpty())
     }
@@ -1005,7 +1031,7 @@ class PhoneToolsBridgeTest {
     fun aRingWithCallsOffDoesntRing() = runTest {
         val runner = CallRunner()
         val s = setup(runner, on = listOf(PhoneTool.Battery))
-        s.bridge.ring(ringPush("e".repeat(32)))
+        s.bridge.ring(ringPush("e".repeat(32)), GatewayUrl.parse(URL))
         delay(1_000)
         assertTrue(runner.calls.isEmpty())
     }
@@ -1109,5 +1135,64 @@ class PhoneToolsBridgeTest {
         until { s.bridge.status.value.state == PhoneToolsStatus.State.On }
         assertEquals(listOf(listOf(PhoneTool.Battery.id)), plugin.reports)
         assertNull(s.bridge.status.value.detail)
+    }
+
+    @Test
+    fun idleWithPushPausesPendingPollsAndResumesOnActive() = runTest {
+        val runner = Runner()
+        val s = setup(runner, on = listOf(PhoneTool.Battery), keys = Keys(pinnedTo = URL), pushAnywhere = true)
+        val plugin = Plugin()
+        connect(s, plugin)
+        until { plugin.pendingReads >= 1 }
+        delay(100)
+
+        s.connection.setIdle(true)
+        delay(100)
+        val idleStart = plugin.pendingReads
+
+        // Five minutes idle with push registered: zero fallback pending polls.
+        delay(300_000)
+        assertEquals(idleStart, plugin.pendingReads)
+
+        // A push nudge while idle still wakes and runs the call immediately.
+        plugin.call("a".repeat(32), PhoneTool.Battery.id)
+        s.bridge.wake()
+        until { plugin.answers.containsKey("a".repeat(32)) }
+        val afterWake = plugin.pendingReads
+
+        // Leaving idle drains right away and returns to the active 15 s cadence.
+        s.connection.setIdle(false)
+        until { plugin.pendingReads > afterWake }
+        val afterResume = plugin.pendingReads
+        delay(PhoneToolsBridge.POLL_MS + 1_000)
+        assertTrue(plugin.pendingReads > afterResume)
+    }
+
+    @Test
+    fun idleWithoutPushBacksOffPendingPollsAndResumesOnActive() = runTest {
+        val runner = Runner()
+        val s = setup(runner, on = listOf(PhoneTool.Battery), pushAnywhere = false)
+        val plugin = Plugin()
+        connect(s, plugin)
+        until { plugin.pendingReads >= 1 }
+        delay(100)
+
+        s.connection.setIdle(true)
+        delay(100)
+        val idleStart = plugin.pendingReads
+
+        // Without push, idle backs off to 60 s instead of polling every 15 s.
+        delay(55_000)
+        assertEquals(idleStart, plugin.pendingReads)
+        delay(10_000)
+        assertEquals(idleStart + 1, plugin.pendingReads)
+
+        // Leaving idle drains right away and returns to the active 15 s cadence.
+        val beforeResume = plugin.pendingReads
+        s.connection.setIdle(false)
+        until { plugin.pendingReads > beforeResume }
+        val afterResume = plugin.pendingReads
+        delay(PhoneToolsBridge.POLL_MS + 1_000)
+        assertTrue(plugin.pendingReads > afterResume)
     }
 }

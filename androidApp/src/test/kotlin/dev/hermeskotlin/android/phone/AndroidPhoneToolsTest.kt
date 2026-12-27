@@ -20,6 +20,7 @@ import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.PhoneTool
 import dev.hermeskotlin.core.phone.PhoneToolException
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
@@ -96,7 +97,7 @@ class AndroidPhoneToolsTest {
             val host = ChatHost(connection, SessionsApi(client), scope)
             val active = ActiveSessions(connection, scope)
             val watcher = SessionWatcher(connection, host, active, AttentionTracker(connection, host, active, scope), scope)
-            val chats = ChatTargets(host, watcher, GatewayRepository(InMemoryKeyValueStore()), ProfileStore(InMemoryKeyValueStore()))
+            val chats = ChatTargets(host, watcher, GatewayRepository(InMemoryKeyValueStore()), ProfileStore(InMemoryKeyValueStore()), ProfilesApi(client))
             val confirmations = PhoneConfirmations(context, settings)
             val runner = AndroidPhoneTools(context, confirmations, Geofences(context, settings, scope), chats,
                 ChatNotifications(context), AgentScreens(), host, connection)

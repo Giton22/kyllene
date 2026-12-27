@@ -63,6 +63,7 @@
     <string name="watch_call_conversation_changed">Conversation changed. Choose it again on your watch.</string>
     <string name="watch_call_unreachable">Kyllene can’t reach your gateway right now.</string>
     <string name="watch_call_bot_unavailable">This bot is no longer available. Choose another conversation.</string>
+    <string name="incoming_call_chat_unavailable">Couldn’t open the conversation for this call.</string>
     <string name="watch_call_bot_chat_failed">Couldn’t open the bot’s conversation.</string>
     <string name="watch_call_target_invalid">Invalid Default Call Target. Choose it again on your phone.</string>
     <string name="watch_call_target_bot_gone">That bot no longer exists. Choose another target on your phone.</string>

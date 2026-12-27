@@ -2,6 +2,7 @@ package dev.hermeskotlin.core.phone
 
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -25,13 +26,15 @@ enum class CallOutcome(val status: String) {
  * A call the agent placed, ringing or being picked up: [outcome] is settled once, by whichever comes first (on the
  * line, declined, rung out), and the tool returns it.
  */
-class AgentCall(val reason: CallReason) {
-    private val ended = CompletableDeferred<CallOutcome>()
+class AgentCall(val reason: CallReason, waiting: Job? = null) {
+    private val ended = CompletableDeferred<CallOutcome>(waiting)
 
-    /** Settles the call as [outcome]; later ones are ignored. */
-    fun end(outcome: CallOutcome) {
-        ended.complete(outcome)
-    }
+    val isPending: Boolean get() = ended.isActive
+
+    /** True only for the first outcome while the caller is still waiting. */
+    fun end(outcome: CallOutcome): Boolean = ended.complete(outcome)
+
+    fun cancel() = ended.cancel()
 
     suspend fun outcome(): CallOutcome = ended.await()
 }

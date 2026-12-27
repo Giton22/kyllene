@@ -16,6 +16,8 @@ import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.phone.AgentCall
+import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.RpcTransport
@@ -278,6 +280,24 @@ class PhoneCallPictureTest {
             delay(100)
 
             assertNull(h.model.state.value?.picture)
+        } finally {
+            h.model.hangUp()
+            h.close()
+        }
+    }
+
+    @Test
+    fun expiredAgentCallReportsEndedReasonInsteadOfDismissingSilently() = runBlocking {
+        val h = harness { """{"found":false}""" }
+        try {
+            val agent = AgentCall(CallReason("Check-in"))
+            agent.cancel()
+            h.model.pickUp(PickedUpCall("c3", "chat-1", "Assistant", null, agent = agent))
+            h.model.start()
+
+            val ended = withTimeout(5_000) { h.model.state.first { it?.ended == true } }
+            assertNotNull(ended?.error)
+            assertTrue(ended!!.error!!.isNotBlank())
         } finally {
             h.model.hangUp()
             h.close()

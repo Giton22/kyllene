@@ -116,16 +116,25 @@ class RingActivity : ComponentActivity() {
     /** Unlocked: the phone stops ringing, and the talk screen starts the call in the ringing chat. */
     private fun pickUp() {
         if (isFinishing || isDestroyed) return
-        val id = ring.value?.requestId ?: return
+        val shown = ring.value ?: return
         lifecycleScope.launch {
-            // Refresh before picking the ringing chat: the first profile check can clear the watch's old selection.
-            if (!app.link.synchronizeProfile()) {
-                notAnswered()
-                return@launch
+            val id = shown.requestId
+            val claimed = if (shown.scope != null) app.link.answerRing(id) ?: return@launch finish() else null
+            var handedOff = false
+            try {
+                // The first profile check can clear the watch's old selection.
+                if (!app.link.synchronizeProfile()) {
+                    notAnswered()
+                    return@launch
+                }
+                if (isFinishing || isDestroyed) return@launch
+                val answered = claimed ?: app.link.answerRing(id)
+                answered?.let { startActivity(MainActivity.answerCallIntent(this@RingActivity, it)) }
+                handedOff = answered != null
+                finish()
+            } finally {
+                if (!handedOff && claimed != null) app.link.cancelScopedPickup(id)
             }
-            if (isFinishing || isDestroyed) return@launch
-            if (app.link.answerRing(id) != null) startActivity(MainActivity.answerCallIntent(this@RingActivity))
-            finish()
         }
     }
 

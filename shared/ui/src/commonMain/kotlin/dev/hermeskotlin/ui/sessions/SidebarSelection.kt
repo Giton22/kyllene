@@ -45,14 +45,10 @@ internal fun bulkPinTarget(selected: List<SessionSummary>): Boolean =
     selected.any { !it.pinned }
 
 /**
- * Whether the All / Running / Needs you filter chips should show above the recent chats: hidden
- * when nothing is running or waiting and the user hasn't narrowed the list.
+ * Whether a chat's Pin / Unpin action is offered: an archived chat can't be newly pinned, but one that is
+ * still pinned can be unpinned without unarchiving it first.
  */
-internal fun shouldShowAttentionFilters(
-    selected: AttentionFilter,
-    running: Int,
-    needsAttention: Int,
-): Boolean = selected != AttentionFilter.All || running > 0 || needsAttention > 0
+internal fun canTogglePinned(session: SessionSummary): Boolean = !session.archived || session.pinned
 
 /** Chronological section for unpinned recent chats on the phone sidebar. */
 internal enum class SessionDateBucket(val label: StringResource) {

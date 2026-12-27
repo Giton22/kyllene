@@ -76,6 +76,8 @@ import com.composables.icons.lucide.CircleSlash
 import com.composables.icons.lucide.ListChecks
 import com.composables.icons.lucide.CircleDashed
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
+import dev.hermeskotlin.designsystem.components.IconButton
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
@@ -114,11 +116,11 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The agent's plan above the composer. While its turn runs it's open and ticks off as the agent works;
- * afterwards it folds to a "Last plan" line to look back at. The agent alone ends it: a new plan
+ * afterwards it folds to a "Last plan" line to look back at. Dismissing it hides that snapshot. A new plan
  * replaces it, an emptied one removes it.
  */
 @Composable
-fun TodoPanel(todos: TodoList?, live: Boolean, hazeState: HazeState) {
+fun TodoPanel(todos: TodoList?, live: Boolean, hazeState: HazeState, onDismiss: (TodoList) -> Unit) {
     // Once a live plan finishes, let the last check land before it folds away.
     var settling by remember { mutableStateOf(false) }
     LaunchedEffect(live) {
@@ -138,20 +140,20 @@ fun TodoPanel(todos: TodoList?, live: Boolean, hazeState: HazeState) {
         enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
     ) {
-        shown?.let { list ->
-            Panel(list, live = live || settling, hazeState)
+        (if (visible) todos else shown)?.let { list ->
+            Panel(list, live = live || settling, hazeState, onDismiss)
         }
     }
 }
 
 @Composable
-private fun Panel(todos: TodoList, live: Boolean, hazeState: HazeState) {
+private fun Panel(todos: TodoList, live: Boolean, hazeState: HazeState, onDismiss: (TodoList) -> Unit) {
     // Open while the agent works through it, folded once it's a past plan.
     var expanded by remember(live) { mutableStateOf(live) }
     FrostedPanel(hazeState) {
         val current = todos.items.firstOrNull { it.status == TodoStatus.InProgress }
         Row(
-            Modifier.fillMaxWidth().handCursor().clickable { expanded = !expanded }.padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().handCursor().clickable { expanded = !expanded }.heightIn(min = MinTouchTarget).padding(start = 14.dp, end = if (live) 14.dp else 4.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -160,10 +162,11 @@ private fun Panel(todos: TodoList, live: Boolean, hazeState: HazeState) {
                 stringResource(if (live) Res.string.chat_tasks_count else Res.string.chat_last_plan_count, todos.done, todos.total),
                 style = Theme[typography][label],
                 color = if (live) Theme[colors][text] else Theme[colors][textSecondary],
+                modifier = if (live) Modifier else Modifier.weight(1f),
             )
-            Box(Modifier.weight(1f)) {
+            if (live) Box(Modifier.weight(1f)) {
                 // Folded, the step in hand still shows.
-                if (!expanded && live && current != null) {
+                if (!expanded && current != null) {
                     Text(
                         current.content,
                         style = Theme[typography][bodySmall],
@@ -179,6 +182,7 @@ private fun Panel(todos: TodoList, live: Boolean, hazeState: HazeState) {
                 tint = Theme[colors][textTertiary],
                 modifier = Modifier.size(16.dp),
             )
+            if (!live) IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { onDismiss(todos) })
         }
         AnimatedVisibility(visible = expanded) {
             Column(

@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">A beszélgetés megváltozott. Válaszd ki újra az órádon.</string>
     <string name="watch_call_unreachable">A Kyllene most nem éri el a Gateway-edet.</string>
     <string name="watch_call_bot_unavailable">Ez a bot már nem érhető el. Válassz másik beszélgetést.</string>
+    <string name="incoming_call_chat_unavailable">Nem sikerült megnyitni a híváshoz tartozó beszélgetést.</string>
     <string name="watch_call_bot_chat_failed">Nem sikerült megnyitni a bot beszélgetését.</string>
     <string name="watch_call_target_invalid">Érvénytelen alapértelmezett hívási cél. Válaszd ki újra a telefonodon.</string>
     <string name="watch_call_target_bot_gone">Ez a bot már nem létezik. Válassz másik célt a telefonodon.</string>

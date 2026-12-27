@@ -125,7 +125,7 @@
     <string name="sessions_make_thread">Convertir en hilo</string>
     <string name="sessions_start_fresh">Empezar de nuevo</string>
     <string name="sessions_usage_and_cost">Uso y coste</string>
-    <string name="sessions_background_processes">Procesos en segundo plano</string>
+    <string name="sessions_background_processes">Subagentes y procesos</string>
     <string name="sessions_checkpoints">Puntos de control</string>
     <string name="sessions_goal_and_loops">Objetivo y bucles</string>
     <string name="sessions_export_markdown">Exportar como Markdown</string>
@@ -527,4 +527,25 @@
     </plurals>
     <string name="sessions_row_selected">Seleccionado</string>
     <string name="sessions_row_not_selected">No seleccionado</string>
+    <string name="sessions_hub_subscription_usage_detail">Cuotas de proveedores y periodos de restablecimiento</string>
+    <string name="sessions_subscription_empty">No hay periodos de cuota disponibles</string>
+    <string name="sessions_subscription_empty_detail">Solo se muestran proveedores con periodos de cuota válidos.</string>
+    <string name="sessions_filter_sort">Filtrar y ordenar</string>
+    <string name="sessions_sort_by">Ordenar por</string>
+    <string name="sessions_sort_recent">Actividad más reciente</string>
+    <string name="sessions_sort_oldest">Actividad más antigua</string>
+    <string name="sessions_sort_created">Chats más nuevos</string>
+    <string name="sessions_sort_title">Título A-Z</string>
+    <string name="sessions_sort_messages">Más mensajes</string>
+    <string name="sessions_filter_unread">No leídos</string>
+    <string name="sessions_filter_pinned">Fijados</string>
+    <string name="sessions_filter_drafts">Borradores</string>
+    <string name="sessions_filter_show">Mostrar</string>
+    <string name="sessions_filter_source">Origen</string>
+    <string name="sessions_filter_any_source">Cualquier origen</string>
+    <string name="sessions_filter_model">Modelo</string>
+    <string name="sessions_filter_any_model">Cualquier modelo</string>
+    <string name="sessions_filter_pins_first">Fijados primero</string>
+    <string name="sessions_filter_hide_scheduled">Ocultar programados</string>
+    <string name="sessions_filter_reset">Restablecer</string>
 </resources>

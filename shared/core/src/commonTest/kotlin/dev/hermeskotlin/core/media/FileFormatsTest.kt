@@ -33,6 +33,12 @@ class FileFormatsTest {
     }
 
     @Test
+    fun quotedEmptyCellsAreRowsButBlankLinesAreSkipped() {
+        val table = parseDelimited("Slot\r\nAlpha\r\n\"\"\r\n\r\nGamma\r\n\"\"", ',')
+        assertEquals(listOf("Slot", "Alpha", "", "Gamma", ""), table.rows.map { it.single() })
+    }
+
+    @Test
     fun tsvAndALastLineWithoutABreak() {
         val table = parseDelimited("a\tb\n1\t2\n\n3\t4", '\t')
         assertEquals(listOf(listOf("a", "b"), listOf("1", "2"), listOf("3", "4")), table.rows)

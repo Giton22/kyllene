@@ -26,9 +26,11 @@ import dev.hermeskotlin.ui.connect.ClientCert
 import dev.hermeskotlin.ui.connect.ConnectUiState
 import dev.hermeskotlin.ui.connect.ConnectView
 import dev.hermeskotlin.ui.connect.ConnectionChecklist
+import dev.hermeskotlin.ui.connect.PangolinToken
 import dev.hermeskotlin.ui.signin.SignInMethods
 import dev.hermeskotlin.ui.signin.SignInUiState
 import dev.hermeskotlin.ui.signin.SignInView
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.gateway.GatewayStatus
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.ProbeResult
@@ -88,6 +90,7 @@ import dev.hermeskotlin.ui.inbox.RunView
 import dev.hermeskotlin.ui.sessions.ScheduledView
 import dev.hermeskotlin.ui.sessions.CapabilityTab
 import dev.hermeskotlin.ui.sessions.InsightsView
+import dev.hermeskotlin.ui.sessions.SubscriptionUsageView
 import dev.hermeskotlin.ui.sessions.JobEditorPage
 import dev.hermeskotlin.designsystem.components.SidebarLayout
 import dev.hermeskotlin.designsystem.components.rememberSidebarState
@@ -95,6 +98,9 @@ import dev.hermeskotlin.core.settings.ThemeMode
 import dev.hermeskotlin.ui.sessions.MobileSidebarTab
 import dev.hermeskotlin.ui.sessions.SessionsSidebarSample
 import dev.hermeskotlin.ui.sessions.BotsSidebarSample
+import dev.hermeskotlin.ui.sessions.BotSessions
+import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.sessions.SessionPage
 import dev.hermeskotlin.core.rooms.Room
 import dev.hermeskotlin.core.rooms.RoomPendingAction
 import dev.hermeskotlin.ui.bots.BotFaces
@@ -151,8 +157,12 @@ import dev.hermeskotlin.ui.update.LocalSupportOffer
 import dev.hermeskotlin.ui.update.SupportOffer
 import androidx.compose.ui.tooling.preview.Preview
 import com.composeunstyled.theme.ColorScheme
+import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.models.PickerScope
+import dev.hermeskotlin.core.models.SubscriptionUsage
+import dev.hermeskotlin.core.models.SubscriptionWindow
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.DEFAULT_ACCENT
 import dev.hermeskotlin.designsystem.AccentPalette
@@ -161,6 +171,8 @@ import dev.hermeskotlin.designsystem.hermesTheme
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.chat.ChatView
 import dev.hermeskotlin.ui.chat.ModelPickerState
+import dev.hermeskotlin.ui.chat.BotReplyThreadPane
+import dev.hermeskotlin.ui.chat.BotThreadList
 import dev.hermeskotlin.ui.chat.ModelSheet
 import dev.hermeskotlin.ui.chat.ShareTargetSheet
 import dev.hermeskotlin.core.voice.LiveAudioOutput
@@ -175,6 +187,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 /** The screens the README shows, drawn from [ChatSamples]. */
 enum class PreviewScene(val label: String) {
     Reply("A finished reply"),
+    BotReplyThread("A reply thread in Bot Chat"),
+    BotThreads("Threads in Bot Chat"),
     ImageGallery("Several pictures in a reply"),
     AgentReactions("Agent reactions"),
     Working("A turn at work"),
@@ -199,6 +213,7 @@ enum class PreviewScene(val label: String) {
     SidebarProfiles("The sidebar's profile menu"),
     SupportCard("The sidebar asking once for a star or a tip"),
     Bots("The bots and rooms"),
+    BotSessions("Sessions with a bot"),
     Room("A room of bots"),
     NewRoom("A new room"),
     BotEditor("Editing a bot"),
@@ -217,6 +232,7 @@ enum class PreviewScene(val label: String) {
     Gateways("Saved gateways"),
     Journey("What the agent has learned"),
     Insights("Insights"),
+    SubscriptionUsage("Subscription usage"),
     Capabilities("Capabilities"),
     SkillsHub("The skills hub"),
     SkillsHubDetail("A hub skill opened, scan clean"),
@@ -262,6 +278,7 @@ enum class PreviewScene(val label: String) {
     Models("Your starred and recent models in the model picker"),
     ModelsAll("Every model, one row per model, in the model picker"),
     ModelSearch("A search in the model picker"),
+    QuickModel("Reasoning effort and model selection from the composer"),
     Offline("A chat that can't reach the gateway"),
     EmptyPage("A page with nothing on it yet"),
     LoadError("A page that couldn't load"),
@@ -293,6 +310,21 @@ fun HeraldPreview(
         ) {
             when (scene) {
                 PreviewScene.Reply -> SampleChat(ChatSamples.reply)
+                PreviewScene.BotReplyThread, PreviewScene.BotThreads -> {
+                    val state = remember {
+                        ChatState(
+                            messages = listOf(
+                                ChatMessage.Assistant("row-1", "A quiet 75% keyboard leaves room for the trackpad.", reactionRowId = 1),
+                                ChatMessage.User("row-2", "Can I swap the switches later?", rowId = 2),
+                                ChatMessage.Assistant("row-3", "Yes, look for a hot-swappable board.", reactionRowId = 3),
+                            ),
+                            replyThreads = BotReplyThreads.fromMetadata(null).withTurn(root = 1, user = 2, answer = 3),
+                        )
+                    }
+                    if (scene == PreviewScene.BotThreads) BotThreadList(state, onOpen = {}, onClose = {}, onOlder = {})
+                    else BotReplyThreadPane(state, 1, remember { TextFieldState() }, connected = true,
+                        actions = remember { PreviewChatActions() }, onClose = {}, onSend = { _, _, _ -> }, onRetrySync = {})
+                }
                 PreviewScene.ImageGallery -> SampleChat(
                     ChatSamples.imageGallery,
                     previewImageViewer = true,
@@ -309,7 +341,7 @@ fun HeraldPreview(
                 PreviewScene.VaultCode -> SampleChat(ChatSamples.vaultCode)
                 PreviewScene.VaultSaveLogin -> SampleChat(ChatSamples.vaultSaveLogin)
                 PreviewScene.Undelivered -> SampleChat(ChatSamples.undelivered)
-                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents)
+                PreviewScene.Subagents -> SampleChat(ChatSamples.subagents, loadSubagentTranscript = { id, _ -> ChatSamples.subagentTranscript(id) })
                 PreviewScene.AgentScreen -> CompositionLocalProvider(
                     LocalAgentScreens provides AgentScreenContext(
                         live = listOf(AgentScreens.Live(null, setOf(ChatSamples.SCREEN_SURFACE))),
@@ -331,7 +363,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -341,7 +372,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -352,7 +382,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -364,7 +393,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -375,7 +403,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.sessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.sessionStatuses,
                         projects = ChatSamples.projects,
                         profiles = ChatSamples.profiles,
@@ -388,7 +415,6 @@ fun HeraldPreview(
                     SessionsSidebarSample(
                         ChatSamples.threadSessions(),
                         selectedId = "s1",
-                        userLabel = ChatSamples.USER,
                         statuses = ChatSamples.threadStatuses,
                         drafts = ChatSamples.sessionDrafts,
                         projects = ChatSamples.projects,
@@ -398,11 +424,19 @@ fun HeraldPreview(
                 PreviewScene.Bots -> OpenSidebar {
                     BotsSidebarSample(
                         BotSamples.roster,
-                        userLabel = ChatSamples.USER,
                         nowSeconds = BotSamples.now,
                         needsYou = BotSamples.needsYou,
                         rooms = BotSamples.rooms,
                     )
+                }
+                PreviewScene.BotSessions -> OpenSidebar {
+                    SidebarPage {
+                        BotSessions(
+                            bot = BotSamples.roster.bots.first(), selectedId = "s1", notice = null,
+                            load = { ApiResult.Success(SessionPage(ChatSamples.sessions().map { it.copy(source = "desktop") })) },
+                            onBack = {}, onOpenBot = {}, onOpen = { _, _ -> }, onExpired = {},
+                        )
+                    }
                 }
                 PreviewScene.Room -> {
                     val faces = remember { BotFaces(BotSamples.roster.all) }
@@ -415,7 +449,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions().filterNot { it.id == "s3" },
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                         )
@@ -433,7 +466,6 @@ fun HeraldPreview(
                         SessionsSidebarSample(
                             ChatSamples.sessions(),
                             selectedId = "s1",
-                            userLabel = ChatSamples.USER,
                             statuses = ChatSamples.sessionStatuses,
                             drafts = ChatSamples.sessionDrafts,
                             projects = ChatSamples.projects,
@@ -555,6 +587,10 @@ fun HeraldPreview(
                 PreviewScene.Insights -> OpenSidebar {
                     SidebarPage { InsightsView(PageSamples.insights(), onBack = {}, onSelectPeriod = {}, onRetry = {}, place = "homelab") }
                 }
+                PreviewScene.SubscriptionUsage -> OpenSidebar {
+                    val usage = SubscriptionUsage("sample", listOf(SubscriptionWindow("Weekly", 25.0)), name = "Sample provider")
+                    SidebarPage { SubscriptionUsageView(listOf(usage), "Demo data", onBack = {}, onRetry = {}) }
+                }
                 PreviewScene.Capabilities -> OpenSidebar {
                     SidebarPage { CapabilitiesView(PageSamples.capabilities, remember { TextFieldState() }, PreviewCapabilitiesActions, onBack = {}) }
                 }
@@ -614,7 +650,7 @@ fun HeraldPreview(
                 )
                 PreviewScene.NewRoom -> Box(Modifier.fillMaxSize()) {
                     OpenSidebar {
-                        BotsSidebarSample(BotSamples.roster, userLabel = ChatSamples.USER, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
+                        BotsSidebarSample(BotSamples.roster, nowSeconds = BotSamples.now, rooms = BotSamples.rooms)
                     }
                     CreateRoomDialog(visible = true, bots = BotSamples.roster.bots, busy = null, onDismiss = {}, onCreate = { _, _ -> })
                 }
@@ -716,20 +752,21 @@ fun HeraldPreview(
                     load = { FileLoad.Failed("") },
                     download = { FileDownload.Ready(FileSamples.pdf) },
                 )
-                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch -> Box(Modifier.fillMaxSize()) {
+                PreviewScene.Models, PreviewScene.ModelsAll, PreviewScene.ModelSearch, PreviewScene.QuickModel -> Box(Modifier.fillMaxSize()) {
                     SampleChat(ChatSamples.reply)
                     val settings = AppSettings(showPet = false, glow = glow, starredModels = PageSamples.starredModels, recentModels = PageSamples.recentModels)
                     CompositionLocalProvider(LocalAppSettings provides settings) {
                         ModelSheet(
                             visible = true,
                             onDismiss = {},
-                            state = ChatState(),
+                            state = if (scene == PreviewScene.QuickModel) ChatState(reasoningEffort = "medium", fast = true) else ChatState(),
                             picker = ModelPickerState(catalog = PageSamples.modelCatalog),
                             onRefresh = {},
                             onSelectModel = {},
                             onSelectEffort = {},
                             onFast = {},
                             onSettings = {},
+                            quickPicker = scene == PreviewScene.QuickModel,
                             initialQuery = if (scene == PreviewScene.ModelSearch) "open" else "",
                             initialScope = PickerScope.All.takeIf { scene == PreviewScene.ModelsAll },
                         )
@@ -928,6 +965,7 @@ private fun SampleChat(
     mediaLoader: suspend (String) -> ByteArray? = { null },
     previewImageViewer: Boolean = false,
     onAttach: () -> Unit = {},
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
 ) {
     val viewer = remember { mutableStateOf<ViewerImage?>(null) }
     ChatView(
@@ -961,6 +999,7 @@ private fun SampleChat(
         place = "homelab",
         places = places,
         cwd = cwd,
+        loadSubagentTranscript = loadSubagentTranscript,
     )
     viewer.value?.let { image ->
         CompositionLocalProvider(LocalMediaLoader provides mediaLoader) {
@@ -1229,6 +1268,7 @@ private fun SampleConnect(result: ProbeResult, address: String = "hermes.example
         url = remember { TextFieldState(address) },
         state = ConnectUiState(result = result),
         access = AccessToken(remember { TextFieldState() }, remember { TextFieldState() }, saved = false, onForget = {}),
+        pangolin = PangolinToken(remember { TextFieldState() }, remember { TextFieldState() }, saved = false, onForget = {}),
         cert = ClientCert(alias = null, onPick = {}, onClear = {}),
         onTest = {},
         onContinue = {},

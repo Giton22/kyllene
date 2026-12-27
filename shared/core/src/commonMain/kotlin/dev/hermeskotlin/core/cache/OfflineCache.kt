@@ -1,5 +1,8 @@
 package dev.hermeskotlin.core.cache
 
+import dev.hermeskotlin.core.auth.sha256
+import dev.hermeskotlin.core.chat.SharedChatMedia
+import dev.hermeskotlin.core.chat.ToolTiming
 import dev.hermeskotlin.core.chat.fromFirstTurn
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.sessions.SessionListFilter
@@ -7,25 +10,37 @@ import dev.hermeskotlin.core.sessions.SessionMessage
 import dev.hermeskotlin.core.sessions.SessionSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** A chat list as last read from the gateway; [savedAt] in epoch ms. */
 data class SavedList(val sessions: List<SessionSummary>, val savedAt: Long)
+
+/** Accepted by session.steer, but not yet seen in history. For display only. */
+@Serializable
+data class SavedSteer(val text: String, val afterRow: Long, val replyThreadRoot: Long? = null)
 
 /** A chat's newest rows as last read from the gateway; [savedAt] in epoch ms. */
 data class SavedTranscript(
     val rows: List<SessionMessage>,
     val rowsSessionId: String?,
     val savedAt: Long,
+    val toolTimings: Map<String, ToolTiming> = emptyMap(),
+    val steers: List<SavedSteer> = emptyList(),
 )
 
 /**
  * The device's copy of the chat list and of the newest rows of recently read chats, so they still show while the
- * gateway can't be reached. The gateway's answer always replaces what's saved; nothing here is ever sent back.
+ * gateway can't be reached. Refreshes replace those copies but retain file references across transcript resets.
  * Rows are sealed with a device key before they're written. A failure to read or write only means no saved copy:
  * the cache never stands in the way of the gateway.
  */
@@ -36,6 +51,42 @@ class OfflineCache(
     private val work: CoroutineContext = Dispatchers.Default,
     private val now: () -> Long,
 ) {
+    // Deletion must run after pending encryption, or a late write can restore a forgotten file.
+    private val attachmentWrites = Mutex()
+    private suspend fun updateFiles(block: suspend () -> Unit) = attachmentWrites.withLock { quietly(block) }
+
+    fun chatFiles(gateway: GatewayUrl, profile: String?, sessionId: String) = ChatFiles(gateway.value, profile.key, sessionId)
+
+    /** This index outlives replacement of the offline transcript, including a Bot Chat reset. */
+    inner class ChatFiles internal constructor(
+        private val gateway: String,
+        private val profile: String,
+        private val sessionId: String,
+    ) {
+        suspend fun read(count: Int = 24, images: Boolean? = null): List<SharedChatMedia> = quietly {
+            dao.attachments(gateway, profile, sessionId, images, count).mapNotNull { open(it.row, SharedChatMedia.serializer()) }
+        }.orEmpty()
+
+        suspend fun record(entries: List<SharedChatMedia>) {
+            if (entries.isEmpty()) return
+            updateFiles {
+                // Stay below SQLite's bind limit. A data URI contains the actual file.
+                entries.asReversed().filterNot { it.media.source.startsWith("data:", ignoreCase = true) }.chunked(500).forEach { batch ->
+                    val byHash = batch.associateBy { sha256(it.media.source.encodeToByteArray()).toHexString() }
+                    val saved = dao.attachmentTimes(gateway, profile, sessionId, byHash.keys)
+                    val rows = byHash.mapNotNull { (hash, entry) ->
+                        val time = entry.timestamp ?: 0.0
+                        if ((saved[hash] ?: Double.NEGATIVE_INFINITY) >= time) return@mapNotNull null
+                        val bytes = seal(entry, SharedChatMedia.serializer())
+                        if (bytes.size > MAX_ROW_BYTES) return@mapNotNull null
+                        SavedAttachmentRow(gateway, profile, sessionId, hash, time, entry.media.isImage, bytes)
+                    }
+                    if (rows.isNotEmpty()) dao.insertAttachments(rows)
+                }
+            }
+        }
+    }
+
     suspend fun savedList(gateway: GatewayUrl, profile: String?, filter: SessionListFilter): SavedList? = quietly {
         val rows = dao.list(gateway.value, profile.key, filter.name)
         if (rows.isEmpty()) return@quietly null
@@ -54,11 +105,24 @@ class OfflineCache(
 
     suspend fun savedTranscript(gateway: GatewayUrl, profile: String?, sessionId: String): SavedTranscript? = quietly {
         val transcript = dao.transcript(gateway.value, profile.key, sessionId) ?: return@quietly null
-        val rows = dao.messages(gateway.value, profile.key, sessionId).map {
-            open(it.row, SessionMessage.serializer()) ?: return@quietly null
+        val timings = mutableMapOf<String, ToolTiming>()
+        var steers = emptyList<SavedSteer>()
+        val rows = dao.messages(gateway.value, profile.key, sessionId).mapNotNull {
+            if (it.position == STEERS) {
+                steers = open(it.row, ListSerializer(SavedSteer.serializer())).orEmpty()
+                return@mapNotNull null
+            }
+            val cached = open(it.row, JsonObject.serializer()) ?: return@quietly null
+            val row = json.decodeFromJsonElement(SessionMessage.serializer(), cached)
+            val callId = row.toolCallId?.takeIf { row.role == "tool" }
+            if (callId != null) cached[TOOL_TIMING]?.let { value ->
+                runCatching { json.decodeFromJsonElement(ToolTiming.serializer(), value) }.getOrNull()
+                    ?.let { timing -> timings[callId] = timing }
+            }
+            row
         }
-        if (rows.isEmpty()) return@quietly null
-        SavedTranscript(rows, transcript.rowsSessionId, transcript.savedAt)
+        if (rows.isEmpty() && steers.isEmpty()) return@quietly null
+        SavedTranscript(rows, transcript.rowsSessionId, transcript.savedAt, timings, steers)
     }
 
     /**
@@ -71,43 +135,59 @@ class OfflineCache(
         sessionId: String,
         rows: List<SessionMessage>,
         rowsSessionId: String?,
+        toolTimings: Map<String, ToolTiming> = emptyMap(),
+        steers: List<SavedSteer> = emptyList(),
+        steersOnly: Boolean = false,
     ) = quietly {
         val newest = transcriptWindow(rows)
         val sealed = newest.map { row ->
-            seal(row, SessionMessage.serializer()).takeIf { it.size <= MAX_ROW_BYTES }
+            val timing = row.toolCallId?.takeIf { row.role == "tool" }?.let(toolTimings::get)
+            suspend fun sealRow(message: SessionMessage): ByteArray {
+                if (timing == null) return seal(message, SessionMessage.serializer())
+                // Extra fields in the sealed row are ignored by older Kyllene versions.
+                val fields = json.encodeToJsonElement(SessionMessage.serializer(), message) as JsonObject
+                val withTiming = JsonObject(fields + (TOOL_TIMING to json.encodeToJsonElement(ToolTiming.serializer(), timing)))
+                return seal<JsonElement>(withTiming, JsonElement.serializer())
+            }
+            sealRow(row).takeIf { it.size <= MAX_ROW_BYTES }
                 // Too big to read back (a huge tool output): kept without its text, which says so.
-                ?: seal(row.copy(
+                ?: sealRow(row.copy(
                     content = JsonPrimitive(TOO_BIG_NOTE), displayContent = null, reasoning = null,
                     displayReasoning = null, displayCommentary = null,
-                ), SessionMessage.serializer())
+                ))
         }
         // Still too big (huge tool-call arguments): only the turns after it are kept.
         val tooBig = sealed.indexOfLast { it.size > MAX_ROW_BYTES }
         val kept = if (tooBig < 0) newest else newest.drop(tooBig + 1).fromFirstTurn()
-        if (kept.isEmpty()) return@quietly dao.forgetTranscript(gateway.value, profile.key, sessionId)
+        val pending = if (steers.isEmpty()) null else {
+            seal(steers, ListSerializer(SavedSteer.serializer())).takeIf { it.size <= MAX_ROW_BYTES }
+        }
+        if (kept.isEmpty() && pending == null) return@quietly dao.forgetTranscript(gateway.value, profile.key, sessionId)
         val transcript = SavedTranscriptRow(
             gateway = gateway.value,
             profile = profile.key,
             sessionId = sessionId,
             rowsSessionId = rowsSessionId,
-            savedAt = now(),
+            savedAt = if (steersOnly) dao.transcript(gateway.value, profile.key, sessionId)?.savedAt ?: now() else now(),
         )
         val saved = sealed.takeLast(kept.size).mapIndexed { index, row -> SavedMessageRow(gateway.value, profile.key, sessionId, index, row) }
-        dao.replaceTranscript(transcript, saved)
+        val extra = pending?.let { SavedMessageRow(gateway.value, profile.key, sessionId, STEERS, it) }
+        dao.replaceTranscript(transcript, saved + listOfNotNull(extra))
         dao.transcriptsBeyond(MAX_TRANSCRIPTS).forEach { dao.forgetTranscript(it.gateway, it.profile, it.sessionId) }
     }
 
     /** Drops [sessionId] from the device: it was deleted, or the gateway no longer has it. */
-    suspend fun forgetChat(gateway: GatewayUrl, profile: String?, sessionId: String) = quietly {
+    suspend fun forgetChat(gateway: GatewayUrl, profile: String?, sessionId: String) = updateFiles {
         dao.forgetTranscript(gateway.value, profile.key, sessionId)
+        dao.clearAttachments(gateway.value, profile.key, sessionId)
         dao.removeListRow(gateway.value, profile.key, sessionId)
     }
 
     /** Drops everything saved from [gateway], e.g. on signing out of it. */
-    suspend fun forgetGateway(gateway: GatewayUrl) = quietly { dao.forgetGateway(gateway.value) }
+    suspend fun forgetGateway(gateway: GatewayUrl) = updateFiles { dao.forgetGateway(gateway.value) }
 
     /** Drops everything saved from [profile] on [gateway]: it was deleted (a bot, with its chats). */
-    suspend fun forgetProfile(gateway: GatewayUrl, profile: String) = quietly { dao.forgetProfile(gateway.value, profile) }
+    suspend fun forgetProfile(gateway: GatewayUrl, profile: String) = updateFiles { dao.forgetProfile(gateway.value, profile) }
 
     private suspend fun <T> seal(value: T, serializer: KSerializer<T>): ByteArray = sealer.seal(json.encodeToString(serializer, value))
 
@@ -143,6 +223,10 @@ class OfflineCache(
 
         /** What a row too big to keep shows instead of its text. */
         const val TOO_BIG_NOTE = "(Too long to keep on this device. Hermes has the full text.)"
+
+        // A separate sealed entry outside the gateway row positions, even before the first row arrives.
+        private const val STEERS = -1
+        private const val TOOL_TIMING = "_kyllene_tool_timing"
 
         private val json = Json { ignoreUnknownKeys = true }
     }

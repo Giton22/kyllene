@@ -19,6 +19,7 @@
     <string name="chat_stop">Stop</string>
     <string name="chat_restore">Restore</string>
     <string name="chat_remove_named">Remove %1$s</string>
+    <string name="chat_detail_rail_width">Details panel width</string>
     <string name="chat_hide_details">Hide details</string>
     <string name="chat_show_details">Show details</string>
     <string name="chat_details_shown">Details shown</string>
@@ -36,6 +37,20 @@
     <string name="chat_kind_text">Text</string>
     <string name="chat_kind_picture">Picture</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Images</string>
+    <string name="chat_shared_other_files">Other files</string>
+    <string name="chat_shared_no_images">No images in this chat.</string>
+    <string name="chat_shared_no_files">No other files in this chat.</string>
+    <string name="chat_shared_no_images_yet">No images in the messages loaded so far.</string>
+    <string name="chat_shared_no_files_yet">No other files in the messages loaded so far.</string>
+    <string name="chat_shared_on_device">On device</string>
+    <string name="chat_shared_from_chat">From chat</string>
+    <string name="chat_shared_show_more">Show more</string>
+    <string name="chat_shared_no_device_files">No saved files in this tab.</string>
+    <string name="chat_shared_device_unavailable">Couldn’t read saved files.</string>
+    <string name="chat_shared_earlier_failed">Couldn’t load earlier messages.</string>
+    <string name="chat_shared_unavailable">Image unavailable</string>
+    <string name="chat_shared_web_image">External image</string>
     <string name="chat_kind_file">File</string>
 
     <!-- The file viewer -->
@@ -160,6 +175,11 @@
     <string name="chat_tool_changes">Changes</string>
     <string name="chat_tool_error">Error</string>
     <string name="chat_tool_output">Output</string>
+    <string name="chat_tool_no_output">No output was recorded.</string>
+    <string name="chat_tool_details_page">Tool details</string>
+    <string name="chat_tool_completed">Completed</string>
+    <string name="chat_tool_duration">Duration: %1$s</string>
+    <string name="chat_tool_completion_unknown">Completion unconfirmed</string>
     <string name="chat_tool_still_running">Still running…</string>
     <string name="chat_tool_risk">This output looks like it’s trying to steer the agent or reach secrets. The agent was told not to trust it.</string>
     <string name="chat_tool_risk_found">Found: %1$s</string>
@@ -181,6 +201,15 @@
     <string name="chat_stop_task">Stop the task</string>
 
     <!-- Subagents -->
+    <plurals name="chat_subagent_count">
+        <item quantity="one">%1$d subagent</item>
+        <item quantity="other">%1$d subagents</item>
+    </plurals>
+    <string name="chat_subagent_transcript">Subagent transcript</string>
+    <string name="chat_subagent_open_transcript">Open transcript</string>
+    <string name="chat_subagent_instructions">Task instructions</string>
+    <string name="chat_subagent_transcript_unavailable">Full transcript unavailable</string>
+    <string name="chat_subagent_transcript_empty">No transcript messages yet</string>
     <string name="chat_subagent_activity">Activity</string>
     <string name="chat_subagent_result">Result</string>
     <string name="chat_subagent_what_went_wrong">What went wrong</string>
@@ -211,7 +240,7 @@
     <string name="chat_checkpoints_unchanged">The folder is the same as at this checkpoint.</string>
 
     <!-- Background processes -->
-    <string name="chat_processes_title">Background processes</string>
+    <string name="chat_processes_title">Subagents &amp; Processes</string>
     <string name="chat_processes_subtitle">Started by the agent in this chat</string>
     <string name="chat_processes_none_running">None running</string>
     <plurals name="chat_processes_running">
@@ -236,6 +265,11 @@
 
     <!-- The model sheet -->
     <string name="chat_model_title">Model</string>
+    <string name="chat_quick_model_title">Select model</string>
+    <string name="chat_quick_model_effort">Reasoning effort</string>
+    <string name="chat_quick_model_favorites">Favorites</string>
+    <string name="chat_quick_model_providers">Providers</string>
+    <string name="chat_quick_model_unsupported">This model has no adjustable reasoning effort.</string>
     <string name="chat_model_for_this_chat">For this chat</string>
     <string name="chat_model_saving">Saving…</string>
     <string name="chat_model_thinking">Thinking</string>
@@ -607,6 +641,14 @@
     <string name="chat_done_delegated_with">Delegated with %1$s</string>
     <string name="chat_done_messaged_with">Messaged with %1$s</string>
     <string name="chat_done_used">Used %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="one">No alert · %1$d tool</item>
+        <item quantity="other">No alert · %1$d tools</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="one">Routine “%1$s” ran · No alert · %2$d tool</item>
+        <item quantity="other">Routine “%1$s” ran · No alert · %2$d tools</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="one">Ran %1$d tool</item>
         <item quantity="other">Ran %1$d tools</item>
@@ -657,4 +699,18 @@
     <string name="chat_cmd_profile_already">Already in %1$s.</string>
     <string name="chat_cmd_help_failed">Couldn’t load the command list. Type / to try again.</string>
     <string name="chat_cmd_help_group">Commands</string>
+    <string name="chat_reply_button">Reply</string>
+    <string name="chat_usage_subscription_unavailable">Unavailable</string>
+    <string name="chat_usage_subscription_limited">Account limited</string>
+    <string name="chat_usage_subscription_percent">%1$s% remaining · %2$s% used</string>
+    <string name="chat_usage_subscription_cached">Subscription usage</string>
+    <string name="chat_usage_subscription_account">Account %1$s</string>
+    <string name="chat_reply_in_thread">Reply in thread</string>
+    <string name="chat_view_thread_button">View (%1$d)</string>
+    <string name="chat_view_reply_thread">View thread (%1$d)</string>
+    <string name="chat_reply_thread">Thread</string>
+    <string name="chat_reply_thread_sync_failed">The message was sent. Sync the thread again.</string>
+    <string name="chat_reply_thread_link_unconfirmed">The thread link couldn’t be confirmed. Check Bot Chat for the reply.</string>
+    <string name="chat_threads_empty">No threads yet. Reply to a message to start one.</string>
+    <string name="chat_threads_older">Load older threads</string>
 </resources>

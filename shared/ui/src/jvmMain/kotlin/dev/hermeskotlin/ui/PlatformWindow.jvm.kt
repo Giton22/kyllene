@@ -14,9 +14,13 @@ internal actual val hardwareKeyboard: Boolean
 
 internal actual fun fullScreenDialogProperties() = DialogProperties(usePlatformDefaultWidth = false)
 
+@Composable
+internal actual fun DialogStatusBarAppearance(lightBackground: Boolean) = Unit
+
 internal actual val enterSends: Boolean = true
 
 internal actual val macKeys: Boolean = System.getProperty("os.name").orEmpty().startsWith("Mac")
+internal actual val systemTraySupported: Boolean get() = java.awt.SystemTray.isSupported()
 
 // The same backends core's platform module picks. Read once: the answer can't change while the app runs, and the
 // decoder check touches the disk.

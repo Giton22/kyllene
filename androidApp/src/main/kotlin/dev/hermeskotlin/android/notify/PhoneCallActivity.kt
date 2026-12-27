@@ -68,7 +68,7 @@ class PhoneCallActivity : ComponentActivity() {
         val chat = ringing?.storedSessionId
         // A call from the agent may have no chat on this gateway (Desktop's, say): it talks in a new one.
         if (requestId == null || ringing == null || (chat == null && ringing.agent == null)) return finish()
-        model.pickUp(PickedUpCall(requestId, chat, ringing.title?.takeIf { it.isNotBlank() } ?: "Hermes", ringing.request, ringing.agent))
+        model.pickUp(PickedUpCall(requestId, chat, ringing.title?.takeIf { it.isNotBlank() } ?: "Hermes", ringing.request, ringing.agent, ringing.scope))
         // Picked up: it stops ringing at once, whatever comes next.
         notifications.answered(requestId)
         unlockThenTalk()

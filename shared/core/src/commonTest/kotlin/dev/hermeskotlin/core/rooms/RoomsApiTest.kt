@@ -254,4 +254,24 @@ class RoomsApiTest {
         assertEquals("ops", members[0].jsonObject["member_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("Scribe", members[1].jsonObject["display_name"]?.jsonPrimitive?.contentOrNull)
     }
+
+    @Test
+    fun aMembersRoomSessionIsFoundByTheDriversExactTitleLookup() = runTest {
+        val asked = mutableListOf<JsonObject>()
+        val api = api(backgroundScope) { method, params ->
+            if (method == "session.list") asked += params
+            when (params["profile"]?.jsonPrimitive?.contentOrNull) {
+                // A compressed room session resolves to its newest part.
+                "ops" -> """{"sessions":[{"id":"root","resolved_id":"tip","title":"Group: r1"}]}"""
+                "scribe" -> """{"sessions":[{"session_id":"live","id":"root2","title":"Group: r1"}]}"""
+                "gone" -> "error:4004:not_found"
+                else -> """{"sessions":[]}"""
+            }
+        }
+        assertEquals("tip", api.memberSession("r1", "ops"))
+        assertEquals("live", api.memberSession("r1", "scribe"))
+        assertEquals(null, api.memberSession("r1", "new"))
+        assertEquals(null, api.memberSession("r1", "gone"))
+        assertEquals(mapOf("profile" to "ops", "title" to "Group: r1"), asked.first().mapValues { it.value.jsonPrimitive.content })
+    }
 }

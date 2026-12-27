@@ -52,7 +52,7 @@ private data class ActiveProfileResponse(val current: String? = null)
 
 class ProfilesApi(private val client: HttpClient) {
 
-    /** The profile the gateway uses when a request names none. Null when the gateway doesn't say. */
+    /** The profile of the running dashboard (used when a request names none), which can differ from the sticky CLI selection. Null when the gateway doesn't say. */
     suspend fun launchProfile(url: GatewayUrl): String? =
         (apiCall { client.get(url.resolve("api/profiles/active")) }
             .map { it.body<ActiveProfileResponse>().current } as? ApiResult.Success)?.value?.takeIf { it.isNotBlank() }

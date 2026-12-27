@@ -1,8 +1,19 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.runtime.mutableStateMapOf
+import dev.hermeskotlin.core.chat.BotReplyThreads
+import dev.hermeskotlin.core.chat.hasReplyThreadRow
+import dev.hermeskotlin.core.chat.hasRunningReplyThread
+import dev.hermeskotlin.core.chat.replyThreadCount
+import dev.hermeskotlin.core.chat.replyThreadMessages
+import dev.hermeskotlin.core.chat.replyThreadRowId
+import dev.hermeskotlin.core.chat.replyThreadRoot
+import dev.hermeskotlin.core.chat.runningReplyThread
+
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.ReleaseFocusWhenKeyboardPutAway
+import dev.hermeskotlin.ui.hideKeyboardOnSend
 import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutHandler
@@ -24,14 +35,19 @@ import dev.hermeskotlin.ui.hasSpeechPlayback
 import dev.hermeskotlin.ui.hasVoice
 import dev.hermeskotlin.ui.windowControlsHeight
 import dev.hermeskotlin.ui.isDesktop
+import dev.hermeskotlin.ui.fullScreenDialogProperties
+import dev.hermeskotlin.ui.DialogStatusBarAppearance
 import dev.hermeskotlin.ui.frostedPanel
 import dev.hermeskotlin.ui.stepChat
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.PluginResult
+import dev.hermeskotlin.core.chat.PluginResultRef
 import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
 import dev.hermeskotlin.core.bots.MentionQuery
+import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.PathRefKind
 import dev.hermeskotlin.core.chat.PathRefQuery
@@ -44,9 +60,10 @@ import kotlin.coroutines.cancellation.CancellationException
 import dev.hermeskotlin.core.media.GatewayFileKind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.layout.width
 import org.koin.compose.koinInject
 import com.composables.icons.lucide.File
@@ -54,7 +71,11 @@ import com.composables.icons.lucide.Folder
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeIn
@@ -153,7 +174,10 @@ import dev.hermeskotlin.designsystem.components.ScrollbarBox
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -178,6 +202,9 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.hermeskotlin.designsystem.components.DiagramCache
+import dev.hermeskotlin.designsystem.components.LocalDiagramCache
+import dev.hermeskotlin.designsystem.components.LocalDiagramRenderer
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Rect
@@ -185,11 +212,15 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -199,7 +230,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -290,9 +323,11 @@ import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.designsystem.rememberHoverIndication
 import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.TranscriptRows
 import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.GatewayNotice
+import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.SendCheck
@@ -302,8 +337,7 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
-import dev.hermeskotlin.core.chat.asMedia
-import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TodoList
@@ -336,10 +370,13 @@ import dev.hermeskotlin.ui.voice.VoiceScreen
 import dev.hermeskotlin.ui.voice.briefError
 import dev.hermeskotlin.core.voice.readAloudText
 import dev.hermeskotlin.core.voice.speakableText
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.voice.rememberMicrophonePermission
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.composables.icons.lucide.AudioLines
 import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Paperclip
@@ -366,10 +403,12 @@ import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.labelledIconWidth
 import dev.hermeskotlin.designsystem.components.CopyButton
 import dev.hermeskotlin.designsystem.components.Dialog
+import androidx.compose.ui.window.Dialog as WindowDialog
 import dev.hermeskotlin.designsystem.components.DropdownMenu
 import dev.hermeskotlin.designsystem.components.IconButton
 import dev.hermeskotlin.designsystem.components.MenuAction
 import dev.hermeskotlin.core.settings.RunningSend
+import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.designsystem.components.plainTextClipEntry
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -411,7 +450,11 @@ import dev.hermeskotlin.ui.components.uses24HourClock
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.SessionsBadge
@@ -448,6 +491,8 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    filesOpen: Boolean = false,
+    onCloseFiles: () -> Unit = {},
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -455,8 +500,8 @@ fun ChatScreen(
     val gatewayScreenOwner by viewModel.gatewayScreenOwner.collectAsStateWithLifecycle()
     // The same chat reopened with a new position (a notification for it) keeps the last one until the new one is read.
     val readPosition = viewModel.readPosition.collectAsStateWithLifecycle().value
-        ?.takeIf { it.target.copy(readUpTo = null) == target.copy(readUpTo = null) }
-    val ownsTranscript = transcript.owner?.copy(readUpTo = null) == target.copy(readUpTo = null)
+        ?.takeIf { it.target.sameChatIdentity() == target.sameChatIdentity() }
+    val ownsTranscript = transcript.owner?.sameChatIdentity() == target.sameChatIdentity()
     // Keep this small lifecycle signal observable through stop/start, when transcript collection is paused.
     val screenShown = viewModel.screenShown.collectAsState().value
     val picker = viewModel.picker.collectAsStateWithLifecycle().value
@@ -485,6 +530,32 @@ fun ChatScreen(
     val hasControl = state.control != null
     LaunchedEffect(hasControl) { if (!hasControl) controlOpen = false }
     val conversationKey = Triple(target.gateway.gatewayUrl, target.profile, target.storedSessionId)
+    var replyThread by rememberSaveable(conversationKey.toString()) { mutableStateOf<Long?>(null) }
+    var threadList by rememberSaveable(conversationKey.toString()) { mutableStateOf(false) }
+    val closeThreads = {
+        replyThread = null
+        threadList = false
+    }
+    val threadDrafts = rememberSaveable(
+        conversationKey,
+        saver = listSaver(
+            save = { drafts -> drafts.entries.flatMap { listOf(it.key, it.value.text.toString()) } },
+            restore = { saved ->
+                mutableStateMapOf<Long, TextFieldState>().apply {
+                    saved.chunked(2).forEach { (id, text) -> put(id as Long, TextFieldState(text as String)) }
+                }
+            },
+        ),
+    ) { mutableStateMapOf<Long, TextFieldState>() }
+    LaunchedEffect(target, ownsTranscript, connected, screenShown) {
+        if (ownsTranscript && connected && screenShown && target.bot != null) {
+            viewModel.refreshReplyThreads(target, retry = true)
+            while (true) {
+                delay(10_000)
+                viewModel.refreshReplyThreads(target)
+            }
+        }
+    }
     var viewing by remember(conversationKey, target.nonce) { mutableStateOf<ViewerImage?>(null) }
     var previewing by remember(conversationKey, target.nonce) { mutableStateOf<GatewayFile?>(null) }
     // On a wide desktop window a file opens in a rail beside the chat, as Hermes Desktop's right panel, which
@@ -494,17 +565,76 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
-    val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image } == true
+    val filesSessionId = state.storedSessionId?.takeIf { filesOpen && ownsTranscript && transcript.widgetFiles != null }
+    val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image && replyThread == null } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || (previewing != null && !docked)
+    val canThread = ownsTranscript && target.bot != null && state.replyThreads != null
+    val threadRoot = replyThread.takeIf { canThread }
+    LaunchedEffect(target, threadRoot, connected) {
+        if (threadRoot != null && connected && state.olderMessages) viewModel.loadThreadRoot(target, threadRoot)
+    }
+    val latest = state.messages.lastOrNull { it is ChatMessage.User || it is ChatMessage.Assistant }
+    val latestThread = latest?.replyThreadRoot(state.replyThreads)
+    val editing = viewModel.editing.collectAsStateWithLifecycle().value
+    val readAloud = viewModel.voice.reading.collectAsStateWithLifecycle().value
+    val voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value
+    val dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value
+    var notice by remember { mutableStateOf<String?>(null) }
+    val threadPane: (@Composable () -> Unit)? = if (threadList && canThread && threadRoot == null) {
+        { BotThreadList(state, onOpen = { replyThread = it }, onClose = closeThreads, onOlder = viewModel::loadOlder) }
+    } else threadRoot?.let { root ->
+        val unread = state.replyThreads?.unreadAnswer(root)?.takeIf { answer ->
+            state.messages.any { it is ChatMessage.Assistant && it.hasReplyThreadRow(answer, state.replyThreads) }
+        }
+        val readChat = root == latestThread && readPosition != null && !state.running
+        val draft = threadDrafts.getOrPut(root) { TextFieldState() }
+        val content: @Composable () -> Unit = {
+            CompositionLocalProvider(
+                LocalMediaLoader provides viewModel::loadMedia,
+                LocalWidgetFiles provides transcript.widgetFiles,
+                LocalLinkPreviewLoader provides viewModel::loadLinkPreview,
+                LocalOpenImage provides { viewing = it },
+                LocalNotice provides { notice = it },
+            ) {
+                BotReplyThreadPane(
+                    state, root, draft, connected, viewModel, onClose = closeThreads,
+                    connectionIdle = viewModel.connectionIdle,
+                    onBack = if (threadList) ({ replyThread = null }) else null,
+                    onSend = { text, steerKey, result -> viewModel.sendReplyInThread(target, root, text, steerKey, result) },
+                    onRetrySync = { viewModel.refreshReplyThreads(target, retry = true) },
+                    editing = editing, readAloud = readAloud,
+                    canReadAloud = hasSpeechPlayback && voiceChat.phase == VoicePhase.Off && !dictation.active,
+                    onReadLatest = if ((readChat || unread != null) && screenShown && connected && state.historyRead) {
+                        {
+                            if (readChat) viewModel.readLatest(target, state)
+                            if (unread != null) viewModel.markThreadRead(target, root, unread)
+                        }
+                    } else null,
+                    loadSubagentTranscript = { id, cursor ->
+                        if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
+                    },
+                    openFile = { file -> previewing = file },
+                    fileDetail = { file, close ->
+                        FileViewer(file, close, load = { viewModel.previewFile(it, target) },
+                            download = { viewModel.downloadFile(it, target) }, docked = true)
+                    },
+                )
+            }
+        }
+        content
+    }
     // Esc in the rail is the viewer's own: back a file, then closed.
     ShortcutHandler(enabled = keysEnabled && docked) { shortcut ->
         (shortcut == Shortcut.ToggleRail).also { if (it) railShown = !railShown }
     }
-    var notice by remember { mutableStateOf<String?>(null) }
+    val unconfirmedThread = stringResource(Res.string.chat_reply_thread_link_unconfirmed)
+    LaunchedEffect(ownsTranscript, state.unconfirmedThreadNoticeKey, threadPane != null) {
+        if (ownsTranscript && state.unconfirmedThreadNoticeKey != null && threadPane == null) notice = unconfirmedThread
+    }
     // The notices below are set from callbacks, outside composition, so their words are read here first.
     val voiceNeedsMic = stringResource(Res.string.chat_notice_voice_mic)
     val dictationNeedsMic = stringResource(Res.string.chat_notice_dictation_mic)
@@ -519,7 +649,10 @@ fun ChatScreen(
             notice = null
         }
     }
-    val attachmentPicker = rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    // Cancel unfinished file reads before their results can land in another chat's composer.
+    val attachmentPicker = key(conversationKey, target.nonce) {
+        rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    }
     val microphone = rememberMicrophonePermission()
     val startVoiceChat = { ringback: Boolean ->
         microphone.withMicrophone(onDenied = { notice = voiceNeedsMic }) {
@@ -597,6 +730,7 @@ fun ChatScreen(
         derivedStateOf { viewModel.composer.let { pathRefQuery(it.text.toString(), it.selection.end) } }
     }
     val projectsApi = koinInject<ProjectsApi>()
+    val detailWidthStore = if (isDesktop) koinInject<SettingsStore>() else null
     var pathEntries by remember { mutableStateOf(emptyList<PathEntry>()) }
     val folderTyped = pathRef?.folder
     LaunchedEffect(folderTyped, connected, target.profile) {
@@ -615,7 +749,6 @@ fun ChatScreen(
     val refs = if (isDesktop) refChoices(mention, pathRef, pathEntries) else emptyList()
     val density = LocalDensity.current
     val modelPillBounds = remember { mutableStateOf<Rect?>(null) }
-    val editing = viewModel.editing.collectAsStateWithLifecycle().value
     // On a phone, Back leaves an edit as Esc does on the desktop, before the chat list behind the chat takes it.
     PlatformBackHandler(enabled = !isDesktop && editing != null) { viewModel.cancelEdit() }
     val imagePaste = if (ownsTranscript && connected && keysEnabled && !dialogOpen && editing == null &&
@@ -624,6 +757,19 @@ fun ChatScreen(
     // One per chat, so a streamed reply doesn't redraw every card; a tap is checked against the transcript last drawn.
     val drawnState by rememberUpdatedState(state)
     val cardChat = transcript.session?.takeIf { ownsTranscript }
+    // Dismissals survive a stop. Observations and media belong only to the visible attachment.
+    val dismissed = remember(cardChat, target.nonce) { mutableStateSetOf<PluginResultRef>() }
+    val link = connection as? ConnectionState.Connected
+    val ownerVersion by viewModel.chatOwnerVersion.collectAsStateWithLifecycle()
+    val results = if (screenShown && cardChat != null && cardChat === gatewayScreenOwner &&
+        cardChat.ownerVersion == ownerVersion && link?.gateway == cardChat.gateway && state.attachment is Attachment.Attached
+    ) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        key(cardChat, target.nonce, link.client, state.attachment, state.storedSessionId, lifecycle) {
+            val scope = rememberCoroutineScope()
+            remember { ResultSession(cardChat, scope, lifecycle, dismissed) }
+        }
+    } else null
     val onCardAnswer = remember(viewModel, cardChat) {
         cardChat?.let { chat ->
             { text: String, onResult: (SendOutcome) -> Unit -> viewModel.sendCardAnswer(chat, drawnState, text, onResult) }
@@ -631,8 +777,10 @@ fun ChatScreen(
     }
     Box(Modifier.fillMaxSize().onSizeChanged { paneWidth = with(density) { it.width.toDp() } }) {
     CompositionLocalProvider(
-        LocalModelPillBounds provides modelPillBounds,
+        LocalModelPillBounds provides modelPillBounds.takeIf { isDesktop },
         LocalAgentScreens provides rememberAgentScreenContext(),
+        LocalResultSession provides results,
+        LocalDiagramCache provides remember(conversationKey, target.nonce) { DiagramCache() }.takeIf { screenShown },
     ) {
     ChatView(
         // A bot's chat is titled "Bot Chat" on the gateway; the bot's name says more.
@@ -642,7 +790,8 @@ fun ChatScreen(
         titleFace = LocalBotFaces.current.let { faces ->
             faces.find(target.bot?.name)?.let { bot -> { BotAvatar(bot, faces.picture(bot), size = 22.dp) } }
         },
-        state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
+        // Not held back for the read position: the saved copy shows at once, and the "New messages" line follows.
+        state = if (ownsTranscript) state else state.copy(historyLoaded = false),
         conversationKey = conversationKey,
         agentScreenChat = state.storedSessionId?.let {
             desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
@@ -661,9 +810,9 @@ fun ChatScreen(
         attachments = attachments,
         attachmentError = attachmentError,
         comments = viewModel.comments.collectAsStateWithLifecycle().value,
-        voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value,
-        dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value,
-        readAloud = viewModel.voice.reading.collectAsStateWithLifecycle().value,
+        voiceChat = voiceChat,
+        dictation = dictation,
+        readAloud = readAloud,
         suggestions = viewModel.suggestions.collectAsStateWithLifecycle().value,
         suggestedReply = viewModel.nextPrompt.suggestion.collectAsStateWithLifecycle().value,
         mentions = mentions,
@@ -683,12 +832,23 @@ fun ChatScreen(
         placeholder = stringResource(remember(target.copy(cwd = null, draft = null)) { (if (target.storedSessionId == null) NEW_CHAT_PROMPTS else FOLLOW_UP_PROMPTS).random() }),
         notice = notice,
         actions = viewModel,
+        onOpenSubagentTranscript = {
+            if (docked) previewing = null
+            closeThreads()
+        },
+        loadSubagentTranscript = { id, cursor ->
+            if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
+        },
+        connectionIdle = viewModel.connectionIdle,
         onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
-        readUpTo = readPosition?.readUpTo?.takeIf { state.storedSessionId == target.storedSessionId },
-        onReadLatest = if (readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
+        // Until the gateway says how far it was read, the chat list's own idea of it.
+        readUpTo = (if (readPosition == null) target.readUpTo else readPosition.readUpTo)
+            ?.takeIf { state.storedSessionId == target.storedSessionId },
+        visit = readPosition?.visit ?: 0,
+        onReadLatest = if (latestThread == null && readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
             { viewModel.readLatest(target, state) }
         } else null,
         onOpenSidebar = onOpenSidebar,
@@ -718,10 +878,29 @@ fun ChatScreen(
         onDismissOtherChat = onDismissOtherChat,
         onNextChat = onNextChat?.let { next -> { if (!next()) notice = nothingWaiting } },
         focusComposer = focusComposer,
-        keysEnabled = keysEnabled && !dialogOpen,
+        keysEnabled = keysEnabled && !dialogOpen && (isDesktop || threadPane == null),
+        onCloseReplyThread = if (threadPane != null) ({ if (threadList && threadRoot != null) replyThread = null else closeThreads() }) else null,
+        onOpenThreadList = if (canThread) ({
+            if (docked) previewing = null
+            replyThread = null
+            threadList = true
+        }) else null,
+        onOpenReplyThread = if (canThread) {
+            { id ->
+                if (docked) previewing = null
+                threadList = false
+                replyThread = state.replyThreads?.rootOf(id) ?: id
+            }
+        } else null,
         attachmentPicker = attachmentPicker.takeIf { isDesktop },
         imagePaste = imagePaste,
-        rail = railFile?.let { file ->
+        onOpenToolDetails = {
+            if (docked) previewing = null
+            closeThreads()
+        },
+        onDetailRailWidthChange = { width -> detailWidthStore?.update { it.copy(detailRailWidth = width) } },
+        threadOverlay = threadPane?.takeUnless { isDesktop },
+        rail = threadPane?.takeIf { isDesktop } ?: railFile?.let { file ->
             {
                 FileViewer(file, onDismiss = { previewing = null }, load = { viewModel.previewFile(it, target) },
                     download = { viewModel.downloadFile(it, target) }, docked = true)
@@ -773,6 +952,25 @@ fun ChatScreen(
         onAction = viewModel::runControl,
         onDismiss = { controlOpen = false },
     )
+    filesSessionId?.let { id ->
+        key(conversationKey, id, target.nonce) {
+            val history = remember(viewModel) {
+                viewModel.chatFilesHistory(target, id)
+            }
+            // Files has its own thumbnails and no message revision. Read from its original gateway.
+            val loadFile: suspend (String) -> ByteArray? = { viewModel.fetchMediaBytes(it, target) }
+            CompositionLocalProvider(LocalMediaLoader provides loadFile) {
+                ChatFilesScreen(
+                    title = target.bot?.label ?: state.title ?: target.title.orEmpty(),
+                    history = history,
+                    fallbackMessages = state.messages,
+                    onDismiss = onCloseFiles,
+                    loadThumbnail = loadFile,
+                    files = requireNotNull(transcript.widgetFiles),
+                )
+            }
+        }
+    }
     // A linked picture opens in the picture viewer, like one the reply delivered. A file docked in the rail has it.
     GatewayFileViewer(
         file = previewing.takeIf { !docked },
@@ -780,8 +978,15 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
+    val viewerMediaCache = rememberChatMediaCache(viewModel)
+    val viewerMediaLoader = remember<suspend (String) -> ByteArray?>(viewModel) { { source -> viewModel.loadMedia(source) } }
+    val viewerCachedMedia = remember<(String) -> ByteArray?>(viewModel) { { source -> viewModel.cachedMedia(source) } }
     viewing?.let { image ->
-        CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
+        CompositionLocalProvider(
+            LocalMediaCache provides viewerMediaCache,
+            LocalMediaLoader provides viewerMediaLoader,
+            LocalCachedMedia provides viewerCachedMedia,
+        ) {
             ImageViewer(image, onDismiss = { viewing = null })
         }
     }
@@ -799,6 +1004,7 @@ fun ChatScreen(
         onFast = viewModel::setFast,
         // On the desktop it opens over the pill that opened it, as a desktop app's picker drops from its button.
         // Read in the sheet, so the pill moving doesn't recompose the whole chat.
+        quickPicker = true,
         anchor = { modelPillBounds.value.takeIf { isDesktop } },
         // A Bot Chat's model is its bot's (selectModel sets it there), so say what a pick changes.
         note = target.bot?.let { stringResource(Res.string.chat_model_bot_note, it.label) },
@@ -808,6 +1014,15 @@ fun ChatScreen(
         onConfirm = { viewModel.selectModel(it, confirmed = true) },
         onDismiss = viewModel::dismissConfirm,
     )
+}
+
+@Composable
+internal fun rememberChatMediaCache(actions: ChatActions): MediaCache = remember(actions) {
+    object : MediaCache {
+        override fun cached(source: String, scope: String?) = actions.cachedMedia(source, scope)
+        override suspend fun load(source: String, scope: String?) = actions.loadMedia(source, scope)
+        override suspend fun download(source: String) = actions.downloadMedia(source)
+    }
 }
 
 /**
@@ -820,6 +1035,9 @@ internal fun ChatView(
     /** Drawn beside the title, e.g. the face of the bot whose chat this is. */
     titleFace: (@Composable () -> Unit)? = null,
     state: ChatState,
+    onOpenReplyThread: ((Long) -> Unit)? = null,
+    onCloseReplyThread: (() -> Unit)? = null,
+    onOpenThreadList: (() -> Unit)? = null,
     /** Isolates the transcript's scroll state across gateways, profiles and chats. */
     conversationKey: Any? = null,
     agentScreenChat: String? = state.storedSessionId,
@@ -863,6 +1081,8 @@ internal fun ChatView(
     editing: String? = null,
     /** How far this chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** Changes when the open chat is opened again at another position; [readUpTo] alone may only be a better answer. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
     onOpenSidebar: () -> Unit,
     onNewChat: (() -> Unit)?,
@@ -902,7 +1122,154 @@ internal fun ChatView(
     imagePaste: Modifier = Modifier,
     /** A panel at the right, beside the conversation: the desktop's file rail. */
     rail: (@Composable () -> Unit)? = null,
+    threadOverlay: (@Composable () -> Unit)? = null,
+    onOpenSubagentTranscript: () -> Unit = {},
+    loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
+    connectionIdle: StateFlow<Boolean> = MutableStateFlow(false),
+    onOpenToolDetails: () -> Unit = {},
+    onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
+    ShortcutHandler(enabled = isDesktop && keysEnabled && onCloseReplyThread != null) { shortcut ->
+        (shortcut == Shortcut.Escape).also { if (it) onCloseReplyThread?.invoke() }
+    }
+    val composerFocus = remember { FocusRequester() }
+    var focusComment by remember { mutableStateOf<Long?>(null) }
+    val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
+    val commentHost = remember(comments, actions, composerShown) {
+        if (!composerShown) return@remember null
+        object : CommentHost {
+            override fun canAskAside() = actions.canAskAside()
+
+            override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
+                when (action) {
+                    SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
+                    SelectionAction.Explain -> actions.explain(source, anchor)
+                    SelectionAction.AskAside -> {
+                        actions.askAside(source, anchor)
+                        composerFocus.requestFocus()
+                    }
+                }
+            }
+            override fun highlights(messageKey: String) =
+                comments.filter { it.source.messageKey == messageKey }.flatMap { it.highlights }
+        }
+    }
+    val closeThread by rememberUpdatedState(onCloseReplyThread)
+    val threadComments = remember(commentHost) {
+        commentHost?.let { host ->
+            object : CommentHost by host {
+                override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
+                    host.onSelection(action, source, anchor)
+                    closeThread?.invoke()
+                }
+            }
+        }
+    }
+    val screenProviders = arrayOf(
+        LocalAgentScreenChat provides agentScreenChat,
+        LocalScreenViews provides LocalAgentScreens.current.let { screens ->
+            // Worked out again when a tool call changes, not on every token of a reply.
+            val calls = ScreenViews.calls(state.messages)
+            // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
+            val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
+            val count = state.messages.size
+            remember(calls, movedOn, count, screens, agentScreenChat) {
+                val views = if (isDesktop) {
+                    screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
+                } else {
+                    screenViews(calls, took = { screens.took(agentScreenChat, it) })
+                }
+                ScreenViews.of(state.messages, views)
+            }
+        },
+        LocalAgentScreenSend provides onCardAnswer,
+    )
+    if (threadOverlay != null) {
+        CompositionLocalProvider(*screenProviders, LocalCommentHost provides threadComments, content = threadOverlay)
+    }
+    var selectedDelegationReply by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
+    var selectedSubagentKey by rememberSaveable(conversationKey) { mutableStateOf<String?>(null) }
+    fun closeSubagents() {
+        selectedDelegationReply = null
+        selectedSubagentKey = null
+    }
+    val subagents = rememberSubagentToolOwners(state)
+    val inspected = remember(state.messages, subagents, selectedDelegationReply, selectedSubagentKey) {
+        val reply = selectedDelegationReply ?: return@remember null
+        val selected = selectedSubagentKey ?: return@remember null
+        selectedDelegationRow(state.messages, subagents, reply, selected)
+    }
+    val mediaCache = rememberChatMediaCache(actions)
+    val mediaLoader = remember<suspend (String) -> ByteArray?>(actions) { { source -> actions.loadMedia(source) } }
+    val cachedMedia = remember<(String) -> ByteArray?>(actions) { { source -> actions.cachedMedia(source) } }
+    val subagentInspector: (@Composable () -> Unit)? = inspected?.let { row ->
+        {
+            key(conversationKey, selectedDelegationReply, selectedSubagentKey) {
+                CompositionLocalProvider(
+                    LocalCommentHost provides commentHost,
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides mediaLoader,
+                    LocalCachedMedia provides cachedMedia,
+                    LocalOpenImage provides onViewImage,
+                    LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
+                ) {
+                    SubagentInspector(
+                        selected = row,
+                        runtimeId = state.runtimeSessionId.takeIf { connected },
+                        load = loadSubagentTranscript,
+                        onStop = actions::stopSubagent,
+                        onDismiss = ::closeSubagents,
+                        desktop = isDesktop,
+                        modifier = Modifier.fillMaxSize(),
+                        idle = connectionIdle,
+                    )
+                }
+            }
+        }
+    }
+    val density = LocalDensity.current
+    var chatPaneWidth by remember { mutableStateOf(0.dp) }
+    var toolSelection by rememberSaveable(conversationKey) { mutableStateOf<Pair<String, String>?>(null) }
+    val selectedTool = toolSelection
+    val toolReplyKey = selectedTool?.first
+    val showToolActivity = LocalAppSettings.current.showToolActivity
+    val inspectedTools = remember(toolReplyKey, state.messages, showToolActivity) {
+        toolReplyKey?.takeIf { showToolActivity }?.let { replyKey ->
+            state.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.key == replyKey }
+                ?.tools?.filter { it.name != MESSAGE_AGENT_TOOL }?.takeIf { it.isNotEmpty() }
+        }
+    }
+    LaunchedEffect(rail != null, inspectedTools != null) {
+        if (rail != null || inspectedTools == null) toolSelection = null
+    }
+    var transcriptPreview by remember(conversationKey) { mutableStateOf<TranscriptPreview?>(null) }
+    val preview = transcriptPreview
+    val previewInRail = isDesktop && rail == null && preview != null
+    val showToolDetails = inspectedTools != null && rail == null && subagentInspector == null && preview == null
+    val inspectorInRail = isDesktop && rail == null && subagentInspector != null
+    val desktopRail = if (inspectorInRail) subagentInspector else rail
+    val desktopDetailsOpen = isDesktop && (showToolDetails || desktopRail != null || previewInRail)
+    val savedRailWidth = LocalAppSettings.current.detailRailWidth
+    var preferredRailWidth by remember(savedRailWidth) { mutableStateOf(savedRailWidth?.dp) }
+    var draggedRailWidth by remember(desktopDetailsOpen) { mutableStateOf<Dp?>(null) }
+    val railLimits = detailRailWidths(chatPaneWidth)
+    val defaultRailWidth = if (rail != null) RAIL_WIDTH else (chatPaneWidth * 0.44f).coerceIn(200.dp, 520.dp)
+    val railWidth = if (desktopDetailsOpen) {
+        (draggedRailWidth ?: preferredRailWidth ?: defaultRailWidth).coerceIn(railLimits)
+    } else 0.dp
+    val fullTranscriptOpen = !isDesktop && (subagentInspector != null || preview != null)
+    if (!isDesktop && preview != null) key(preview) {
+        TranscriptPreviewViewer(preview, docked = false, onOpenFile = onOpenFile) { transcriptPreview = null }
+    }
+    if (!isDesktop && subagentInspector != null) {
+        WindowDialog(onDismissRequest = ::closeSubagents, properties = fullScreenDialogProperties()) {
+            val backgroundColor = Theme[colors][background]
+            DialogStatusBarAppearance(lightBackground = backgroundColor.luminance() > 0.5f)
+            Box(Modifier.fillMaxSize().background(backgroundColor).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                subagentInspector?.invoke()
+            }
+        }
+    }
     val canAttach = attachmentPicker != null && connected && attachments.size < OutgoingAttachment.MAX_COUNT
     var dropping by remember { mutableStateOf(false) }
     // A chat that stops taking files mid-drag takes its drop target away, which then says nothing more.
@@ -910,6 +1277,7 @@ internal fun ChatView(
     Box(
         Modifier
             .fillMaxSize()
+            .then(if (isDesktop) Modifier.onSizeChanged { chatPaneWidth = with(density) { it.width.toDp() } } else Modifier)
             .background(Theme[colors][background])
             .then(if (wallpaper == null) Modifier.halo() else Modifier)
             .then(if (canAttach) Modifier.fileDrop(onHover = { dropping = it }) { attachmentPicker?.attachFiles(it) } else Modifier),
@@ -940,19 +1308,40 @@ internal fun ChatView(
             if (state.historyLoaded && state.messages.none { it.key == key }) actions.stopReading()
         }
         // The rail takes the right of the screen; the conversation centres in what's left.
-        if (rail != null) {
+        if (desktopRail != null || showToolDetails || previewInRail) {
             Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .width(RAIL_WIDTH)
-                    .fillMaxHeight()
-                    .background(Theme[colors][background])
-                    .border(1.dp, Theme[colors][stroke]),
-            ) { rail() }
+                Modifier.align(Alignment.TopEnd).width(railWidth).fillMaxHeight()
+                    .background(Theme[colors][background]).border(1.dp, Theme[colors][stroke]),
+            ) {
+                if (desktopRail != null) {
+                    if (onCloseReplyThread != null) {
+                        CompositionLocalProvider(*screenProviders, LocalCommentHost provides threadComments, content = desktopRail)
+                    } else desktopRail()
+                } else if (previewInRail && preview != null) key(preview) {
+                    TranscriptPreviewViewer(preview, docked = true, onOpenFile = onOpenFile) { transcriptPreview = null }
+                }
+                else if (inspectedTools != null && selectedTool != null) key(toolReplyKey) {
+                    CompositionLocalProvider(LocalCommentHost provides commentHost) {
+                        ToolDetailsViewer(inspectedTools, selectedTool.first, selectedTool.second, docked = isDesktop) {
+                            toolSelection = null
+                        }
+                    }
+                }
+                if (desktopDetailsOpen && railWidth > 0.dp) {
+                    DetailRailDivider(
+                        railWidth, railLimits, onDragWidth = { draggedRailWidth = it },
+                        onSaveWidth = { width ->
+                            preferredRailWidth = width
+                            onDetailRailWidthChange(width?.value?.roundToInt())
+                        },
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                }
+            }
         }
         Column(
             Modifier
-                .padding(end = if (rail != null) RAIL_WIDTH else 0.dp)
+                .padding(end = railWidth)
                 // A desktop window's chat takes its whole width, so the bar's buttons sit at its edges and the
                 // scrollbar and the wheel work at the window's side; the reading column inside keeps to READING_WIDTH.
                 .then(if (isDesktop) Modifier else Modifier.widthIn(max = READING_WIDTH))
@@ -969,13 +1358,18 @@ internal fun ChatView(
                 status = if (!isDesktop && linkStatus != null) null else chatStatus(state, connected, connectionLabel, place),
                 onOpenSidebar = onOpenSidebar,
                 onNewChat = onNewChat,
+                onOpenThreadList = onOpenThreadList,
+                unreadThreads = onOpenThreadList != null && remember(state.messages, state.replyThreads) {
+                    state.messages.any { row ->
+                        row.replyThreadRoot(state.replyThreads)?.let { state.replyThreads?.unreadAnswer(it) } != null
+                    }
+                },
                 onOpenMenu = onOpenMenu,
                 sessionsBadge = sessionsBadge,
                 onNextChat = onNextChat,
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
-            var dockHeight by remember { mutableIntStateOf(0) }
-            val dockInset = with(LocalDensity.current) { dockHeight.toDp() }
+            val dockHeightState = remember { mutableIntStateOf(0) }
             // A desktop's empty chat holds the composer up in the middle, under the greeting, as desktop chat apps
             // open; the first message sends it down to the foot. A phone keeps it under the thumb.
             var paneHeight by remember { mutableIntStateOf(0) }
@@ -987,19 +1381,23 @@ internal fun ChatView(
             // up over the greeting like a menu and the box being typed in doesn't move.
             // The lists' own height, measured as they open and fade out, is taken off: a composer that grows (lines,
             // attachments) stays centred as a whole.
-            val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
-            var slashListHeight by remember(composerShown) { mutableIntStateOf(0) }
-            var referenceListsHeight by remember(composerShown) { mutableIntStateOf(0) }
-            val restingDock = (dockHeight - slashListHeight - referenceListsHeight).coerceAtLeast(0)
-            val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
-            val dockTop = lerp(restingTop + restingDock - dockHeight, (paneHeight - dockHeight).toFloat(), toFoot).coerceAtLeast(0f)
-            // Room under the greeting: down to the resting composer's top wherever it sits.
-            val greetingInset = with(LocalDensity.current) { (paneHeight - lerp(restingTop, (paneHeight - dockHeight).toFloat(), toFoot)).coerceAtLeast(0f).toDp() }
+            val slashListHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            val referenceListsHeightState = remember(composerShown) { mutableIntStateOf(0) }
+            fun restingTopPx(): Float {
+                val restingDock = (dockHeightState.intValue - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                return (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+            }
+            fun dockTopPx(): Float {
+                val dock = dockHeightState.intValue
+                val restingDock = (dock - slashListHeightState.intValue - referenceListsHeightState.intValue).coerceAtLeast(0)
+                val restingTop = (paneHeight - restingDock) * (1f + CENTRED_DOCK_BIAS) / 2f
+                return lerp(restingTop + restingDock - dock, (paneHeight - dock).toFloat(), toFoot).coerceAtLeast(0f)
+            }
+            val controlsInsetPx = remember { { dockHeightState.intValue } }
             // Reading back up the chat folds the composer to one line; nearing the end opens it again.
             val composerFold = remember { ComposerFold() }
             // Ctrl+F: the matches for what's typed, from the newest back, each brought on screen and marked.
             var findOpen by remember { mutableStateOf(false) }
-            val composerFocus = remember { FocusRequester() }
             val focusHeld = LocalFocusHeld.current
             // Closing the find bar hands the keyboard back to the composer rather than to nothing.
             var findClosed by remember { mutableStateOf(0) }
@@ -1011,10 +1409,25 @@ internal fun ChatView(
             val findText = findQuery.text.toString()
             // What the list shows; find and its scrolling count the same rows.
             val showReasoning = LocalAppSettings.current.showReasoning
-            val listed = remember(state.messages, showReasoning) { state.messages.withoutBlankReplies(showReasoning) }
+            val showTools = LocalAppSettings.current.showToolActivity
+            val showUsage = LocalAppSettings.current.showUsage
+            val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
+                gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
+            }
+            val runningThreadReplyKey = remember(state.messages, state.running, findOpen, onOpenReplyThread != null) {
+                if (onOpenReplyThread != null && !findOpen) state.runningReplyThread()?.first else null
+            }
+            val listed = remember(state.messages, state.replyThreads, showReasoning, showTools, showUsage, gatewayCards, findOpen, onOpenReplyThread != null, runningThreadReplyKey) {
+                val shown = if (onOpenReplyThread != null && !findOpen) {
+                    state.replyThreadMessages(root = null, runningTimelineKey = runningThreadReplyKey)
+                } else state.messages
+                val anchors = gatewayCards.mapNotNull { it.anchor?.replyKey(shown) }
+                shown.withoutBlankReplies(showReasoning, showTools, anchors, showUsage)
+            }
             // The matched messages by key, so older history loading above them keeps the one shown; worked out only
             // while the bar is open, not on every streamed word.
-            val matches = remember(listed.size, listed.lastOrNull()?.key, findText, findOpen) {
+            val settled = listed.takeIf { findOpen && !state.running }
+            val matches = remember(listed.size, listed.lastOrNull()?.key, settled, findText, findOpen) {
                 if (findOpen) findMatches(listed, findText).map { listed[it].key } else emptyList()
             }
             var foundKey by remember { mutableStateOf<String?>(null) }
@@ -1047,12 +1460,12 @@ internal fun ChatView(
             }
             // The list keeps the open composer's height below the last message, so folding it doesn't move the end
             // and undo the fold; only the jump button and the pet follow the composer's real height.
-            var composerShrink by remember { mutableIntStateOf(0) }
-            val listInset = with(LocalDensity.current) { (dockHeight + composerShrink).toDp() }
+            val composerShrinkState = remember { mutableIntStateOf(0) }
+            val openDockHeight by remember { derivedStateOf { dockHeightState.intValue + composerShrinkState.intValue } }
+            val listInset = with(LocalDensity.current) { openDockHeight.toDp() }
             val hazeState = rememberHazeState()
             val controlHaze = if (isDesktop) null else rememberHazeState()
             // Comments wait in the composer, so the selection menus offer them only while it shows.
-            var focusComment by remember { mutableStateOf<Long?>(null) }
             // Type on the voice screen ends the call; the composer takes the keyboard once it's back.
             // Once the call is over the wish is spent either way: a question waiting in the composer's place
             // mustn't hand the keyboard over minutes later when it's answered.
@@ -1068,7 +1481,7 @@ internal fun ChatView(
             }
             val shortcutScope = rememberCoroutineScope()
             // The desktop's keys for the chat; a voice chat over it has the screen.
-            ShortcutHandler(enabled = keysEnabled && !voiceFull) { shortcut ->
+            ShortcutHandler(enabled = keysEnabled && !fullTranscriptOpen && !voiceFull && !(showToolDetails && !isDesktop)) { shortcut ->
                 when (shortcut) {
                     Shortcut.FocusComposer -> composerShown.also { if (it) composerFocus.requestFocus() }
                     Shortcut.FindInChat -> true.also {
@@ -1100,6 +1513,7 @@ internal fun ChatView(
                     }
                     // Esc stops the reply, as its Stop does; with none running it leaves an edit.
                     Shortcut.Escape -> when {
+                        onCloseReplyThread != null -> false
                         findOpen -> true.also {
                             findOpen = false
                             findClosed++
@@ -1136,25 +1550,14 @@ internal fun ChatView(
             }
             // A new loader each time the link comes back, so cards that failed offline try again; good ones come from the cache.
             val linkPreviewLoader = remember<suspend (String) -> LinkPreview?>(actions, connected) { { url -> actions.loadLinkPreview(url) } }
-            val commentHost = remember(comments, actions, composerShown) {
-                if (!composerShown) return@remember null
-                object : CommentHost {
-                    override fun onSelection(action: SelectionAction, source: CommentSource, anchor: SelectionAnchor) {
-                        when (action) {
-                            SelectionAction.Comment -> focusComment = actions.addComment(source, anchor)
-                            SelectionAction.Explain -> actions.explain(source, anchor)
-                            SelectionAction.AskAside -> {
-                                actions.askAside(source, anchor)
-                                composerFocus.requestFocus()
-                            }
-                        }
-                    }
-
-                    override fun highlights(messageKey: String) =
-                        comments.filter { it.source.messageKey == messageKey }.flatMap { it.highlights }
-                }
-            }
-            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { paneHeight = it.height; paneWidth = it.width }) {
+            val keyboard = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+            var galleryPaneHeight by remember { mutableIntStateOf(0) }
+            Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged {
+                paneHeight = it.height
+                paneWidth = it.width
+                // Sample both in the same layout pass, including when returning with the keyboard open.
+                galleryPaneHeight = it.height + keyboard.getBottom(density)
+            }) {
                 Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
                     if (wallpaper != null) {
                         // Under the transcript in the blur around the jump button and the reconnect banner too.
@@ -1164,40 +1567,47 @@ internal fun ChatView(
                             Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
                         )
                     }
-                    val gatewayCards = LocalAgentScreens.current.gatewayCards.filter {
-                        gatewayScreenOwner != null && it.owner === gatewayScreenOwner && it.call.chat == gatewayScreenChat && it.isCurrent()
-                    }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
+                        val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
-                            LocalMediaLoader provides actions::loadMedia,
+                            LocalGalleryViewport provides viewport,
+                            LocalMediaCache provides mediaCache,
+                            LocalMediaLoader provides mediaLoader,
+                            LocalCachedMedia provides cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                             LocalNotice provides onNotice,
-                            LocalSubagents provides SubagentContext(state.subagents, actions::stopSubagent),
-                            LocalAgentScreenChat provides agentScreenChat,
-                            LocalScreenViews provides LocalAgentScreens.current.let { screens ->
-                                // Worked out again when a tool call changes, not on every token of a reply.
-                                val calls = ScreenViews.calls(state.messages)
-                                // What a card's openness goes by: where the user spoke (or the chat was compacted), and how much followed.
-                                val movedOn = state.messages.mapNotNull { message -> message.key.takeIf { ScreenViews.movesOn(message) } }
-                                val count = state.messages.size
-                                remember(calls, movedOn, count, screens, agentScreenChat) {
-                                    val views = if (isDesktop) {
-                                        screenViews(calls, canShowRunning = { screens.desktopCall(agentScreenChat, it.id) != null })
-                                    } else {
-                                        screenViews(calls, took = { screens.took(agentScreenChat, it) })
-                                    }
-                                    ScreenViews.of(state.messages, views)
-                                }
+                            LocalSubagents provides SubagentContext(
+                                subagents,
+                                onStop = (actions::stopSubagent).takeIf { connected && state.runtimeSessionId != null },
+                            ) { reply, selected ->
+                                toolSelection = null
+                                transcriptPreview = null
+                                onOpenSubagentTranscript()
+                                selectedDelegationReply = reply
+                                selectedSubagentKey = selected
                             },
-                            LocalAgentScreenSend provides onCardAnswer,
+                            *screenProviders,
                             LocalCommentHost provides commentHost,
+                            LocalOpenToolDetails provides { replyKey, toolId ->
+                                closeSubagents()
+                                transcriptPreview = null
+                                onOpenToolDetails()
+                                toolSelection = replyKey to toolId
+                            },
+                            LocalOpenTranscriptPreview provides { selected ->
+                                closeSubagents()
+                                toolSelection = null
+                                onOpenToolDetails()
+                                transcriptPreview = selected
+                            },
                         ) {
                             key(conversationKey) {
                                 Messages(
                                     listed,
+                                    transcript = state.messages,
                                     conversationKey = conversationKey,
                                     savedViewport = savedViewport,
                                     onSaveViewport = onSaveViewport,
@@ -1205,16 +1615,18 @@ internal fun ChatView(
                                     loadingOlder = state.loadingOlder,
                                     savedCopy = state.savedCopyAt != null,
                                     bottomInset = listInset,
-                                    controlsInset = dockInset,
+                                    controlsInsetPx = controlsInsetPx,
                                     controlHaze = controlHaze,
                                     fold = composerFold,
                                     actions = actions,
                                     connected = connected,
                                     // A saved copy may lack what changed since; edits wait for the gateway's transcript.
+                                    canReact = connected && state.replyReactionsSupported,
                                     canChange = state.canChangeChat(connected && state.savedCopyAt == null),
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
+                                    visit = visit,
                                     onReadLatest = onReadLatest,
                                     reading = readAloud.key,
                                     readingPaused = readAloud.paused,
@@ -1222,32 +1634,45 @@ internal fun ChatView(
                                     canReadAloud = hasSpeechPlayback && !voiceOn && !dictation.active,
                                     found = found,
                                     gatewayCards = gatewayCards,
+                                    onOpenReplyThread = onOpenReplyThread,
+                                    replyThreads = state.replyThreads,
+                                    runningThreadReplyKey = runningThreadReplyKey,
+                                    replyThreadCount = state::replyThreadCount,
                                 )
                             }
                         }
-                    } else Box(
-                        Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
-                            .padding(bottom = if (isDesktop) greetingInset else dockInset),
-                    ) {
-                        when {
-                            !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
-                            state.historyError != null ->
-                                EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
-                                    Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
-                                }
-                            else -> Greeting(
-                                onAttach = onAttach,
-                                onDictate = onDictate,
-                                onVoiceChat = onVoiceChat,
-                                connected = connected,
-                                dictation = dictation,
-                                canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
-                                place = place,
-                                profile = profile,
-                                places = places,
-                                cwd = cwd,
-                                overComposer = centred,
-                            )
+                    } else {
+                        val emptyBottomInset = with(density) {
+                            if (isDesktop) {
+                                (paneHeight - lerp(restingTopPx(), (paneHeight - dockHeightState.intValue).toFloat(), toFoot)).coerceAtLeast(0f).toDp()
+                            } else {
+                                dockHeightState.intValue.toDp()
+                            }
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopCenter).widthIn(max = READING_WIDTH).fillMaxSize()
+                                .padding(bottom = emptyBottomInset),
+                        ) {
+                            when {
+                                !state.historyLoaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
+                                state.historyError != null ->
+                                    EmptyState(Lucide.CloudOff, stringResource(Res.string.chat_history_failed), state.historyError.orEmpty(), error = true) {
+                                        Button(stringResource(Res.string.chat_try_again), onClick = actions::retry, variant = ButtonVariant.Secondary, leadingIcon = Lucide.RefreshCw)
+                                    }
+                                else -> Greeting(
+                                    onAttach = onAttach,
+                                    onDictate = onDictate,
+                                    onVoiceChat = onVoiceChat,
+                                    connected = connected,
+                                    dictation = dictation,
+                                    canAttach = attachments.size < OutgoingAttachment.MAX_COUNT,
+                                    place = place,
+                                    profile = profile,
+                                    places = places,
+                                    cwd = cwd,
+                                    overComposer = centred,
+                                )
+                            }
                         }
                     }
                 }
@@ -1302,10 +1727,10 @@ internal fun ChatView(
                 }
                 Column(
                     Modifier
-                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTop.roundToInt()) } else Modifier.align(Alignment.BottomCenter))
+                        .then(if (isDesktop) Modifier.align(Alignment.TopCenter).offset { IntOffset(0, dockTopPx().roundToInt()) } else Modifier.align(Alignment.BottomCenter))
                         .widthIn(max = READING_WIDTH)
                         .fillMaxWidth()
-                        .onSizeChanged { dockHeight = it.height },
+                        .onSizeChanged { dockHeightState.intValue = it.height },
                 ) {
                     Dock(
                         hazeState = hazeState,
@@ -1336,10 +1761,10 @@ internal fun ChatView(
                         onCommentFocused = { focusComment = null },
                         composerFocus = composerFocus,
                         composerFold = composerFold,
-                        onComposerShrink = { composerShrink = it },
+                        onComposerShrink = { composerShrinkState.intValue = it },
                         composerShown = composerShown,
-                        onSlashListHeight = { slashListHeight = it },
-                        onReferenceListsHeight = { referenceListsHeight = it },
+                        onSlashListHeight = { slashListHeightState.intValue = it },
+                        onReferenceListsHeight = { referenceListsHeightState.intValue = it },
                         onOpenModels = onOpenModels,
                         onAttach = onAttach,
                         onDictate = onDictate,
@@ -1358,11 +1783,16 @@ internal fun ChatView(
                         state = rememberPetState(state),
                         onClick = onOpenPets,
                         // On the desktop the composer may be held up in the middle; the pet sits on it there too.
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(
-                            // At the composer's end, which keeps to the reading width in a wide window.
-                            end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
-                            bottom = ((if (isDesktop) with(LocalDensity.current) { (paneHeight - dockTop).toDp() } else dockInset) - 6.dp).coerceAtLeast(0.dp),
-                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(
+                                // At the composer's end, which keeps to the reading width in a wide window.
+                                end = 28.dp + with(LocalDensity.current) { ((paneWidth.toDp() - READING_WIDTH) / 2).coerceAtLeast(0.dp) },
+                            )
+                            .offset {
+                                val edge = if (isDesktop) (paneHeight - dockTopPx()).roundToInt() else dockHeightState.intValue
+                                IntOffset(0, -(edge - 6.dp.roundToPx()).coerceAtLeast(0))
+                            },
                     )
                 }
             }
@@ -1440,6 +1870,28 @@ private fun ComposerBackdrop(hazeState: HazeState?, content: @Composable ColumnS
     }
 }
 
+@Composable
+internal fun ColumnScope.RunningTaskCard(state: ChatState, connected: Boolean, actions: ChatActions) {
+    // One place says what's happening: the current action, with the status text and plan folded beneath.
+    AnimatedVisibility(
+        visible = state.running,
+        enter = expandVertically(tween(440), Alignment.Bottom) + fadeIn(tween(300)),
+        exit = shrinkVertically(tween(350), Alignment.Bottom) + fadeOut(tween(220)),
+    ) {
+        ProgressPanel(
+            step = currentStep(state),
+            status = state.status,
+            tool = state.runningTool(),
+            todos = state.livePlan(),
+            turnKey = runningTurnKey(state),
+            turnStartedAtMillis = state.turnStartedAtMillis,
+            onStop = actions::interrupt,
+            // Not once it's over: the card fades out with the turn already ended.
+            canStop = connected && state.running,
+        )
+    }
+}
+
 /** What floats at the bottom of the chat: banners, the live status, and the composer or the agent's question. */
 @Composable
 private fun ColumnScope.Dock(
@@ -1495,6 +1947,10 @@ private fun ColumnScope.Dock(
     }
     state.error?.let { Banner(it, actionLabel = null, onAction = actions::dismissError) }
     state.notices.forEach { notice -> key(notice.key) { NoticeBanner(notice, actions::dismissNotice) } }
+    // Send again submits the same composer. Keep the callback scoped to its presence in the dock.
+    val hideKeyboard = if (composerShown) {
+        hideKeyboardOnSend { composerFold.typing && actions.composer.text.isEmpty() }
+    } else ({})
     // Turned away, not failed: the prompt is back in the composer, ready to go again. Once the composer is
     // emptied there's nothing to send, so the banner can only be closed.
     state.refused?.let { refused ->
@@ -1502,7 +1958,7 @@ private fun ColumnScope.Dock(
         Banner(
             "${refused.title}. ${refused.detail}",
             actionLabel = stringResource(Res.string.chat_send_again).takeIf { canResend },
-            onAction = { if (canResend) actions.send(null) else actions.dismissError() },
+            onAction = { if (canResend) actions.send(hideKeyboard = hideKeyboard) else actions.dismissError() },
             icon = if (refused == SessionRefusal.OpenElsewhere) Lucide.MonitorSmartphone else Lucide.Hourglass,
         )
     }
@@ -1541,23 +1997,10 @@ private fun ColumnScope.Dock(
     // One solid backing from the reconnect banner down to the composer, so no transcript shows between the panels.
     ComposerBackdrop(opaqueHaze) {
         reconnectBanner?.invoke()
-        // One place says what's happening: the current action, with the status text and plan folded beneath.
-        AnimatedVisibility(visible = state.running, enter = fadeIn(), exit = fadeOut()) {
-            ProgressPanel(
-                step = currentStep(state),
-                status = state.status,
-                tool = state.runningTool(),
-                todos = state.livePlan(),
-                turnKey = runningTurnKey(state),
-                turnStartedAtMillis = state.turnStartedAtMillis,
-                onStop = actions::interrupt,
-                // Not once it's over: the card fades out with the turn already ended.
-                canStop = connected && state.running,
-            )
-        }
-        if (!state.running) TodoPanel(state.todos, live = state.todosLive, hazeState = panelHaze)
+        RunningTaskCard(state, connected, actions)
+        if (!state.running) TodoPanel(state.todos.takeUnless { state.planDismissed }, state.todosLive, panelHaze, actions::dismissPlan)
         // The chat's automation sits here whether or not a turn runs: the goal works on its own between turns.
-        SessionControlStrip(state.control, panelHaze, onOpen = onOpenControl)
+        SessionControlStrip(state.control.takeUnless { state.controlDismissed }, panelHaze, onOpenControl, actions::dismissControl)
 
         if (state.inputRequests.isNotEmpty()) {
             // The task's Stop is on the live task card above.
@@ -1654,6 +2097,7 @@ private fun ColumnScope.Dock(
                 onCommentFocused = onCommentFocused,
                 focus = composerFocus,
                 fold = composerFold,
+                hideKeyboard = hideKeyboard,
                 onShrink = onComposerShrink,
                 onOpenModels = onOpenModels,
                 onAttach = onAttach,
@@ -1765,6 +2209,8 @@ internal fun TopBar(
     sessionsBadge: SessionsBadge = SessionsBadge(),
     /** A long press on Sessions: the next chat needing the user. */
     onNextChat: (() -> Unit)? = null,
+    onOpenThreadList: (() -> Unit)? = null,
+    unreadThreads: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 8.dp),
@@ -1804,6 +2250,10 @@ internal fun TopBar(
             if (trailing != null) {
                 trailing()
             } else {
+                if (onOpenThreadList != null) Box {
+                    BarButton(Lucide.MessageSquare, stringResource(Res.string.sessions_section_threads), onOpenThreadList)
+                    if (unreadThreads) ThreadDot(Modifier.align(Alignment.TopEnd).padding(3.dp))
+                }
                 BarButton(Lucide.SquarePen, stringResource(Res.string.chat_new_chat), onClick = { onNewChat?.invoke() }, enabled = onNewChat != null, keys = "Ctrl+N")
                 // A plain holder: only the click reads it. The desktop's menu hangs from the button.
                 val menuButton = remember { arrayOfNulls<Rect>(1) }
@@ -1946,7 +2396,7 @@ private const val ACCENT_MARK = "\u0000"
 private const val CENTRED_DOCK_BIAS = 0.2f
 
 /** How wide the conversation and the composer are at most: lines longer than this get hard to read. */
-private val READING_WIDTH = 760.dp
+internal val READING_WIDTH = 760.dp
 
 /** The pointer moving onto a list's row [index] marks it, so the keys and the pointer share one highlight. */
 private fun Modifier.marksOnHover(index: Int, onMark: ((Int) -> Unit)?): Modifier =
@@ -2032,9 +2482,14 @@ internal fun openingPlace(messages: List<ChatMessage>, saved: TranscriptViewport
     else ListPlace(messages.lastIndex.coerceAtLeast(0), LIST_END, pinned = true)
 }
 
+internal fun List<ChatMessage>.lastReplyKey(): String? = lastOrNull {
+    it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
+}?.key
+
 @Composable
-private fun Messages(
+internal fun Messages(
     messages: List<ChatMessage>,
+    transcript: List<ChatMessage>,
     conversationKey: Any?,
     savedViewport: () -> TranscriptViewport?,
     onSaveViewport: ((TranscriptViewport) -> Unit)?,
@@ -2044,20 +2499,25 @@ private fun Messages(
     /** Replaced by current history when the gateway answers; its unread position is provisional. */
     savedCopy: Boolean,
     bottomInset: Dp,
-    /** How high the dock really stands, for what floats just above it. */
-    controlsInset: Dp,
+    /** How high the dock really stands in px, read during placement for what floats just above it. */
+    controlsInsetPx: () -> Int,
     controlHaze: HazeState?,
     /** Folds the composer by how near the reader is to the end. */
     fold: ComposerFold,
     actions: ChatActions,
     connected: Boolean,
     canChange: Boolean,
+    canReact: Boolean,
     editing: String?,
     /** The queued admissions the gateway offers to replace ([ChatState.replaceableAdmissions]). */
     replaceable: Set<String> = emptySet(),
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** What the reader does holds for one visit, also when a better [readUpTo] arrives during it. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
+    /** A thread link can arrive after its answer is already on screen. */
+    unreadAnswer: Long? = null,
     /** The reply being read aloud, by its key. */
     reading: String? = null,
     /** The reply being read is held where it is. */
@@ -2067,16 +2527,19 @@ private fun Messages(
     /** The message Find in chat is on, by its key, marked with an outline. */
     found: String? = null,
     gatewayCards: List<AgentScreens.GatewayCard> = emptyList(),
+    onOpenReplyThread: ((Long) -> Unit)? = null,
+    replyThreads: BotReplyThreads? = null,
+    runningThreadReplyKey: String? = null,
+    replyThreadCount: (Long) -> Int = { 0 },
+    showLiveTools: Boolean = true,
 ) {
     var confirm by remember { mutableStateOf<Pair<MessageChange, String>?>(null) }
-    val lastPrompt = messages.lastOrNull { it is ChatMessage.User }?.key
-    val lastReply = messages.lastOrNull {
-        it is ChatMessage.Assistant && (it.text.isNotBlank() || it.commentary.isNotEmpty())
-    }?.key
+    val lastPrompt = (transcript.lastOrNull { it is ChatMessage.User } as? ChatMessage.User)?.takeUnless { it.hidden }?.key
+    val lastReply = remember(transcript) { transcript.lastReplyKey() }
     val faces = LocalBotFaces.current
     val partners = remember(messages, faces) { messages.map { exchangePartner(it, faces) } }
     // The rewind rules read only the messages; a queued edit, the admissions the gateway can replace too.
-    val chat = remember(messages, replaceable) { ChatState(messages = messages, replaceableAdmissions = replaceable) }
+    val chat = remember(transcript, replaceable) { ChatState(messages = transcript, replaceableAdmissions = replaceable) }
     ConfirmChange(confirm, canChange, lastPrompt, chat, actions, onDismiss = { confirm = null })
     // Edit and branch only show while the chat can change; each asks before it does anything.
     fun ask(change: MessageChange, key: String): (() -> Unit)? = if (canChange) ({ confirm = change to key }) else null
@@ -2103,9 +2566,16 @@ private fun Messages(
     val awayFromBottom by remember { derivedStateOf { listState.layoutInfo.hiddenBelow() > 600 } }
     // Following while the reader sits right at the end; where they drag to decides whether it carries on.
     var pinned by remember { mutableStateOf(opening.pinned) }
-    var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
+    val previews = remember { saved?.previews ?: mutableMapOf() }
+    val showPreviews = LocalAppSettings.current.showLinkPreviews
+    LaunchedEffect(messages, showPreviews) {
+        if (!showPreviews) previews.clear()
+        else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
+    }
+    var readerNavigated by remember(visit) { mutableStateOf(saved?.visit == visit && saved?.readerNavigated == true) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
-    var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
+    var sentThisVisit by remember(visit) { mutableStateOf(false) }
+    var unreadSettled by remember(readUpTo) { mutableStateOf(sentThisVisit || restored(sameCopy = false)?.unreadSettled ?: false) }
     // The opening jump is done; only then may reaching the end mark the chat read. A saved copy giving way to
     // current history looks for the unread line again, so it waits for that too.
     var positioned by remember(readUpTo, savedCopy) {
@@ -2132,7 +2602,7 @@ private fun Messages(
         }
     }
     // The composer folds by how near the end the list stands; scrolling back up lets go of one opened by a tap.
-    DisposableEffect(listState, fold, readUpTo) {
+    DisposableEffect(listState, fold, visit) {
         fold.list = listState
         fold.onNavigate = { readerNavigated = true }
         onDispose {
@@ -2148,7 +2618,7 @@ private fun Messages(
         if (nearTop && olderMessages && !loadingOlder) actions.loadOlder()
     }
     val readBackTravel = with(LocalDensity.current) { READ_BACK_TRAVEL.toPx() }
-    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel) { fold.heldOpen = false } }
+    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel, onScroll = { fold.onNavigate() }) { fold.heldOpen = false } }
     // A prompt just sent here is always shown, wherever the reader was. One sent elsewhere, or a stored one coming
     // in with history, only pulls a reader who hasn't moved.
     // The newest message when the list came back where the reader was: it isn't news, so it pulls no one.
@@ -2157,6 +2627,7 @@ private fun Messages(
         // A fast submit can acknowledge the local prompt before the screen ever draws it pending.
         val sentHere = newest is ChatMessage.User && (newest.pending || newest.key.startsWith("local-"))
         if (sentHere) {
+            sentThisVisit = true
             unreadSettled = true
             positioned = true
         }
@@ -2197,10 +2668,12 @@ private fun Messages(
             readUpTo = readUpTo,
             savedCopy = savedCopy,
             readerNavigated = readerNavigated,
+            visit = visit,
             unreadSettled = unreadSettled,
             positioned = positioned,
             unreadFrom = unreadFrom,
             unreadPagesLoaded = unreadPagesLoaded,
+            previews = previews,
         )
     }
     val saveViewport by rememberUpdatedState(onSaveViewport)
@@ -2247,7 +2720,7 @@ private fun Messages(
     val renderedEnd by rememberUpdatedState(messages.size to newest?.key)
     // Asked again whenever the messages change, not just the tail: a page loaded above, or a row redrawn, can turn
     // down an ask made while the rendered list and the chat's differed for a frame.
-    LaunchedEffect(listState, positioned, onReadLatest != null, messages) {
+    LaunchedEffect(listState, positioned, onReadLatest != null, messages, unreadAnswer) {
         if (!positioned || onReadLatest == null) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -2263,34 +2736,88 @@ private fun Messages(
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(readUpTo) {
-        awaitPointerEventScope {
-            var down: Offset? = null
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull() ?: continue
-                // The wheel, or a drag on the list, seen before children consume it. A tap on a link or an icon
-                // doesn't move the list, so it leaves the jump to the unread line alone.
-                when (event.type) {
-                    PointerEventType.Scroll -> readerNavigated = true
-                    PointerEventType.Press -> down = change.position
-                    PointerEventType.Release -> if (event.changes.none { it.pressed }) down = null
-                    PointerEventType.Move -> if (change.pressed && down?.let { (change.position - it).getDistance() > viewConfiguration.touchSlop } == true) {
-                        readerNavigated = true
-                    }
-                }
-            }
-        }
-    }) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
+        fun anchor(index: Int, growth: Int = 0) {
+            if (listState.isScrollInProgress) return
+            if (pinned) {
+                listState.requestScrollToItem(messages.lastIndex, LIST_END)
+            } else {
+                val next = messages.getOrNull(index + 1)
+                val below = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == next?.key }
+                if (below != null) {
+                    listState.requestScrollToItem(index + 1, -below.offset)
+                } else if (growth > 0) {
+                    // A visible preview can open above the composer without a following prompt to hold.
+                    listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + growth)
+                }
+            }
+        }
+        // History replaces the live row under a different key. Fold from its last visible height
+        // only when the same tool activity is still on screen, never on a fresh history load.
+        val settled = (messages.lastOrNull() as? ChatMessage.Assistant)?.takeIf { it.silentBackground }
+        val fold = if (settled == null) Modifier else key(settled.key) {
+            val start = remember {
+                val live = previousReplyMessages.lastOrNull() as? ChatMessage.Assistant
+                if (live == null || live.silentBackground || live.tools.lastOrNull()?.id != settled.tools.lastOrNull()?.id) null
+                else listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key == live.key }?.size
+            }
+            val progress = if (start == null) null else revealProgress { anchor(messages.lastIndex) }
+            if (start == null || progress == null) Modifier else Modifier.layout { measurable, constraints ->
+                val child = measurable.measure(constraints)
+                layout(child.width, lerp(maxOf(start, child.height), child.height, progress.value)) {
+                    child.placeRelative(0, 0)
+                }
+            }
+        }
+        // Open a new live row at the foot, or a finished reply inserted between visible messages.
+        // Paging, scrolling back and restoring the conversation must not replay an entrance.
+        var openingReplies by remember { mutableStateOf(emptySet<String>()) }
+        val inserted = remember(messages.size) {
+            if (messages.size != previousReplyMessages.size + 1) null else {
+                val last = messages.lastOrNull() as? ChatMessage.Assistant
+                if (pinned && last?.streaming == true && last.text.isBlank() &&
+                    messages.getOrNull(messages.lastIndex - 1)?.key == previousReplyMessages.lastOrNull()?.key
+                ) return@remember last.key
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val next = visible.firstOrNull { messages.getOrNull(it.index)?.key != it.key }
+                val index = next?.index ?: -1
+                val row = messages.getOrNull(index) as? ChatMessage.Assistant
+                row?.key?.takeIf {
+                    !row.streaming && row.text.isNotBlank() && index > visible.first().index &&
+                        messages.getOrNull(index + 1)?.key == next?.key &&
+                        previousReplyMessages.none { it.key == row.key }
+                }
+            }
+        }
+        // A new turn or another insertion must not cut an opening short.
+        val opening = if (inserted == null) openingReplies else openingReplies + inserted
+        val reveals = mutableMapOf<String, State<Float>>()
+        for (id in opening) key(id) {
+            val progress = revealProgress {
+                // Anchor below the last opening even when the newer insertion came first in the list.
+                listState.layoutInfo.visibleItemsInfo.lastOrNull { it.key in opening }?.let { anchor(it.index) }
+            }
+            if (progress != null) reveals[id] = progress
+        }
+        SideEffect {
+            // The previous frame may have requested the following prompt at its old index.
+            if (inserted in reveals && inserted !in openingReplies && openingReplies.isNotEmpty()) {
+                anchor(messages.indexOfLast { it.key in reveals })
+            }
+            openingReplies = reveals.keys
+        }
+        val gap = if (isDesktop) 16.dp else 20.dp
+        val inlineBudget = transcriptInlineBudget(maxHeight - bottomInset)
+        val contentWidth = (maxWidth - side * 2).coerceAtLeast(0.dp)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
                 .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(if (isDesktop) 16.dp else 20.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
             // By kind, so a row scrolled off is reused for one of its own sort rather than rebuilt (a reply for a reply).
             itemsIndexed(messages, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { index, message ->
@@ -2302,7 +2829,14 @@ private fun Messages(
                 val linkedBelow = partner != null && partners.getOrNull(index + 1) == partner &&
                     messages.getOrNull(index + 1)?.key != unreadLine
                 val rail = partner?.let { name -> faces.find(name)?.let { Color(0xFF000000 or botLook(it).color.toLong()) } }
-                Column {
+                val threadRow = message.replyThreadRowId(replyThreads)?.takeIf { onOpenReplyThread != null }
+                val threadCount = threadRow?.let(replyThreadCount) ?: 0
+                val openThread: (() -> Unit)? = threadRow?.let { row -> { onOpenReplyThread?.invoke(row) } }
+                // During insertion the gap opens with the row. Keep the list's normal spacing
+                // for scrolling, so a large wheel movement keeps the same item boundaries.
+                val entrance = replyReveal(0, reveals[message.key], outer = true)
+                val row = if (reveals.isNotEmpty() && index < messages.lastIndex) entrance.padding(bottom = gap) else entrance
+                Column(if (message === settled) row.then(fold) else row) {
                     // The line marking where the new messages start sits on top of the first of them.
                     if (divided) UnreadDivider(Modifier.padding(bottom = 20.dp))
                     // Drawn just outside the message, so marking it doesn't move a line of it.
@@ -2359,33 +2893,55 @@ private fun Messages(
                             }.takeIf { editing != message.key },
                             onBranch = ask(MessageChange.Branch, message.key).takeIf { !message.pending && message.check == null },
                             editing = editing == message.key,
+                            onOpenReplyThread = openThread,
+                            threadCount = threadCount,
                         )
-                        is ChatMessage.Assistant -> {
+                        is ChatMessage.Assistant -> if (runningThreadReplyKey == message.key) {
+                            if (LocalAppSettings.current.showToolActivity) {
+                                LiveSteps(message.tools.filter { it.name != MESSAGE_AGENT_TOOL }, message.key)
+                            }
+                        } else CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
                             val reply = @Composable {
                                 AssistantReply(
                                     message,
+                                    onOpenReplyThread = openThread,
+                                    threadCount = threadCount,
                                     onBranch = ask(MessageChange.Branch, message.key),
                                     onRegenerate = chat.regenerateTarget(message.key)?.let { prompt ->
                                         rewind(MessageChange.Regenerate, prompt.key, message.key) { actions.regenerate(message.key) }
                                     },
                                     last = message.key == lastReply,
+                                    galleryAtEnd = index == messages.lastIndex,
+                                    previews = previews,
+                                    following = { pinned },
+                                    onPreviewFrame = { anchor(index, it) },
+                                    onRevealFrame = { anchor(index) },
                                     unservable = unservable,
                                     reading = message.key == reading,
                                     readingPaused = readingPaused,
                                     onReadAloud = if (canReadAloud) ({ text -> actions.readAloud(message.key, text) }) else null,
                                     onStopReading = actions::stopReading,
-                                    onReact = if (connected && chat.replyReactionsSupported) {
+                                    onReact = if (canReact) {
                                         { reaction -> actions.reactToReply(message.key, reaction) }
                                     } else null,
                                     onPauseReading = actions::pauseReading,
                                     onResumeReading = actions::resumeReading,
+                                    showLiveTools = showLiveTools,
                                 )
                             }
                             // An answer to another bot's message folds under it; never while it's still being written.
                             val to = message.repliedTo
                             if (to != null && !message.streaming) RepliedToFold(to, message.text, reply) else reply()
                         }
-                        is ChatMessage.Event -> TranscriptEventRow(message.event)
+                        is ChatMessage.Event -> CompositionLocalProvider(
+                            LocalTranscriptInlineBudget provides inlineBudget,
+                            LocalTranscriptContentWidth provides contentWidth,
+                        ) {
+                            TranscriptEventRow(message.event)
+                        }
                         is ChatMessage.Command -> CommandOutput(message) { actions.dismissSideCard(message) }
                         is ChatMessage.Notice -> NoticeLine(message)
                     }
@@ -2402,7 +2958,7 @@ private fun Messages(
         VerticalScrollbar(
             listState,
             Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(top = windowControlsHeight() + 4.dp, bottom = bottomInset + 4.dp, end = 2.dp)
-                .pointerInput(readUpTo) {
+                .pointerInput(visit) {
                     awaitPointerEventScope {
                         while (true) {
                             if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) readerNavigated = true
@@ -2410,12 +2966,16 @@ private fun Messages(
                     }
                 },
         )
+        val reduceMotion = !isDesktop && scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
         AnimatedVisibility(
             visible = awayFromBottom,
-            enter = fadeIn() + scaleIn(),
-            exit = fadeOut() + scaleOut(),
+            enter = if (reduceMotion) EnterTransition.None else fadeIn() + scaleIn(),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut() + scaleOut(),
             modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp + controlsInset - if (controlHaze != null) TranscriptControlRim else 0.dp),
+                .offset {
+                    val bottomPx = (12.dp.roundToPx() + controlsInsetPx() - if (controlHaze != null) TranscriptControlRim.roundToPx() else 0).coerceAtLeast(0)
+                    IntOffset(0, -bottomPx)
+                },
         ) {
             val shape = RoundedCornerShape(Theme[radii][radiusMedium])
             // A pointer-sized button on the desktop, named on a rest over it.
@@ -2426,7 +2986,13 @@ private fun Messages(
                     onClick = {
                         readerNavigated = true
                         scope.launch {
-                            listState.animateToEnd()
+                            if (reduceMotion) {
+                                val last = listState.layoutInfo.totalItemsCount - 1
+                                if (last < 0) return@launch
+                                listState.scrollToItem(last, LIST_END)
+                            } else {
+                                listState.animateToEnd()
+                            }
                             pinned = true
                         }
                     },
@@ -2437,7 +3003,7 @@ private fun Messages(
                         .clip(shape)
                         .background(if (newBelow) Theme[colors][accent] else Theme[colors][surfaceElevated])
                         .border(1.dp, if (newBelow) Theme[colors][accent] else Theme[colors][strokeStrong], shape)
-                        .animateContentSize(),
+                        .then(if (reduceMotion) Modifier else Modifier.animateContentSize()),
                     indication = rememberHoverIndication(Theme[colors][textColor]),
                 ) {
                     // Says "New reply" when something arrived below, not only by the arrow.
@@ -2507,10 +3073,16 @@ internal fun foldFor(hiddenBelow: Int, range: Float): Float =
  * messages, by a drag or the fling after it, calls [onReadBack]. Any move towards the end starts the count over,
  * and the list's own following never counts, as it doesn't pass through nested scrolling.
  */
-internal class ReadBackDetector(private val travel: Float, private val onReadBack: () -> Unit) : NestedScrollConnection {
+internal class ReadBackDetector(
+    private val travel: Float,
+    private val onScroll: () -> Unit = {},
+    private val onReadBack: () -> Unit,
+) : NestedScrollConnection {
     private var moved = 0f
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        // A wheel tick or drag against the end must leave the pending unread jump intact.
+        if (consumed.y != 0f) onScroll()
         // A positive delta pulls the content down, bringing older messages into view.
         moved = if (consumed.y > 0f) moved + consumed.y else 0f
         if (moved >= travel) {
@@ -2598,7 +3170,7 @@ internal fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>,
 }
 
 /**
- * True when this list differs from [previous] only because one or more finished side-task cards were dismissed,
+ * True when this list differs from [previous] only because one or more finished command cards were dismissed,
  * with no new prompt, reply or command text arriving in the same update.
  */
 internal fun List<ChatMessage>.onlyDismissedSideCardsFrom(previous: List<ChatMessage>): Boolean {
@@ -2795,7 +3367,15 @@ internal fun UserBubble(
     onBranch: (() -> Unit)?,
     /** It's in the composer being edited. */
     editing: Boolean,
+    onOpenReplyThread: (() -> Unit)? = null,
+    threadCount: Int = 0,
 ) {
+    if (message.hidden) {
+        message.check?.let {
+            UnsettledActions(it, message.key, actions, connected, allowEdit = false, reaction = ReplyReaction.fromPrompt(message.text))
+        }
+        return
+    }
     val shape = userBubbleShape()
     val clipboard = LocalClipboard.current
     val haptics = LocalHapticFeedback.current
@@ -2804,7 +3384,7 @@ internal fun UserBubble(
     var contextMenuOpen by remember { mutableStateOf(false) }
     val selection = remember { SelectionProbe() }
     // A prompt in doubt always has one: its Edit is there.
-    val hasMenu = message.text.isNotBlank() || onEdit != null || onBranch != null || message.check == SendCheck.Unknown
+    val hasMenu = onOpenReplyThread != null || message.text.isNotBlank() || onEdit != null || onBranch != null || message.check == SendCheck.Unknown
     val review = remember(message.text) { parseReview(message.text) }
     val commentHost = LocalCommentHost.current
     val hover = remember { MutableInteractionSource() }
@@ -2822,8 +3402,11 @@ internal fun UserBubble(
             val commentLabel = stringResource(Res.string.chat_select_comment)
             val plainEditLabel = stringResource(Res.string.chat_edit)
             val branchLabel = stringResource(Res.string.chat_branch_here)
+            val threadLabel = if (threadCount > 0) stringResource(Res.string.chat_view_thread_button, threadCount)
+                else stringResource(Res.string.chat_reply_in_thread)
             val menuItems = {
                 listOfNotNull(
+                    onOpenReplyThread?.let { RowMenuItem(threadLabel, Lucide.MessageSquare, run = it) },
                     RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(message.text)) } }
                         .takeIf { message.text.isNotBlank() },
                     // From here the comment is on all of the prompt; a desktop selection's menu comments on part of it.
@@ -2892,7 +3475,7 @@ internal fun UserBubble(
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
+                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments, message.key)
                             when {
                                 review != null -> SentReviewContent(review, onBubble)
                                 // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
@@ -2975,7 +3558,7 @@ internal fun bubbleGlow(color: Color) = Shadow(radius = 18.dp, color = color.cop
 private fun DeliveryMark(check: SendCheck) {
     val (icon, tint, soft) = when (check) {
         SendCheck.NotReceived -> Triple(Lucide.CircleAlert, danger, dangerSoft)
-        SendCheck.Unknown, SendCheck.Checking -> Triple(Lucide.Clock, warning, warningSoft)
+        SendCheck.Unknown, SendCheck.UnconfirmedThread, SendCheck.Checking -> Triple(Lucide.Clock, warning, warningSoft)
     }
     Box(Modifier.size(22.dp).background(Theme[colors][soft], CircleShape), contentAlignment = Alignment.Center) {
         UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][tint], modifier = Modifier.size(13.dp))
@@ -2985,7 +3568,7 @@ private fun DeliveryMark(check: SendCheck) {
 /** What's said under a prompt whose delivery is in doubt. */
 internal fun deliveryLabel(check: SendCheck): StringResource = when (check) {
     SendCheck.Checking -> Res.string.chat_delivery_checking
-    SendCheck.Unknown -> Res.string.chat_delivery_unknown
+    SendCheck.Unknown, SendCheck.UnconfirmedThread -> Res.string.chat_delivery_unknown
     SendCheck.NotReceived -> Res.string.chat_delivery_not_received
 }
 
@@ -2995,12 +3578,20 @@ internal fun deliveryLabel(check: SendCheck): StringResource = when (check) {
  * Resend first warns it could run twice.
  */
 @Composable
-private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions, connected: Boolean) {
+private fun UnsettledActions(
+    check: SendCheck,
+    key: String,
+    actions: ChatActions,
+    connected: Boolean,
+    allowEdit: Boolean = true,
+    reaction: ReplyReaction? = null,
+) {
     var confirmResend by remember(key) { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        reaction?.let { Text(it.label(), style = Theme[typography][caption], color = Theme[colors][textTertiary]) }
         Text(
             stringResource(deliveryLabel(check)),
             style = Theme[typography][caption],
@@ -3013,10 +3604,18 @@ private fun UnsettledActions(check: SendCheck, key: String, actions: ChatActions
                 DeliveryChip(stringResource(Res.string.common_check), Lucide.SearchCheck, description = stringResource(Res.string.chat_check_delivery), onClick = { actions.checkDelivery(key) })
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { confirmResend = true })
             }
+            SendCheck.UnconfirmedThread -> {
+                DeliveryChip(stringResource(Res.string.chat_dismiss), Lucide.X, onClick = { actions.dismissUnconfirmedSend(key) })
+            }
             SendCheck.NotReceived -> {
                 DeliveryChip(stringResource(Res.string.chat_resend), Lucide.RotateCw, enabled = connected, onClick = { actions.resend(key) })
-                DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                if (allowEdit) {
+                    DeliveryChip(stringResource(Res.string.chat_edit), Lucide.Pencil, onClick = { actions.editMessage(key) })
+                }
             }
+        }
+        if (!allowEdit && check != SendCheck.Checking) {
+            DeliveryChip(stringResource(Res.string.common_remove), Lucide.X, onClick = { actions.dismissReactionFollowUp(key) })
         }
     }
     Dialog(
@@ -3140,6 +3739,174 @@ private fun ConfirmChange(
     )
 }
 
+private val ReplyGap = 10.dp
+
+private class ReplyGrowth(
+    val row: Modifier = Modifier,
+    val paragraph: Modifier = Modifier,
+    val followingMedia: Modifier = Modifier,
+)
+
+/** Only a completed reply gaining text should move. Streaming, restored and recycled rows open normally. */
+@Composable
+private fun lateParagraph(text: String, streaming: Boolean, onFrame: () -> Unit): ReplyGrowth {
+    if (streaming) return ReplyGrowth()
+    var previous by remember { mutableStateOf(text) }
+    var textHeight by remember { mutableIntStateOf(0) }
+    var emptyHeight by remember { mutableIntStateOf(0) }
+    val start = remember(text) {
+        if (text.length > previous.length && text.startsWith(previous)) {
+            if (previous.isBlank()) 0.takeIf { emptyHeight > 0 } else textHeight.takeIf { it > 0 }
+        } else null
+    }
+    SideEffect { previous = text }
+    if (text.isBlank()) return ReplyGrowth(row = Modifier.onSizeChanged { emptyHeight = it.height })
+
+    // Open the text itself so the existing picture and actions stay visible. A first caption
+    // also adds spacing and reply controls, so bring those in on the same clock.
+    val progress = if (start == null) null else key(text) { revealProgress { onFrame() } }
+    val measured = Modifier.onSizeChanged { textHeight = it.height }
+    if (progress == null || start == null) return ReplyGrowth(paragraph = measured)
+    val paragraph = measured.then(replyReveal(start, progress))
+    if (start > 0) return ReplyGrowth(paragraph = paragraph)
+
+    // The paragraph already reports its animated height. Only interpolate the remaining growth.
+    val row = replyReveal(emptyHeight, progress) { textHeight }
+    val followingMedia = Modifier.offset {
+        IntOffset(0, -lerp(ReplyGap.roundToPx(), 0, progress.value))
+    }
+    return ReplyGrowth(row, paragraph, followingMedia)
+}
+
+@Composable
+internal fun revealProgress(onFrame: (Float) -> Unit): State<Float>? {
+    val progress = remember { Animatable(0f) }
+    val anchor by rememberUpdatedState(onFrame)
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, tween(440)) { anchor(value) }
+    }
+    val finished by remember { derivedStateOf { progress.value == 1f } }
+    return if (finished) null else progress.asState()
+}
+
+internal fun replyReveal(
+    start: Int,
+    progress: State<Float>?,
+    outer: Boolean = false,
+    fromBottom: Boolean = false,
+    revealed: () -> Int = { 0 },
+): Modifier {
+    if (progress == null) return Modifier
+    // The exchange rail and search outline extend into the side margins.
+    val clip = if (!outer) Modifier.clipToBounds() else Modifier.drawWithContent {
+        val margin = 16.dp.toPx()
+        clipRect(left = -margin, right = size.width + margin) { this@drawWithContent.drawContent() }
+    }
+    return clip.layout { measurable, constraints ->
+        val child = measurable.measure(constraints)
+        val visible = lerp((start + revealed()).coerceAtMost(child.height), child.height, progress.value)
+        layout(child.width, visible) {
+            child.placeRelativeWithLayer(0, if (fromBottom) visible - child.height else 0) {
+                if (start == 0) alpha = progress.value
+            }
+        }
+    }
+}
+
+private val ToolActivity.eligiblePluginResult: PluginResultRef?
+    get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
+
+/**
+ * Tracks a reply's media cache scope so unrelated tool completions during streaming do not trigger
+ * repeated re-downloads, while same-turn re-deliveries and turn completion after tools still pick
+ * up overwritten gateway images. Once settled, the scope is deterministic for remount cache hits.
+ */
+internal class ReplyMediaScopeTracker(private val messageKey: String) {
+    private var liveTools = -1
+    private var liveMentions = 0
+
+    fun scopeFor(streaming: Boolean, hasGatewayImage: Boolean, mentions: Int, completedTools: Int): String {
+        val revision = if (!hasGatewayImage) {
+            0
+        } else if (streaming) {
+            if (liveTools < 0) {
+                liveTools = completedTools
+                liveMentions = mentions
+            } else if (mentions > liveMentions) {
+                liveMentions = mentions
+                if (completedTools > liveTools) liveTools = completedTools
+            }
+            liveTools
+        } else {
+            completedTools
+        }
+        return if (revision == 0) messageKey else "$messageKey#$revision"
+    }
+}
+
+private fun gatewayMediaDeliveryCount(text: String, media: List<ReplyMedia>): Int {
+    val sources = media.filter { it.isImage && it.onGateway && !it.generated }
+    if (sources.isEmpty()) return 0
+    return sources.sumOf { item ->
+        countSubstring(text, "MEDIA:${item.source}") + countMarkdownSource(text, item.source)
+    }
+}
+
+private fun countMarkdownSource(text: String, source: String): Int {
+    if (source.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(source)
+    while (index >= 0) {
+        var before = index - 1
+        if (before >= 0 && text[before] == '<') before--
+        while (before >= 0 && (text[before] == ' ' || text[before] == '\t')) before--
+        val after = index + source.length
+        val endOk = after < text.length &&
+            (text[after] == ')' || text[after] == '>' || text[after] == ' ' || text[after] == '\t')
+        if (before >= 1 && text[before] == '(' && text[before - 1] == ']' && endOk) count++
+        index = text.indexOf(source, after)
+    }
+    return count
+}
+
+private fun countSubstring(text: String, needle: String): Int {
+    if (needle.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(needle)
+    while (index >= 0) {
+        count++
+        index = text.indexOf(needle, index + needle.length)
+    }
+    return count
+}
+
+@Composable
+private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
+    if (ref in session.dismissed) return
+    val row = remember { Any() }
+    DisposableEffect(session, ref) {
+        session.attach(ref, tool, row)
+        onDispose { session.detach(ref, row) }
+    }
+    val entry = session.visible[ref] ?: return
+    if (entry.rows.isNotEmpty() && entry.rows.first() !== row) return
+    val snapshot = entry.snapshot ?: return
+    if (snapshot.text.isBlank() && snapshot.media.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(snapshot.owner, style = Theme[typography][caption], color = Theme[colors][textTertiary], modifier = Modifier.weight(1f))
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = { session.dismissed.add(ref) })
+        }
+        // Literal text cannot open a widget or ask the gateway for a file.
+        if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(
+            snapshot.media,
+            imageState = entry.gallery,
+            mediaScope = "${ref.tool}:${ref.id}:${snapshot.revision}",
+        )
+    }
+}
+
 @Composable
 internal fun AssistantReply(
     message: ChatMessage.Assistant,
@@ -3161,19 +3928,35 @@ internal fun AssistantReply(
     onReact: ((ReplyReaction) -> Unit)? = null,
     onPauseReading: () -> Unit = {},
     onResumeReading: () -> Unit = {},
+    onOpenReplyThread: (() -> Unit)? = null,
+    threadCount: Int = 0,
+    showLiveTools: Boolean = true,
+    galleryAtEnd: Boolean = last,
+    previews: MutableMap<String, ReplyPreviews>? = null,
+    following: () -> Boolean = { last },
+    onPreviewFrame: (Int) -> Unit = {},
+    onRevealFrame: () -> Unit = {},
 ) {
     val settings = LocalAppSettings.current
     val showReasoning = settings.showReasoning && message.reasoning.isNotBlank()
     // Messages to other bots get their own line below, so they aren't listed again among the tools.
     val listedTools = message.tools.filter { it.name != MESSAGE_AGENT_TOOL }
-    val showTools = settings.showToolActivity && listedTools.isNotEmpty()
+    val showTools = settings.showToolActivity && listedTools.isNotEmpty() && (!message.streaming || showLiveTools)
+    val routine = message.silentRoutine?.event as? TranscriptEvent.Routine
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
-    val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
-    val (text, media) = remember(message.text, generated, unservable) { extractReplyMedia(message.text, generated + unservable) }
-    val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
+    val visibleText = if (message.streaming && TranscriptRows.mayBeSilence(message.text)) "" else message.text
+    val (text, media, generatedMedia) = remember(visibleText, message.tools, unservable) { message.copy(text = visibleText).replyMedia(unservable) }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
+    val scopeTracker = remember(message.key) { ReplyMediaScopeTracker(message.key) }
+    val completedTools = message.tools.count { it.completed }
+    val hasGatewayImage = remember(media) { media.any { it.isImage && it.onGateway && !it.generated } }
+    val mediaMentions = remember(visibleText, hasGatewayImage, media) {
+        if (hasGatewayImage) gatewayMediaDeliveryCount(visibleText, media) else 0
+    }
+    val mediaScope = scopeTracker.scopeFor(message.streaming, hasGatewayImage, mediaMentions, completedTools)
+    val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     // A desktop's right-click on a reply offers what its icons do, as a prompt's does; with part of it selected,
@@ -3196,9 +3979,15 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
+    val threadAction = onOpenReplyThread?.let {
+        val label = if (threadCount > 0) stringResource(Res.string.chat_view_reply_thread, threadCount)
+            else stringResource(Res.string.chat_reply_in_thread)
+        RowMenuItem(label, Lucide.MessageSquare, run = it)
+    }
     if (canMenu) {
         RowContextMenu(contextMenuOpen, onDismiss = { contextMenuOpen = false }) {
             listOfNotNull(
+                threadAction,
                 RowMenuItem(copyLabel, Lucide.Copy) { scope.launch { clipboard.setClipEntry(plainTextClipEntry(copyText)) } },
                 onRegenerate?.takeIf { actionable }?.let { RowMenuItem(regenerateLabel, Lucide.RefreshCw, run = it) },
                 onBranch?.takeIf { actionable }?.let { RowMenuItem(branchLabel, Lucide.GitBranch, run = it) },
@@ -3209,23 +3998,48 @@ internal fun AssistantReply(
             )
         }
     }
+    val growth = lateParagraph(text, message.streaming, onRevealFrame)
+    // Start at the header so the first tool opens as gently as subsequent steps.
+    val liveSteps = remember(message.key) { message.streaming }
+    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generatedMedia.isEmpty())
     Column(
         Modifier.fillMaxWidth()
+            .then(if (easeTools) Modifier.animateContentSize(tween(320)) else Modifier)
+            .then(growth.row)
             .then(if (isDesktop) Modifier.hoverable(hover) else Modifier)
             .then(if (canMenu) Modifier.onSecondaryPress(unless = { selection.hasSelection }) { contextMenuOpen = true } else Modifier),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(ReplyGap),
     ) {
-        ReplyHeader(message.timestamp.takeUnless { message.streaming })
+        if (!message.silentBackground) ReplyHeader(message.timestamp.takeUnless { message.streaming })
         // What's happening now is said once, above the composer; the reply keeps only what it's made of.
-        if (showReasoning) Reasoning(message.reasoning, message.streaming)
+        if (showReasoning && (!showTools || message.streaming || routine == null)) {
+            val openReasoning = LocalOpenThreadReasoning.current
+            Reasoning(message.reasoning, message.streaming, message.key, onOpen = openReasoning?.let { open -> { open(message.key) } })
+        }
         message.commentary.forEach { update ->
             MarkdownText(remember(update) { linkFileUris(update) })
         }
-        // While the turn runs its finished steps are listed as they land; once it ends they fold into the pill.
-        if (showTools) if (message.streaming) LiveSteps(listedTools, message.key) else Tools(listedTools, message.key)
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState)
+        // While the turn runs its finished steps are listed as they land; once it ends they fold into the timeline.
+        if (showTools) {
+            if (message.streaming) LiveSteps(listedTools, message.key)
+            else Tools(
+                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                reasoning = message.reasoning.takeIf { routine != null && showReasoning },
+            )
+        }
+        LocalResultSession.current?.let { session ->
+            message.tools.forEach { tool ->
+                tool.eligiblePluginResult?.let { ref ->
+                    key(session, tool.id, ref) { PluginResultView(session, tool, ref) }
+                }
+            }
+        }
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(
+            generatedMedia, gallery, imageState = imageState,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal,
+        )
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
-        message.tools.filter { it.name == "delegate_task" }.forEach { DelegationCard(it) }
+        DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
         message.tools.filter { it.name == MESSAGE_AGENT_TOOL }.forEach { MessagedLine(it) }
         if (text.isNotBlank()) {
@@ -3239,11 +4053,13 @@ internal fun AssistantReply(
             }
             // Not while it streams: the text and its blocks are still changing under the selection.
             CommentableSelection(source.takeUnless { message.streaming }, selection) {
-                MarkdownText(
-                    remember(text) { linkFileUris(text) },
-                    modifier = if (isDesktop) Modifier.pointerHoverIcon(PointerIcon.Text) else Modifier,
-                    streaming = message.streaming,
-                )
+                CompositionLocalProvider(LocalDiagramRenderer provides { rememberDiagramRenderer() }) {
+                    MarkdownText(
+                        remember(text) { linkFileUris(text) },
+                        modifier = if (isDesktop) growth.paragraph.pointerHoverIcon(PointerIcon.Text) else growth.paragraph,
+                        streaming = message.streaming,
+                    )
+                }
             }
         }
         // Screens the agent drew, under what it said and whatever the tool-activity setting: they're for the user to answer.
@@ -3253,8 +4069,13 @@ internal fun AssistantReply(
                 key(call.id) { AgentScreenCard(view, open = call.id in screens.open, askedEarlier = call.id in screens.earlier) }
             }
         }
-        if (settings.showLinkPreviews && !message.streaming) LinkPreviewCards(text)
-        if (media.isNotEmpty()) ReplyMediaList(media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState)
+        if (settings.showLinkPreviews && !message.streaming) {
+            LinkPreviewCards(text, message.key, previews, following, onPreviewFrame)
+        }
+        if (media.isNotEmpty()) ReplyMediaList(
+            media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal, modifier = growth.followingMedia,
+        )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 UnstyledIcon(Lucide.CircleAlert, contentDescription = null, tint = Theme[colors][danger], modifier = Modifier.size(16.dp))
@@ -3279,7 +4100,7 @@ internal fun AssistantReply(
         val react = onReact.takeIf { !message.streaming && message.reactionRowId != null }
         val reaction = message.userReaction.takeUnless { message.streaming }
         val hasMore = actions.isNotEmpty() || react != null
-        if (copyable || usage != null || react != null || reaction != null) {
+        if (copyable || threadAction != null || usage != null || reaction != null || hasMore) {
             var keysInside by remember { mutableStateOf(false) }
             var moreOpen by remember { mutableStateOf(false) }
             LaunchedEffect(hasMore) { if (!hasMore) moreOpen = false }
@@ -3291,6 +4112,8 @@ internal fun AssistantReply(
             val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "reply actions")
             // Faded out, it takes no taps either: a touchscreen never hovers to show it first.
             val hidden = if (shown) Modifier else Modifier.clearAndSetSemantics {}.ignoringPresses()
+            val threadLabel = if (threadCount > 0) stringResource(Res.string.chat_view_thread_button, threadCount)
+                else stringResource(Res.string.chat_reply_button)
             val moreLabel = stringResource(Res.string.chat_reply_more)
             val usageText = usage?.let { replyUsage(it.input, it.output) }
             val usageStyle = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily)
@@ -3300,6 +4123,7 @@ internal fun AssistantReply(
                     maxOf(size.labelledIconWidth(copyLabel), size.labelledIconWidth(LocalDesignWords.current.copied)) + 2.dp
                 } else 0.dp
                 val moreWidth = if (hasMore) ButtonSize.Small.labelledIconWidth(moreLabel) + 2.dp else 0.dp
+                val threadWidth = if (threadAction != null) ButtonSize.Small.labelledIconWidth(threadLabel) + 2.dp else 0.dp
                 val usageMeasurer = rememberTextMeasurer()
                 val usageWidth = if (usageText != null) with(LocalDensity.current) {
                     usageMeasurer.measure(usageText, style = usageStyle, maxLines = 1, softWrap = false).size.width.toDp()
@@ -3314,7 +4138,7 @@ internal fun AssistantReply(
                     }
                 }
                 val playbackWidth = if (reading) (iconSize + 2.dp) * 2 else 0.dp
-                val labelled = copyWidth + moreWidth + usageWidth + badgeWidth + playbackWidth <= maxWidth
+                val labelled = copyWidth + threadWidth + moreWidth + usageWidth + badgeWidth + playbackWidth <= maxWidth
                 Row(
                     Modifier.fillMaxWidth().onFocusChanged { keysInside = it.hasFocus }.focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -3342,6 +4166,27 @@ internal fun AssistantReply(
                     if (copyable) Box(hidden.alpha(alpha)) {
                         if (labelled) CopyButton(copyText, visibleLabel = copyLabel)
                         else CopyButton(copyText, modifier = Modifier.size(iconSize), label = copyLabel)
+                    }
+                    if (threadAction != null) Box(if (threadCount > 0) Modifier else hidden.alpha(alpha)) {
+                        if (labelled) {
+                            Button(
+                                text = threadLabel,
+                                onClick = threadAction.run,
+                                modifier = if (isDesktop) Modifier else Modifier.heightIn(min = MinTouchTarget),
+                                variant = ButtonVariant.Ghost,
+                                size = ButtonSize.Small,
+                                leadingIcon = threadAction.icon,
+                                accessibleLabel = threadAction.label,
+                            )
+                        } else if (threadCount > 0) {
+                            Box(
+                                Modifier.size(iconSize).semantics { contentDescription = threadAction.label }
+                                    .clickable(role = Role.Button, onClick = threadAction.run),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(threadCount.toString(), style = Theme[typography][caption], color = Theme[colors][textSecondary])
+                            }
+                        } else ReplyAction(threadAction.icon, threadAction.label, threadAction.run, Modifier.size(iconSize))
                     }
                     if (reaction != null) ReplyReactionBadge(reaction)
                     if (hasMore) Box(hidden.alpha(alpha)) {
@@ -3430,12 +4275,34 @@ private fun UnreadDivider(modifier: Modifier = Modifier) {
 }
 
 /**
- * With reasoning hidden, a finished reply of nothing but reasoning (a step that only thought) would be a bare header: it isn't listed.
+ * Hide generated follow-ups unless their delivery needs attention, and omit finished replies whose only
+ * content is reasoning when the reasoning setting is off.
  */
-internal fun List<ChatMessage>.withoutBlankReplies(showReasoning: Boolean): List<ChatMessage> =
-    if (showReasoning) this else filterNot {
-        it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
-            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted
+internal fun List<ChatMessage>.withoutBlankReplies(
+    showReasoning: Boolean,
+    showTools: Boolean = true,
+    cardAnchors: List<String> = emptyList(),
+    showUsage: Boolean = true,
+): List<ChatMessage> =
+    filterIndexed { index, it ->
+        if (it is ChatMessage.User) return@filterIndexed !it.hidden || it.check != null
+        if (showTools && it is ChatMessage.Event && it.event is TranscriptEvent.Routine) {
+            val next = getOrNull(index + 1) as? ChatMessage.Assistant
+            if (next?.silentRoutine == it && next.tools.any { tool -> tool.name != MESSAGE_AGENT_TOOL }) {
+                return@filterIndexed false
+            }
+        }
+        // With tools hidden the progress panel is enough until there is something to read.
+        if (!showTools && it is ChatMessage.Assistant && it.key !in cardAnchors && it.commentary.isEmpty() &&
+            (!showUsage || it.usage == null) && it.reactionRowId == null && it.userReaction == null &&
+            (it.streaming || it.silentBackground || (it.outcome == TurnOutcome.Complete && it.tools.isNotEmpty())) &&
+            (it.text.isBlank() || (it.streaming && TranscriptRows.mayBeSilence(it.text))) &&
+            it.error == null && it.warning == null && (!showReasoning || it.reasoning.isBlank()) && it.tools.none { tool ->
+                tool.agentScreen != null || tool.generatedImage != null || tool.eligiblePluginResult != null ||
+                    tool.name == MESSAGE_AGENT_TOOL || tool.name == "delegate_task"
+            }) return@filterIndexed false
+        !(!showReasoning && it is ChatMessage.Assistant && !it.streaming && it.text.isBlank() && it.commentary.isEmpty() && it.tools.isEmpty() && it.error == null &&
+            it.warning == null && it.outcome != TurnOutcome.Error && it.outcome != TurnOutcome.Interrupted)
     }
 
 /**
@@ -3540,10 +4407,9 @@ private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             when {
-                message.running && message.isSideTask -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
+                message.running -> Box(Modifier.size(MinTouchTarget), contentAlignment = Alignment.Center) {
                     Spinner(Modifier.size(12.dp))
                 }
-                message.running -> Spinner(Modifier.size(12.dp))
                 message.canDismiss -> IconButton(Lucide.X, contentDescription = stringResource(Res.string.chat_dismiss), onClick = onDismiss)
             }
         }
@@ -3562,11 +4428,14 @@ private fun CommandOutput(message: ChatMessage.Command, onDismiss: () -> Unit) {
     }
 }
 
-/** The `/` list over the composer: commands, skills and argument choices, best match first. */
+/**
+ * The `/` list over a composer: commands, skills and argument choices, best match first. Frosted over [hazeState]'s
+ * content when there is one, else on a plain elevated surface.
+ */
 @Composable
-private fun SlashSuggestions(
+internal fun SlashSuggestions(
     suggestions: List<SlashSuggestion>,
-    hazeState: HazeState,
+    hazeState: HazeState?,
     marked: Int,
     onPick: (SlashSuggestion) -> Unit,
     onMark: ((Int) -> Unit)? = null,
@@ -3598,7 +4467,12 @@ private fun SlashSuggestions(
         Modifier
             .fillMaxWidth()
             .heightIn(max = 280.dp)
-            .frostedPanel(shape, Theme[colors][surfaceElevated].copy(alpha = 0.85f), Theme[colors][strokeStrong], Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = frosted)),
+            .frostedPanel(
+                shape,
+                Theme[colors][surfaceElevated].copy(alpha = if (hazeState != null) 0.85f else 1f),
+                Theme[colors][strokeStrong],
+                if (hazeState != null) Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = frosted) else Modifier,
+            ),
         state = list,
         contentPadding = PaddingValues(vertical = 6.dp),
     ) {
@@ -3828,7 +4702,8 @@ internal fun Disclosure(
     label: String,
     expanded: Boolean,
     onToggle: () -> Unit,
-    content: @Composable () -> Unit,
+    opensPreview: Boolean = false,
+    content: (@Composable () -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -3839,13 +4714,21 @@ internal fun Disclosure(
             icon()
             Text(label, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary], maxLines = 1, overflow = TextOverflow.Ellipsis)
             UnstyledIcon(
-                if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
-                contentDescription = stringResource(if (expanded) Res.string.chat_collapse else Res.string.chat_expand),
+                when {
+                    opensPreview -> Lucide.FileText
+                    expanded -> Lucide.ChevronDown
+                    else -> Lucide.ChevronRight
+                },
+                contentDescription = stringResource(when {
+                    opensPreview -> Res.string.chat_show_details
+                    expanded -> Res.string.chat_collapse
+                    else -> Res.string.chat_expand
+                }),
                 tint = Theme[colors][textTertiary],
                 modifier = Modifier.size(14.dp),
             )
         }
-        if (expanded) {
+        if (expanded && content != null) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -3859,198 +4742,38 @@ internal fun Disclosure(
 
 /** The reply's reasoning, folded; live progress is the dock's to show. Opened, it stays open when the activity is made again. */
 @Composable
-internal fun Reasoning(text: String, streaming: Boolean) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    Disclosure(
+internal fun Reasoning(text: String, streaming: Boolean, messageKey: String? = null, onOpen: (() -> Unit)? = null) {
+    if (onOpen != null) {
+        Disclosure(
+            icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
+            label = stringResource(Res.string.chat_usage_reasoning),
+            expanded = false,
+            onToggle = onOpen,
+        ) { ReasoningBody(text, streaming) }
+        return
+    }
+    val style = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary])
+    val budget = LocalTranscriptInlineBudget.current
+    val contentWidth = LocalTranscriptContentWidth.current
+    val density = LocalDensity.current
+    val obviouslyOverBudget = remember(text, budget, contentWidth, style.lineHeight, style.fontSize, density) {
+        obviouslyExceedsInlineBudget(text, budget, contentWidth, style.lineHeight, style.fontSize, density)
+    }
+    AdaptiveTranscriptDisclosure(
         icon = { UnstyledIcon(Lucide.Brain, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_usage_reasoning),
-        expanded = expanded,
-        onToggle = { expanded = !expanded },
+        disclosureKey = messageKey,
+        obviouslyOverBudget = obviouslyOverBudget,
     ) {
-        val body = @Composable {
-            MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
-        }
-        // On the desktop it's text to select and copy like the reply's, with the same right-click menu.
-        if (isDesktop) PlatformCommentableSelection(onAction = null, content = body) else body()
+        ReasoningBody(text, streaming)
     }
 }
 
-/**
- * The tools the reply used, folded; the one running now is named above the composer instead. Opened, it stays open
- * when the activity is made again, as on unfolding a foldable.
- */
 @Composable
-internal fun Tools(tools: List<ToolActivity>, messageKey: String) {
-    var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
-    val icons = remember(tools) { tools.map { toolIcon(it.name) }.distinct().take(3) }
-    val (ranWords, took) = workedLabel(tools)
-    val ran = ranWords.text()
-    val expandedState = stringResource(if (expanded) Res.string.chat_expanded else Res.string.chat_collapsed)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // A pill: up to three of the kinds of tool it used, overlapping, then how many ran and for how long.
-        // It's drawn 36dp tall, but the full touch height around it takes the tap.
-        val pill = CircleShape
-        val interaction = remember { MutableInteractionSource() }
-        Box(
-            Modifier
-                .heightIn(min = MinTouchTarget)
-                .handCursor()
-                .clickable(interaction, indication = null) { expanded = !expanded }
-                .semantics {
-                    contentDescription = listOfNotNull(ran, took).joinToString(", ")
-                    stateDescription = expandedState
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Row(
-                Modifier
-                    .clearAndSetSemantics {}
-                    .heightIn(min = 36.dp)
-                    .clip(pill)
-                    .background(Theme[colors][surface], pill)
-                    .border(1.dp, Theme[colors][stroke], pill)
-                    .indication(interaction, rememberHoverIndication(Theme[colors][textSecondary]))
-                    .padding(start = 6.dp, end = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) { icons.forEach { ToolKindIcon(it) } }
-                Text(ran, style = Theme[typography][caption], color = Theme[colors][textSecondary])
-                took?.let { Text("· $it", style = Theme[typography][caption], color = Theme[colors][textMuted]) }
-                UnstyledIcon(
-                    if (expanded) Lucide.ChevronDown else Lucide.ChevronRight,
-                    contentDescription = null,
-                    tint = Theme[colors][textMuted],
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-        }
-        if (expanded) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, Theme[colors][stroke], RoundedCornerShape(Theme[radii][radiusMedium]))
-                    .background(Theme[colors][surface], RoundedCornerShape(Theme[radii][radiusMedium]))
-                    .padding(12.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Keyed, so a row opened before the activity was made again is restored by its tool, not its place.
-                    tools.forEach { key(it.id) { ToolRow(it, messageKey) } }
-                }
-            }
-        }
+internal fun ReasoningBody(text: String, streaming: Boolean) {
+    PlatformCommentableSelection(onAction = null) {
+        MarkdownText(text.trim(), streaming = streaming, textStyle = Theme[typography][bodySmall].copy(color = Theme[colors][textSecondary]))
     }
-}
-
-/**
- * A running reply's finished steps, newest last: a check (or a cross) in a soft circle, what was done, and
- * how long it took. The step in hand is on the live task card instead. Only the last few show. One opened stays
- * open when the activity is made again, as on unfolding a foldable.
- */
-@Composable
-internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
-    val done = tools.filterNot { it.running }
-    if (done.isEmpty()) return
-    val shown = done.takeLast(LIVE_STEPS_SHOWN)
-    Column(Modifier.padding(start = 2.dp)) {
-        if (done.size > shown.size) {
-            val earlier = done.size - shown.size
-            Text(
-                pluralStringResource(Res.plurals.chat_earlier_steps, earlier, earlier),
-                style = Theme[typography][caption],
-                color = Theme[colors][textMuted],
-                modifier = Modifier.padding(start = 30.dp, bottom = 4.dp),
-            )
-        }
-        shown.forEach { key(it.id) { LiveStepRow(it, messageKey) } }
-    }
-}
-
-/** A finished step; tapped, it opens to what the tool was given and gave back, as in the pill's list. */
-@Composable
-private fun LiveStepRow(tool: ToolActivity, messageKey: String) {
-    val step = remember(tool) { toolDone(tool) }
-    var open by rememberSaveable(tool.id) { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(Theme[radii][radiusSmall]))
-            .handCursor()
-            .clickable(onClickLabel = stringResource(if (open) Res.string.chat_hide_details else Res.string.chat_show_details)) { open = !open },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(20.dp).background(Theme[colors][if (tool.failed) dangerSoft else successSoft], CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            UnstyledIcon(
-                if (tool.failed) Lucide.X else Lucide.Check,
-                contentDescription = if (tool.failed) stringResource(Res.string.chat_tool_failed) else null,
-                tint = Theme[colors][if (tool.failed) danger else success],
-                modifier = Modifier.size(11.dp),
-            )
-        }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(step.title.text(), style = Theme[typography][bodySmall], color = Theme[colors][textTertiary], maxLines = 1)
-            step.detail?.let {
-                Text(
-                    it,
-                    style = Theme[typography][caption].copy(fontFamily = Theme[typography][code].fontFamily),
-                    color = Theme[colors][textSecondary],
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .background(Theme[colors][surface], RoundedCornerShape(Theme[radii][radiusXSmall]))
-                        .padding(horizontal = 6.dp, vertical = 1.dp),
-                )
-            }
-        }
-        // A scan flagged its output: said on the row, so it's seen while Stop is still worth pressing.
-        if (tool.risk != null) {
-            UnstyledIcon(Lucide.ShieldAlert, contentDescription = stringResource(Res.string.chat_tool_suspicious), tint = Theme[colors][warning], modifier = Modifier.size(14.dp))
-        }
-        tool.durationSeconds?.let { Text(formatDuration(it), style = Theme[typography][caption], color = Theme[colors][textMuted]) }
-    }
-    AnimatedVisibility(visible = open) {
-        Box(
-            Modifier
-                .padding(start = 30.dp, top = 2.dp, bottom = 6.dp)
-                .fillMaxWidth()
-                .border(1.dp, Theme[colors][stroke], RoundedCornerShape(Theme[radii][radiusMedium]))
-                .background(Theme[colors][surface], RoundedCornerShape(Theme[radii][radiusMedium]))
-                .padding(12.dp),
-        ) { ToolRow(tool, messageKey) }
-    }
-}
-
-private const val LIVE_STEPS_SHOWN = 4
-
-/** One kind of tool in the pill: its icon in a small circle, ringed in the pill's fill so the circles overlap cleanly. */
-@Composable
-private fun ToolKindIcon(icon: ImageVector) {
-    Box(
-        Modifier
-            .size(24.dp)
-            .border(2.dp, Theme[colors][surface], CircleShape)
-            .padding(1.dp)
-            .background(Theme[colors][surface3], CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        UnstyledIcon(icon, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(11.dp))
-    }
-}
-
-/**
- * "Ran 3 tools" and the time they took between them ("42s"), for the reply's tool pill; no time when none
- * was timed. It's the tools' own time added up, not the turn's: calls run side by side each count.
- */
-internal fun workedLabel(tools: List<ToolActivity>): Pair<Words, String?> {
-    val timed = tools.mapNotNull { it.durationSeconds }
-    val ran = Words.Count(Res.plurals.chat_tools_ran, tools.size)
-    return ran to timed.takeIf { it.isNotEmpty() }?.let { formatDuration(it.sum()) }
 }
 
 /** A tool's kind, as a small icon. */
@@ -4274,6 +4997,7 @@ private fun Composer(
     focus: FocusRequester,
     /** How near the end the reader is, which folds the composer to one line away from it. */
     fold: ComposerFold,
+    hideKeyboard: () -> Unit,
     /** How many px shorter than open the composer stands right now. */
     onShrink: (Int) -> Unit,
     onOpenModels: () -> Unit,
@@ -4347,13 +5071,13 @@ private fun Composer(
                                 } else {
                                     Modifier.onPreviewKeyEvent { event ->
                                         onKey(event) ||
-                                            onComposerKey(composerKey(event) ?: return@onPreviewKeyEvent false, actions, state, recall, connected, editing, attachments, comments)
+                                            onComposerKey(composerKey(event) ?: return@onPreviewKeyEvent false, actions, state, recall, connected, editing, attachments, comments, hideKeyboard)
                                     }
                                 },
                             ),
                         maxHeightInLines = if (isDesktop) 14 else 8,
                         onSend = {
-                            onComposerKey(ComposerKey.Send, actions, state, recall, connected, editing, attachments, comments)
+                            onComposerKey(ComposerKey.Send, actions, state, recall, connected, editing, attachments, comments, hideKeyboard)
                         },
                         placeholder = {
                             Text(
@@ -4373,6 +5097,7 @@ private fun Composer(
                     val command = attachments.isEmpty() && SlashCommand.parse(actions.composer.text.toString().trim()) != null
                     // A steer can't carry files; send() queues those instead, so say that.
                     val runningMode = sendModeFor(running = true, picked = null, setting = runningSend, withAttachments = attachments.isNotEmpty())!!
+                    val threadRunning = state.hasRunningReplyThread()
                     // Mid-turn, say what Send will do with the message.
                     if (state.running && editing) {
                         Text(
@@ -4391,7 +5116,7 @@ private fun Composer(
                     ) {
                         AttachButton(onClick = onAttach, enabled = attachments.size < OutgoingAttachment.MAX_COUNT)
                         // Queue and Steer need the room mid-task, so the model pill folds to its sparkle meanwhile.
-                        val segments = state.running && hasText && !editing && !editingQueued && !command
+                        val segments = state.running && hasText && !editing && !editingQueued && !command && !threadRunning
                         Box(Modifier.weight(1f).padding(start = 2.dp), contentAlignment = Alignment.CenterStart) {
                             ModelPill(state, picker, onClick = onOpenModels, compact = segments)
                         }
@@ -4403,19 +5128,26 @@ private fun Composer(
                             if (command) {
                                 // A command runs at once; there's nothing to choose.
                                 Snug { SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected) }
+                            } else if (threadRunning) {
+                                ComposerButton(
+                                    RunningSend.Queue.icon,
+                                    stringResource(RunningSend.Queue.summary),
+                                    onClick = { actions.send(RunningSend.Queue) },
+                                    enabled = connected,
+                                )
                             } else {
                                 RunningSendSegments(
                                     mode = runningMode,
                                     attachments = attachments.isNotEmpty(),
                                     enabled = connected,
-                                    onSend = actions::send,
+                                    onSend = { actions.send(it, hideKeyboard) },
                                 )
                             }
                         } else {
                             // While a task runs this only waits: nothing typed yet, or an edit, which goes once it ends.
                             // A queued prompt's edit goes at once: it changes the prompt where it waits.
                             Snug {
-                                SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected && hasText && (!state.running || editingQueued))
+                                SendButton(SendIcon.Send, onClick = { actions.send(hideKeyboard = hideKeyboard) }, enabled = connected && hasText && (!state.running || editingQueued))
                             }
                         }
                     }
@@ -4483,16 +5215,17 @@ private fun onComposerKey(
     editing: Boolean,
     attachments: List<OutgoingAttachment>,
     comments: List<PendingComment>,
+    hideKeyboard: () -> Unit,
 ): Boolean {
     val text = actions.composer.text.toString()
-    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().map { it.text }.filter { it.isNotBlank() } }
+    val prompts = { state.messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }.filter { it.isNotBlank() } }
     when (key) {
         ComposerKey.Send, ComposerKey.Queue -> {
             val sendable = text.isNotBlank() || attachments.isNotEmpty() || comments.isNotEmpty()
             // An edit goes once the reply finishes, as the disabled Send says.
             if (!sendable || !connected || (state.running && editing)) return true
             val command = attachments.isEmpty() && SlashCommand.parse(text.trim()) != null
-            actions.send(if (key == ComposerKey.Queue && state.running && !command) RunningSend.Queue else null)
+            actions.send(if (key == ComposerKey.Queue && state.running && !command) RunningSend.Queue else null, hideKeyboard)
             recall.reset()
         }
         ComposerKey.Older -> actions.composer.setTextAndPlaceCursorAtEnd(recall.older(text, prompts()) ?: return false)
@@ -4570,11 +5303,17 @@ internal fun runningSegments(mode: RunningSend): List<RunningSend> =
  * offers the way that isn't shown.
  */
 @Composable
-private fun RunningSendSegments(mode: RunningSend, attachments: Boolean, enabled: Boolean, onSend: (RunningSend) -> Unit) {
+internal fun RunningSendSegments(
+    mode: RunningSend,
+    attachments: Boolean,
+    enabled: Boolean,
+    allowStopAndSend: Boolean = true,
+    onSend: (RunningSend) -> Unit,
+) {
     val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
     val shown = runningSegments(mode)
-    val others = RunningSend.entries.filter { it !in shown && !(it == RunningSend.Steer && attachments) }
+    val others = if (!allowStopAndSend) emptyList() else RunningSend.entries.filter { it !in shown && !(it == RunningSend.Steer && attachments) }
     // Read for every mode up front: the semantics below are set outside composition.
     val labels = RunningSend.entries.associateWith { stringResource(it.label) }
     val summaries = RunningSend.entries.associateWith { stringResource(it.summary) }
@@ -4851,6 +5590,46 @@ internal fun DictationButton(state: DictationState, onClick: () -> Unit, enabled
         )
     }
 }
+
+private class ResultSession(
+    private val chat: ChatSession,
+    private val scope: CoroutineScope,
+    private val lifecycle: Lifecycle,
+    val dismissed: MutableSet<PluginResultRef>,
+) {
+    inner class Entry(tool: ToolActivity) {
+        val rows = mutableStateListOf<Any>()
+        val gallery = ReplyImageGalleryState()
+        var snapshot by mutableStateOf<PluginResult?>(null)
+        val observation = scope.launch {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                chat.pluginResults(tool).collect { snapshot = it }
+            }
+        }
+    }
+
+    val visible = mutableStateMapOf<PluginResultRef, Entry>()
+
+    fun attach(ref: PluginResultRef, tool: ToolActivity, row: Any) {
+        visible.getOrPut(ref) { Entry(tool) }.rows.add(row)
+    }
+
+    fun detach(ref: PluginResultRef, row: Any) {
+        val entry = visible[ref] ?: return
+        entry.rows.remove(row)
+        if (entry.rows.isNotEmpty()) return
+        // A history replacement can dispose the live row before attaching its successor.
+        scope.launch {
+            yield()
+            if (entry.rows.isEmpty() && visible[ref] === entry) {
+                visible.remove(ref)
+                entry.observation.cancel()
+            }
+        }
+    }
+}
+
+private val LocalResultSession = staticCompositionLocalOf<ResultSession?> { null }
 
 /** Where the composer's model pill is in the window, for the desktop's model picker to open over. */
 private val LocalModelPillBounds = staticCompositionLocalOf<MutableState<Rect?>?> { null }

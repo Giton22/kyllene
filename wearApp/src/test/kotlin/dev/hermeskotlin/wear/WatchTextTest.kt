@@ -6,8 +6,16 @@ import dev.hermeskotlin.wearlink.WatchAccent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class WatchTextTest {
+
+    @Test
+    fun longChatLabelsClearTheRoundShoulder() {
+        // The selected tab on a 454 px, 2x watch starts at x=106 across the French label.
+        assertTrue(chatTabInset(227f) * 2 >= 106f)
+        assertTrue(192f / 2 - chatTabInset(192f) >= 48f)
+    }
 
     @Test
     fun normalOrbAndContextFollowAccentButWarningsDoNot() {

@@ -59,7 +59,7 @@ val notifyModule = module {
     single { PushSetup(get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
     single { PhoneConfirmations(androidContext(), get()) }
     single { Geofences(androidContext(), get(), get()) } bind WatchedPlaces::class
-    single { ChatTargets(get(), get(), get(), get()) }
+    single { ChatTargets(get(), get(), get(), get(), get()) }
     single { AndroidPhoneTools(androidContext(), get(), get(), get(), get(), get(), get(), get()) } bind PhoneToolRunner::class
     single { PhoneToolsBridge(get(), get(), get(), get(), get(), get(), get(), get(), deviceName = { Build.MODEL ?: "Android phone" }) }
 }

@@ -44,14 +44,23 @@ class GlobalHotkey private constructor(private val release: () -> Unit) {
                 return GlobalHotkey(portal::close)
             }
             if (!System.getProperty("os.name").orEmpty().startsWith("Windows")) return null
-            var registered = false
-            var threadId = 0
+            return registerWindows(onPress) {
+                val id = Kernel32.INSTANCE.GetCurrentThreadId()
+                id.takeIf { User32.INSTANCE.RegisterHotKey(null, ID, MOD_CONTROL or MOD_SHIFT or MOD_NOREPEAT, VK_SPACE) }
+            }
+        }
+
+        internal fun registerWindows(onPress: () -> Unit, bind: () -> Int?): GlobalHotkey? {
+            var threadId: Int? = null
             val ready = CountDownLatch(1)
             val waiter = thread(name = "herald-hotkey", isDaemon = true) {
-                threadId = Kernel32.INSTANCE.GetCurrentThreadId()
-                registered = User32.INSTANCE.RegisterHotKey(null, ID, MOD_CONTROL or MOD_SHIFT or MOD_NOREPEAT, VK_SPACE)
-                ready.countDown()
-                if (!registered) return@thread
+                try {
+                    threadId = bind() ?: return@thread
+                } catch (_: LinkageError) {
+                    return@thread
+                } finally {
+                    ready.countDown()
+                }
                 val msg = WinUser.MSG()
                 // GetMessage answers 0 on WM_QUIT (unregister) and -1 on a failure; either ends the wait.
                 while (User32.INSTANCE.GetMessage(msg, null, 0, 0) > 0) {
@@ -60,10 +69,11 @@ class GlobalHotkey private constructor(private val release: () -> Unit) {
                 User32.INSTANCE.UnregisterHotKey(null, ID)
             }
             ready.await()
-            return if (registered) GlobalHotkey {
-                User32.INSTANCE.PostThreadMessage(threadId, WinUser.WM_QUIT, WinDef.WPARAM(0), WinDef.LPARAM(0))
+            val id = threadId ?: return null
+            return GlobalHotkey {
+                User32.INSTANCE.PostThreadMessage(id, WinUser.WM_QUIT, WinDef.WPARAM(0), WinDef.LPARAM(0))
                 waiter.join(UNREGISTER_WAIT_MS)
-            } else null
+            }
         }
     }
 }

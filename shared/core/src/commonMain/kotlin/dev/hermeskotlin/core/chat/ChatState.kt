@@ -2,6 +2,10 @@ package dev.hermeskotlin.core.chat
 
 import kotlinx.serialization.Serializable
 
+/** Live timing a device observed for one tool call, optionally kept in its sealed transcript copy. */
+@Serializable
+data class ToolTiming(val startedAt: Double? = null, val durationSeconds: Double? = null)
+
 /** One tool call inside an assistant reply. [running] until `tool.complete` arrives. */
 data class ToolActivity(
     val id: String,
@@ -27,8 +31,14 @@ data class ToolActivity(
     val delegationIds: List<String> = emptyList(),
     /** For `image_generate`: the picture it made. */
     val generatedImage: GeneratedImage? = null,
+    /** Opaque handle only. The gateway registry identifies the plugin that owns this tool. */
+    val pluginResult: PluginResultRef? = null,
     /** For `phone_show_ui`: the screen the agent drew in the chat. */
     val agentScreen: AgentScreen? = null,
+    /** Client receipt time for an observed live start. */
+    val startedAt: Double? = null,
+    /** A completion event or a saved result confirms that the tool ended. */
+    val completed: Boolean = false,
     /** Stored before a compression, or under a session the chat moved on from: the live agent no longer holds it. */
     val earlier: Boolean = false,
 )
@@ -50,6 +60,9 @@ enum class SendCheck {
 
     /** The transcript couldn't tell: it may be running, so it shouldn't simply be sent again. */
     Unknown,
+
+    /** The standalone gateway did not return an identifier that could verify this send. */
+    UnconfirmedThread,
 
     /** The gateway rejected the prompt or a transcript check found it missing, so it's safe to resend. */
     NotReceived,
@@ -88,12 +101,34 @@ internal class UnsettledPrompt(
     val keepRejected: Boolean = false,
     /**
      * For a [keepRejected] prompt, whose text can repeat word for word: how many prompts holding it the transcript
-     * showed when it went. One more there later means it arrived.
+     * showed when it went, or null without a baseline. One more there later means it arrived.
      */
-    val copiesBefore: Int = 0,
+    val copiesBefore: Int? = 0,
     /** Went by `session.steer`: the agent reads it into the turn, so no user row of the transcript shows it. */
     val steer: Boolean = false,
+    val hidden: Boolean = false,
+    /** The owner relay may still be holding this send even when the local gateway is idle. */
+    val forwardingUnconfirmed: Boolean = false,
 )
+
+internal fun ChatMessage?.isLiveNotice(text: String): Boolean =
+    this is ChatMessage.Notice && !stored && this.text == text
+
+/** Collapses runs of identical live notices, keeping the first of each run and every stored row. */
+internal fun List<ChatMessage>.coalescingLiveNotices(): List<ChatMessage> {
+    var hasDuplicate = false
+    for (i in 1 until size) {
+        val message = this[i]
+        if (message is ChatMessage.Notice && !message.stored && this[i - 1].isLiveNotice(message.text)) {
+            hasDuplicate = true
+            break
+        }
+    }
+    if (!hasDuplicate) return this
+    return filterIndexed { index, message ->
+        message !is ChatMessage.Notice || message.stored || !getOrNull(index - 1).isLiveNotice(message.text)
+    }
+}
 
 sealed interface ChatMessage {
     val key: String
@@ -125,6 +160,19 @@ sealed interface ChatMessage {
         val agentReactionRevision: Int = 0,
         /** A visible saved prompt may still take a reaction after it stops being a rewind target. */
         val reactionRowId: Long? = null,
+        val replyThreadRoot: Long? = null,
+        internal val steeredPromptRow: Long? = null,
+        /** Hide a generated reaction prompt unless delivery needs attention. */
+        val hidden: Boolean = false,
+        /** The assistant row that prompted a locally generated reaction follow-up. */
+        val replyReactionRowId: Long? = null,
+        /** An accepted steer can only be replaced by a later stored row. */
+        val steerAfter: Long? = null,
+        val steerInTurn: Boolean = false,
+        /** Last known prompt row when this queued prompt started, before its own row was available. */
+        val queuedAfter: Long? = null,
+        /** Keep the original main-chat context across edits and retries of this queued prompt. */
+        internal val queuedMainContext: String? = null,
     ) : ChatMessage {
         internal val agentReactionRowId: Long? get() = reactionRowId ?: rowId
     }
@@ -152,6 +200,16 @@ sealed interface ChatMessage {
         val reactionRowId: Long? = null,
         val userReaction: String? = null,
         val commentary: List<String> = emptyList(),
+        val replyThreadRoot: Long? = null,
+        internal val steeredPromptRow: Long? = null,
+        /** The preferred stable thread row, including a stored fallback for tool-only replies. */
+        internal val storedReplyRowId: Long? = reactionRowId,
+        /** Earlier and later assistant steps merged into this bubble can already have saved thread links. */
+        internal val otherStoredReplyRows: List<Long> = emptyList(),
+        /** Stored tool activity closed by an explicit silence marker on a gateway background delivery. */
+        val silentBackground: Boolean = false,
+        // The delivery stays in history even when the timeline shows it together with its tools.
+        val silentRoutine: ChatMessage.Event? = null,
     ) : ChatMessage
 
     /**
@@ -181,10 +239,7 @@ sealed interface ChatMessage {
         /** Identifies the same row across updates to its answer, within its current chat session. */
         internal val rowIdentity: Any = Any(),
     ) : ChatMessage {
-        val isSideTask: Boolean
-            get() = taskId != null || key.startsWith("side-") || command.startsWith("/btw ") || command.startsWith("/bg ")
-
-        val canDismiss: Boolean get() = !running && isSideTask
+        val canDismiss: Boolean get() = !running
     }
 }
 
@@ -194,7 +249,11 @@ sealed interface Attachment {
 
     data object Attaching : Attachment
 
-    data class Attached(val runtimeSessionId: String) : Attachment
+    data class Attached(
+        val runtimeSessionId: String,
+        /** Physical row whose authenticated resume confirmed a different canonical conversation. */
+        internal val resumedFrom: String? = null,
+    ) : Attachment
 
     data class Failed(val message: String) : Attachment
 }
@@ -214,6 +273,10 @@ enum class TurnStartSource { None, Fallback, Stashed, Authoritative }
 data class ChatState(
     /** The durable `sessions` row id; null for a new chat until `session.create` answers. */
     val storedSessionId: String? = null,
+    val replyThreads: BotReplyThreads? = null,
+    val replyThreadSyncNeeded: Boolean = false,
+    val unconfirmedThreadNoticeKey: String? = null,
+    val unconfirmedStandaloneThreadRow: Long? = null,
     val title: String? = null,
     val model: String? = null,
     /** Provider slug of [model]. */
@@ -226,6 +289,7 @@ data class ChatState(
     val reasoningRevision: Long = 0,
     /** Priority tier on; null until the gateway reports it. */
     val fast: Boolean? = null,
+    val fastRevision: Long = 0,
     /**
      * The profile's tier (`config.get fast` without a session): priority on or off, shown until the chat has its own
      * [fast]. Never sent: a new session that isn't told a tier inherits the profile's.
@@ -275,6 +339,8 @@ data class ChatState(
     val todos: TodoList? = null,
     /** [todos] was written by the turn running now, rather than kept from an earlier one. */
     val todosLive: Boolean = false,
+    /** Hides Last plan until a different snapshot arrives. Live progress stays visible. */
+    val planDismissed: Boolean = false,
     /** Subagents seen on this device, nested ones included; see [subagentRows]. */
     val subagents: List<Subagent> = emptyList(),
     /** The part of the running turn's reply shown before a mid-turn correction; the turn continues below it. */
@@ -298,6 +364,8 @@ data class ChatState(
     val unansweredQueuedEdits: Map<String, UnansweredQueuedEdit> = emptyMap(),
     /** The session's goal, loop and heartbeat, null when it has none (`session.control.update`). */
     val control: SessionControl? = null,
+    /** Hides the strip until an automation or its state changes. Routine ticks leave it hidden. */
+    val controlDismissed: Boolean = false,
     /** Where the running reply's current response (the text after its last tool) begins; null when unknown. */
     val responseStart: ResponseStart? = null,
     /** Source of unique keys for messages created on this device. */

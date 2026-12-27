@@ -243,7 +243,7 @@ class ProcessesSheetTest {
                             }
                         }
                     }
-                    waitUntil { onAllNodesWithText("Background processes").fetchSemanticsNodes().isNotEmpty() }
+                    waitUntil { onAllNodesWithText("Subagents & Processes").fetchSemanticsNodes().isNotEmpty() }
                     onNodeWithText("2 running").assertIsDisplayed()
                     onNodeWithContentDescription("Finished, 1").assertIsDisplayed()
                     val procBounds = onNodeWithText("proc_1").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -269,7 +269,7 @@ class ProcessesSheetTest {
                             }
                         }
                     }
-                    waitUntil { onAllNodesWithText("Background processes").fetchSemanticsNodes().isNotEmpty() }
+                    waitUntil { onAllNodesWithText("Subagents & Processes").fetchSemanticsNodes().isNotEmpty() }
                     onNodeWithText("2 running").assertIsDisplayed()
                     onNodeWithContentDescription("Finished, 1").assertIsDisplayed()
                     val procBounds = onNodeWithText("proc_1").assertIsDisplayed().getUnclippedBoundsInRoot()

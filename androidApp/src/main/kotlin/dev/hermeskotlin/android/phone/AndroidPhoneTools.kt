@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.phone.PhoneTool
 import dev.hermeskotlin.core.phone.PhoneToolException
 import dev.hermeskotlin.core.phone.PhoneToolRunner
 import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.wearlink.WatchScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
@@ -51,6 +52,11 @@ class AndroidPhoneTools(
     override suspend fun run(tool: PhoneTool, args: JsonObject, session: String, origin: JsonRpcClient?): JsonElement =
         if (tool == PhoneTool.ShowUi) withContext(Dispatchers.Main.immediate) { showUi.run(args, session, origin) }
         else run(tool, args, session)
+
+    override suspend fun runCall(args: JsonObject, session: String, owner: WatchScope?): JsonElement = withContext(Dispatchers.IO) {
+        confirmations.checkEnabled(PhoneTool.CallMe)
+        callMe.run(args, session, owner)
+    }
 
     override suspend fun run(tool: PhoneTool, args: JsonObject, session: String): JsonElement = withContext(Dispatchers.IO) {
         confirmations.checkEnabled(tool)

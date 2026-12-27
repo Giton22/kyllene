@@ -222,4 +222,63 @@ class BotsApiTest {
         // Not "photo" for a picture that didn't go up: the bot keeps being drawn as it was.
         assertEquals("shape", saved["imageKind"]?.jsonPrimitive?.contentOrNull)
     }
+
+    @Test
+    fun dismissingAnOlderRunStillWritesAfterAMissedFireWasDismissed() = runTest {
+        val api = api(backgroundScope) { params ->
+            if (params["ui_meta"] == null) {
+                """{"profiles":[{"name":"scribe","ui_meta":{"kyllene-routine-dismissals":{"scribe:job":"missed:2026-12-11T10:00:00Z"}},"ui_meta_revisions":{"kyllene-routine-dismissals":1}}]}"""
+            } else {
+                """{"ok":true,"applied":{"ui_meta":true}}"""
+            }
+        }
+        api.dismissRoutineFailure(FakeGateway.URL, "scribe", "scribe:job", "run:2026-12-11T09:00:00Z")
+        val written = configured.single()["ui_meta"]!!.jsonObject[ROUTINE_DISMISSALS_META_KEY]!!.jsonObject
+        assertEquals(JsonPrimitive("run:2026-12-11T09:00:00Z"), written["scribe:job:run"])
+        assertEquals(JsonPrimitive("missed:2026-12-11T10:00:00Z"), written["scribe:job"])
+        assertEquals(JsonPrimitive(1), configured.single()["ui_meta_expected_revisions"]!!.jsonObject[ROUTINE_DISMISSALS_META_KEY])
+    }
+
+    @Test
+    fun aConflictingDismissalRetriesWithoutOverwritingOtherJobsAndRepeatedClicksDontWrite() = runTest {
+        val url = FakeGateway.URL
+        val jobKey = "scribe:job"
+        val slot = "$jobKey:run"
+        val occurrence = "run:2026-12-11T09:00:00Z"
+        val preserved = "run:2026-12-11T08:00:00Z"
+        var reads = 0
+        val gateway = FakeGateway(backgroundScope, reconnects = false)
+        gateway.answer = { call ->
+            when (call.method) {
+                "profiles.list" -> when (reads++) {
+                    0 -> """{"profiles":[{"name":"scribe","ui_meta_revisions":{}}]}"""
+                    1 -> """{"profiles":[{"name":"scribe","ui_meta":{"kyllene-routine-dismissals":{"scribe:other":"$preserved"}},"ui_meta_revisions":{"kyllene-routine-dismissals":1}}]}"""
+                    else -> """{"profiles":[{"name":"scribe","ui_meta":{"kyllene-routine-dismissals":{"$slot":"$occurrence","scribe:other":"$preserved"}},"ui_meta_revisions":{"kyllene-routine-dismissals":2}}]}"""
+                }
+                "profiles.configure" -> {
+                    configured += call.params
+                    if (configured.size == 1) """{"ok":false,"applied":{"ui_meta_conflicts":{"kyllene-routine-dismissals":1}}}"""
+                    else """{"ok":true,"applied":{"ui_meta":true}}"""
+                }
+                else -> "{}"
+            }
+        }
+        val api = BotsApi(gateway.start())
+        assertFailsWith<RpcException> {
+            api.dismissRoutineFailure(GatewayUrl.parse("https://different.example"), "scribe", jobKey, occurrence)
+        }
+        api.dismissRoutineFailure(url, "scribe", jobKey, occurrence)
+        api.dismissRoutineFailure(url, "scribe", jobKey, occurrence)
+        gateway.connection.stop()
+        assertFailsWith<RpcException> { api.dismissRoutineFailure(url, "scribe", jobKey, occurrence) }
+
+        assertEquals(3, reads)
+        assertEquals(2, configured.size)
+        val last = configured.last()
+        assertEquals(JsonPrimitive(1), last["ui_meta_expected_revisions"]!!.jsonObject[ROUTINE_DISMISSALS_META_KEY])
+        assertEquals(
+            JsonObject(mapOf(slot to JsonPrimitive(occurrence), "scribe:other" to JsonPrimitive(preserved))),
+            last["ui_meta"]!!.jsonObject[ROUTINE_DISMISSALS_META_KEY],
+        )
+    }
 }

@@ -17,6 +17,7 @@ import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.KeyValueStore
+import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +90,9 @@ class PhoneToolsBridge(
     /** Whether the gateway's plugin lists phones ([PushApi.PHONE_LIST_PLUGIN_VERSION]). */
     private var canListPhones = false
 
+    /** Whether the last accepted tool report registered a push nudge (`push_id`) with the gateway. */
+    private var reportedPushNudge = false
+
     /** What the user asked of the gateway's plugin: [n] counts the asks, [update] when the last was Update. */
     private data class Ask(val n: Int = 0, val update: Boolean = false)
 
@@ -156,10 +160,12 @@ class PhoneToolsBridge(
         if (client !== listedOn) _phones.value = emptyList()
         listedOn = client
         if (client == null) {
+            reportedPushNudge = false
             _status.value = PhoneToolsStatus(if (on.isEmpty()) State.Off else State.Offline)
             return
         }
         if (on.isEmpty()) {
+            reportedPushNudge = false
             // Told once, so the gateway stops offering them; a phone that never had any isn't announced.
             if (store.get(reportedKey()) == "1") report(on, install = false, update = false)
             _status.value = PhoneToolsStatus(State.Off)
@@ -202,9 +208,20 @@ class PhoneToolsBridge(
                         }
                     }
             }
-            while (true) {
-                drain()
-                delay(POLL_MS)
+            // One drain right after reporting catches any call queued while disconnected. While idle, pause when
+            // push nudges cover unwatched chats and back off to IDLE_POLL_MS otherwise; leaving idle drains at once.
+            drain()
+            var first = true
+            connection.idle.collectLatest { idle ->
+                val resuming = !first
+                first = false
+                if (idle && reportedPushNudge) return@collectLatest
+                if (resuming && !idle) drain()
+                val interval = if (idle) IDLE_POLL_MS else POLL_MS
+                while (true) {
+                    delay(interval)
+                    drain()
+                }
             }
         }
     }
@@ -325,7 +342,9 @@ class PhoneToolsBridge(
             canListPhones = ready.info.versionAtLeast(PushApi.PHONE_LIST_PLUGIN_VERSION)
             if (!canListPhones) _phones.value = emptyList()
             val me = identity()
-            val offered = api.phoneTools(me.id, me.key, deviceName(), on.map { it.id }.sorted(), pushId()) ?: return false
+            val push = pushId()
+            val offered = api.phoneTools(me.id, me.key, deviceName(), on.map { it.id }.sorted(), push) ?: return false
+            reportedPushNudge = push != null
             store.put(reportedKey(), if (on.isEmpty()) "0" else "1")
             val missing = on.filter { it.id !in offered }
             _status.value = PhoneToolsStatus(
@@ -373,7 +392,7 @@ class PhoneToolsBridge(
      * A push carried a call that rings ([PhoneTool.CallMe]): it rings at once, even while the gateway is out of reach,
      * and the answer goes back once it isn't. Fetched over the socket too, it still rings once.
      */
-    fun ring(message: PushMessage) {
+    fun ring(message: PushMessage, gateway: GatewayUrl) {
         val id = message.requestId?.takeIf { REQUEST_ID.matches(it) } ?: return
         val reason = message.reason?.takeIf { it.isNotBlank() } ?: return
         val expires = message.expires ?: return
@@ -386,16 +405,21 @@ class PhoneToolsBridge(
         val late = (now() / 1_000 - message.ts - PUSH_SKEW_S).coerceAtLeast(0)
         val sent = message.ts + late
         if ((expires - sent) * 1_000 <= DEADLINE_MARGIN_MS) return
-        val request = PhoneRequest(id, PhoneTool.CallMe.id, args, message.session.orEmpty(), expires, gatewayNow = sent)
-        scope.launch { startAll(listOf(request)) }
+        val request = PhoneRequest(id, PhoneTool.CallMe.id, args, message.session.orEmpty(), expires, gatewayNow = sent, profile = message.profile)
+        scope.launch { startAll(listOf(request), callGateway = gateway) }
     }
 
     /** Starts each of [waiting] not already running or being answered. */
-    private suspend fun startAll(waiting: List<PhoneRequest>, fetchedOn: RequestOrigin? = null) = runningLock.withLock {
+    private suspend fun startAll(
+        waiting: List<PhoneRequest>,
+        fetchedOn: RequestOrigin? = null,
+        callGateway: GatewayUrl? = fetchedOn?.connection?.gateway,
+    ) = runningLock.withLock {
         for (request in waiting) {
             val bound = fetchedOn.takeIf { desktopScreensOnly || request.tool == PhoneTool.ShowUi.id }
             val socket = bound?.connection
-            val key = RequestKey(request.id, socket?.gateway)
+            val gateway = if (request.tool == PhoneTool.CallMe.id) callGateway else socket?.gateway
+            val key = RequestKey(request.id, gateway)
             if (key in running || key in boundAnswering || key in completed) continue
             val job = scope.launch { handle(request, key, bound) }
             running[key] = Running(request.tool, job, socket?.client)
@@ -429,7 +453,14 @@ class PhoneToolsBridge(
             null to TOO_LONG
         } else {
             try {
-                withTimeout(limit) { runner.run(tool, request.args, request.session, origin) } to null
+                withTimeout(limit) {
+                    if (tool == PhoneTool.CallMe) {
+                        val owner = key.gateway?.let { WatchScope(it.value, request.profile?.takeIf(String::isNotBlank)) }
+                        runner.runCall(request.args, request.session, owner)
+                    } else {
+                        runner.run(tool, request.args, request.session, origin)
+                    }
+                } to null
             } catch (e: TimeoutCancellationException) {
                 null to TOO_LONG
             } catch (e: CancellationException) {
@@ -443,7 +474,7 @@ class PhoneToolsBridge(
         }
         if (tool != null && error != SWITCHED_OFF) _recent.update { (listOf(PhoneToolUse(tool, now(), error)) + it).take(MAX_RECENT) }
         // Out of the running list before answering: switching the tool off now can't send a second answer.
-        if (!finish(key)) return
+        if (!finish(key, bound != null)) return
         if (bound != null) {
             val deadline = started + limit + DEADLINE_MARGIN_MS
             deliverBoundAnswer(request, bound, result, error, deadline)
@@ -456,13 +487,14 @@ class PhoneToolsBridge(
             return
         }
         // Until the gateway stops waiting: a call declined off the network gets there once the way back is up.
-        answer(request.id, result, error, wait = (started + limit + DEADLINE_MARGIN_MS - now()).coerceAtLeast(ANSWER_WAIT_MS))
+        answer(request.id, result, error,
+            wait = (started + limit + DEADLINE_MARGIN_MS - now()).coerceAtLeast(ANSWER_WAIT_MS), gateway = key.gateway)
     }
 
     /** Moves [key] out of the running list; false when switching off already did (and answered it). */
-    private suspend fun finish(key: RequestKey): Boolean = runningLock.withLock {
+    private suspend fun finish(key: RequestKey, bound: Boolean): Boolean = runningLock.withLock {
         if (running.remove(key) == null) return@withLock false
-        if (key.gateway == null) markCompleted(key) else boundAnswering.add(key)
+        if (bound) boundAnswering.add(key) else markCompleted(key)
         true
     }
 
@@ -480,7 +512,7 @@ class PhoneToolsBridge(
                 markCompleted(key)
             }
         }
-        for ((key, call) in stopped) scope.launch { answer(key.id, null, SWITCHED_OFF, origin = call.origin) }
+        for ((key, call) in stopped) scope.launch { answer(key.id, null, SWITCHED_OFF, origin = call.origin, gateway = key.gateway) }
     }
 
     /** Sends the submitted response once, then retries while the same gateway still lists it for this device. */
@@ -525,21 +557,26 @@ class PhoneToolsBridge(
         error: String?,
         wait: Long = ANSWER_WAIT_MS,
         origin: JsonRpcClient? = null,
+        gateway: GatewayUrl? = null,
     ) {
         try {
             if (origin != null && (connection.state.value as? ConnectionState.Connected)?.client !== origin) return
             // A call rung from a push may end while Kyllene can't reach the gateway: the answer waits for it, trying
             // again every few seconds rather than sitting out a long backoff once the network is back.
-            if (connection.state.value !is ConnectionState.Connected) {
+            fun matches(state: ConnectionState): Boolean =
+                state is ConnectionState.Connected && (gateway == null || state.gateway == gateway)
+            if (!matches(connection.state.value)) {
                 withTimeoutOrNull(wait) {
-                    while (connection.state.value !is ConnectionState.Connected) {
-                        connection.retry()
-                        withTimeoutOrNull(ANSWER_RETRY_MS) { connection.state.first { it is ConnectionState.Connected } }
+                    while (!matches(connection.state.value)) {
+                        if (connection.state.value !is ConnectionState.Connected) connection.retry()
+                        withTimeoutOrNull(ANSWER_RETRY_MS) { connection.state.first(::matches) }
                     }
                 } ?: return
             }
             val me = identity()
-            api.phoneAnswer(me.id, me.key, requestId, result, error, origin)
+            val connected = connection.state.value as? ConnectionState.Connected ?: return
+            if (!matches(connected) || origin != null && connected.client !== origin) return
+            api.phoneAnswer(me.id, me.key, requestId, result, error, connected.client)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -579,6 +616,9 @@ class PhoneToolsBridge(
 
         /** For chats this phone doesn't watch: how long a call may wait before the phone looks. */
         const val POLL_MS = 15_000L
+
+        /** Fallback poll interval while idle without a push nudge, matching the idle socket heartbeat. */
+        const val IDLE_POLL_MS = 60_000L
 
         /** After a chat's `phone_*` tool starts: when to look for its call. */
         val EVENT_DRAINS_MS = longArrayOf(300, 700, 1_500, 3_000)

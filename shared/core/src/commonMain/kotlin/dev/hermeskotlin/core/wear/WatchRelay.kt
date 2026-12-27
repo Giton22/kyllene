@@ -4,11 +4,13 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.forRoster
+import dev.hermeskotlin.core.chat.Attachment
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.chat.hasReplyThreadRow
 import dev.hermeskotlin.core.chat.toolInProgress
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -350,7 +352,7 @@ class WatchRelay(
      * The watch's chat [chatId] (null: a new one) for a live call from the watch, once the gateway is connected and
      * its history loaded (the call opens with it); else what went wrong, for the watch to say.
      */
-    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null): CallChat {
+    suspend fun chatForCall(chatId: String?, botProfile: String? = null, defaultRequestId: String? = null, node: String? = null, scope: WatchScope? = null, incoming: Boolean = false): CallChat {
         val saved = gateways.current()
         if (saved == null || !auth.hasStoredSession(saved.gatewayUrl) || connection.state.value is ConnectionState.SessionExpired) {
             return failCall(WatchCallLine.SignedOut)
@@ -367,18 +369,32 @@ class WatchRelay(
                 scope != null && scope != default.resolved.scope)) {
             return failCall(WatchCallLine.TargetChanged)
         }
-        val profile = if (default != null) default.profile else if (scope != null) scope.profile else botProfile ?: profiles.get(gateway)
+        val callerProfile = scope?.profile?.takeIf { incoming }
+        val profile = when {
+            default != null -> default.profile
+            scope != null && (!incoming || callerProfile != null) -> scope.profile
+            else -> botProfile ?: profiles.get(gateway)
+        }
         connection.start(gateway)
-        if (withTimeoutOrNull(CONNECT_MS) { connection.state.first { it is ConnectionState.Connected } } == null) {
+        if (withTimeoutOrNull(CONNECT_MS) { connection.state.first { it is ConnectionState.Connected && it.gateway == gateway } } == null) {
             connection.retry()
             return failCall(WatchCallLine.Unreachable)
         }
-        val session = turnLock.withLock {
+        val incomingChatId = if (callerProfile != null && chatId != null) {
+            val target = withTimeoutOrNull(CONNECT_MS) { sessions.callSession(gateway, chatId, callerProfile) }
+            (target as? ApiResult.Success)?.value?.takeIf { it.profile == callerProfile }?.sessionId
+                ?: return failCall(WatchCallLine.IncomingChatUnavailable)
+        } else {
+            chatId
+        }
+        val (session, created) = turnLock.withLock {
             // Another call on, from the phone or the watch: one chat is held at a time, and taking it would cut that
             // call off mid-word. (Each call is counted before it gets here, this one too.)
             if (calls.load() > 1) return failCall(WatchCallLine.OnAnotherCall)
             if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
-            val storedId = try { if (botProfile == null) chatId else openBot(botProfile) } catch (e: CancellationException) {
+            val storedId = try {
+                if (botProfile != null) openBot(botProfile, gateway) else incomingChatId
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: CallRefused) {
                 return failCall(e.line)
@@ -387,10 +403,34 @@ class WatchRelay(
             }
             // A call takes over from an ask still being answered: one voice at a time.
             turn?.cancelAndJoin()
-            sessionFor(gateway, profile, storedId)
+            if (scope != null && gateways.current()?.gatewayUrl != gateway) return failCall(WatchCallLine.ConversationChanged)
+            val previous = _session.value
+            val selected = sessionFor(gateway, profile, storedId)
+            selected to (selected !== previous)
         }
-        withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
+        val existingCaller = callerProfile != null && chatId != null
+        val ready = withTimeoutOrNull(CONNECT_MS) {
+            if (existingCaller && !created && session.state.value.attachment is Attachment.Failed) {
+                if (!session.retryAttach()) return@withTimeoutOrNull null
+            }
+            session.state.first {
+                if (existingCaller) {
+                    it.attachment is Attachment.Failed || it.historyLoaded && it.attachment is Attachment.Attached
+                } else {
+                    it.historyLoaded
+                }
+            }
+        }
         if (default != null && !defaultCurrent(default)) return failCall(WatchCallLine.TargetChanged)
+        val failure = when {
+            scope != null && gateways.current()?.gatewayUrl != gateway -> WatchCallLine.ConversationChanged
+            existingCaller && (ready == null || ready.attachment is Attachment.Failed) -> WatchCallLine.IncomingChatUnavailable
+            else -> null
+        }
+        if (failure != null) {
+            if (created) turnLock.withLock { if (_session.value === session) closeSession(session) }
+            return failCall(failure)
+        }
         return CallChat.Ready(session, gateway, profile)
     }
 
@@ -548,8 +588,9 @@ class WatchRelay(
                 connection.retry()
                 error("Kyllene can't reach your gateway right now.")
             }
+            if (bots.gateway != saved.gatewayUrl) throw CallRefused(WatchCallLine.ConversationChanged)
             val roster = bots.roster().bots
-            botChats.note(roster)
+            botChats.note(roster, saved.gatewayUrl)
             roster.filter { !it.meta.hidden }.forRoster().map { WatchBot(it.name, it.label.take(MAX_TITLE), it.canonicalSession?.activityAt) }
         } catch (e: CancellationException) {
             throw e
@@ -560,9 +601,11 @@ class WatchRelay(
         return ChatList(chats, if (result is ApiResult.Success) null else result.errorMessage ?: "Couldn't read your chats.", rows, botError, scope = WatchScope(saved.gatewayUrl.value, profile))
     }
 
-    private suspend fun openBot(profile: String): String {
+    private suspend fun openBot(profile: String, gateway: GatewayUrl): String {
+        if (bots.gateway != gateway) throw CallRefused(WatchCallLine.ConversationChanged)
         val roster = bots.roster().bots
-        botChats.note(roster)
+        botChats.note(roster, gateway)
+        if (bots.gateway != gateway) throw CallRefused(WatchCallLine.ConversationChanged)
         val bot = roster.firstOrNull { it.name == profile } ?: throw CallRefused(WatchCallLine.BotUnavailable)
         return botChats.open(bot)
     }
@@ -601,7 +644,7 @@ class WatchRelay(
                 connection.retry()
                 return fail("Kyllene can't reach your gateway right now.")
             }
-            openBot(botProfile)
+            openBot(botProfile, gateway)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -630,6 +673,46 @@ class WatchRelay(
         // A chat picked on the watch loads its history first; sent before it, the reply would be found among the old.
         withTimeoutOrNull(CONNECT_MS) { session.state.first { it.historyLoaded } }
         storedId?.let(::holdChat)
+        val root = ask.replyThreadRoot
+        if (root != null && (botProfile == null || ask.chatId != storedId || root <= 0)) {
+            return fail("The conversation changed. Reopen the thread on your watch.")
+        }
+        if (root != null) {
+            val (outcome, submission) = session.submitWatchReplyInThread(text, root)
+            if (outcome == dev.hermeskotlin.core.chat.SendOutcome.NotSent) {
+                return fail(session.state.value.error ?: "Couldn't send that.")
+            }
+            if (submission == null) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            }
+            val standaloneRow = submission.takeIf { it.startsWith("row:") }?.substringAfter(':')?.toLongOrNull()
+            tell(last.copy(phase = ReplyPhase.Working))
+            val settled = withTimeoutOrNull(300_000) {
+                session.state.first { state ->
+                    val user = state.messages.filterIsInstance<ChatMessage.User>().firstOrNull { it.submissionId == submission }
+                    (standaloneRow ?: user?.agentReactionRowId)?.let { state.replyThreads?.rootOf(it) == root } == true ||
+                        state.unconfirmedThreadNoticeKey == submission ||
+                        (standaloneRow != null && state.unconfirmedStandaloneThreadRow == standaloneRow)
+                }
+            }
+            if (settled == null) return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            session.refreshReplyThreads(retry = true)
+            val latest = session.state.value
+            val user = standaloneRow ?: (latest.messages + settled.messages).filterIsInstance<ChatMessage.User>()
+                .firstNotNullOfOrNull { message -> message.agentReactionRowId.takeIf { message.submissionId == submission } }
+            if (user == null || latest.unconfirmedThreadNoticeKey == submission || latest.replyThreads?.rootOf(user) != root) {
+                return tell(last.copy(phase = ReplyPhase.Done, error = CHECK_CONVERSATION))
+            }
+            val answerRow = latest.replyThreads.answerOf(root, user)
+            val reply = answerRow?.let { id ->
+                latest.messages.filterIsInstance<ChatMessage.Assistant>().firstOrNull { it.hasReplyThreadRow(id, latest.replyThreads) }
+            }
+            return tell(last.copy(
+                phase = ReplyPhase.Done, text = clipForWatch(reply?.text.orEmpty()),
+                error = "The message was sent. Sync the thread again.".takeIf { session.state.value.replyThreadSyncNeeded } ?: reply?.error,
+            ))
+        }
+        if (botProfile != null) session.refreshReplyThreads()
         if (!session.send(text)) return fail(session.state.value.error ?: "Couldn't send that.")
         session.state.value.storedSessionId?.let(::holdChat)
 
@@ -746,7 +829,10 @@ class WatchRelay(
         sessionScope = childScope
         sessionGateway = gateway
         sessionProfile = profile
-        return ChatSession(gateway, chatId, null, connection, sessions, childScope, profile, startInstruction = host.startInstruction).also {
+        return ChatSession(
+            gateway, chatId, null, connection, sessions, childScope, profile,
+            startInstruction = host.startInstruction, replyThreadJournal = host.replyThreadJournal,
+        ).also {
             it.start()
             _session.value = it
         }
@@ -760,6 +846,7 @@ class WatchRelay(
     }
 
     companion object {
+        private const val CHECK_CONVERSATION = "Refresh the conversation to check for the reply."
         val SIGNED_OUT = WatchCallLine.SignedOut.english
         const val NOTHING_HEARD = "I didn't catch that."
         private const val CHAT_LIST_SIZE = 15

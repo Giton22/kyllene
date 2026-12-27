@@ -53,7 +53,6 @@ class SidebarDeclutterAndSelectTest {
                 SessionsSidebarSample(
                     sessions = sampleSessions,
                     selectedId = selectedId,
-                    userLabel = "Alex",
                     statuses = statuses,
                     initialTab = initialTab,
                     initialSelection = initialSelection,

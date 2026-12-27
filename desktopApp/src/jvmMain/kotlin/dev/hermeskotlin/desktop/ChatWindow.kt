@@ -85,7 +85,8 @@ fun ChatWindow(
     val shortcuts = remember { ShortcutBus() }
     val back = remember { DesktopBack() }
     // As big as the last chat window was left; where is the system's to pick, so two chats don't open one on the other.
-    val saved = remember { WindowMemory.read(koin.get(), WindowMemory.CHAT_KEY) }
+    // Read from the cache preloaded at startup so opening a chat window never blocks AWT-EventQueue-0 on store I/O.
+    val saved = remember { WindowMemory.cached(koin.get(), WindowMemory.CHAT_KEY) }
     val state = rememberWindowState(
         size = saved?.let { DpSize(it.width.dp, it.height.dp) } ?: DpSize(560.dp, 760.dp),
         position = WindowPosition.PlatformDefault,
@@ -107,6 +108,7 @@ fun ChatWindow(
             }
         },
     ) {
+        KeepX11CanvasAligned(window)
         // The window's own view models, gone with it.
         val owner = remember {
             object : ViewModelStoreOwner {
@@ -140,6 +142,7 @@ fun ChatWindow(
         val titleBar = DesktopTitleBar.rememberFor(window)
         val focusHeld = remember { mutableStateOf(false) }
         CompositionLocalProvider(
+            desktopScrolling(window),
             LocalViewModelStoreOwner provides owner,
             LocalShortcuts provides shortcuts,
             LocalFocusHeld provides focusHeld,

@@ -6,10 +6,10 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -65,10 +65,13 @@ import dev.hermeskotlin.designsystem.warningSoft
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import dev.hermeskotlin.designsystem.components.Chip
+import dev.hermeskotlin.designsystem.components.Switch
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -107,6 +110,8 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,6 +175,7 @@ import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.ChartPie
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.CircleUser
 import com.composables.icons.lucide.CloudOff
@@ -215,7 +221,6 @@ import androidx.compose.foundation.LocalIndication
 import dev.hermeskotlin.core.bots.Bot
 import dev.hermeskotlin.core.bots.SidebarMode
 import dev.hermeskotlin.core.connection.ConnectionState
-import dev.hermeskotlin.designsystem.components.SegmentedControl
 import dev.hermeskotlin.ui.bots.BotActions
 import dev.hermeskotlin.ui.bots.BotsRoster
 import dev.hermeskotlin.ui.bots.BotsUiState
@@ -298,6 +303,7 @@ import dev.hermeskotlin.ui.backup.BackupOfferBanner
 import dev.hermeskotlin.ui.update.SupportBanner
 import dev.hermeskotlin.ui.update.UpdateBanner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.rememberCoroutineScope
@@ -374,6 +380,7 @@ fun SessionsSidebar(
     onOpenReportChat: (ReportChat) -> Unit = {},
     /** Where the pages show beside the docked sidebar on a desktop; null keeps them in the sidebar. */
     mainPage: MainPageSlot? = null,
+    onRestoreSubscriptionUsage: suspend () -> Unit = {},
     /** Kept up to date with the chats this list shows, for the chat options menu's Delete. */
     shownChats: ShownChats = remember { ShownChats() },
     /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
@@ -406,10 +413,26 @@ fun SessionsSidebar(
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
     val attentionFilter by viewModel.attentionFilter.collectAsStateWithLifecycle()
     val drafts by viewModel.draftChats.collectAsStateWithLifecycle()
+    var filterOpen by remember { mutableStateOf(false) }
+    val activeSessions = if (state.filter == SessionListFilter.Archived) state.sessions else state.listed
+    val canHideScheduled = remember(state.filter, activeSessions) { canShowScheduledRuns(state.filter, activeSessions) }
+    /** The source and model filters and the hidden scheduled runs, as the sheet sets them. */
+    val listScope = remember(state.filter, state.source, state.model, state.hideScheduled, activeSessions) {
+        effectiveListScope(state.filter, state.source, state.model, state.hideScheduled, activeSessions)
+    }
+    /** The list is narrowed by a filter other than the running and needs-you pills: the sheet's filters or those pills. */
+    val filtered = attentionFilter != AttentionFilter.All || listScope.active
+    /** The list is sorted in a non-default order, which does not match gateway pagination order. */
+    val reordered = state.sort != ChatSort.Recent
+    /** The list is ordered another way (or with the pins not first): one flat list, with no date buckets or sections. */
+    val ordered = reordered || !state.pinsFirst
+    val keeps: (SessionSummary) -> Boolean = { s -> s.matchesList(listScope) && attentionFilter.keeps(s, statuses[s.id], s.id in drafts) }
     val settingsStore = koinInject<SettingsStore>()
     val settings = settingsStore.settings.collectAsStateWithLifecycle().value
     val pinnedCollapsed = settings?.pinnedCollapsed ?: false
     val threadsCollapsed = settings?.threadsCollapsed ?: false
+    val effectivePinnedCollapsed = pinnedCollapsed && !filtered
+    val effectiveThreadsCollapsed = threadsCollapsed && !filtered
     val projectsAsDropdown = settings?.projectsAsDropdown ?: false
     // Without its switch, the sidebar shows the view picked in Settings, whatever was last picked on this gateway.
     val modeSwitch = settings?.sidebarModeSwitch ?: true
@@ -460,8 +483,15 @@ fun SessionsSidebar(
     }
     var pluginsOpen by remember { mutableStateOf(false) }
     var insightsOpen by remember { mutableStateOf(false) }
-    /** Phone: the Hub tab in the bottom dock is showing instead of Chats or Bots. */
-    var hubOpen by remember { mutableStateOf(false) }
+    val pageInMain = mainPage?.enabled == true
+    // Restore only quota when it was on screen; leave the drawer and other Hub pages at their usual defaults.
+    var subscriptionUsageOpen by rememberSaveable(stateSaver = Saver(
+        save = { it && if (pageInMain) mainPage?.key == "subscription-usage" else visible && !searchOpen },
+        restore = { it },
+    )) { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (subscriptionUsageOpen && !pageInMain) onRestoreSubscriptionUsage() }
+    /** The Hub tab in the bottom dock is showing instead of Chats or Bots. */
+    var hubOpen by remember { mutableStateOf(subscriptionUsageOpen) }
     /** The bot whose routines are showing. */
     var routinesOf by remember { mutableStateOf<Bot?>(null) }
     var actionTarget by remember { mutableStateOf<SessionSummary?>(null) }
@@ -518,19 +548,17 @@ fun SessionsSidebar(
     }
 
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
-    val pageInMain = mainPage?.enabled == true
     fun closePages() {
+        // Both scheduled views can change a bot's routines.
+        if (scheduledOpen || routinesOf != null) bots.refreshRoutines()
         scheduledOpen = false
         inboxOpen = false
-        if (routinesOf != null) {
-            routinesOf = null
-            // What was fixed there shows on the roster at once.
-            bots.refreshRoutines()
-        }
+        routinesOf = null
         capabilitiesOpen = false
         configOpen = false
         pluginsOpen = false
         insightsOpen = false
+        subscriptionUsageOpen = false
     }
     LaunchedEffect(inboxLink) {
         val link = inboxLink ?: return@LaunchedEffect
@@ -540,24 +568,28 @@ fun SessionsSidebar(
         inboxOpenKey = link.key
         onInboxLinkTaken(link)
     }
-    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen
+    val pageOpen = scheduledOpen || inboxOpen || routinesOf != null || capabilitiesOpen || configOpen || pluginsOpen || insightsOpen || subscriptionUsageOpen
 
-    val showHubTab = !isDesktop && navPages.isNotEmpty()
-    // Don't poll the bots roster while mobile is on the Hub tab (the Bots tab is hidden behind Hub).
+    val showHubTab = navPages.isNotEmpty()
+    LaunchedEffect(showHubTab) { if (!showHubTab) hubOpen = false }
+    // The Bots tab cannot show while Hub is open.
     LaunchedEffect(visible, hubOpen, showHubTab) {
         bots.setVisible(visible && !(hubOpen && showHubTab))
     }
-    val mobileTab = when {
+    val sidebarTab = when {
         hubOpen && showHubTab -> MobileSidebarTab.Hub
         mode == SidebarMode.Bots -> MobileSidebarTab.Bots
         else -> MobileSidebarTab.Chats
     }
-    val mobileTabs = buildList {
+    var browsing by rememberSaveable(gateway.gatewayUrl.value, profile, sidebarTab) { mutableStateOf<String?>(null) }
+    val explorer = botsState.all.firstOrNull { it.name == browsing }
+        ?.takeIf { sidebarTab == MobileSidebarTab.Bots && !searchOpen && !pageOpen && state.filter == SessionListFilter.Recent }
+    val sidebarTabs = buildList {
         if (modeSwitch || mode == SidebarMode.Chats) add(MobileSidebarTab.Chats)
         if (modeSwitch || mode == SidebarMode.Bots) add(MobileSidebarTab.Bots)
         if (showHubTab) add(MobileSidebarTab.Hub)
     }
-    val selectMobileTab: (MobileSidebarTab) -> Unit = { tab ->
+    val selectSidebarTab: (MobileSidebarTab) -> Unit = { tab ->
         closePages()
         when (tab) {
             MobileSidebarTab.Chats -> {
@@ -572,17 +604,29 @@ fun SessionsSidebar(
         }
     }
 
-    // Back steps out of selection, search, open pages, Archived or Hub before it leaves the list (on a phone, the app).
-    // On the desktop the sidebar stays put and a filter is picked like a tab, so Escape leaves it for the chat
-    // (stopping a reply).
-    // A page beside a docked sidebar is put away by Escape even with the sidebar folded away.
+    val dockFocus = remember { MobileSidebarTab.entries.associateWith { FocusRequester() } }
+    val inputMode = LocalInputModeManager.current
+    var returnDockFocus by remember { mutableStateOf<MobileSidebarTab?>(null) }
+    fun restoreHubOnBack() {
+        if (isDesktop && hubOpen && inputMode.inputMode == InputMode.Keyboard) {
+            returnDockFocus = MobileSidebarTab.Hub
+        }
+    }
+    fun backFromPage() {
+        restoreHubOnBack()
+        closePages()
+    }
+
+    // Android Back steps out of Archived and Hub. On desktop, Escape leaves Hub when focus is in the
+    // sidebar (handled below), and closes an open page even when its docked sidebar is folded away.
     val filterBacks = !isDesktop && state.filter != SessionListFilter.Recent
     val hubBacks = !isDesktop && hubOpen && showHubTab
-    PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks) || pageInMain && pageOpen) {
+    PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks || (!isDesktop && explorer != null)) || pageInMain && pageOpen) {
         when {
             selection.active && visible -> selection = selection.clear()
             searchOpen && visible -> closeSearch()
-            pageOpen -> closePages()
+            pageOpen -> backFromPage()
+            explorer != null -> browsing = null
             filterBacks -> viewModel.setFilter(SessionListFilter.Recent)
             else -> hubOpen = false
         }
@@ -613,7 +657,10 @@ fun SessionsSidebar(
         threadSections(threads, state.listed, state.sessions, state.project, projectIndex)
     }
     // The thread rows as the section shows them; moving one goes past its neighbour here, not in the whole list.
-    val shownThreads = sections.threads.filter { attentionFilter.keeps(statuses[it.session.id]) }
+    val shownThreads = remember(sections.threads, listScope, attentionFilter, statuses, drafts) {
+        sections.threads.filter { keeps(it.session) }
+    }
+    val threadBySessionId = remember(shownThreads) { shownThreads.associateBy { it.session.id } }
     val openHere: (SessionSummary) -> Unit = {
         // The viewport decides when the new messages have actually been read.
         val readUpTo = viewModel.readUpTo(it)
@@ -648,24 +695,83 @@ fun SessionsSidebar(
             RowClick.NewWindow -> popOut(s)
         }
     }
-    // The desktop's keys for the list: search, and stepping through the chats in the order they're listed.
-    val listed = shownThreads.map { it.session } + sections.others.filter { attentionFilter.keeps(statuses[it.id]) }
-    // The chats as the list in view shows them, top to bottom, read when one is deleted for the chat to open in
-    // its place. With none in view (the Bots side, a phone's search before a word is typed), the Chats side's.
+    val recentNow = Clock.System.now().toEpochMilliseconds()
+    val recentChats = remember(sections.others, listScope, attentionFilter, statuses, drafts) {
+        sections.others.filter(keeps)
+    }
+    val archivedShown = remember(state.filter, state.sessions, ordered, state.sort, state.pinsFirst, listScope, attentionFilter, statuses, drafts) {
+        if (state.filter != SessionListFilter.Archived) emptyList()
+        else {
+            val matching = state.sessions.filter(keeps)
+            if (ordered) sortChats(matching, state.sort, state.pinsFirst) else matching
+        }
+    }
+    val runningCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.running == true } }
+    val needsAttentionCount = remember(activeSessions, statuses) { activeSessions.count { statuses[it.id]?.needsAttention == true } }
+    // Narrowed or ordered differently, the list is one plain list: what's waiting doesn't jump to the top, and a
+    // chat with a draft or a new reply is where the filter and order put it.
+    val (priority, remaining) = remember(filtered, ordered, selection.active, recentChats, statuses) {
+        if (!filtered && !ordered && !selection.active) {
+            splitPriorityWaiting(recentChats, statuses)
+        } else {
+            emptyList<SessionSummary>() to recentChats
+        }
+    }
+    val (recentPinned, recentUnpinned) = remember(ordered, remaining) {
+        if (ordered) emptyList<SessionSummary>() to remaining else remaining.partition { it.pinned }
+    }
+    val visibleRecent = remember(
+        ordered,
+        shownThreads,
+        recentChats,
+        state.sort,
+        state.pinsFirst,
+        priority,
+        effectiveThreadsCollapsed,
+        effectivePinnedCollapsed,
+        selectedId,
+        statuses,
+        drafts,
+        recentPinned,
+        selection.ids,
+        recentUnpinned,
+        recentNow / 60_000L,
+    ) {
+        if (ordered) {
+            // A thread's chat shows under the thread's name, as the Threads section names it.
+            sortChats(shownThreads.map { it.session.copy(title = it.thread.name) } + recentChats, state.sort, state.pinsFirst)
+        } else {
+            priority +
+                visibleThreads(shownThreads, effectiveThreadsCollapsed, selectedId, statuses, drafts).map { it.session } +
+                visiblePinned(recentPinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
+                groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
+        }
+    }
+    // The sidebar and desktop navigation use the same visible row order.
+    val listed = when {
+        isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats !in sidebarTabs -> emptyList()
+        isDesktop -> visibleRecent
+        else -> shownThreads.map { it.session } + recentChats
+    }
+    fun openShortcutChat(session: SessionSummary) {
+        if (isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats in sidebarTabs) {
+            selectSidebarTab(MobileSidebarTab.Chats)
+        }
+        open(session)
+    }
     SideEffect {
         shownChats.rows = {
-            val (pinned, rest) = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }.partition { it.pinned }
             chatsInView(
-                recent = visibleThreads(shownThreads, threadsCollapsed, selectedId, statuses, drafts).map { it.session } +
-                    visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts) + rest,
+                recent = visibleRecent,
                 others = sections.others,
-                filtered = state.sessions,
+                filtered = archivedShown,
                 results = state.searchResults,
                 searchOpen = searchOpen,
                 recentFilter = state.filter == SessionListFilter.Recent,
-                botsSide = mode == SidebarMode.Bots,
+                botsSide = sidebarTab != MobileSidebarTab.Chats,
                 visible = visible,
                 desktop = isDesktop,
+                filteredPinsFirst = !ordered && state.pinsFirst,
             )
         }
         // A chat in a window of its own never also opens in the main window.
@@ -684,10 +790,10 @@ fun SessionsSidebar(
             }
             // Not behind a dialog or sheet: the chat it's about would change under it. Taken then, so nothing else steps.
             Shortcut.NextChat, Shortcut.PreviousChat -> modals.any || listed.isNotEmpty().also {
-                if (it) open(listed[stepChat(listed.indexOfFirst { s -> s.id == selectedId }, listed.size, forward = shortcut == Shortcut.NextChat)])
+                if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == openSessionId }, listed.size, forward = shortcut == Shortcut.NextChat)])
             }
-            is Shortcut.OpenChatAt -> modals.any || listed.getOrNull(shortcut.index)?.let(open) != null
-            is Shortcut.OpenListed -> state.sessions.firstOrNull { it.id == shortcut.id }?.let(open) != null
+            is Shortcut.OpenChatAt -> modals.any || listed.getOrNull(shortcut.index)?.let(::openShortcutChat) != null
+            is Shortcut.OpenListed -> state.sessions.firstOrNull { it.id == shortcut.id }?.let(::openShortcutChat) != null
             // A page from the palette, in place of whatever the sidebar shows. Left to the app too, as search is.
             is Shortcut.Go -> false.also {
                 if (searchOpen) closeSearch()
@@ -707,6 +813,7 @@ fun SessionsSidebar(
                     SidebarPage.Config -> configOpen = true
                     SidebarPage.Plugins -> pluginsOpen = true
                     SidebarPage.Insights -> insightsOpen = true
+                    SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
                 }
             }
             else -> false
@@ -722,7 +829,7 @@ fun SessionsSidebar(
             RowMenuItem(openInWindowWord, Lucide.AppWindow) { popOut(s) }.takeIf { !s.archived },
             RowMenuItem(selectWord, Lucide.ListChecks) { selection = selection.start(s.id) },
             RowMenuItem(if (s.pinned) unpinWord else pinWord, if (s.pinned) Lucide.PinOff else Lucide.Pin) { viewModel.togglePinned(s) }
-                .takeIf { !s.archived },
+                .takeIf { canTogglePinned(s) },
             readMarkOf(s)?.let { unread ->
                 RowMenuItem(if (unread) markUnreadWord else markReadWord, if (unread) Lucide.CircleDot else Lucide.Check) {
                     viewModel.setUnread(s, unread)
@@ -749,6 +856,7 @@ fun SessionsSidebar(
         configOpen -> "config"
         pluginsOpen -> "plugins"
         insightsOpen -> "insights"
+        subscriptionUsageOpen -> "subscription-usage"
         else -> null
     }
     // Switching gateway, profile, filter, side, Hub or opening a subpage ends selection so ids from one view never act on another.
@@ -760,11 +868,13 @@ fun SessionsSidebar(
     val selectableSessions = when {
         searchOpen && state.searchResults != null -> state.searchResults
         searchOpen && isDesktop -> sections.others
-        state.filter == SessionListFilter.Recent -> {
-            val (pinned, rest) = sections.others.filter { attentionFilter.keeps(statuses[it.id]) }.partition { it.pinned }
-            visiblePinned(pinned, pinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
+        state.filter == SessionListFilter.Recent -> if (ordered) {
+            visibleRecent.filterNot { it.id in threadBySessionId }
+        } else {
+            val (pinned, rest) = recentChats.partition { it.pinned }
+            visiblePinned(pinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
         }
-        else -> state.sessions
+        else -> archivedShown
     }
     LaunchedEffect(selectableSessions) {
         if (selection.active) {
@@ -783,7 +893,7 @@ fun SessionsSidebar(
             inboxOpen -> InboxPage(
                 gateway = gateway,
                 visible = pageVisible,
-                onBack = { inboxOpen = false },
+                onBack = ::backFromPage,
                 onOpenSettings = onOpenSettings,
                 openKey = inboxOpenKey,
                 onOpenedKey = { inboxOpenKey = null },
@@ -793,7 +903,7 @@ fun SessionsSidebar(
                 gateway = gateway,
                 visible = pageVisible,
                 selectedId = selectedId,
-                onBack = { scheduledOpen = false },
+                onBack = ::backFromPage,
                 onOpenRun = open,
                 onSessionExpired = onSessionExpired,
                 onPopOutRun = popOut.takeIf { isDesktop },
@@ -802,7 +912,7 @@ fun SessionsSidebar(
                 gateway = gateway,
                 visible = pageVisible,
                 selectedId = selectedId,
-                onBack = { closePages() },
+                onBack = ::backFromPage,
                 // A run is a session of the bot's own profile.
                 onOpenRun = { run -> onOpenBotSession(bot, run.id, run.title?.takeIf { it.isNotBlank() } ?: bot.label) },
                 onSessionExpired = onSessionExpired,
@@ -811,71 +921,63 @@ fun SessionsSidebar(
             capabilitiesOpen -> CapabilitiesPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { capabilitiesOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
             )
             configOpen -> ConfigPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { configOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
                 visible = pageVisible,
             )
             pluginsOpen -> PluginsPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { pluginsOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
             )
+            subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = ::backFromPage)
             insightsOpen -> InsightsPage(
                 gateway = gateway,
                 profile = profile,
-                onBack = { insightsOpen = false },
+                onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
             )
         }
     }
-    // Desktop: the page buttons left on in Settings › Sidebar pages, over the chats (and over bots when the switch is off).
-    // Phone: the same pages live in the bottom dock's Hub tab, keeping the chat list uncluttered.
-    val navGrid: @Composable (inset: Dp) -> Unit = { inset ->
-        if (isDesktop && navPages.isNotEmpty() && !selection.active) NavGrid(
-            navPages.mapNotNull { page ->
-                val icon = navIcon(page)
-                val label = stringResource(navLabel(page))
-                when (page) {
-                    SidebarPage.Inbox -> NavLink(icon, label, badge = inboxUnread, selected = pageInMain && inboxOpen) {
-                        closePages()
-                        inboxOpen = true
-                    }
-                    SidebarPage.Scheduled -> NavLink(icon, label, selected = pageInMain && scheduledOpen) { closePages(); scheduledOpen = true }
-                    SidebarPage.Insights -> NavLink(icon, label, selected = pageInMain && insightsOpen) { closePages(); insightsOpen = true }
-                    SidebarPage.Capabilities -> NavLink(icon, label, selected = pageInMain && capabilitiesOpen) { closePages(); capabilitiesOpen = true }
-                    SidebarPage.Plugins -> NavLink(icon, label, selected = pageInMain && pluginsOpen) { closePages(); pluginsOpen = true }
-                    SidebarPage.Config -> NavLink(icon, label, selected = pageInMain && configOpen) { closePages(); configOpen = true }
-                    SidebarPage.Archived -> NavLink(icon, label, selected = isDesktop && state.filter == SessionListFilter.Archived) {
-                        viewModel.setFilter(SessionListFilter.Archived)
-                    }
-                    // The two sides are the switch's, not pages with a button here.
-                    SidebarPage.Chats, SidebarPage.Bots -> null
-                }
-            },
-            inset = inset,
-        )
+    LaunchedEffect(returnDockFocus, pageOpen, state.filter, sidebarTab, sidebarTabs, visible, searchOpen, selection.active) {
+        val tab = returnDockFocus ?: return@LaunchedEffect
+        returnDockFocus = null
+        if (!pageOpen && state.filter == SessionListFilter.Recent && tab == sidebarTab &&
+            sidebarTabs.size > 1 && tab in sidebarTabs && visible && !searchOpen && !selection.active
+        ) {
+            runCatching { dockFocus.getValue(tab).requestFocus() }
+        }
     }
-    val hubEntries: List<HubEntry> = if (isDesktop) emptyList() else navPages.mapNotNull { page ->
-        val icon = navIcon(page)
-        val title = stringResource(navLabel(page))
-        val subtitle = stringResource(hubSubtitle(page))
-        when (page) {
-            SidebarPage.Inbox -> HubEntry(page, icon, title, subtitle, badge = inboxUnread) { closePages(); inboxOpen = true }
-            SidebarPage.Scheduled -> HubEntry(page, icon, title, subtitle) { closePages(); scheduledOpen = true }
-            SidebarPage.Archived -> HubEntry(page, icon, title, subtitle) { viewModel.setFilter(SessionListFilter.Archived) }
-            SidebarPage.Capabilities -> HubEntry(page, icon, title, subtitle) { closePages(); capabilitiesOpen = true }
-            SidebarPage.Plugins -> HubEntry(page, icon, title, subtitle) { closePages(); pluginsOpen = true }
-            SidebarPage.Insights -> HubEntry(page, icon, title, subtitle) { closePages(); insightsOpen = true }
-            SidebarPage.Config -> HubEntry(page, icon, title, subtitle) { closePages(); configOpen = true }
-            SidebarPage.Chats, SidebarPage.Bots -> null
+    val hubEntries = navPages.mapNotNull { page ->
+        if (page == SidebarPage.Chats || page == SidebarPage.Bots) return@mapNotNull null
+        HubEntry(
+            page,
+            navIcon(page),
+            stringResource(navLabel(page)),
+            stringResource(hubSubtitle(page)),
+            badge = inboxUnread.takeIf { page == SidebarPage.Inbox } ?: 0,
+            selected = pageInMain && (if (page == SidebarPage.SubscriptionUsage) subscriptionUsageOpen else page.name.lowercase() == pageKey),
+        ) {
+            closePages()
+            when (page) {
+                SidebarPage.Inbox -> inboxOpen = true
+                SidebarPage.Scheduled -> scheduledOpen = true
+                SidebarPage.Archived -> viewModel.setFilter(SessionListFilter.Archived)
+                SidebarPage.Capabilities -> capabilitiesOpen = true
+                SidebarPage.Plugins -> pluginsOpen = true
+                SidebarPage.Insights -> insightsOpen = true
+                SidebarPage.SubscriptionUsage -> subscriptionUsageOpen = true
+                SidebarPage.Config -> configOpen = true
+                SidebarPage.Chats, SidebarPage.Bots -> Unit
+            }
         }
     }
     if (pageInMain && mainPage != null) {
@@ -889,8 +991,48 @@ fun SessionsSidebar(
         }
     }
 
-    SidebarFrame { footer ->
-        if (pageKey != null && !pageInMain && !searchOpen) pageView() else Column(Modifier.fillMaxSize()) {
+    SidebarFrame(
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (isDesktop && explorer != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                browsing = null
+                true
+            } else if (isDesktop && sidebarTab == MobileSidebarTab.Hub && !pageOpen && !searchOpen &&
+                !selection.active && state.filter == SessionListFilter.Recent &&
+                event.type == KeyEventType.KeyDown && event.key == Key.Escape
+            ) {
+                returnDockFocus = if (mode == SidebarMode.Bots) MobileSidebarTab.Bots else MobileSidebarTab.Chats
+                hubOpen = false
+                true
+            } else {
+                false
+            }
+        },
+    ) { footer ->
+        if (explorer != null) {
+            key(gateway.gatewayUrl, profile, explorer.name) {
+                val scope = rememberCoroutineScope()
+                val currentId by rememberUpdatedState(openSessionId)
+                BotSessions(
+                    bot = explorer, selectedId = selectedId, notice = botsState.notice,
+                    opening = botsState.opening != null,
+                    load = { bots.sessionPage(gateway.gatewayUrl, explorer, it) },
+                    onBack = { browsing = null },
+                    onOpenBot = {
+                        bots.open(explorer) { id, readUpTo ->
+                            if (scope.isActive && browsing == explorer.name && currentId == openSessionId) {
+                                onOpenBot(explorer, id, readUpTo)
+                            }
+                        }
+                    },
+                    onOpen = { id, title ->
+                        val raised = isDesktop && id in windowed &&
+                            shortcutBus.fire(Shortcut.PopOut(ChatTarget(gateway, id, title, profile = explorer.name)))
+                        if (!raised) onOpenBotSession(explorer, id, title)
+                    },
+                    onExpired = onSessionExpired,
+                )
+            }
+        } else if (pageKey != null && !pageInMain && !searchOpen) pageView() else Column(Modifier.fillMaxSize()) {
             when {
                 selection.active -> SelectionHeader(
                     count = selectedSessions.size,
@@ -912,9 +1054,18 @@ fun SessionsSidebar(
                 })
                 state.filter != SessionListFilter.Recent -> SubpageHeader(
                     title = stringResource(state.filter.label),
-                    onBack = { viewModel.setFilter(SessionListFilter.Recent) },
+                    onBack = {
+                        restoreHubOnBack()
+                        viewModel.setFilter(SessionListFilter.Recent)
+                    },
                     actions = {
-                        if (state.sessions.isNotEmpty()) {
+                        IconButton(
+                            Lucide.SlidersHorizontal,
+                            contentDescription = stringResource(Res.string.sessions_filter_sort),
+                            onClick = { filterOpen = true },
+                            tint = if (filtered || ordered) Theme[colors][accentText] else Theme[colors][textSecondary],
+                        )
+                        if (selectableSessions.isNotEmpty()) {
                             IconButton(
                                 Lucide.ListChecks,
                                 contentDescription = stringResource(Res.string.sessions_select_chats),
@@ -934,8 +1085,10 @@ fun SessionsSidebar(
                     onSettings = onOpenSettings,
                     // Search looks through chats; kept reachable from Chats (and when the switch is off on Bots).
                     onSearch = { searchOpen = true }.takeIf {
-                        if (isDesktop) mode == SidebarMode.Chats || !modeSwitch else mobileTab == MobileSidebarTab.Chats || (!modeSwitch && mobileTab == MobileSidebarTab.Bots)
+                        sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots)
                     },
+                    onFilters = { filterOpen = true }.takeIf { sidebarTab == MobileSidebarTab.Chats },
+                    filtersActive = filtered || ordered,
                     profiles = roster?.profiles.orEmpty(),
                     activeProfile = roster?.active(profile)?.name,
                     // Profiles made or removed on the host since show up, as the account sheet's do.
@@ -945,40 +1098,20 @@ fun SessionsSidebar(
                 )
             }
             if (!selection.active && !searchOpen && state.filter == SessionListFilter.Recent) {
-                if (isDesktop && modeSwitch) {
-                    val modeNames = sidebarModeNames()
-                    SegmentedControl(
-                        options = SidebarMode.entries,
-                        selected = mode,
-                        onSelect = pickMode,
-                        // How many bots need the user, readable from the Chats side too.
-                        optionLabel = { modeLabel(it, modeNames, needsYou.size) },
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    )
-                }
-                if (isDesktop || mobileTab == MobileSidebarTab.Chats) {
+                if (sidebarTab == MobileSidebarTab.Chats || (isDesktop && sidebarTab == MobileSidebarTab.Bots)) {
                     BackupOfferBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     SupportBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
                     UpdateBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
-                }
-                // A desktop starts a chat from the top of its sidebar, as desktop chat apps do; the footer
-                // keeps the account. A phone keeps navigation and New chat in the bottom thumb dock.
-                if (isDesktop) {
-                    NavTile(
-                        NavLink(Lucide.SquarePen, stringResource(Res.string.sessions_new_chat), keys = "Ctrl+N") { onNewChat(state.project) },
-                        // In line with the pages listed under it, which sit in the list's own 8dp margin.
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    )
                 }
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val searchResults = state.searchResults
                 when {
-                    !isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && mobileTab == MobileSidebarTab.Hub -> {
+                    !searchOpen && state.filter == SessionListFilter.Recent && sidebarTab == MobileSidebarTab.Hub -> {
                         MobileHubView(hubEntries)
                     }
-                    !searchOpen && state.filter == SessionListFilter.Recent && (if (isDesktop) mode == SidebarMode.Bots else mobileTab == MobileSidebarTab.Bots) -> {
+                    !searchOpen && state.filter == SessionListFilter.Recent && sidebarTab == MobileSidebarTab.Bots -> {
                         BotsRoster(
                             state = botsState,
                             avatars = avatars,
@@ -986,12 +1119,13 @@ fun SessionsSidebar(
                             selectedRunning = selectedRunning,
                             runningBots = runningBots,
                             nowSeconds = bots.nowSeconds(),
-                            actions = remember(bots, onOpenBot, onOpenBotSession, onNewBotChat, onEditBot, onBotDeleted) {
+                            actions = remember(bots, gateway.gatewayUrl, profile, onOpenBot, onOpenBotSession, onNewBotChat, onEditBot, onBotDeleted) {
                                 object : BotActions {
                                     override fun open(bot: Bot) = bots.open(bot) { id, readUpTo -> onOpenBot(bot, id, readUpTo) }
                                     override fun setPinned(bot: Bot, pinned: Boolean) = bots.setPinned(bot, pinned)
                                     override fun setHidden(bot: Bot, hidden: Boolean) = bots.setHidden(bot, hidden)
                                     override fun startFresh(bot: Bot) = bots.startFresh(bot) { id -> onOpenBot(bot, id, null) }
+                                    override fun browse(bot: Bot) { browsing = bot.name }
                                     override fun openRecent(bot: Bot) {
                                         val recent = bot.lastSession ?: return
                                         onOpenBotSession(bot, recent.id ?: return, recent.title?.takeIf { it.isNotBlank() } ?: bot.label)
@@ -1009,10 +1143,7 @@ fun SessionsSidebar(
                             },
                             onRetry = bots::refresh,
                             onDismissNotice = bots::dismissNotice,
-                            // The roster's own 14dp margin already lines the buttons up with its cards. Empty while
-                            // the switch shows, not left out: the list holds on to the first row it shows, so buttons
-                            // the switch going away brings in would otherwise come in above it, out of sight.
-                            top = { if (!modeSwitch) navGrid(0.dp) },
+                            onDismissRoutine = { bots.dismissRoutineFailure(gateway.gatewayUrl, it) },
                             troubles = troubles,
                             failingRoutines = failingRoutines,
                             needsYou = needsYou,
@@ -1085,74 +1216,45 @@ fun SessionsSidebar(
                         )
                     }
                     state.filter == SessionListFilter.Recent -> SessionList(
-                        sessions = sections.others.filter { attentionFilter.keeps(statuses[it.id]) },
+                        sessions = if (ordered) visibleRecent else recentChats,
                         selectedId = selectedId,
                         onOpen = click,
                         onActions = rowActions,
                         menu = rowMenu,
                         swipeRight = pinSwipe,
                         swipeLeft = archiveSwipe,
-                        threads = shownThreads,
+                        threads = if (ordered) emptyList() else shownThreads,
+                        flatThreads = if (ordered) threadBySessionId else emptyMap(),
                         onOpenThread = { click(it.session) },
                         onThreadActions = { threadActions = it },
-                        reorderingThreads = reorderingThreads && attentionFilter == AttentionFilter.All && !selection.active,
+                        reorderingThreads = reorderingThreads && !filtered && !ordered && !selection.active,
                         onReordered = { ids ->
                             reorderingThreads = false
                             if (ids != shownThreads.map { it.thread.id }) viewModel.reorderThreads(ids)
                         },
-                        // A filtered list stays short, so the end is always in sight: paging on would
-                        // fetch the whole history. What's running or waiting is recent anyway. A project's
-                        // chats come whole.
-                        canLoadMore = state.canLoadMore && attentionFilter == AttentionFilter.All && state.project == null,
+                        // A filtered or re-sorted list stays short or reorders out of gateway page order, so paging
+                        // stops there; turning Pins first off alone keeps gateway order and continues to page.
+                        canLoadMore = state.canLoadMore && !filtered && !reordered && state.project == null,
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
                         statuses = statuses,
                         drafts = drafts,
-                        sectioned = true,
-                        mobileGrouped = !isDesktop,
-                        showPriorityWaiting = !isDesktop && attentionFilter == AttentionFilter.All,
+                        sectioned = !ordered,
+                        pinsFirst = state.pinsFirst,
+                        mobileGrouped = !ordered,
+                        showPriorityWaiting = !filtered && !ordered,
+                        nowMillis = recentNow,
                         projectIndex = projectIndex,
                         shownProject = state.project,
-                        pinnedCollapsed = pinnedCollapsed,
-                        onTogglePinned = { settingsStore.update { it.copy(pinnedCollapsed = !it.pinnedCollapsed) } },
-                        threadsCollapsed = threadsCollapsed,
-                        onToggleThreads = { settingsStore.update { it.copy(threadsCollapsed = !it.threadsCollapsed) } },
+                        pinnedCollapsed = effectivePinnedCollapsed,
+                        onTogglePinned = if (filtered) null else ({ settingsStore.update { it.copy(pinnedCollapsed = !it.pinnedCollapsed) } }),
+                        threadsCollapsed = effectiveThreadsCollapsed,
+                        onToggleThreads = if (filtered) null else ({ settingsStore.update { it.copy(threadsCollapsed = !it.threadsCollapsed) } }),
                         selectionMode = selection.active,
                         selectedIds = selection.ids,
                         onStartSelect = startSelect,
                         onToggleSelect = toggleSelect,
                         status = {
-                            if (isDesktop) {
-                                if (!selection.active && !state.loading && state.error == null && (state.projects.isNotEmpty() || state.canMakeProjects)) {
-                                    item(key = "projects") {
-                                        ProjectFilters(
-                                            state.projects,
-                                            state.project,
-                                            asDropdown = projectsAsDropdown,
-                                            onSelect = viewModel::selectProject,
-                                            onNew = if (state.canMakeProjects) ({ newProject = ProjectDraft() }) else null,
-                                            onOptions = { project, button ->
-                                                projectAnchor = button
-                                                projectActions = project
-                                            },
-                                        )
-                                    }
-                                }
-                                if (!selection.active && !state.loading && state.error == null && state.listed.isNotEmpty()) {
-                                    val runningCount = state.listed.count { statuses[it.id]?.running == true }
-                                    val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
-                                    if (shouldShowAttentionFilters(attentionFilter, runningCount, needsAttentionCount)) {
-                                        item(key = "filters") {
-                                            AttentionFilters(
-                                                selected = attentionFilter,
-                                                running = runningCount,
-                                                needsAttention = needsAttentionCount,
-                                                onSelect = viewModel::setAttentionFilter,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                             state.savedCopyAt?.takeIf { state.project == null }?.let { savedAt ->
                                 item(key = "saved-copy") {
                                     ListNotice(
@@ -1174,28 +1276,23 @@ fun SessionsSidebar(
                                     )
                                 }
                                 state.project != null && state.projectSessions == null -> item(key = "project-loading") { ListSkeleton() }
-                                state.listed.isEmpty() -> item(key = "empty") {
+                                state.listed.isEmpty() && sections.threads.isEmpty() -> item(key = "empty") {
                                     ListNotice(
                                         stringResource(if (state.project != null) Res.string.sessions_empty_project else Res.string.sessions_empty),
                                     )
                                 }
-                                attentionFilter == AttentionFilter.Running && state.listed.none { statuses[it.id]?.running == true } -> item(key = "none-running") {
-                                    ListNotice(stringResource(Res.string.sessions_none_running))
+                                else -> emptyFilterNotice(
+                                    attentionFilter = attentionFilter,
+                                    listScope = listScope,
+                                    hasMatches = shownThreads.isNotEmpty() || recentChats.isNotEmpty(),
+                                )?.let { notice ->
+                                    item(key = "none-match") { ListNotice(stringResource(notice)) }
                                 }
-                                attentionFilter == AttentionFilter.NeedsAttention && state.listed.none { statuses[it.id]?.needsAttention == true } ->
-                                    item(key = "none-waiting") { ListNotice(stringResource(Res.string.sessions_none_waiting)) }
                             }
                         },
                     ) {
-                        if (isDesktop) {
-                            // The pages left on in Settings › Sidebar pages; with none, no room is kept for them. The item
-                            // stays when it's empty: the list holds on to the first row it shows, so pages turned back on
-                            // would otherwise come in above it, out of sight.
-                            item(key = "nav") { navGrid(6.dp) }
-                        } else if (!selection.active && !state.loading && state.error == null) {
-                            val runningCount = state.listed.count { statuses[it.id]?.running == true }
-                            val needsAttentionCount = state.listed.count { statuses[it.id]?.needsAttention == true }
-                            item(key = "mobile-context") {
+                        if (!selection.active && !state.loading && state.error == null) {
+                            item(key = "chat-context") {
                                 MobileContextRow(
                                     projects = state.projects,
                                     selectedProject = state.project,
@@ -1209,6 +1306,7 @@ fun SessionsSidebar(
                                     runningCount = runningCount,
                                     needsAttentionCount = needsAttentionCount,
                                     onSelectAttention = viewModel::setAttentionFilter,
+                                    projectsAsChips = isDesktop && !projectsAsDropdown,
                                 )
                             }
                         }
@@ -1223,21 +1321,32 @@ fun SessionsSidebar(
                         stringResource(Res.string.sessions_nothing_archived_detail),
                     )
                     else -> SessionList(
-                        sessions = state.sessions,
+                        sessions = archivedShown,
                         selectedId = selectedId,
                         onOpen = open,
                         onActions = rowActions,
                         menu = rowMenu,
                         swipeRight = archiveSwipe,
                         swipeLeft = deleteSwipe,
-                        canLoadMore = state.canLoadMore,
+                        canLoadMore = state.canLoadMore && !filtered && !reordered,
                         loadingMore = state.loadingMore,
                         onLoadMore = viewModel::loadMore,
+                        statuses = statuses,
                         drafts = drafts,
+                        pinsFirst = state.pinsFirst,
                         selectionMode = selection.active,
                         selectedIds = selection.ids,
                         onStartSelect = startSelect,
                         onToggleSelect = toggleSelect,
+                        status = {
+                            emptyFilterNotice(
+                                attentionFilter = attentionFilter,
+                                listScope = listScope,
+                                hasMatches = archivedShown.isNotEmpty(),
+                            )?.let { notice ->
+                                item(key = "none-match") { ListNotice(stringResource(notice)) }
+                            }
+                        },
                     )
                 }
             }
@@ -1265,13 +1374,14 @@ fun SessionsSidebar(
                     onDelete = { deleteManyTarget = selectedSessions },
                     modifier = footer,
                 )
-            } else if (!isDesktop && !searchOpen && state.filter == SessionListFilter.Recent && (pageKey == null || pageInMain)) {
+            } else if (!searchOpen && state.filter == SessionListFilter.Recent && (pageKey == null || pageInMain)) {
                 MobileBottomDock(
-                    tabs = mobileTabs,
-                    selectedTab = mobileTab,
-                    onSelectTab = selectMobileTab,
+                    tabs = sidebarTabs,
+                    selectedTab = sidebarTab,
+                    onSelectTab = selectSidebarTab,
                     botsBadge = needsYou.size,
-                    hubBadge = inboxUnread,
+                    hubBadge = inboxUnread.takeIf { SidebarPage.Inbox in navPages } ?: 0,
+                    tabFocus = dockFocus,
                     message = state.message,
                     onDismissMessage = viewModel::dismissMessage,
                     onNewChat = {
@@ -1302,6 +1412,30 @@ fun SessionsSidebar(
         }
     }
 
+    ChatFiltersSheet(
+        visible = filterOpen,
+        sessions = activeSessions,
+        sort = state.sort,
+        attentionFilter = attentionFilter,
+        source = state.source,
+        model = state.model,
+        hideScheduled = state.hideScheduled,
+        showHideScheduled = canHideScheduled,
+        pinsFirst = state.pinsFirst,
+        runningCount = runningCount,
+        needsAttentionCount = needsAttentionCount,
+        onDismiss = { filterOpen = false },
+        onSort = viewModel::setSort,
+        onFilter = viewModel::setAttentionFilter,
+        onSource = viewModel::setSource,
+        onModel = viewModel::setModel,
+        onHideScheduled = viewModel::setHideScheduled,
+        onPinsFirst = viewModel::setPinsFirst,
+        onReset = {
+            viewModel.resetListFilters()
+            filterOpen = false
+        },
+    )
     SessionActionsSheet(
         session = actionTarget,
         onDismiss = { actionTarget = null },
@@ -1325,7 +1459,7 @@ fun SessionsSidebar(
     )
     ThreadActionsSheet(
         row = threadActions,
-        shown = shownThreads.map { it.thread },
+        shown = if (ordered || listScope.active) emptyList() else shownThreads.map { it.thread },
         onDismiss = { threadActions = null },
         onStartFresh = { freshThread = it.thread },
         onRename = { renameThread = it.thread },
@@ -1444,7 +1578,6 @@ internal fun ProfileRoster.active(stored: String?): Profile? = profiles.find { i
 internal fun SessionsSidebarSample(
     sessions: List<SessionSummary>,
     selectedId: String?,
-    userLabel: String,
     statuses: Map<String, RowStatus> = emptyMap(),
     drafts: Set<String> = emptySet(),
     projects: List<Project> = emptyList(),
@@ -1513,7 +1646,7 @@ internal fun SessionsSidebarSample(
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (!isDesktop && activeTab == MobileSidebarTab.Hub) {
+                if (activeTab == MobileSidebarTab.Hub) {
                     MobileHubView(sampleHub)
                 } else {
                     SessionList(
@@ -1524,8 +1657,8 @@ internal fun SessionsSidebarSample(
                         statuses = statuses,
                         drafts = drafts,
                         sectioned = true,
-                        mobileGrouped = !isDesktop,
-                        showPriorityWaiting = !isDesktop && attentionFilter == AttentionFilter.All,
+                        mobileGrouped = true,
+                        showPriorityWaiting = attentionFilter == AttentionFilter.All,
                         nowMillis = nowMillis,
                         projectIndex = index,
                         shownProject = selectedProject,
@@ -1538,32 +1671,11 @@ internal fun SessionsSidebarSample(
                         selectedIds = selection.ids,
                         onStartSelect = { selection = selection.start(it.id) },
                         onToggleSelect = { selection = selection.toggle(it.id) },
-                        status = {
-                            if (isDesktop && !selection.active) {
-                                if (projects.isNotEmpty() || canMakeProjects) {
-                                    item(key = "projects") {
-                                        ProjectFilters(projects, selected = selectedProject, asDropdown = projectsAsDropdown, onSelect = {}, onNew = if (canMakeProjects) ({}) else null)
-                                    }
-                                }
-                                val runningCount = sessions.count { statuses[it.id]?.running == true }
-                                val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
-                                if (shouldShowAttentionFilters(attentionFilter, runningCount, needsCount)) {
-                                    item(key = "filters") {
-                                        AttentionFilters(
-                                            selected = attentionFilter,
-                                            running = runningCount,
-                                            needsAttention = needsCount,
-                                            onSelect = { attentionFilter = it },
-                                        )
-                                    }
-                                }
-                            }
-                        },
                     ) {
-                        if (!isDesktop && !selection.active) {
+                        if (!selection.active) {
                             val runningCount = sessions.count { statuses[it.id]?.running == true }
                             val needsCount = sessions.count { statuses[it.id]?.needsAttention == true }
-                            item(key = "mobile-context") {
+                            item(key = "chat-context") {
                                 MobileContextRow(
                                     projects = projects,
                                     selectedProject = selectedProject,
@@ -1574,19 +1686,7 @@ internal fun SessionsSidebarSample(
                                     runningCount = runningCount,
                                     needsAttentionCount = needsCount,
                                     onSelectAttention = { attentionFilter = it },
-                                )
-                            }
-                        } else if (isDesktop && !selection.active) {
-                            item(key = "nav") {
-                                NavGrid(
-                                    listOf(
-                                        NavLink(Lucide.Inbox, stringResource(Res.string.sessions_nav_inbox), badge = 2) {},
-                                        NavLink(Lucide.CalendarClock, stringResource(Res.string.sessions_nav_scheduled)) {},
-                                        NavLink(Lucide.ChartColumn, stringResource(Res.string.sessions_nav_insights)) {},
-                                        NavLink(Lucide.Blocks, stringResource(Res.string.sessions_nav_capabilities)) {},
-                                        NavLink(Lucide.Puzzle, stringResource(Res.string.sessions_nav_plugins)) {},
-                                        NavLink(Lucide.Archive, stringResource(Res.string.sessions_nav_archived)) {},
-                                    ),
+                                    projectsAsChips = isDesktop && !projectsAsDropdown,
                                 )
                             }
                         }
@@ -1606,7 +1706,7 @@ internal fun SessionsSidebarSample(
                 onDelete = { selection = selection.clear() },
                 modifier = Modifier.align(Alignment.BottomCenter).then(footer),
             )
-        } else if (!isDesktop) {
+        } else {
             MobileBottomDock(
                 tabs = listOf(MobileSidebarTab.Chats, MobileSidebarTab.Bots, MobileSidebarTab.Hub),
                 selectedTab = activeTab,
@@ -1618,16 +1718,6 @@ internal fun SessionsSidebarSample(
                 onNewChat = {},
                 modifier = Modifier.align(Alignment.BottomCenter).then(footer),
             )
-        } else {
-            BottomBar(
-                userLabel = userLabel,
-                connection = null,
-                message = null,
-                onDismissMessage = {},
-                onNewChat = {},
-                onAccount = {},
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
         }
     }
 }
@@ -1636,7 +1726,6 @@ internal fun SessionsSidebarSample(
 @Composable
 internal fun BotsSidebarSample(
     state: BotsUiState,
-    userLabel: String,
     nowSeconds: Double,
     needsYou: List<NeedsYou> = emptyList(),
     rooms: List<Room> = emptyList(),
@@ -1644,16 +1733,6 @@ internal fun BotsSidebarSample(
     SidebarFrame { footer ->
         Column(Modifier.fillMaxSize()) {
             MainHeader(gatewayLabel = "homelab", connection = null, onAccount = {}, onSettings = {}, onSearch = null)
-            if (isDesktop) {
-                val modeNames = sidebarModeNames()
-                SegmentedControl(
-                    options = SidebarMode.entries,
-                    selected = SidebarMode.Bots,
-                    onSelect = {},
-                    optionLabel = { modeLabel(it, modeNames, needsYou.size) },
-                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                )
-            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 BotsRoster(
                     state = state,
@@ -1670,29 +1749,18 @@ internal fun BotsSidebarSample(
                 )
             }
         }
-        if (!isDesktop) {
-            MobileBottomDock(
-                tabs = listOf(MobileSidebarTab.Chats, MobileSidebarTab.Bots, MobileSidebarTab.Hub),
-                selectedTab = MobileSidebarTab.Bots,
-                onSelectTab = {},
-                botsBadge = needsYou.size,
-                hubBadge = 2,
-                message = null,
-                onDismissMessage = {},
-                onNewChat = {},
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
-        } else {
-            BottomBar(
-                userLabel = userLabel,
-                connection = null,
-                message = null,
-                onDismissMessage = {},
-                onNewChat = {},
-                onAccount = {},
-                modifier = Modifier.align(Alignment.BottomCenter).then(footer),
-            )
-        }
+        MobileBottomDock(
+            tabs = listOf(MobileSidebarTab.Chats, MobileSidebarTab.Bots, MobileSidebarTab.Hub),
+            selectedTab = MobileSidebarTab.Bots,
+            onSelectTab = {},
+            botsBadge = needsYou.size,
+            hubBadge = 2,
+            message = null,
+            onDismissMessage = {},
+            onNewChat = {},
+            modifier = Modifier.align(Alignment.BottomCenter).then(footer),
+        )
+
     }
 }
 
@@ -1702,6 +1770,7 @@ internal object PreviewBotActions : BotActions {
     override fun setHidden(bot: Bot, hidden: Boolean) = Unit
     override fun startFresh(bot: Bot) = Unit
     override fun openRecent(bot: Bot) = Unit
+    override fun browse(bot: Bot) = Unit
     override fun newChat(bot: Bot) = Unit
     override fun create() = Unit
     override fun edit(bot: Bot) = Unit
@@ -1715,24 +1784,8 @@ private val SessionListFilter.label: StringResource
     get() = when (this) {
         SessionListFilter.Recent -> Res.string.sessions_mode_chats
         SessionListFilter.Archived -> Res.string.sessions_nav_archived
+        SessionListFilter.BotSessions -> Res.string.sessions_badge
     }
-
-/** Each side of the Chats / Bots switch by name, read once in composition for the switch's plain label lambda. */
-@Composable
-private fun sidebarModeNames(): Map<SidebarMode, String> = SidebarMode.entries.associateWith {
-    stringResource(
-        when (it) {
-            SidebarMode.Chats -> Res.string.sessions_mode_chats
-            SidebarMode.Bots -> Res.string.sessions_mode_bots
-        },
-    )
-}
-
-/** A side of the switch, Bots with how many bots need the user. */
-private fun modeLabel(mode: SidebarMode, names: Map<SidebarMode, String>, needsYou: Int): String {
-    val name = names[mode] ?: mode.name
-    return if (mode == SidebarMode.Bots && needsYou > 0) "$name · $needsYou" else name
-}
 
 /**
  * The app's name over the gateway in use, its dot showing the connection, and Settings; then the
@@ -1746,6 +1799,10 @@ internal fun MainHeader(
     onAccount: () -> Unit,
     onSettings: () -> Unit,
     onSearch: (() -> Unit)?,
+    /** Opens the filter and sort sheet; null, the header has no filter button. */
+    onFilters: (() -> Unit)? = null,
+    /** A filter or another order is set, so the filter button stands out. */
+    filtersActive: Boolean = false,
     /** The gateway's profiles; with more than one, the header names the active one and opens them in a menu. */
     profiles: List<Profile> = emptyList(),
     /** The active profile's name, the launch profile's included. */
@@ -1829,34 +1886,37 @@ internal fun MainHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))
-                        Text(
-                            gatewayLabel,
-                            style = Theme[typography][caption].copy(fontSize = 12.sp),
-                            color = Theme[colors][textTertiary],
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        // The profile takes what it needs up to a cap, and the gateway the rest: a long name of
-                        // either is cut short and the chevron always shows.
-                        if (switching && active != null) {
+                    BoxWithConstraints {
+                        val profileMax = (maxWidth - 84.dp).coerceIn(36.dp, PROFILE_NAME_MAX_WIDTH)
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))
                             Text(
-                                "· ${active.label}",
+                                gatewayLabel,
                                 style = Theme[typography][caption].copy(fontSize = 12.sp),
-                                color = Theme[colors][textSecondary],
+                                color = Theme[colors][textTertiary],
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = PROFILE_NAME_MAX_WIDTH),
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            // The profile takes what it needs up to a cap that still leaves room for the gateway
+                            // label on narrow 304dp/360dp sidebars, and the chevron always shows.
+                            if (switching && active != null) {
+                                Text(
+                                    "· ${active.label}",
+                                    style = Theme[typography][caption].copy(fontSize = 12.sp),
+                                    color = Theme[colors][textSecondary],
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = profileMax),
+                                )
+                            }
+                            UnstyledIcon(
+                                if (menuOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+                                contentDescription = null,
+                                tint = Theme[colors][textTertiary],
+                                modifier = Modifier.size(12.dp),
                             )
                         }
-                        UnstyledIcon(
-                            if (menuOpen) Lucide.ChevronUp else Lucide.ChevronDown,
-                            contentDescription = null,
-                            tint = Theme[colors][textTertiary],
-                            modifier = Modifier.size(12.dp),
-                        )
                     }
                 }
                 }
@@ -1867,6 +1927,14 @@ internal fun MainHeader(
                     contentDescription = stringResource(Res.string.sessions_search_chats),
                     onClick = onSearch,
                     tint = Theme[colors][textSecondary],
+                )
+            }
+            if (onFilters != null) {
+                IconButton(
+                    Lucide.SlidersHorizontal,
+                    contentDescription = stringResource(Res.string.sessions_filter_sort),
+                    onClick = onFilters,
+                    tint = if (filtersActive) Theme[colors][accentText] else Theme[colors][textSecondary],
                 )
             }
             val settingsWord = stringResource(Res.string.common_settings)
@@ -1993,13 +2061,13 @@ internal fun SelectionHeader(
 
 /** A page's header: Back with the page's [actions] at the other end, then its title, large, underneath. */
 @Composable
-internal fun SubpageHeader(title: String, onBack: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun SubpageHeader(title: String, onBack: () -> Unit, subtitle: String? = null, compact: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // A narrow page, such as one in the sidebar, takes the smaller title style.
         val style = Theme[typography][if (maxWidth < 360.dp) titleStyle else display]
         // A desktop page beside the sidebar heads itself as a desktop window's toolbar does: Back, the title and
         // the actions on one line, so the page starts higher up.
-        if (isDesktop && maxWidth >= 360.dp) {
+        if (compact || isDesktop && maxWidth >= 360.dp) {
             Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 4.dp, end = 8.dp, top = 6.dp),
@@ -2155,6 +2223,7 @@ internal fun chatsInView(
     botsSide: Boolean,
     visible: Boolean,
     desktop: Boolean,
+    filteredPinsFirst: Boolean = true,
 ): List<SessionSummary> {
     val found = results.takeIf { visible }
     return when {
@@ -2162,7 +2231,7 @@ internal fun chatsInView(
         found != null -> found.pinnedFirst()
         searchOpen && visible && desktop -> others.pinnedFirst()
         recentFilter -> recent
-        else -> filtered.pinnedFirst()
+        else -> if (filteredPinsFirst) filtered.pinnedFirst() else filtered
     }
 }
 
@@ -2170,31 +2239,18 @@ internal fun chatsInView(
 private fun List<SessionSummary>.pinnedFirst(): List<SessionSummary> = partition { it.pinned }.let { (pinned, rest) -> pinned + rest }
 
 /** Lets the search field hand the focus to the first chat the list under it shows. */
-private class ListFocus {
+internal class ListFocus {
     var first: (() -> Boolean)? = null
 
     fun focusFirst(): Boolean = first?.invoke() ?: false
 }
 
-/** How tall a page's row in the sidebar is under a mouse. */
-private val DESKTOP_NAV_ROW = 32.dp
-
-/** One of the sidebar's pages, as a tile in [NavGrid]. */
-internal class NavLink(
-    val icon: ImageVector,
-    val label: String,
-    val badge: Int = 0,
-    val selected: Boolean = false,
-    /** Its keys, shown at the row's end on the desktop as a menu shows them. */
-    val keys: String? = null,
-    val onClick: () -> Unit,
-)
-
-/** The sidebar's pages that have a button above the chats, in the order they're shown. */
+/** The pages available in Hub, in the order they are listed within each group. */
 internal val NAV_PAGES = listOf(
     SidebarPage.Inbox,
     SidebarPage.Scheduled,
     SidebarPage.Insights,
+    SidebarPage.SubscriptionUsage,
     SidebarPage.Capabilities,
     SidebarPage.Plugins,
     SidebarPage.Config,
@@ -2216,6 +2272,7 @@ internal fun navIcon(page: SidebarPage): ImageVector = when (page) {
     SidebarPage.Inbox -> Lucide.Inbox
     SidebarPage.Scheduled -> Lucide.CalendarClock
     SidebarPage.Insights -> Lucide.ChartColumn
+    SidebarPage.SubscriptionUsage -> Lucide.ChartPie
     SidebarPage.Capabilities -> Lucide.Blocks
     SidebarPage.Plugins -> Lucide.Puzzle
     SidebarPage.Config -> Lucide.SlidersHorizontal
@@ -2229,88 +2286,11 @@ internal fun navLabel(page: SidebarPage): StringResource = when (page) {
     SidebarPage.Inbox -> Res.string.sessions_nav_inbox
     SidebarPage.Scheduled -> Res.string.sessions_nav_scheduled
     SidebarPage.Insights -> Res.string.sessions_nav_insights
+    SidebarPage.SubscriptionUsage -> Res.string.chat_usage_subscription_cached
     SidebarPage.Capabilities -> Res.string.sessions_nav_capabilities
     SidebarPage.Plugins -> Res.string.sessions_nav_plugins
     SidebarPage.Config -> Res.string.sessions_nav_config
     SidebarPage.Archived -> Res.string.sessions_nav_archived
-}
-
-/** The sidebar's pages as tiles, two to a row; on the desktop one under another, as a desktop sidebar lists its places. */
-@Composable
-private fun NavGrid(links: List<NavLink>, inset: Dp = 6.dp) {
-    if (isDesktop) {
-        Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
-            links.forEach { NavTile(it, Modifier.fillMaxWidth()) }
-        }
-        return
-    }
-    Column(Modifier.padding(start = inset, end = inset, bottom = 10.dp)) {
-        links.chunked(2).forEach { pair ->
-            // A tile whose label wraps keeps its neighbour the same height.
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                pair.forEach { NavTile(it, Modifier.weight(1f).fillMaxHeight()) }
-                if (pair.size == 1) Box(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-/**
- * A 44dp tile, an accent icon and its label, inside a full-height touch target. On the desktop a flat row, as a
- * desktop sidebar lists its places: filled only under the mouse.
- */
-@Composable
-private fun NavTile(link: NavLink, modifier: Modifier = Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val shape = RoundedCornerShape(Theme[radii][if (isDesktop) radiusSmall else radiusMedium])
-    Box(
-        modifier
-            .heightIn(min = if (isDesktop) DESKTOP_NAV_ROW else MinTouchTarget)
-            .handCursor()
-            .clickable(interaction, indication = null, role = Role.Button, onClick = link.onClick)
-            .semantics { selected = link.selected },
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            Modifier
-                // A phone's tile fills its grid cell; a desktop row is as tall as its own line, outside a grid too.
-                .then(if (isDesktop) Modifier.fillMaxWidth().heightIn(min = DESKTOP_NAV_ROW) else Modifier.fillMaxSize())
-                .padding(vertical = if (isDesktop) 1.dp else 2.dp)
-                .clip(shape)
-                // On the desktop the page that's open beside the sidebar stays marked, as a chat row does.
-                .background(if (isDesktop && !link.selected) Color.Transparent else Theme[colors][surface2], shape)
-                .indication(interaction, rememberHoverIndication(Theme[colors][text]))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            UnstyledIcon(link.icon, contentDescription = null, tint = Theme[colors][accentText], modifier = Modifier.size(16.dp))
-            Text(
-                link.label,
-                style = Theme[typography][label].copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
-                color = Theme[colors][text],
-                // Large text wraps rather than cutting the name off; the tile grows.
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = isDesktop && link.keys != null),
-            )
-            if (isDesktop && link.keys != null) {
-                Text(keysLabel(link.keys), style = Theme[typography][caption], color = Theme[colors][textTertiary], maxLines = 1)
-            }
-            if (link.badge > 0) {
-                val unread = pluralStringResource(Res.plurals.sessions_unread_count, link.badge, link.badge)
-                Text(
-                    if (link.badge > 99) "99+" else link.badge.toString(),
-                    style = Theme[typography][code].copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = Theme[colors][onAccent],
-                    modifier = Modifier
-                        .background(Theme[colors][accent], CircleShape)
-                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                        .semantics { contentDescription = unread },
-                )
-            }
-        }
-    }
 }
 
 /** The sidebar's [footer], with the archive's Undo toast above it when [undo] is given ([SidebarUndoToast]). */
@@ -2340,7 +2320,7 @@ private val LocalToastInset = compositionLocalOf { mutableStateOf(0.dp) }
 
 /** The sidebar's ground, under the system bars' insets; [content] puts the modifier it's given on the footer. */
 @Composable
-internal fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Unit) {
+internal fun SidebarFrame(modifier: Modifier = Modifier, content: @Composable BoxScope.(footer: Modifier) -> Unit) {
     val density = LocalDensity.current
     var measured by remember { mutableStateOf<Dp?>(null) }
     val toast = remember { mutableStateOf(0.dp) }
@@ -2349,7 +2329,7 @@ internal fun SidebarFrame(content: @Composable BoxScope.(footer: Modifier) -> Un
         LocalToastInset provides toast,
     ) {
         Box(
-            Modifier
+            modifier
                 .fillMaxSize()
                 .halo()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)),
@@ -2665,7 +2645,7 @@ private fun String.initials(): String =
         .joinToString("") { it.first().uppercase() }
 
 @Composable
-private fun SessionList(
+internal fun SessionList(
     sessions: List<SessionSummary>,
     selectedId: String?,
     onOpen: (SessionSummary) -> Unit,
@@ -2686,6 +2666,8 @@ private fun SessionList(
     drafts: Set<String> = emptySet(),
     /** Pinned chats under a "PINNED" label, then [status] and the rest. */
     sectioned: Boolean = false,
+    /** The pinned chats are moved to the top when [sectioned] is off too; off, they stay as [sessions] orders them. */
+    pinsFirst: Boolean = true,
     /** Phone: groups unpinned chats by calendar bucket (Today, Yesterday, Previous 7 days, Older). */
     mobileGrouped: Boolean = false,
     /** Phone: promotes chats actively blocked on user approval/question to a top "Needs you" section. */
@@ -2698,6 +2680,8 @@ private fun SessionList(
     shownProject: Project? = null,
     /** The Threads section, above Pinned; [sessions] no longer holds their chats. */
     threads: List<ThreadRow> = emptyList(),
+    /** Flat-list mode: threads mixed into [sessions] by their session id, keeping thread styling and actions. */
+    flatThreads: Map<String, ThreadRow> = emptyMap(),
     onOpenThread: (ThreadRow) -> Unit = {},
     onThreadActions: (ThreadRow) -> Unit = {},
     /** The Threads section shows drag handles; [onReordered] gets the order once the user is done. */
@@ -2783,7 +2767,7 @@ private fun SessionList(
             emptyList<SessionSummary>() to sessions
         }
         // Pinned chats stay on top, marked with a pin.
-        val (pinned, rest) = remaining.partition { it.pinned }
+        val (pinned, rest) = if (pinsFirst) remaining.partition { it.pinned } else emptyList<SessionSummary>() to remaining
         val row: @Composable (SessionSummary) -> Unit = { session ->
             val focus = remember(session.id) { FocusRequester() }
             DisposableEffect(session.id) {
@@ -2813,12 +2797,39 @@ private fun SessionList(
                 )
             }
         }
+        val threadRow: @Composable (ThreadRow, Boolean) -> Unit = { threadItem, registerFocus ->
+            val focusMod = if (registerFocus) {
+                val focus = remember(threadItem.session.id) { FocusRequester() }
+                DisposableEffect(threadItem.session.id) {
+                    requesters[threadItem.session.id] = focus
+                    onDispose { if (requesters[threadItem.session.id] === focus) requesters.remove(threadItem.session.id) }
+                }
+                Modifier.focusRequester(focus)
+            } else {
+                Modifier
+            }
+            SessionRow(
+                threadItem.session.copy(title = threadItem.thread.name),
+                selected = !selectionMode && (threadItem.session.id == selectedId || threadItem.thread.sessionId == selectedId),
+                showSnippet = false,
+                status = statuses[threadItem.session.id],
+                draft = threadItem.session.id in drafts,
+                projectLabel = projectIndex.labelFor(threadItem.session, shownProject),
+                thread = true,
+                onClick = { if (!selectionMode) onOpenThread(threadItem) },
+                onActions = { if (!selectionMode) onThreadActions(threadItem) },
+                // On a desktop the thread's actions are a menu at the pointer: a right-click opens it.
+                modifier = focusMod
+                    .then(if (selectionMode) Modifier.alpha(0.45f) else Modifier)
+                    .then(if (isDesktop && !selectionMode) Modifier.onSecondaryPress { onThreadActions(threadItem) } else Modifier),
+            )
+        }
         if (sectioned) {
             if (priorityWaiting.isNotEmpty()) {
                 item(key = "label-needs-you", contentType = SectionLabelType) {
                     ListLabel(stringResource(Res.string.sessions_filter_needs_you), color = Theme[colors][warning])
                 }
-                items(priorityWaiting, key = { "waiting-${it.id}" }, contentType = { SessionRowType }) { waitingChat ->
+                items(priorityWaiting, key = { it.id }, contentType = { SessionRowType }) { waitingChat ->
                     PriorityWaitingCard { row(waitingChat) }
                 }
             }
@@ -2847,22 +2858,8 @@ private fun SessionList(
                         visibleThreads(threads, threadsCollapsed, selectedId, statuses, drafts),
                         key = { "thread-${it.thread.id}" },
                         contentType = { SessionRowType },
-                    ) { row ->
-                        SessionRow(
-                            row.session.copy(title = row.thread.name),
-                            selected = !selectionMode && (row.session.id == selectedId || row.thread.sessionId == selectedId),
-                            showSnippet = false,
-                            status = statuses[row.session.id],
-                            draft = row.session.id in drafts,
-                            projectLabel = projectIndex.labelFor(row.session, shownProject),
-                            thread = true,
-                            onClick = { if (!selectionMode) onOpenThread(row) },
-                            onActions = { if (!selectionMode) onThreadActions(row) },
-                            // On a desktop the thread's actions are a menu at the pointer: a right-click opens it.
-                            modifier = Modifier
-                                .then(if (selectionMode) Modifier.alpha(0.45f) else Modifier)
-                                .then(if (isDesktop && !selectionMode) Modifier.onSecondaryPress { onThreadActions(row) } else Modifier),
-                        )
+                    ) { item ->
+                        threadRow(item, false)
                     }
                 }
             }
@@ -2903,7 +2900,11 @@ private fun SessionList(
             if (loadingMore) item(key = "loading-more") { ListSpinner() }
             return@rows
         }
-        items(pinned + rest, key = { it.id }, contentType = { SessionRowType }) { row(it) }
+        status()
+        items(pinned + rest, key = { it.id }, contentType = { SessionRowType }) { session ->
+            val threadItem = flatThreads[session.id]
+            if (threadItem != null) threadRow(threadItem, true) else row(session)
+        }
         if (loadingMore) item(key = "loading-more") { ListSpinner() }
     }
     Box(Modifier.fillMaxSize()) {
@@ -3271,6 +3272,19 @@ internal fun AttentionFilter.keeps(status: RowStatus?): Boolean = when (this) {
     AttentionFilter.All -> true
     AttentionFilter.Running -> status?.running == true
     AttentionFilter.NeedsAttention -> status?.needsAttention == true
+    AttentionFilter.Unread -> status?.newReply == true
+    // Pinned and Drafts depend on the chat itself, not on its status: see the overload below.
+    AttentionFilter.Pinned, AttentionFilter.Drafts -> false
+}
+
+/**
+ * Whether [session] shows under this filter, given its row's [status] and whether it holds a [draft]: what's running,
+ * waiting on the user or not yet read, pinned, or with a draft.
+ */
+internal fun AttentionFilter.keeps(session: SessionSummary, status: RowStatus?, draft: Boolean): Boolean = when (this) {
+    AttentionFilter.Pinned -> session.pinned
+    AttentionFilter.Drafts -> draft
+    else -> keeps(status)
 }
 
 /** What a row's disc shows, the most pressing first: waiting on the user, running, an unread reply, a draft. */
@@ -3648,52 +3662,12 @@ internal fun ListSpinner() {
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Spinner(Modifier.size(20.dp)) }
 }
 
-/** All / Running / Needs attention over the recent list, with how many each holds. */
-@Composable
-private fun AttentionFilters(selected: AttentionFilter, running: Int, needsAttention: Int, onSelect: (AttentionFilter) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AttentionFilter.entries.forEach { filter ->
-            val (count, color) = when (filter) {
-                AttentionFilter.All -> null to Theme[colors][textTertiary]
-                AttentionFilter.Running -> running to Theme[colors][accentText]
-                AttentionFilter.NeedsAttention -> needsAttention to Theme[colors][warning]
-            }
-            Chip(
-                text = stringResource(filter.label),
-                selected = filter == selected,
-                onClick = { onSelect(filter) },
-                count = count?.takeIf { it > 0 },
-                countColor = color,
-            )
-        }
-    }
-}
-
-/** The projects as [ProjectDropdown] when the "Projects as a list" setting is on, else as [ProjectChips]. */
-@Composable
-private fun ProjectFilters(
-    projects: List<Project>,
-    selected: Project?,
-    asDropdown: Boolean,
-    onSelect: (Project?) -> Unit,
-    /** Null when the gateway can't make projects. */
-    onNew: (() -> Unit)? = null,
-    /** With the options button's bounds in the window, or null from a right-click on the chip. */
-    onOptions: (Project, Rect?) -> Unit = { _, _ -> },
-) {
-    if (asDropdown) ProjectDropdown(projects, selected, onSelect, onNew, onOptions)
-    else ProjectChips(projects, selected, onSelect, onNew, onOptions)
-}
-
 /**
  * The gateway's projects as chips, as Desktop's sidebar groups chats: "All", then each project with its chat
  * count, Home last. A new chat started under a project runs in its folder.
  */
 @Composable
-private fun ProjectChips(
+internal fun ProjectChips(
     projects: List<Project>,
     selected: Project?,
     onSelect: (Project?) -> Unit,
@@ -3772,32 +3746,6 @@ private fun Project.hasOptions(canMake: Boolean): Boolean = !isNoProject && (isU
  * and 8½ rows of 48dp, so the last row shows cut in half and the menu reads as one that goes on.
  */
 internal val PROJECT_MENU_MAX_HEIGHT = 412.dp
-
-/**
- * The gateway's projects behind one button, as Desktop's sidebar groups chats: the button names the picked
- * project (or "All projects") and opens a menu of "All projects", then each project with its chat count, Home
- * last. However many projects there are, they stay in reach and the sidebar stays one row tall. A new chat
- * started under a project runs in its folder.
- */
-@Composable
-private fun ProjectDropdown(
-    projects: List<Project>,
-    selected: Project?,
-    onSelect: (Project?) -> Unit,
-    /** Null when the gateway can't make projects. */
-    onNew: (() -> Unit)? = null,
-    onOptions: (Project, Rect?) -> Unit = { _, _ -> },
-) {
-    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (projects.isEmpty()) {
-            if (onNew != null) Chip(text = stringResource(Res.string.sessions_new_project), selected = false, onClick = onNew)
-        } else {
-            ProjectMenuButton(projects, selected, onSelect)
-            // Beside the button, so they stay in reach.
-            ProjectActions(selected, onNew, onOptions)
-        }
-    }
-}
 
 /** The button naming the picked project, taking the room the actions beside it leave, and its menu of projects. */
 @Composable
@@ -3911,6 +3859,153 @@ internal fun moveToProjectActionFor(
 ): ((SessionSummary) -> Unit)? = onMove.takeIf { session != null && canMoveSessionToProject(session, projects) }
 
 /** A session's verbs, from a sidebar row or the open chat's menu; the chat adds export and copy id. */
+/**
+ * The filter and sort sheet: how the chats are ordered, what they are narrowed to (Needs you, Running, Unread,
+ * Pinned or Drafts), a source and a model, and the switches for the pinned chats and the scheduled runs.
+ * Every option is shown as a chip, since the lists fit on a phone's width wrapped over lines.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChatFiltersSheet(
+    visible: Boolean,
+    /** The rows the source and model choices come from, and the order shown as picked. */
+    sessions: List<SessionSummary>,
+    sort: ChatSort,
+    attentionFilter: AttentionFilter,
+    source: String?,
+    model: String?,
+    hideScheduled: Boolean,
+    /** False when the current list already excludes scheduled runs server-side (e.g. Recent). */
+    showHideScheduled: Boolean = true,
+    pinsFirst: Boolean,
+    runningCount: Int,
+    needsAttentionCount: Int,
+    onDismiss: () -> Unit,
+    onSort: (ChatSort) -> Unit,
+    onFilter: (AttentionFilter) -> Unit,
+    onSource: (String?) -> Unit,
+    onModel: (String?) -> Unit,
+    onHideScheduled: (Boolean) -> Unit,
+    onPinsFirst: (Boolean) -> Unit,
+    onReset: () -> Unit,
+) {
+    // A centred dialog on the desktop and a sheet on a phone; ActionSheet's desktop menu is too narrow for the chips and switches.
+    BottomSheet(visible = visible, onDismiss = onDismiss) {
+        SheetHeader(stringResource(Res.string.sessions_filter_sort))
+        Column(Modifier.weight(1f, fill = false).verticalScrollWithBar().padding(horizontal = 18.dp)) {
+            FilterGroup(stringResource(Res.string.sessions_sort_by)) {
+                ChatSort.entries.forEach { option ->
+                    Chip(stringResource(option.label), selected = sort == option, onClick = { onSort(option) })
+                }
+            }
+            FilterGroup(stringResource(Res.string.sessions_filter_show)) {
+                AttentionFilter.entries.forEach { option ->
+                    val count = when (option) {
+                        AttentionFilter.Running -> runningCount
+                        AttentionFilter.NeedsAttention -> needsAttentionCount
+                        else -> 0
+                    }
+                    Chip(
+                        stringResource(option.label),
+                        selected = attentionFilter == option,
+                        onClick = { onFilter(option) },
+                        count = count.takeIf { it > 0 },
+                    )
+                }
+            }
+            // A gateway's chats come from a few sources and models; the ones listed (with the picked one, while the
+            // list is narrowed to it) are offered, so the chips stay to what the gateway actually has.
+            val sources = remember(sessions, source) {
+                (sessions.mapNotNull { it.source?.trim()?.takeIf(String::isNotEmpty) } + listOfNotNull(source)).distinct().sorted()
+            }
+            val models = remember(sessions, model) {
+                (sessions.mapNotNull { it.model?.trim()?.takeIf(String::isNotEmpty) } + listOfNotNull(model)).distinct().sorted()
+            }
+            if (sources.size > 1 || source != null) {
+                FilterGroup(stringResource(Res.string.sessions_filter_source)) {
+                    Chip(stringResource(Res.string.sessions_filter_any_source), selected = source == null, onClick = { onSource(null) })
+                    sources.forEach { value ->
+                        Chip(value, selected = source == value, onClick = { onSource(value) })
+                    }
+                }
+            }
+            if (models.size > 1 || model != null) {
+                FilterGroup(stringResource(Res.string.sessions_filter_model)) {
+                    Chip(stringResource(Res.string.sessions_filter_any_model), selected = model == null, onClick = { onModel(null) })
+                    models.forEach { value ->
+                        Chip(value, selected = model == value, onClick = { onModel(value) })
+                    }
+                }
+            }
+            FilterSwitch(stringResource(Res.string.sessions_filter_pins_first), pinsFirst, onPinsFirst)
+            if (showHideScheduled) {
+                FilterSwitch(stringResource(Res.string.sessions_filter_hide_scheduled), hideScheduled, onHideScheduled)
+            }
+            val changed = sort != ChatSort.Recent || attentionFilter != AttentionFilter.All || source != null ||
+                model != null || (hideScheduled && showHideScheduled) || !pinsFirst
+            if (changed) {
+                Button(
+                    stringResource(Res.string.sessions_filter_reset),
+                    onClick = onReset,
+                    variant = ButtonVariant.Secondary,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+                )
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/** A heading and the chips of one choice, wrapped over lines so they fit a phone's width. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterGroup(title: String, options: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(
+            title,
+            style = Theme[typography][caption].copy(fontWeight = FontWeight.Medium),
+            color = Theme[colors][textSecondary],
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) { options() }
+    }
+}
+
+/** One switch and its label, a full row that toggles it when tapped. */
+@Composable
+private fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = MinTouchTarget)
+            .clip(RoundedCornerShape(Theme[radii][radiusSmall]))
+            .handCursor()
+            .toggleable(
+                value = checked,
+                interactionSource = interaction,
+                indication = rememberHoverIndication(Theme[colors][text]),
+                role = Role.Switch,
+                onValueChange = onChange,
+            )
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = Theme[typography][body],
+            color = Theme[colors][text],
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked)
+    }
+}
+
 @Composable
 internal fun SessionActionsSheet(
     session: SessionSummary?,
@@ -3922,6 +4017,7 @@ internal fun SessionActionsSheet(
     onDelete: ((SessionSummary) -> Unit)?,
     onExport: ((SessionSummary) -> Unit)? = null,
     onCopyId: ((SessionSummary) -> Unit)? = null,
+    onFiles: ((SessionSummary) -> Unit)? = null,
     onUsage: ((SessionSummary) -> Unit)? = null,
     onProcesses: ((SessionSummary) -> Unit)? = null,
     onCheckpoints: ((SessionSummary) -> Unit)? = null,
@@ -3975,6 +4071,7 @@ internal fun SessionActionsSheet(
                 )
             }
         }
+        onFiles?.let { SheetAction(stringResource(Res.string.chat_attach_files), Lucide.Folder, act(it)) }
         onUsage?.let { SheetAction(stringResource(Res.string.sessions_usage_and_cost), Lucide.Gauge, act(it)) }
         onProcesses?.let { SheetAction(stringResource(Res.string.sessions_background_processes), Lucide.SquareTerminal, act(it)) }
         onCheckpoints?.let { SheetAction(stringResource(Res.string.sessions_checkpoints), Lucide.History, act(it)) }

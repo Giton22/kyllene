@@ -27,7 +27,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
+import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.findReplyLead
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.choicesAway
@@ -40,9 +43,12 @@ import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.ui.calls.agentCallReason
 import dev.hermeskotlin.ui.calls.callReason
+import dev.hermeskotlin.wearlink.WatchScope
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -144,12 +150,17 @@ class ChatNotifications(
         val request: InputRequest?,
         val talk: Boolean = false,
         val agent: AgentCall? = null,
+        val scope: WatchScope? = null,
     ) {
         /** The ring-out's token: Android matches it by identity, and request ids come back as copies from intents. */
         internal val timer = Any()
     }
 
     private val _ringing = MutableStateFlow<Map<String, Ringing>>(emptyMap())
+    private data class WatchClaim(val node: String, val ring: Ringing)
+
+    /** Calls reserved by a watch while it gets permission and prepares its offer, owned by main. */
+    private val watchClaims = mutableMapOf<String, WatchClaim>()
 
     /** A voice chat or a call is on: nothing rings over it. */
     var voiceOn: () -> Boolean = { false }
@@ -509,19 +520,22 @@ class ChatNotifications(
      * Never over a call or a voice chat already on: that's [CallOutcome.Busy]. Never in quiet hours either:
      * [CallOutcome.Quiet]. Null when Herald may not ring.
      */
-    suspend fun ringForAgent(storedSessionId: String?, title: String?, reason: CallReason): CallOutcome? {
+    suspend fun ringForAgent(storedSessionId: String?, title: String?, reason: CallReason, owner: WatchScope?): CallOutcome? {
         if (quietNow()) return CallOutcome.Quiet
-        val call = AgentCall(reason)
+        val call = AgentCall(reason, currentCoroutineContext()[Job])
         val id = AGENT_CALL_PREFIX + UUID.randomUUID()
-        val rings = withContext(Dispatchers.Main) {
-            if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call))
-        } ?: return CallOutcome.Busy
-        if (!rings) return null
         try {
-            return call.outcome()
+            val rings = withContext(Dispatchers.Main) {
+                if (voiceOn()) null else postCall(Ringing(id, storedSessionId, title, null, talk = true, agent = call, scope = owner))
+            } ?: return CallOutcome.Busy
+            return if (rings) call.outcome() else null
         } finally {
-            // The tool gave up (switched off, out of time): it stops ringing.
-            withContext(NonCancellable + Dispatchers.Main) { stopRinging(id) }
+            // The tool can leave during pickup or before the ring is posted.
+            call.cancel()
+            withContext(NonCancellable + Dispatchers.Main) {
+                removeWatchClaim(id)
+                stopRinging(id)
+            }
         }
     }
 
@@ -593,7 +607,7 @@ class ChatNotifications(
 
     /** No answer within [RING_MS]: a question becomes the usual notification, and the agent hears no one picked up. */
     private fun rangOut(id: String) {
-        val agent = _ringing.value[id]?.agent ?: return decline(id)
+        val agent = (removeWatchClaim(id)?.ring ?: _ringing.value[id])?.agent ?: return decline(id)
         stopRinging(id)
         agent.end(CallOutcome.NoAnswer)
     }
@@ -612,6 +626,34 @@ class ChatNotifications(
         call.request?.let { postRequest(call.storedSessionId, call.title, it) }
         call.agent?.end(CallOutcome.Declined)
     }
+
+    /** On main, reserves the ring for the watch without reporting that voice connected. */
+    fun claimScopedOnWatch(requestId: String, node: String) {
+        val ring = _ringing.value[requestId] ?: return
+        if (ring.scope == null || ring.agent?.isPending != true) return
+        watchClaims[requestId] = WatchClaim(node, ring)
+        stopRinging(requestId, keepTimeout = true)
+    }
+
+    /** On main, accepts only the reserved watch or a rung watch whose offer overtook its claim. */
+    fun pickUpScopedOnWatch(requestId: String, node: String, chatId: String?, owner: WatchScope?, mayClaim: Boolean): AgentCall? {
+        val claim = watchClaims[requestId]
+        val ring = if (claim != null) claim.takeIf { it.node == node }?.ring
+            else _ringing.value[requestId].takeIf { mayClaim }
+        val agent = ring?.agent ?: return null
+        if (!agent.isPending || owner == null || ring.scope != owner || ring.storedSessionId != chatId) return null
+        if (claim != null) removeWatchClaim(requestId) else stopRinging(requestId)
+        return agent
+    }
+
+    fun declineWatchClaim(requestId: String, node: String): Boolean {
+        if (watchClaims[requestId]?.node != node) return false
+        removeWatchClaim(requestId)?.ring?.agent?.end(CallOutcome.Declined)
+        return true
+    }
+
+    private fun removeWatchClaim(requestId: String): WatchClaim? =
+        watchClaims.remove(requestId)?.also { main.removeCallbacksAndMessages(it.ring.timer) }
 
     /**
      * Picked up on the watch: the call goes here, and the question waits quietly in case that call doesn't answer it.
@@ -650,7 +692,7 @@ class ChatNotifications(
     }
 
     /** Every watch still ringing stops too ([AlsoRings.stop]). */
-    private fun stopRinging(requestId: String): Ringing? {
+    private fun stopRinging(requestId: String, keepTimeout: Boolean = false): Ringing? {
         manager.cancel(requestId, CALL_ID)
         var call: Ringing? = null
         _ringing.update {
@@ -658,7 +700,7 @@ class ChatNotifications(
             it - requestId
         }
         call?.let {
-            main.removeCallbacksAndMessages(it.timer)
+            if (!keepTimeout) main.removeCallbacksAndMessages(it.timer)
             alsoRings?.stop(requestId)
         }
         return call
@@ -707,7 +749,7 @@ class ChatNotifications(
             .setContentTitle(
                 if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
             )
-            .setContentText(preview)
+            .setContentText(if (failed) preview else text.replyLead(preview) ?: preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -751,8 +793,14 @@ class ChatNotifications(
         val shortcut = BotShortcuts.push(context, bot, picture)
         val person = BotShortcuts.person(bot, picture)
         val me = Person.Builder().setName(str(R.string.notification_you)).build()
-        // Messages stack like a messaging app's until the bot's notification is opened or cleared.
-        val history = (unreadBotMessages[bot.name].orEmpty() + (preview to System.currentTimeMillis())).takeLast(MAX_STACKED)
+        // MessagingStyle uses the same message collapsed and expanded. Keep the reply after
+        // its result, and pair on the original opening above since push can truncate the end.
+        val lead = text.replyLead(preview)
+        val message = if (lead == null || preview.lineSequence().first() == lead) preview else {
+            val body = preview.removeSuffix("\n$lead").trimEnd()
+            "$lead\n\n$body".take(MAX_PREVIEW).dropLastWhile { it.isHighSurrogate() }
+        }
+        val history = (unreadBotMessages[bot.name].orEmpty() + (message to System.currentTimeMillis())).takeLast(MAX_STACKED)
         unreadBotMessages[bot.name] = history
         val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_bot, bot.label)).build()
         val notification = NotificationCompat.Builder(context, CHANNEL_BOTS)
@@ -1074,12 +1122,23 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
+private const val COMPACT_LIMIT = 200
+private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
+
+/** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
+private fun String.replyLead(preview: String): String? {
+    if (preview.length <= COMPACT_LIMIT) return null
+    val text = stripGeneratedImageCacheEchoes(extractReplyMedia(this).first).trim()
+    if (text.isEmpty()) return null
+    return findReplyLead(text, COMPACT_LIMIT, format = String::toPlainText)
+}
+
 /** Markdown reads badly in the shade; keep the words, drop the markup. */
 internal fun String.toPlainText(): String = this
     .replace(Regex("```[^\\n]*\\n?"), "")
     .replace(Regex("(?m)^#{1,6}\\s+"), "")
     .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
     .replace(Regex("`([^`]+)`"), "$1")
-    .replace(Regex("!?\\[([^]]*)]\\([^)]*\\)"), "$1")
+    .replace(MARKDOWN_LINK, "$1")
     .replace(Regex("\\n{3,}"), "\n\n")
     .trim()

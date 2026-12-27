@@ -42,6 +42,7 @@ import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MessageCircle
 import com.composables.icons.lucide.MessageCircleOff
+import com.composables.icons.lucide.Puzzle
 import com.composables.icons.lucide.SquareTerminal
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
@@ -106,17 +107,7 @@ internal fun TranscriptEventRow(event: TranscriptEvent) {
             tint = if (event.failed) Theme[colors][danger] else Theme[colors][textTertiary],
             body = event.output.takeIf { it.isNotBlank() }?.let { { Monospace(it) } },
         )
-        is TranscriptEvent.Routine -> FoldedLine(
-            icon = if (event.failed) Lucide.CircleAlert else Lucide.AlarmClock,
-            title = when (val name = event.name) {
-                null -> stringResource(if (event.failed) Res.string.chat_event_routine_problem_unnamed else Res.string.chat_event_routine_unnamed)
-                else -> stringResource(if (event.failed) Res.string.chat_event_routine_problem else Res.string.chat_event_routine, name)
-            },
-            tint = if (event.failed) Theme[colors][danger] else Theme[colors][textTertiary],
-            // A job's message to this chat is the reason it ran: shown open, its words a tap from folding away.
-            initiallyOpen = event.result,
-            body = event.body.takeIf { it.isNotBlank() }?.let { { MarkdownText(it) } },
-        )
+        is TranscriptEvent.Routine -> RoutineDisclosure(event)
         is TranscriptEvent.FailedTurn -> FoldedLine(
             icon = Lucide.CircleAlert,
             title = event.text.ifBlank { stringResource(Res.string.chat_event_failed_turn) },
@@ -126,18 +117,48 @@ internal fun TranscriptEventRow(event: TranscriptEvent) {
         is TranscriptEvent.Label -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(event.text, style = Theme[typography][caption], color = Theme[colors][textTertiary])
         }
+        is TranscriptEvent.PluginCard -> PluginCardDisclosure(event)
     }
+}
+
+@Composable
+private fun PluginCardDisclosure(event: TranscriptEvent.PluginCard) {
+    val title = event.pluginId?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.sessions_nav_plugins)
+    val tint = Theme[colors][textTertiary]
+    if (event.text.isBlank()) {
+        FoldedLine(Lucide.Puzzle, title, tint, body = null)
+    } else {
+        AdaptiveTranscriptDisclosure(
+            icon = { UnstyledIcon(Lucide.Puzzle, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp)) },
+            label = title,
+            disclosureKey = event.cardId?.let { "plugin-card:${event.pluginId?.length ?: -1}:${event.pluginId.orEmpty()}:$it" },
+            initiallyOpen = true,
+        ) { CopyableOnDesktop { MarkdownText(event.text) } }
+    }
+}
+
+@Composable
+private fun RoutineDisclosure(event: TranscriptEvent.Routine) {
+    val icon = if (event.failed) Lucide.CircleAlert else Lucide.AlarmClock
+    val title = when (val name = event.name) {
+        null -> stringResource(if (event.failed) Res.string.chat_event_routine_problem_unnamed else Res.string.chat_event_routine_unnamed)
+        else -> stringResource(if (event.failed) Res.string.chat_event_routine_problem else Res.string.chat_event_routine, name)
+    }
+    val tint = if (event.failed) Theme[colors][danger] else Theme[colors][textTertiary]
+    if (event.body.isBlank()) FoldedLine(icon, title, tint, body = null)
+    else AdaptiveTranscriptDisclosure(
+        icon = { UnstyledIcon(icon, null, tint = tint, modifier = Modifier.size(15.dp)) },
+        label = title,
+        initiallyOpen = event.result,
+    ) { CopyableOnDesktop { MarkdownText(event.body) } }
 }
 
 /** The same disclosure as Reasoning; open, each entry is its own line, its words a tap further. */
 @Composable
 private fun SystemMessages(entries: List<TranscriptEvent>) {
-    var expanded by remember { mutableStateOf(false) }
-    Disclosure(
+    AdaptiveTranscriptDisclosure(
         icon = { UnstyledIcon(Lucide.Settings, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp)) },
         label = stringResource(Res.string.chat_event_system_messages, entries.size),
-        expanded = expanded,
-        onToggle = { expanded = !expanded },
     ) {
         // Counted from the newest, as the group is keyed: one opened stays open when an earlier page adds entries above.
         Column { entries.forEachIndexed { i, entry -> key(entries.size - i) { TranscriptEventRow(entry) } } }

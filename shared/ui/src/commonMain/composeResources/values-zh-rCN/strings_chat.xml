@@ -14,6 +14,7 @@
     <string name="chat_stop">停止</string>
     <string name="chat_restore">恢复</string>
     <string name="chat_remove_named">移除 %1$s</string>
+    <string name="chat_detail_rail_width">详情面板宽度</string>
     <string name="chat_hide_details">隐藏详情</string>
     <string name="chat_show_details">显示详情</string>
     <string name="chat_details_shown">详情已显示</string>
@@ -30,6 +31,20 @@
     <string name="chat_kind_text">文本</string>
     <string name="chat_kind_picture">图片</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">图片</string>
+    <string name="chat_shared_other_files">其他文件</string>
+    <string name="chat_shared_no_images">此聊天中没有图片。</string>
+    <string name="chat_shared_no_files">此聊天中没有其他文件。</string>
+    <string name="chat_shared_no_images_yet">已加载的消息中没有图片。</string>
+    <string name="chat_shared_no_files_yet">已加载的消息中没有其他文件。</string>
+    <string name="chat_shared_on_device">此设备上</string>
+    <string name="chat_shared_from_chat">来自聊天</string>
+    <string name="chat_shared_show_more">显示更多</string>
+    <string name="chat_shared_no_device_files">此标签页中没有已保存的文件。</string>
+    <string name="chat_shared_device_unavailable">无法读取已保存的文件。</string>
+    <string name="chat_shared_earlier_failed">无法加载更早的消息。</string>
+    <string name="chat_shared_unavailable">图片不可用</string>
+    <string name="chat_shared_web_image">外部图片</string>
     <string name="chat_kind_file">文件</string>
 
     <string name="chat_file_line">第 %1$d 行</string>
@@ -141,6 +156,11 @@
     <string name="chat_tool_changes">更改</string>
     <string name="chat_tool_error">错误</string>
     <string name="chat_tool_output">输出</string>
+    <string name="chat_tool_no_output">没有记录输出。</string>
+    <string name="chat_tool_details_page">工具详情</string>
+    <string name="chat_tool_completed">已完成</string>
+    <string name="chat_tool_duration">耗时：%1$s</string>
+    <string name="chat_tool_completion_unknown">未确认完成</string>
     <string name="chat_tool_still_running">仍在运行…</string>
     <string name="chat_tool_risk">这段输出看起来想操纵智能体或获取机密。已告知智能体不要信任它。</string>
     <string name="chat_tool_risk_found">发现：%1$s</string>
@@ -159,6 +179,14 @@
     <string name="chat_plan_done_of">已完成 %1$d / %2$d</string>
     <string name="chat_stop_task">停止任务</string>
 
+    <plurals name="chat_subagent_count">
+        <item quantity="other">%1$d 个子代理</item>
+    </plurals>
+    <string name="chat_subagent_transcript">子代理对话记录</string>
+    <string name="chat_subagent_open_transcript">打开对话记录</string>
+    <string name="chat_subagent_instructions">任务指令</string>
+    <string name="chat_subagent_transcript_unavailable">无法获取完整记录</string>
+    <string name="chat_subagent_transcript_empty">暂无记录消息</string>
     <string name="chat_subagent_activity">活动</string>
     <string name="chat_subagent_result">结果</string>
     <string name="chat_subagent_what_went_wrong">出了什么问题</string>
@@ -186,7 +214,7 @@
     <string name="chat_checkpoint">检查点</string>
     <string name="chat_checkpoints_unchanged">文件夹与此检查点一致。</string>
 
-    <string name="chat_processes_title">后台进程</string>
+    <string name="chat_processes_title">子智能体和进程</string>
     <string name="chat_processes_subtitle">由智能体在此对话中启动</string>
     <string name="chat_processes_none_running">无运行中的进程</string>
     <plurals name="chat_processes_running">
@@ -209,6 +237,11 @@
     <string name="chat_process_pid">pid %1$d</string>
 
     <string name="chat_model_title">模型</string>
+    <string name="chat_quick_model_title">选择模型</string>
+    <string name="chat_quick_model_effort">思考强度</string>
+    <string name="chat_quick_model_favorites">收藏</string>
+    <string name="chat_quick_model_providers">提供方</string>
+    <string name="chat_quick_model_unsupported">此模型不支持调整思考强度。</string>
     <string name="chat_model_for_this_chat">用于此对话</string>
     <string name="chat_model_saving">正在保存…</string>
     <string name="chat_model_thinking">思考</string>
@@ -561,6 +594,12 @@
     <string name="chat_done_delegated_with">已用 %1$s 委派</string>
     <string name="chat_done_messaged_with">已用 %1$s 发消息</string>
     <string name="chat_done_used">已使用 %1$s</string>
+    <plurals name="chat_silent_tools">
+        <item quantity="other">无提醒 · %1$d 个工具</item>
+    </plurals>
+    <plurals name="chat_silent_routine_tools">
+        <item quantity="other">已运行例程“%1$s” · 无提醒 · %2$d 个工具</item>
+    </plurals>
     <plurals name="chat_tools_ran">
         <item quantity="other">运行了 %1$d 个工具</item>
     </plurals>
@@ -607,4 +646,18 @@
     <string name="chat_cmd_profile_already">你已经在 %1$s 中。</string>
     <string name="chat_cmd_help_failed">无法加载命令列表。输入 / 重试。</string>
     <string name="chat_cmd_help_group">命令</string>
+    <string name="chat_reply_button">回复</string>
+    <string name="chat_usage_subscription_unavailable">不可用</string>
+    <string name="chat_usage_subscription_limited">账户受限</string>
+    <string name="chat_usage_subscription_percent">剩余 %1$s% · 已用 %2$s%</string>
+    <string name="chat_usage_subscription_cached">订阅用量</string>
+    <string name="chat_usage_subscription_account">账户 %1$s</string>
+    <string name="chat_reply_in_thread">在线程中回复</string>
+    <string name="chat_view_thread_button">查看（%1$d）</string>
+    <string name="chat_view_reply_thread">查看线程（%1$d）</string>
+    <string name="chat_reply_thread">线程</string>
+    <string name="chat_reply_thread_sync_failed">消息已发送。请重新同步线程。</string>
+    <string name="chat_reply_thread_link_unconfirmed">无法确认消息是否已关联到讨论串。请在机器人聊天中查看回复。</string>
+    <string name="chat_threads_empty">暂无话题。回复一条消息即可开始。</string>
+    <string name="chat_threads_older">加载更早的话题</string>
 </resources>

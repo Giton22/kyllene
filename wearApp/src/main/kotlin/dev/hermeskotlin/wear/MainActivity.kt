@@ -16,6 +16,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import dev.hermeskotlin.wearlink.WatchRing
+import dev.hermeskotlin.wearlink.WearJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private var recordingJob: Job? = null
     private var defaultCallJob: Job? = null
     private var permissionDefault: String? = null
+    private var permissionRing: WatchRing? = null
     private var callPermissionPending = false
     private var inputGeneration: Long? = null
     private var recognitionGeneration: Long? = null
@@ -61,21 +64,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) completeInput(inputGeneration, ::record) else listening.value = Listening(error = NEEDS_MICROPHONE)
+        if (granted) completeInput(inputGeneration, action = ::record) else listening.value = Listening(error = NEEDS_MICROPHONE)
     }
 
     private val callMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val target = permissionDefault
+        val ring = permissionRing
         val pending = callPermissionPending
         permissionDefault = null
+        permissionRing = null
         callPermissionPending = false
-        if (granted) {
-            if (pending) completeInput(inputGeneration) { app.link.startCall(target) }
-        } else listening.value = Listening(error = NEEDS_MICROPHONE)
+        if (granted && pending) {
+            completeInput(inputGeneration, ring) { app.link.startCall(target, ring) }
+        } else {
+            ring?.let { app.link.cancelScopedPickup(it.requestId) }
+            if (!granted) listening.value = Listening(error = NEEDS_MICROPHONE)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getString(EXTRA_SCOPED_RING)
+            ?.let { WearJson.decode<WatchRing>(it.encodeToByteArray()) }
+            ?.let {
+                permissionRing = it
+                callPermissionPending = true
+                inputGeneration = savedInstanceState.getLong(STATE_RING_GENERATION)
+            }
         setContent {
             HeraldWatchApp(
                 link = app.link,
@@ -104,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 previous = generation
                 recordingJob?.cancel()
                 permissionDefault = null
+                cancelPermissionRing()
                 callPermissionPending = false
                 inputGeneration = null
                 // A shortcut waiting for its first check survives that check's initial reset.
@@ -129,6 +145,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val ring = permissionRing ?: return
+        val generation = inputGeneration ?: return
+        outState.putString(EXTRA_SCOPED_RING, WearJson.encode(ring).decodeToString())
+        outState.putLong(STATE_RING_GENERATION, generation)
+    }
+
     override fun onStart() {
         super.onStart()
         app.callDisplay.refresh()
@@ -148,22 +172,29 @@ class MainActivity : ComponentActivity() {
         when {
             !typed.isNullOrBlank() -> app.link.ask(typed)
             intent.getBooleanExtra(EXTRA_CALL, false) -> defaultCall()
-            intent.getStringExtra(EXTRA_ANSWER_CALL) == app.callToken -> call()
+            intent.getStringExtra(EXTRA_ANSWER_CALL) == app.callToken -> {
+                val ring = intent.getStringExtra(EXTRA_SCOPED_RING)?.let {
+                    WearJson.decode<WatchRing>(it.encodeToByteArray())?.takeIf { ring -> ring.scope != null } ?: return
+                }
+                call(ring)
+            }
             AssistEntry.asksToListen(intent.action, intent.getBooleanExtra(EXTRA_LISTEN, false)) -> talk()
         }
     }
 
     /** A ring answered: a live call in its chat, whatever the talk setting, since that's how the question is asked. */
-    private fun call() {
+    private fun call(ring: WatchRing?) {
         defaultCallJob?.cancel()
         permissionDefault = null
+        cancelPermissionRing()
         callPermissionPending = true
         inputGeneration = app.link.profileReset.value
         app.link.dismissCall()
         listening.value = Listening()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            app.link.startCall()
+            app.link.startCall(ring = ring)
         } else {
+            permissionRing = ring
             callMicrophone.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
@@ -175,15 +206,22 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             defaultCallJob?.cancel()
             permissionDefault = null
-            callPermissionPending = false
+            // Wear's full-screen permission prompt can stop this activity before it returns a result.
+            if (permissionRing == null) callPermissionPending = false
             app.link.endCall()
         }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) cancelPermissionRing()
+        super.onDestroy()
     }
 
     /** The mic: a live call when the gateway talks live and it's on, else listening for one ask. */
     private fun defaultCall() {
         defaultCallJob?.cancel()
         permissionDefault = null
+        cancelPermissionRing()
         callPermissionPending = false
         callGeneration = null
         defaultCallJob = lifecycleScope.launch {
@@ -215,6 +253,7 @@ class MainActivity : ComponentActivity() {
         if (recordingJob?.isActive == true || recognitionGeneration != null || app.link.call.value?.active == true) return
         defaultCallJob?.cancel()
         permissionDefault = null
+        cancelPermissionRing()
         callPermissionPending = false
         callGeneration = null
         defaultCallJob = lifecycleScope.launch {
@@ -239,12 +278,26 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    private fun completeInput(generation: Long?, action: () -> Unit) {
+    private fun cancelPermissionRing() {
+        permissionRing?.let { app.link.cancelScopedPickup(it.requestId) }
+        permissionRing = null
+    }
+
+    private fun completeInput(generation: Long?, ring: WatchRing? = null, action: () -> Unit) {
         lifecycleScope.launch {
-            if (!ready()) return@launch
-            if (generation == null || generation != app.link.profileReset.value) {
-                listening.value = Listening(error = PROFILE_CHANGED)
-            } else action()
+            var started = false
+            try {
+                if (!ready()) return@launch
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+                if (generation == null || generation != app.link.profileReset.value) {
+                    listening.value = Listening(error = PROFILE_CHANGED)
+                } else {
+                    action()
+                    started = true
+                }
+            } finally {
+                if (!started) ring?.let { app.link.cancelScopedPickup(it.requestId) }
+            }
         }
     }
 
@@ -288,6 +341,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_CALL = "call_default"
         const val EXTRA_LISTEN = "listen"
         private const val EXTRA_ANSWER_CALL = "call"
+        private const val EXTRA_SCOPED_RING = "scoped_ring"
+        private const val STATE_RING_GENERATION = "ring_generation"
         private const val EXTRA_DEBUG_ASK = "ask"
         private const val PHONE_CHECK_MS = 30_000L
         private val NEEDS_MICROPHONE = WatchLine.Res(R.string.wear_needs_microphone)
@@ -297,8 +352,9 @@ class MainActivity : ComponentActivity() {
 
         fun listenIntent(context: Context): Intent = Intent(context, MainActivity::class.java).putExtra(EXTRA_LISTEN, true)
 
-        /** A ring answered: starts the call in the watch's chat, which [WatchLink.answerRing] just set. */
-        fun answerCallIntent(context: Context): Intent = Intent(context, MainActivity::class.java)
+        /** A ring answered: starts the call in its scoped target or the watch's legacy chat selection. */
+        fun answerCallIntent(context: Context, ring: WatchRing): Intent = Intent(context, MainActivity::class.java)
             .putExtra(EXTRA_ANSWER_CALL, HeraldWatch.of(context).callToken)
+            .apply { if (ring.scope != null) putExtra(EXTRA_SCOPED_RING, WearJson.encode(ring).decodeToString()) }
     }
 }

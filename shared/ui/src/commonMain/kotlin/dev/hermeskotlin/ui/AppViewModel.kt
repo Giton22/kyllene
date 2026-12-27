@@ -182,7 +182,7 @@ class AppViewModel(
 
     /** Present each call once; rotation and unread-position updates keep later UI state. */
     internal fun consumeCallNavigation(target: ChatTarget): Boolean {
-        if (target.draft?.start != DraftStart.VoiceChat || shownCallTarget?.copy(readUpTo = null) == target.copy(readUpTo = null)) return false
+        if (target.draft?.start != DraftStart.VoiceChat || shownCallTarget?.sameChatIdentity() == target.sameChatIdentity()) return false
         shownCallTarget = target
         return true
     }
@@ -193,7 +193,7 @@ class AppViewModel(
     /** Keep the pre-call roster from redirecting a resolved call; later bot chat moves still follow. */
     internal fun shouldFollowBotChat(target: ChatTarget, canonical: BotSession?): Boolean {
         if (target.draft?.start != DraftStart.VoiceChat) return true
-        if (callBotTarget?.copy(readUpTo = null) != target.copy(readUpTo = null)) {
+        if (callBotTarget?.sameChatIdentity() != target.sameChatIdentity()) {
             callBotTarget = target
             initialCallBotChat = null
         }
@@ -270,7 +270,9 @@ class AppViewModel(
             _route.collect { route -> backupOffers.gatewayChanged((route as? Route.Chat)?.gateway?.gatewayUrl) }
         }
         viewModelScope.launch {
-            _route.collect { cancelPendingCall() }
+            _route.collect {
+                if (_openingCall.value || _callError.value != null) cancelPendingCall()
+            }
         }
         // A tapped notification names its chat; open it once signed in (it waits through Loading).
         viewModelScope.launch {
@@ -537,6 +539,7 @@ class AppViewModel(
         if (target.storedSessionId != null || target.bot != null || !unstarted()) return
         rememberProject(target.gateway, target.profile, cwd)
         if (target.cwd == cwd) return
+        cancelPendingCall()
         // The draft it opened with is in the composer already; given again, it would be put there twice.
         _route.value = Route.Chat(target.copy(cwd = cwd, draft = null))
     }
@@ -611,12 +614,20 @@ class AppViewModel(
 
     /**
      * Opens [bot]'s permanent chat, the stored session [storedSessionId], in the bot's own profile; [readUpTo] is
-     * how far it had been read, when it has new messages since.
+     * how far it had been read, when it has new messages since. With [preferLocalRead], an unconfirmed local
+     * gateway-clock read outranks a lagging positive shared watermark.
      */
-    fun openBotChat(bot: Bot, storedSessionId: String, readUpTo: Double? = null) {
+    fun openBotChat(
+        bot: Bot,
+        storedSessionId: String,
+        readUpTo: Double? = null,
+        preferLocalRead: Boolean = false,
+    ) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(readUpTo = readUpTo))
+        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(
+            readUpTo = readUpTo, preferLocalRead = preferLocalRead,
+        ))
     }
 
     /**
@@ -625,15 +636,34 @@ class AppViewModel(
      * [draft] (a share to the bot) goes into its composer, after what the user had typed there.
      */
     private fun openBotLink(bot: String, label: String?, storedSessionId: String?, draft: ComposeDraft? = null, readUpTo: Double? = null) {
-        val gateway = signedInGateway() ?: return
+        val route = _route.value as? Route.Chat ?: return
+        val gateway = route.gateway
         val name = label?.takeIf { it.isNotBlank() } ?: Bot(name = bot).label
         if (storedSessionId != null) {
             _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot, name, draft).copy(readUpTo = readUpTo).also(::followBotChat))
             return
         }
+        // A newer shortcut or chat selection supersedes this link, even while waiting to reconnect.
+        val generation = callGeneration
+        fun current(): Boolean {
+            if (generation != callGeneration) return false
+            val now = _route.value as? Route.Chat ?: return false
+            // Startup can restore a project or follow a compressed bot chat without a new user choice.
+            return now === route ||
+                (route.target.nonce != 0L && now.target == route.target.copy(cwd = now.target.cwd)) ||
+                (route.target.bot != null && now.target == route.target.copy(storedSessionId = now.target.storedSessionId))
+        }
         viewModelScope.launch {
             connection.state.first { it is ConnectionState.Connected }
-            val id = runCatching { botChats.open(Bot(name = bot)) }.getOrNull()
+            if (!current()) return@launch
+            val id = try {
+                botChats.open(Bot(name = bot))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (!current()) return@launch
             when {
                 id != null -> _route.value = Route.Chat(botChatTarget(gateway, id, bot, name, draft))
                 // A share to a bot that's gone (an old shortcut) isn't lost: it waits in a new chat instead,
@@ -824,7 +854,8 @@ class AppViewModel(
         val bot = state.last?.bot
         val target = when {
             state.last == null -> freshChat(gateway, state.profile).also { if (settings.settings.value == null) startWhenRead(it) }
-            bot != null -> botChatTarget(gateway, state.last.sessionId, bot, state.last.botLabel ?: bot).also(::followBotChat)
+            bot != null -> botChatTarget(gateway, state.last.sessionId, bot, state.last.botLabel ?: bot)
+                .copy(preferLocalRead = isDesktop).also(::followBotChat)
             else -> ChatTarget(gateway, state.last.sessionId, state.last.title, profile = state.profile)
         }
         return Route.Chat(target)

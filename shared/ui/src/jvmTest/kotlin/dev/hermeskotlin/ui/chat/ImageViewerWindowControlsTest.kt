@@ -96,11 +96,12 @@ class ImageViewerWindowControlsTest {
         val title = onNodeWithText(name).fetchSemanticsNode().boundsInRoot
         val save = onNodeWithContentDescription("Save").fetchSemanticsNode().boundsInRoot
         val open = onNodeWithContentDescription("Open in app").fetchSemanticsNode().boundsInRoot
-        assertTrue(close.left >= start, "Close $close overlaps the left $start pixels")
+        val image = onNodeWithContentDescription(name).fetchSemanticsNode().boundsInRoot
+        assertTrue(close.top >= image.bottom && open.top >= image.bottom, "Actions must sit below the image")
+        assertTrue(close.left < 16 * zoom, "The bottom bar should start near the left edge")
         assertTrue(title.left >= close.right && title.right <= save.left, "Filename must fit between the actions")
-        assertTrue(open.right <= windowWidth - end, "Open $open overlaps the right $end pixels of $windowWidth")
+        assertTrue(open.right <= windowWidth, "Open $open extends past the right edge of $windowWidth")
         assertTrue(save.width > 0 && title.width > 0, "The toolbar must keep space for its actions and filename")
-        if (start + end == 0) assertTrue(close.left < 16 * zoom, "No native controls should mean no extra inset")
         onNodeWithContentDescription("Close").performMouseInput { click() }
         onNodeWithText(name).assertDoesNotExist()
     }

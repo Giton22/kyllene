@@ -111,8 +111,9 @@ internal fun Modifier.viewerChromeInput(
                         (position == null || position == lastPosition)
                     if (position != null) lastPosition = position
                     if (!chrome.hiddenByPress && !syntheticHover) {
-                        if (gallery == null || (isDesktop && !chrome.pointerDown &&
-                                (event.type == PointerEventType.Move || event.type == PointerEventType.Enter))) {
+                        if (isDesktop && !chrome.pointerDown &&
+                            (event.type == PointerEventType.Move || event.type == PointerEventType.Enter)
+                        ) {
                             chrome.visible = true
                         }
                         if (chrome.visible && !chrome.pointerDown) {

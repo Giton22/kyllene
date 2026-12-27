@@ -58,6 +58,7 @@
     <string name="watch_call_conversation_changed">对话已更改。请在手表上重新选择。</string>
     <string name="watch_call_unreachable">Kyllene 现在无法连接到你的网关。</string>
     <string name="watch_call_bot_unavailable">这个机器人已不可用。请选择其他对话。</string>
+    <string name="incoming_call_chat_unavailable">无法打开此通话的对话。</string>
     <string name="watch_call_bot_chat_failed">无法打开这个机器人的对话。</string>
     <string name="watch_call_target_invalid">默认通话目标无效。请在手机上重新选择。</string>
     <string name="watch_call_target_bot_gone">那个机器人已不存在。请在手机上选择其他目标。</string>

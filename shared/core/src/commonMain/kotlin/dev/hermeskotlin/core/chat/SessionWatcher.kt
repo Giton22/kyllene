@@ -3,11 +3,13 @@ package dev.hermeskotlin.core.chat
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.rpc.ServerRequest
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.CRON_SOURCE
 import dev.hermeskotlin.core.sessions.LiveSession
 import dev.hermeskotlin.core.sessions.LiveSessions
 import dev.hermeskotlin.core.sessions.LiveStatus
@@ -46,7 +48,17 @@ data class WatchedChat(
     val requests: List<InputRequest> = emptyList(),
     internal val arrivals: Map<String, Long> = emptyMap(),
     val profile: String? = null,
-)
+    internal val gateway: GatewayUrl? = null,
+    val launchScope: Boolean = false,
+    /** What started the chat, as the active list says ([LiveSession.source]). */
+    val source: String? = null,
+) {
+    /**
+     * A scheduled job's run. Its result goes where the job delivers it (the Inbox, a chat), so its turn ending
+     * isn't told here; an approval it waits on still is.
+     */
+    val scheduled: Boolean get() = source == CRON_SOURCE
+}
 
 /** A watched chat's turn ended: its reply's [text] (null: not known), or [error] when it failed. */
 data class WatchedTurnEnd(val storedId: String, val title: String, val text: String?, val outcome: TurnOutcome, val error: String?)
@@ -61,7 +73,8 @@ data class WatchedTurnEnd(val storedId: String, val title: String, val text: Str
  * It never calls `session.close`, which would end the session for every client, and the gateway has no
  * way to detach one socket. So a chat stays watched until the socket closes, and at most [maxWatched] are
  * attached on one socket. Skipped: the open chat (it notifies for itself) and bot chats (bot messages
- * notify through `sessions.changed`).
+ * notify through `sessions.changed`). A scheduled job's run is attached for its requests, but its turn
+ * ending isn't told: that's the job's delivery, not a reply ([WatchedChat.scheduled]).
  *
  * An attached socket also keeps the session loaded: the gateway unloads a session only once no socket is
  * on it. So chats are attached only while [follow] is on, that is while something would notify for them;
@@ -106,7 +119,7 @@ class SessionWatcher(
         scope.launch {
             connection.state.map { state ->
                 when (state) {
-                    is ConnectionState.Connected -> state.client
+                    is ConnectionState.Connected -> state
                     is ConnectionState.Connecting, is ConnectionState.Reconnecting -> BETWEEN_SOCKETS
                     else -> null
                 }
@@ -115,7 +128,7 @@ class SessionWatcher(
                     // A new socket is attached to nothing, so each chat is attached again. What was watched stays
                     // meanwhile: a request still waiting keeps its notification (no second heads-up), and a reply
                     // still reaches a chat whose turn ended while the socket was down.
-                    is JsonRpcClient -> watch(link)
+                    is ConnectionState.Connected -> watch(link)
                     BETWEEN_SOCKETS -> Unit
                     // Signed out, or nothing to retry: nothing is watched.
                     else -> _chats.value = emptyMap()
@@ -141,6 +154,10 @@ class SessionWatcher(
     fun find(requestId: String): Pair<WatchedChat, InputRequest>? =
         _chats.value.values.firstNotNullOfOrNull { chat -> chat.requests.firstOrNull { it.id == requestId }?.let { chat to it } }
 
+    /** The watched chat with this stored or runtime id, on the gateway that listed it. */
+    fun findForCall(gateway: GatewayUrl, id: String): WatchedChat? =
+        _chats.value.values.singleOrNull { it.gateway == gateway && (it.storedId == id || it.runtimeId == id) }
+
     /** Sends [result] as the answer to [requestId] (see [InputAnswers]). False when it couldn't go out. */
     suspend fun answer(requestId: String, result: JsonObject): Boolean {
         val client = connectedClient() ?: return false
@@ -160,7 +177,8 @@ class SessionWatcher(
                 }
                 client.request(method, params)
             } else {
-                client.respond(requestId, result)
+                val payload = found?.second?.let { InputRequest.serverRequestResult(it, result) } ?: result
+                client.respond(requestId, payload)
             }
             drop(requestId)
             attention.answered(requestId)
@@ -193,20 +211,28 @@ class SessionWatcher(
         }
     }
 
-    private suspend fun watch(client: JsonRpcClient): Unit = coroutineScope {
+    private suspend fun watch(socket: ConnectionState.Connected): Unit = coroutineScope {
+        val (client, _, gateway) = socket
         launch { client.serverRequests.collect(::onRequest) }
         launch { client.events.collect(::onEvent) }
         // Stored ids attached (or being attached) on this socket. Only this collector touches it.
         val attached = mutableSetOf<String>()
         combine(active.live, following) { live, on -> live to on }.collect { (live, on) ->
+            if (!live.belongsTo(client)) return@collect
             val openId = host.session.value?.state?.value?.storedSessionId
             val side = host.sideChats.value
             for ((storedId, row) in live.rows) {
                 if (!row.status.running || storedId == openId || storedId in side || row.title == BotsApi.BOT_CHAT_TITLE) continue
                 // Compressing a chat goes on in a new stored session on the same runtime: the same chat, renamed.
-                _chats.value.values.firstOrNull { it.runtimeId == row.runtimeId && it.storedId != storedId }?.let { old ->
+                _chats.value.values.firstOrNull {
+                    it.gateway == gateway && it.runtimeId == row.runtimeId && it.storedId != storedId
+                }?.let { old ->
                     _chats.update { all ->
-                        all[old.storedId]?.let { all - old.storedId + (storedId to it.copy(storedId = storedId, profile = row.profile ?: it.profile)) } ?: all
+                        val chat = all[old.storedId] ?: return@update all
+                        val profile = row.profile ?: chat.profile
+                        all - old.storedId + (storedId to chat.copy(
+                            storedId = storedId, profile = profile, launchScope = client.sessionAuthority && profile == null,
+                        ))
                     }
                     attention.watched(row.runtimeId, storedId, row.status.running, emptyList(), profile = row.profile ?: old.profile)
                     if (attached.remove(old.storedId)) attached += storedId
@@ -214,7 +240,7 @@ class SessionWatcher(
                 // Read for each chat: following may stop while an earlier attach waits on its reply.
                 if (!on || !following.value || storedId in attached || attached.size >= maxWatched) continue
                 attached += storedId
-                when (attach(client, storedId, row)) {
+                when (attach(socket, storedId, row)) {
                     Attach.Done -> Unit
                     Attach.Failed -> attached -= storedId
                     // A gateway without the call can't be watched on: stop here, keep the socket.
@@ -228,16 +254,25 @@ class SessionWatcher(
         }
     }
 
-    private suspend fun attach(client: JsonRpcClient, storedId: String, row: LiveSession): Attach {
+    private suspend fun attach(socket: ConnectionState.Connected, storedId: String, row: LiveSession): Attach {
+        val (client, _, gateway) = socket
         val since = clock()
-        val known = storedId in _chats.value
+        val known = _chats.value[storedId]?.gateway == gateway
         // Known before the call, so a request sent while it attaches already finds its chat. One watched on an
         // earlier socket keeps its requests until the reply says which still wait.
         _chats.update { all ->
-            val chat = all[storedId]?.let {
-                it.copy(runtimeId = row.runtimeId, title = row.title.ifBlank { it.title }, profile = row.profile ?: it.profile)
-            }
-            all + (storedId to (chat ?: WatchedChat(storedId, row.runtimeId, row.title, profile = row.profile)))
+            val previous = all[storedId]?.takeIf { it.gateway == gateway }
+            val profile = row.profile ?: previous?.takeIf { it.runtimeId == row.runtimeId }?.profile
+            val chat = (previous ?: WatchedChat(storedId, row.runtimeId, row.title)).copy(
+                runtimeId = row.runtimeId,
+                title = row.title.ifBlank { previous?.title.orEmpty() },
+                profile = profile,
+                gateway = gateway,
+                source = row.source ?: previous?.source,
+                // The legacy active list includes every profile and does not identify each row's owner.
+                launchScope = client.sessionAuthority && profile == null,
+            )
+            all + (storedId to chat)
         }
         val result = try {
             // The session authority has no `session.activate`. Its attach is `session.resume`, which subscribes this
@@ -283,7 +318,7 @@ class SessionWatcher(
         if (running) _turnStarts.emit(storedId)
         // The list showed it running, but the turn ended before the attach: its end never reaches this socket.
         // The reply's text isn't at hand, so it's told without it.
-        else if (row.status.running) {
+        else if (row.status.running && _chats.value[storedId]?.scheduled != true) {
             val title = _chats.value[storedId]?.title ?: row.title
             _turnEnds.emit(WatchedTurnEnd(storedId, title, null, TurnOutcome.Complete, null))
         }
@@ -330,6 +365,7 @@ class SessionWatcher(
                     else -> TurnOutcome.Complete
                 }
                 val error = payload.string("error") ?: payload.string("failure_reason")
+                if (chat.scheduled) return
                 val title = _chats.value[chat.storedId]?.title ?: chat.title
                 _turnEnds.emit(WatchedTurnEnd(chat.storedId, title, payload.string("text").orEmpty(), outcome, error))
             }

@@ -137,6 +137,8 @@ data class AppSettings(
     val dictationEngine: DictationEngine = DictationEngine.Device,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
+    @PhoneOnly
+    val hideKeyboardAfterSend: Boolean = true,
     /**
      * What every new chat started here tells the agent first, out of sight (`putStartInstruction`), such as "I'm on
      * my phone: keep replies short". Blank: nothing. Chats already going keep what they started with.
@@ -259,6 +261,11 @@ data class AppSettings(
     /** Desktop: the sidebar's width in dp, as its edge was last dragged to. */
     @DeviceLocal
     val sidebarWidth: Int = 304,
+    @DeviceLocal
+    val detailRailWidth: Int? = null,
+    /** Whether the docked sidebar was last left open on this device. */
+    @DeviceLocal
+    val dockedSidebarOpen: Boolean = true,
 )
 
 /** The Pebble's prompts until they're edited. */
