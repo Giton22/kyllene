@@ -103,6 +103,14 @@
     <string name="bots_pin">Rögzítés felülre</string>
     <string name="bots_unhide">Megjelenítés</string>
     <string name="bots_hide">Elrejtés</string>
+    <string name="bots_browse">Munkamenetek böngészése</string>
+    <string name="bots_background">Háttér</string>
+    <string name="bots_canonical">Botcsevegés</string>
+    <string name="bots_more">Továbbiak betöltése</string>
+    <string name="bots_no_sessions">Nincs más munkamenet ebben a nézetben.</string>
+    <string name="bots_subagent">Alügynök</string>
+    <string name="bots_tool">Eszköz</string>
+    <string name="bots_oneshot">Egyszeri futás</string>
     <string name="bots_open_recent">Legutóbbi munkamenet megnyitása</string>
     <string name="bots_new_chat_with">Új csevegés vele: %1$s</string>
     <string name="bots_routines">Rutinok</string>

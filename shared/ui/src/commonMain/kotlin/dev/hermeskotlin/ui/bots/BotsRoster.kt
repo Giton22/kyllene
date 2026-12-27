@@ -61,6 +61,7 @@ import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MessageSquarePlus
+import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Pin
 import com.composables.icons.lucide.PinOff
@@ -145,6 +146,7 @@ interface BotActions {
 
     /** The bot's newest conversation that isn't its Bot Chat (a routine run, a side thread). */
     fun openRecent(bot: Bot)
+    fun browse(bot: Bot)
 
     /** A throwaway chat with the bot, apart from its permanent one. */
     fun newChat(bot: Bot)
@@ -454,6 +456,7 @@ private fun BotCard(
     val pinLabel = stringResource(if (pinned) Res.string.bots_unpin else Res.string.bots_pin)
     val hideLabel = stringResource(if (hidden) Res.string.bots_unhide else Res.string.bots_hide)
     val openRecent = stringResource(Res.string.bots_open_recent)
+    val browse = stringResource(Res.string.bots_browse)
     val newChat = stringResource(Res.string.bots_new_chat_with, bot.label)
     val routines = stringResource(Res.string.bots_routines)
     val startFresh = stringResource(Res.string.bots_start_fresh)
@@ -466,6 +469,7 @@ private fun BotCard(
             RowMenuItem(pinLabel, if (pinned) Lucide.PinOff else Lucide.Pin) { actions.setPinned(bot, !pinned) },
             RowMenuItem(hideLabel, if (hidden) Lucide.Eye else Lucide.EyeOff) { actions.setHidden(bot, !hidden) },
             RowMenuItem(openRecent, Lucide.History) { actions.openRecent(bot) }.takeIf { recent != null },
+            RowMenuItem(browse, Lucide.MessagesSquare) { actions.browse(bot) },
             RowMenuItem(newChat, Lucide.MessageSquarePlus) { actions.newChat(bot) },
             RowMenuItem(routines, Lucide.CalendarClock) { actions.routines(bot) },
             RowMenuItem(startFresh, Lucide.RotateCcw, run = onStartOver).takeIf { bot.canonicalSession != null },

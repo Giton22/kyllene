@@ -108,12 +108,17 @@ class WatchNotifier(
         scope.launch {
             watcher.turnEnds.collect { end ->
                 val prefs = settings.settings.value ?: AppSettings()
-                if (visibility.visible.value && !prefs.notifyOtherChatsInApp || !prefs.notifyReplies) return@collect
-                if (end.outcome == TurnOutcome.Interrupted || end.storedId == openChat() || end.storedId in host.sideChats.value) return@collect
-                if (bots.botWithChat(end.storedId) != null) return@collect
-                // A room member's turn: its reply is the room's line, which RoomNotifier tells.
-                if (rooms.isRoomTurn(end.title)) return@collect
-                notifications.postReply(end.storedId, end.title.ifBlank { null }, end.replyText(notifications.finished), end.failed)
+                deliverWatchedTurnEnd(
+                    end = end,
+                    visible = visibility.visible.value,
+                    prefs = prefs,
+                    openChat = openChat(),
+                    sideChats = host.sideChats.value,
+                    botChat = bots.botWithChat(end.storedId) != null,
+                    // A room member's turn: its reply is the room's line, which RoomNotifier tells.
+                    roomTurn = rooms.isRoomTurn(end.title),
+                    notifications = notifications,
+                )
             }
         }
     }
@@ -129,7 +134,28 @@ class WatchNotifier(
 private val WatchedTurnEnd.failed: Boolean get() = outcome == TurnOutcome.Error
 
 /**
- * What a watched turn's notification says. A turn that ended before the attach has words that weren't at hand: it's
- * told as [finished]. An empty reply that was at hand is a silence or tool steps, which postReply leaves untold.
+ * What a watched turn's notification says. Null for the synthetic end emitted when a chat was listed running
+ * but its turn ended before this socket attached: its reply wasn't at hand, so it isn't told.
  */
-internal fun WatchedTurnEnd.replyText(finished: String): String = if (failed) error ?: text.orEmpty() else text ?: finished
+internal fun WatchedTurnEnd.replyText(): String? = if (failed) error ?: text.orEmpty() else text
+
+/**
+ * Tells [end] unless the settings, open chat, bot or room leave it to another notifier. A synthetic end without
+ * a reply at hand is skipped rather than posting a generic "Finished.".
+ */
+internal fun deliverWatchedTurnEnd(
+    end: WatchedTurnEnd,
+    visible: Boolean,
+    prefs: AppSettings,
+    openChat: String?,
+    sideChats: Set<String>,
+    botChat: Boolean,
+    roomTurn: Boolean,
+    notifications: ChatNotifications,
+) {
+    if (visible && !prefs.notifyOtherChatsInApp || !prefs.notifyReplies) return
+    if (end.outcome == TurnOutcome.Interrupted || end.storedId == openChat || end.storedId in sideChats) return
+    if (botChat || roomTurn) return
+    val words = end.replyText() ?: return
+    notifications.postReply(end.storedId, end.title.ifBlank { null }, words, end.failed)
+}

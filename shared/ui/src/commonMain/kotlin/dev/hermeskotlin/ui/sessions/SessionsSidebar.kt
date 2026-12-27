@@ -303,6 +303,7 @@ import dev.hermeskotlin.ui.backup.BackupOfferBanner
 import dev.hermeskotlin.ui.update.SupportBanner
 import dev.hermeskotlin.ui.update.UpdateBanner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.rememberCoroutineScope
@@ -580,6 +581,9 @@ fun SessionsSidebar(
         mode == SidebarMode.Bots -> MobileSidebarTab.Bots
         else -> MobileSidebarTab.Chats
     }
+    var browsing by rememberSaveable(gateway.gatewayUrl.value, profile, sidebarTab) { mutableStateOf<String?>(null) }
+    val explorer = botsState.all.firstOrNull { it.name == browsing }
+        ?.takeIf { sidebarTab == MobileSidebarTab.Bots && !searchOpen && !pageOpen && state.filter == SessionListFilter.Recent }
     val sidebarTabs = buildList {
         if (modeSwitch || mode == SidebarMode.Chats) add(MobileSidebarTab.Chats)
         if (modeSwitch || mode == SidebarMode.Bots) add(MobileSidebarTab.Bots)
@@ -617,11 +621,12 @@ fun SessionsSidebar(
     // sidebar (handled below), and closes an open page even when its docked sidebar is folded away.
     val filterBacks = !isDesktop && state.filter != SessionListFilter.Recent
     val hubBacks = !isDesktop && hubOpen && showHubTab
-    PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks) || pageInMain && pageOpen) {
+    PlatformBackHandler(enabled = visible && (selection.active || searchOpen || pageOpen || filterBacks || hubBacks || (!isDesktop && explorer != null)) || pageInMain && pageOpen) {
         when {
             selection.active && visible -> selection = selection.clear()
             searchOpen && visible -> closeSearch()
             pageOpen -> backFromPage()
+            explorer != null -> browsing = null
             filterBacks -> viewModel.setFilter(SessionListFilter.Recent)
             else -> hubOpen = false
         }
@@ -988,7 +993,10 @@ fun SessionsSidebar(
 
     SidebarFrame(
         modifier = Modifier.onPreviewKeyEvent { event ->
-            if (isDesktop && sidebarTab == MobileSidebarTab.Hub && !pageOpen && !searchOpen &&
+            if (isDesktop && explorer != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                browsing = null
+                true
+            } else if (isDesktop && sidebarTab == MobileSidebarTab.Hub && !pageOpen && !searchOpen &&
                 !selection.active && state.filter == SessionListFilter.Recent &&
                 event.type == KeyEventType.KeyDown && event.key == Key.Escape
             ) {
@@ -1000,7 +1008,31 @@ fun SessionsSidebar(
             }
         },
     ) { footer ->
-        if (pageKey != null && !pageInMain && !searchOpen) pageView() else Column(Modifier.fillMaxSize()) {
+        if (explorer != null) {
+            key(gateway.gatewayUrl, profile, explorer.name) {
+                val scope = rememberCoroutineScope()
+                val currentId by rememberUpdatedState(openSessionId)
+                BotSessions(
+                    bot = explorer, selectedId = selectedId, notice = botsState.notice,
+                    opening = botsState.opening != null,
+                    load = { bots.sessionPage(gateway.gatewayUrl, explorer, it) },
+                    onBack = { browsing = null },
+                    onOpenBot = {
+                        bots.open(explorer) { id, readUpTo ->
+                            if (scope.isActive && browsing == explorer.name && currentId == openSessionId) {
+                                onOpenBot(explorer, id, readUpTo)
+                            }
+                        }
+                    },
+                    onOpen = { id, title ->
+                        val raised = isDesktop && id in windowed &&
+                            shortcutBus.fire(Shortcut.PopOut(ChatTarget(gateway, id, title, profile = explorer.name)))
+                        if (!raised) onOpenBotSession(explorer, id, title)
+                    },
+                    onExpired = onSessionExpired,
+                )
+            }
+        } else if (pageKey != null && !pageInMain && !searchOpen) pageView() else Column(Modifier.fillMaxSize()) {
             when {
                 selection.active -> SelectionHeader(
                     count = selectedSessions.size,
@@ -1087,12 +1119,13 @@ fun SessionsSidebar(
                             selectedRunning = selectedRunning,
                             runningBots = runningBots,
                             nowSeconds = bots.nowSeconds(),
-                            actions = remember(bots, onOpenBot, onOpenBotSession, onNewBotChat, onEditBot, onBotDeleted) {
+                            actions = remember(bots, gateway.gatewayUrl, profile, onOpenBot, onOpenBotSession, onNewBotChat, onEditBot, onBotDeleted) {
                                 object : BotActions {
                                     override fun open(bot: Bot) = bots.open(bot) { id, readUpTo -> onOpenBot(bot, id, readUpTo) }
                                     override fun setPinned(bot: Bot, pinned: Boolean) = bots.setPinned(bot, pinned)
                                     override fun setHidden(bot: Bot, hidden: Boolean) = bots.setHidden(bot, hidden)
                                     override fun startFresh(bot: Bot) = bots.startFresh(bot) { id -> onOpenBot(bot, id, null) }
+                                    override fun browse(bot: Bot) { browsing = bot.name }
                                     override fun openRecent(bot: Bot) {
                                         val recent = bot.lastSession ?: return
                                         onOpenBotSession(bot, recent.id ?: return, recent.title?.takeIf { it.isNotBlank() } ?: bot.label)
@@ -1737,6 +1770,7 @@ internal object PreviewBotActions : BotActions {
     override fun setHidden(bot: Bot, hidden: Boolean) = Unit
     override fun startFresh(bot: Bot) = Unit
     override fun openRecent(bot: Bot) = Unit
+    override fun browse(bot: Bot) = Unit
     override fun newChat(bot: Bot) = Unit
     override fun create() = Unit
     override fun edit(bot: Bot) = Unit
@@ -1750,6 +1784,7 @@ private val SessionListFilter.label: StringResource
     get() = when (this) {
         SessionListFilter.Recent -> Res.string.sessions_mode_chats
         SessionListFilter.Archived -> Res.string.sessions_nav_archived
+        SessionListFilter.BotSessions -> Res.string.sessions_badge
     }
 
 /**
@@ -2026,13 +2061,13 @@ internal fun SelectionHeader(
 
 /** A page's header: Back with the page's [actions] at the other end, then its title, large, underneath. */
 @Composable
-internal fun SubpageHeader(title: String, onBack: () -> Unit, subtitle: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+internal fun SubpageHeader(title: String, onBack: () -> Unit, subtitle: String? = null, compact: Boolean = false, actions: @Composable RowScope.() -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // A narrow page, such as one in the sidebar, takes the smaller title style.
         val style = Theme[typography][if (maxWidth < 360.dp) titleStyle else display]
         // A desktop page beside the sidebar heads itself as a desktop window's toolbar does: Back, the title and
         // the actions on one line, so the page starts higher up.
-        if (isDesktop && maxWidth >= 360.dp) {
+        if (compact || isDesktop && maxWidth >= 360.dp) {
             Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                 Row(
                     Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 4.dp, end = 8.dp, top = 6.dp),
@@ -3982,6 +4017,7 @@ internal fun SessionActionsSheet(
     onDelete: ((SessionSummary) -> Unit)?,
     onExport: ((SessionSummary) -> Unit)? = null,
     onCopyId: ((SessionSummary) -> Unit)? = null,
+    onFiles: ((SessionSummary) -> Unit)? = null,
     onUsage: ((SessionSummary) -> Unit)? = null,
     onProcesses: ((SessionSummary) -> Unit)? = null,
     onCheckpoints: ((SessionSummary) -> Unit)? = null,
@@ -4035,6 +4071,7 @@ internal fun SessionActionsSheet(
                 )
             }
         }
+        onFiles?.let { SheetAction(stringResource(Res.string.chat_attach_files), Lucide.Folder, act(it)) }
         onUsage?.let { SheetAction(stringResource(Res.string.sessions_usage_and_cost), Lucide.Gauge, act(it)) }
         onProcesses?.let { SheetAction(stringResource(Res.string.sessions_background_processes), Lucide.SquareTerminal, act(it)) }
         onCheckpoints?.let { SheetAction(stringResource(Res.string.sessions_checkpoints), Lucide.History, act(it)) }

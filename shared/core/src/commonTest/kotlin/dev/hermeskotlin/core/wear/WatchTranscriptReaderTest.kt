@@ -34,9 +34,12 @@ import kotlin.test.assertTrue
 class WatchTranscriptReaderTest {
     private val owner = WatchScope(FakeGateway.URL.value, "work")
     private class Setup(val reader: WatchTranscriptReader, val gateway: FakeGateway, val profiles: ProfileStore, val gateways: GatewayRepository)
-    private suspend fun TestScope.setup(): Setup {
+    private suspend fun TestScope.setup(sessionAuthority: Boolean = false): Setup {
         val store = InMemoryKeyValueStore()
         val gateway = FakeGateway(backgroundScope)
+        if (sessionAuthority) gateway.ready = {
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}"""
+        }
         gateway.start()
         val tokens = NativeTokens(store).apply { set(FakeGateway.URL, NativeSession("access", "refresh")) }
         val auth = AuthApi(gateway.client, PersistentCookiesStorage(store), tokens)
@@ -116,6 +119,28 @@ class WatchTranscriptReaderTest {
         assertTrue(page.messages.isEmpty())
         assertTrue(s.gateway.sent("session.create").isEmpty())
         assertTrue(s.gateway.sent("session.resume").isEmpty())
+    }
+
+    @Test
+    fun botHistoryCarriesThreadMembershipFromTheOwningProfile() = runTest {
+        val s = setup(sessionAuthority = true)
+        s.gateway.answer = { call -> when (call.method) {
+            "profiles.list" -> """{"profiles":[{"name":"helper","canonical_session":{"id":"bot"},"ui_meta_revisions":{"herald-bot-reply-threads":2},"ui_meta":{"herald-bot-reply-threads":{"2":{"4":7},"uids":{"2":"root","4":"question","7":"answer"}}}}]}"""
+            else -> "{}"
+        } }
+        s.gateway.http = { json("""{"session_id":"bot","messages":[
+            {"id":102,"message_uid":"root","role":"assistant","content":"Root"},
+            {"id":3,"role":"user","content":"Inline"},
+            {"id":104,"message_uid":"question","role":"user","content":"Thread question"},
+            {"id":5,"role":"assistant","content":"Checking"},
+            {"id":6,"role":"user","display_kind":"steer","content":"Keep it short"},
+            {"id":107,"message_uid":"answer","role":"assistant","content":"Thread answer"}
+        ]}""") }
+
+        val page = s.reader.read(request("helper"))
+        assertEquals(listOf(null, null, 2L, 2L, 2L, 2L), page.messages.map { it.replyThreadRoot })
+        assertEquals(listOf(2L, 3L, 4L, 5L, 6L, 7L), page.messages.map { it.replyThreadRow })
+        assertEquals(2, page.messages.first().replyThreadCount)
     }
 
     @Test

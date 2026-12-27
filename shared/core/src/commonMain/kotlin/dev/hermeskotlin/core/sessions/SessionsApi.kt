@@ -1,5 +1,6 @@
 package dev.hermeskotlin.core.sessions
 
+import dev.hermeskotlin.core.chat.visiblePromptSnippet
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.HermesJson
@@ -78,6 +79,7 @@ class SessionsApi(private val client: HttpClient) {
             profile?.let { parameter("profile", it) }
             parameter("limit", limit.coerceIn(1, 100))
             parameter("offset", offset)
+            if (filter.minMessages > 0) parameter("min_messages", filter.minMessages)
             parameter("archived", filter.archived.wire)
             parameter("order", "recent")
             filter.source?.let { parameter("source", it) }
@@ -100,7 +102,7 @@ class SessionsApi(private val client: HttpClient) {
     }.map { response ->
         response.body<SearchResponse>().results
             .distinctBy { it.id }
-            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()) }
+            .map { it.copy(snippet = it.snippet?.stripMatchMarkers()?.visiblePromptSnippet()) }
     }
 
     /**
