@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">页面</string>
     <string name="settings_sidebar_pages_off">已隐藏。</string>
     <string name="settings_sidebar_pages_all">全部显示。</string>
+    <string name="settings_hide_keyboard_after_send">发送后隐藏键盘</string>
     <string name="settings_running_send">回复进行中时，发送…</string>
     <string name="settings_running_send_detail">%1$s。长按发送可为单条消息换一种方式。</string>
     <string name="running_send_steer">加入正在进行的回复</string>
