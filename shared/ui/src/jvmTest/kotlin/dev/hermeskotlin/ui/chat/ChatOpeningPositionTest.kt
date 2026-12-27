@@ -51,6 +51,9 @@ class ChatOpeningPositionTest {
         var owner by mutableStateOf("first-owner")
         var readUpTo by mutableStateOf<Double?>(50.0)
         var visit by mutableStateOf<Any?>("first-visit")
+        var shown by mutableStateOf(true)
+        var viewport: TranscriptViewport? = null
+        var onReadLatest by mutableStateOf<(() -> Unit)?>(null)
         val shortcuts = ShortcutBus()
         var pages = 0
         val actions = object : ChatActions by PreviewChatActions() {
@@ -68,7 +71,7 @@ class ChatOpeningPositionTest {
         setContent {
             hermesTheme(AccentPalette.Blue)(if (dark) ColorScheme.Dark else ColorScheme.Light) {
                 CompositionLocalProvider(LocalDesktopLayout provides true, LocalShortcuts provides history.shortcuts) {
-                    Box(Modifier.size(360.dp, 640.dp)) { Conversation(history.state, history.actions, history.readUpTo, history.owner, history.visit) }
+                    Box(Modifier.size(360.dp, 640.dp)) { if (history.shown) history.Conversation() }
                 }
             }
         }
@@ -134,6 +137,45 @@ class ChatOpeningPositionTest {
         runOnIdle { history.readUpTo = 250.0 }
         waitForIdle()
 
+        onNodeWithText("Reply 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun wheelingPastTheEndDoesNotSkipTheUnreadJumpOrMarkTheChatRead() = runComposeUiTest {
+        val history = History(1..40)
+        history.state = history.state.copy(savedCopyAt = null)
+        show(history, readUpTo = null)
+        onNodeWithText("Reply 40").assertIsDisplayed()
+        onNode(hasScrollToIndexAction()).performMouseInput { moveTo(center); scroll(1000f) }
+        waitForIdle()
+
+        var reads = 0
+        runOnIdle {
+            history.readUpTo = 150.0
+            history.onReadLatest = { reads++ }
+        }
+        waitForIdle()
+        assertEquals(0, reads)
+        onNodeWithText("Reply 16").assertIsDisplayed()
+        onNodeWithContentDescription("Jump to latest").performClick()
+        waitForIdle()
+        assertTrue(reads > 0)
+    }
+
+    @Test
+    fun aReadPositionArrivingWhileAwayKeepsTheReadersPlaceOnReturn() = runComposeUiTest {
+        val history = History(1..40)
+        show(history, readUpTo = null)
+        onNode(hasScrollToIndexAction()).performMouseInput { moveTo(center); scroll(-10000f) }
+        waitForIdle()
+        onNodeWithText("Reply 1").assertIsDisplayed()
+        runOnIdle { history.shown = false }
+        waitForIdle()
+        runOnIdle {
+            history.readUpTo = 150.0
+            history.shown = true
+        }
+        waitForIdle()
         onNodeWithText("Reply 1").assertIsDisplayed()
     }
 
@@ -351,12 +393,13 @@ class ChatOpeningPositionTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun Conversation(state: ChatState, actions: ChatActions, readUpTo: Double?, owner: String, visit: Any?) {
+    private fun History.Conversation() {
         ChatView(
             title = "Conversation", state = state, conversationKey = owner to state.storedSessionId, picker = ModelPickerState(), connected = true,
             attachments = emptyList(), attachmentError = null, voiceChat = VoiceChatState(),
             dictation = DictationState(), suggestions = emptyList(), sprite = null,
             placeholder = "Message", notice = null, actions = actions, readUpTo = readUpTo, visit = visit,
+            savedViewport = { viewport }, onSaveViewport = { viewport = it }, onReadLatest = onReadLatest,
             onOpenSidebar = {}, onNewChat = null, onOpenMenu = null, onOpenModels = {},
             onAttach = {}, onDictate = {}, onVoiceChat = {}, onOpenPets = {}, onViewImage = {}, onNotice = {},
         )

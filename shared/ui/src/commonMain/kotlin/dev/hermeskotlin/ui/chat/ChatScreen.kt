@@ -2572,7 +2572,7 @@ internal fun Messages(
         if (!showPreviews) previews.clear()
         else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
     }
-    var readerNavigated by remember(visit) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
+    var readerNavigated by remember(visit) { mutableStateOf(saved?.visit == visit && saved?.readerNavigated == true) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
     var sentThisVisit by remember(visit) { mutableStateOf(false) }
     var unreadSettled by remember(readUpTo) { mutableStateOf(sentThisVisit || restored(sameCopy = false)?.unreadSettled ?: false) }
@@ -2618,7 +2618,7 @@ internal fun Messages(
         if (nearTop && olderMessages && !loadingOlder) actions.loadOlder()
     }
     val readBackTravel = with(LocalDensity.current) { READ_BACK_TRAVEL.toPx() }
-    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel) { fold.heldOpen = false } }
+    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel, onScroll = { fold.onNavigate() }) { fold.heldOpen = false } }
     // A prompt just sent here is always shown, wherever the reader was. One sent elsewhere, or a stored one coming
     // in with history, only pulls a reader who hasn't moved.
     // The newest message when the list came back where the reader was: it isn't news, so it pulls no one.
@@ -2668,6 +2668,7 @@ internal fun Messages(
             readUpTo = readUpTo,
             savedCopy = savedCopy,
             readerNavigated = readerNavigated,
+            visit = visit,
             unreadSettled = unreadSettled,
             positioned = positioned,
             unreadFrom = unreadFrom,
@@ -2735,25 +2736,7 @@ internal fun Messages(
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(visit) {
-        awaitPointerEventScope {
-            var down: Offset? = null
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull() ?: continue
-                // The wheel, or a drag on the list, seen before children consume it. A tap on a link or an icon
-                // doesn't move the list, so it leaves the jump to the unread line alone.
-                when (event.type) {
-                    PointerEventType.Scroll -> readerNavigated = true
-                    PointerEventType.Press -> down = change.position
-                    PointerEventType.Release -> if (event.changes.none { it.pressed }) down = null
-                    PointerEventType.Move -> if (change.pressed && down?.let { (change.position - it).getDistance() > viewConfiguration.touchSlop } == true) {
-                        readerNavigated = true
-                    }
-                }
-            }
-        }
-    }) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
@@ -3090,10 +3073,16 @@ internal fun foldFor(hiddenBelow: Int, range: Float): Float =
  * messages, by a drag or the fling after it, calls [onReadBack]. Any move towards the end starts the count over,
  * and the list's own following never counts, as it doesn't pass through nested scrolling.
  */
-internal class ReadBackDetector(private val travel: Float, private val onReadBack: () -> Unit) : NestedScrollConnection {
+internal class ReadBackDetector(
+    private val travel: Float,
+    private val onScroll: () -> Unit = {},
+    private val onReadBack: () -> Unit,
+) : NestedScrollConnection {
     private var moved = 0f
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        // A wheel tick or drag against the end must leave the pending unread jump intact.
+        if (consumed.y != 0f) onScroll()
         // A positive delta pulls the content down, bringing older messages into view.
         moved = if (consumed.y > 0f) moved + consumed.y else 0f
         if (moved >= travel) {

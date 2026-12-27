@@ -226,6 +226,7 @@ internal data class TranscriptViewport(
     val unreadFrom: String?,
     val unreadPagesLoaded: Int,
     val previews: MutableMap<String, ReplyPreviews> = mutableMapOf(),
+    val visit: Any? = readUpTo,
 )
 
 /**
