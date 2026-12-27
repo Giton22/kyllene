@@ -1,7 +1,9 @@
 package dev.hermeskotlin.ui.chat
 
 import dev.hermeskotlin.core.chat.ReplyMedia
+import dev.hermeskotlin.core.chat.extractReplyMedia
 import dev.hermeskotlin.core.gateway.GatewayUrl
+import dev.hermeskotlin.core.media.GatewayFile
 import dev.hermeskotlin.core.media.MediaApi
 import dev.hermeskotlin.core.network.createHttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -14,18 +16,39 @@ import kotlin.test.assertTrue
 
 class ChatFilesTest {
     @Test
+    fun deliveredWindowsNamesAreLiteralWhileLinksStillDecode() {
+        val paths = listOf(
+            "E:/reports/a%20b.txt", "E:/reports/a.txt#L12", """\\server\share\a%20b.txt""",
+            """E:\reports\a%20b.txt""", "/reports/a%20b.txt", "file:///E:/reports/a%20b.txt",
+        )
+        val files = paths.map { path ->
+            val item = extractReplyMedia("MEDIA:$path").second.single()
+            GatewayFile.fromDelivery(item.source)
+        }
+        assertEquals(
+            listOf(
+                GatewayFile("E:/reports/a%20b.txt"), GatewayFile("E:/reports/a.txt#L12"),
+                GatewayFile("//server/share/a%20b.txt"), GatewayFile("E:/reports/a%20b.txt"),
+                GatewayFile("/reports/a%20b.txt"), GatewayFile("E:/reports/a b.txt"),
+            ),
+            files,
+        )
+        assertEquals(GatewayFile("E:/reports/a b.txt", 12), GatewayFile.fromLink("E:/reports/a%20b.txt#L12"))
+    }
+
+    @Test
     fun previewsLiteralDeliveryPathsAndDecodesExplicitFileUris() {
         val path = "/shared/report%20draft.txt:42"
-        val preview = deliveredFilePreview(path)
+        val preview = GatewayFile.fromDelivery(path)
         assertEquals(path, preview?.path)
         assertNull(preview?.line)
-        assertEquals("/shared/report draft.txt", deliveredFilePreview("file:///shared/report%20draft.txt")?.path)
-        assertNull(deliveredFilePreview("https://example.invalid/report.txt"))
+        assertEquals("/shared/report draft.txt", GatewayFile.fromDelivery("file:///shared/report%20draft.txt")?.path)
+        assertNull(GatewayFile.fromDelivery("https://example.invalid/report.txt"))
     }
 
     @Test
     fun saveUsesPreviewPathAndProfileAndHandlesConnectionLoss() = runTest {
-        val file = requireNotNull(deliveredFilePreview("file:///shared/a%20b.pdf"))
+        val file = requireNotNull(GatewayFile.fromDelivery("file:///shared/a%20b.pdf"))
         val client = createHttpClient(MockEngine { request ->
             assertEquals("/shared/a b.pdf", request.url.parameters["path"])
             assertEquals("writer", request.url.parameters["profile"])

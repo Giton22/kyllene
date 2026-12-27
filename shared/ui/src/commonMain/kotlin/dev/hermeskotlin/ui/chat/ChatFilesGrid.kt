@@ -128,7 +128,7 @@ internal fun ChatFilesGrid(
             }
         } else {
             items(streamed, key = { "reply:${it.media.source}" }, span = { GridItemSpan(maxLineSpan) }) { entry ->
-                val file = widgetFile(entry.media) ?: deliveredFilePreview(entry.media.source)
+                val file = widgetFile(entry.media) ?: GatewayFile.fromDelivery(entry.media.source)
                 ReplyFile(
                     entry.media,
                     download = file?.let { { downloadFile(it) } },
