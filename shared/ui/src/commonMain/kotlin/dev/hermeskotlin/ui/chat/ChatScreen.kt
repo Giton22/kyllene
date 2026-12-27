@@ -337,8 +337,7 @@ import dev.hermeskotlin.core.chat.subagentRows
 import com.composables.icons.lucide.Hourglass
 import com.composables.icons.lucide.MonitorSmartphone
 import dev.hermeskotlin.core.chat.GeneratedImage
-import dev.hermeskotlin.core.chat.asMedia
-import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.replyMedia
 import dev.hermeskotlin.core.chat.unservableEchoes
 import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TodoList
@@ -492,6 +491,8 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    filesOpen: Boolean = false,
+    onCloseFiles: () -> Unit = {},
 ) {
     LaunchedEffect(target) { viewModel.open(target) }
     val transcript = viewModel.transcript.collectAsStateWithLifecycle().value
@@ -564,12 +565,13 @@ fun ChatScreen(
     // The chat's own width, not the window's: with the sidebar folded away there's room for the rail sooner.
     var paneWidth by remember { mutableStateOf(0.dp) }
     val wide = paneWidth >= RAIL_MIN_PANE
+    val filesSessionId = state.storedSessionId?.takeIf { filesOpen && ownsTranscript && transcript.widgetFiles != null }
     val docked = previewing?.let { isDesktop && wide && it.kind != GatewayFileKind.Image && replyThread == null } == true
     val railFile = previewing.takeIf { docked && railShown }
     // Over a sheet or a viewer, typing and shortcuts are the dialog's, not the chat's behind it.
     val processesShown = processesOpen && ownsTranscript
     val dialogOpen = modelsOpen || attachOpen || petsOpen || journeyOpen || usageOpen || processesShown ||
-        checkpointsOpen || controlOpen || viewing != null || (previewing != null && !docked)
+        checkpointsOpen || controlOpen || filesSessionId != null || viewing != null || (previewing != null && !docked)
     val canThread = ownsTranscript && target.bot != null && state.replyThreads != null
     val threadRoot = replyThread.takeIf { canThread }
     LaunchedEffect(target, threadRoot, connected) {
@@ -946,6 +948,25 @@ fun ChatScreen(
         onAction = viewModel::runControl,
         onDismiss = { controlOpen = false },
     )
+    filesSessionId?.let { id ->
+        key(conversationKey, id, target.nonce) {
+            val history = remember(viewModel) {
+                viewModel.chatFilesHistory(target, id)
+            }
+            // Files has its own thumbnails and no message revision. Read from its original gateway.
+            val loadFile: suspend (String) -> ByteArray? = { viewModel.fetchMediaBytes(it, target) }
+            CompositionLocalProvider(LocalMediaLoader provides loadFile) {
+                ChatFilesScreen(
+                    title = target.bot?.label ?: state.title ?: target.title.orEmpty(),
+                    history = history,
+                    fallbackMessages = state.messages,
+                    onDismiss = onCloseFiles,
+                    loadThumbnail = loadFile,
+                    files = requireNotNull(transcript.widgetFiles),
+                )
+            }
+        }
+    }
     // A linked picture opens in the picture viewer, like one the reply delivered. A file docked in the rail has it.
     GatewayFileViewer(
         file = previewing.takeIf { !docked },
@@ -3924,10 +3945,8 @@ internal fun AssistantReply(
     val routine = message.silentRoutine?.event as? TranscriptEvent.Routine
     // Pictures and files the reply delivered show as themselves, not as Markdown a renderer can't load.
     // Pictures image_generate made show where it ran, as on Desktop: the model may never name them.
-    val generated = remember(message.tools) { message.tools.mapNotNull { it.generatedImage }.distinctBy { it.source } }
     val visibleText = if (message.streaming && TranscriptRows.mayBeSilence(message.text)) "" else message.text
-    val (text, media) = remember(visibleText, generated, unservable) { extractReplyMedia(visibleText, generated + unservable) }
-    val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
+    val (text, media, generatedMedia) = remember(visibleText, message.tools, unservable) { message.copy(text = visibleText).replyMedia(unservable) }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
     val scopeTracker = remember(message.key) { ReplyMediaScopeTracker(message.key) }
@@ -3982,7 +4001,7 @@ internal fun AssistantReply(
     val growth = lateParagraph(text, message.streaming, onRevealFrame)
     // Start at the header so the first tool opens as gently as subsequent steps.
     val liveSteps = remember(message.key) { message.streaming }
-    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generated.isEmpty())
+    val easeTools = message.silentBackground || (liveSteps && text.isBlank() && !showReasoning && generatedMedia.isEmpty())
     Column(
         Modifier.fillMaxWidth()
             .then(if (easeTools) Modifier.animateContentSize(tween(320)) else Modifier)

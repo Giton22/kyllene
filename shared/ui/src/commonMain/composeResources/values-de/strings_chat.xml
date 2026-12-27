@@ -31,6 +31,20 @@
     <string name="chat_kind_text">Text</string>
     <string name="chat_kind_picture">Bild</string>
     <string name="chat_kind_pdf">PDF</string>
+    <string name="chat_shared_images">Bilder</string>
+    <string name="chat_shared_other_files">Andere Dateien</string>
+    <string name="chat_shared_no_images">Keine Bilder in diesem Chat.</string>
+    <string name="chat_shared_no_files">Keine anderen Dateien in diesem Chat.</string>
+    <string name="chat_shared_no_images_yet">Keine Bilder in den bisher geladenen Nachrichten.</string>
+    <string name="chat_shared_no_files_yet">Keine anderen Dateien in den bisher geladenen Nachrichten.</string>
+    <string name="chat_shared_on_device">Auf diesem Gerät</string>
+    <string name="chat_shared_from_chat">Aus dem Chat</string>
+    <string name="chat_shared_show_more">Mehr anzeigen</string>
+    <string name="chat_shared_no_device_files">Keine gespeicherten Dateien auf diesem Tab.</string>
+    <string name="chat_shared_device_unavailable">Gespeicherte Dateien konnten nicht gelesen werden.</string>
+    <string name="chat_shared_earlier_failed">Ältere Nachrichten konnten nicht geladen werden.</string>
+    <string name="chat_shared_unavailable">Bild nicht verfügbar</string>
+    <string name="chat_shared_web_image">Externes Bild</string>
     <string name="chat_kind_file">Datei</string>
 
     <string name="chat_file_line">Zeile %1$d</string>

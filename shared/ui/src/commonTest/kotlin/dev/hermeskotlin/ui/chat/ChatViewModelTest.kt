@@ -1827,6 +1827,56 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun deliveredFilesKeepTheirLiteralPathAndProfileAfterSwitchingChats() = runTest(dispatcher) {
+        val requests = mutableListOf<List<String?>>()
+        val (vm, _) = viewModel(readState = { request ->
+            val url = request.url
+            if (url.encodedPath.startsWith("/api/fs/")) {
+                requests.add(listOf(url.host, url.parameters["profile"], url.encodedPath, url.parameters["path"]))
+            }
+            null
+        })
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "writer")
+        vm.open(owner)
+        runCurrent()
+        val files = assertNotNull(vm.transcript.value.widgetFiles)
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example"), profile = "other"))
+        runCurrent()
+
+        val path = "E:/reports/a%20b.txt#L12"
+        val file = assertNotNull(dev.hermeskotlin.core.media.GatewayFile.fromDelivery(path))
+        assertTrue(files.load(file) is FileLoad.Ready)
+        assertTrue(files.downloadSharedFile(file) is FileDownload.Ready)
+        assertEquals<List<List<String?>>>(
+            listOf("/api/fs/read-text", "/api/fs/download").map { listOf("hermes.example.ts.net", "writer", it, path) },
+            requests,
+        )
+    }
+
+    @Test
+    fun filesReadsFreshBytesFromItsOwnerWithoutChangingTheCurrentChatsCache() = runTest(dispatcher) {
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "work")
+        val path = "/tmp/photo.png"
+        val hosts = mutableListOf<String>()
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download") {
+                hosts.add(request.url.host)
+                respond(byteArrayOf(hosts.size.toByte()), HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(owner)
+        runCurrent()
+        assertEquals(listOf<Byte>(1), vm.loadMedia(path)?.toList())
+        assertEquals(listOf<Byte>(2), vm.fetchMediaBytes(path, owner)?.toList())
+        assertEquals(listOf<Byte>(1), vm.cachedMedia(path)?.toList())
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example")))
+        runCurrent()
+        assertEquals(listOf<Byte>(3), vm.fetchMediaBytes(path, owner)?.toList())
+        assertNull(vm.cachedMedia(path))
+        assertEquals(List(3) { "hermes.example.ts.net" }, hosts)
+    }
+
+    @Test
     fun cachedGalleryPicturesStayWithTheirGatewayAndProfile() = runTest(dispatcher) {
         val (vm, _) = viewModel()
         val first = ChatTarget(gateway, "same-id", "Chat", profile = "work")
