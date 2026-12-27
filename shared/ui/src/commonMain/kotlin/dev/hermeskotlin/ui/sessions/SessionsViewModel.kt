@@ -1582,6 +1582,7 @@ private val ApiResult<*>.isExpired: Boolean get() = this == ApiResult.SessionExp
 private fun SessionListFilter.shows(row: SessionSummary): Boolean = when (this) {
     SessionListFilter.Recent -> !row.isEmptyUntitled
     SessionListFilter.Archived -> row.archived
+    SessionListFilter.BotSessions -> true
 }
 
 /** Whether [row] is one the gateway pages through for this list, and not only one of the pins it appends. */

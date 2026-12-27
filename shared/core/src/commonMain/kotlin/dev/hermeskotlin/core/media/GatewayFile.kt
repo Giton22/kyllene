@@ -53,6 +53,16 @@ data class GatewayFile(val path: String, val line: Int? = null) {
     }
 
     companion object {
+        private fun isWindowsPath(path: String) =
+            WINDOWS_DRIVE_PATH.containsMatchIn(path) || WINDOWS_UNC_PATH.containsMatchIn(path)
+
+        /** MEDIA paths are literal filenames. Only explicit links use URL escapes and line numbers. */
+        fun fromDelivery(source: String): GatewayFile? = when {
+            source.startsWith("~/") || (source.startsWith("/") && !source.startsWith("//")) -> GatewayFile(source)
+            isWindowsPath(source) -> checkedFile(source.replace('\\', '/'), null)
+            else -> fromLink(source)
+        }
+
         /**
          * The gateway file a link points at, or null for anything else (a web page, `mailto:`, another
          * app's scheme, a relative path whose folder isn't known). Accepts Unix absolute paths, `~/`,
@@ -64,7 +74,7 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         fun fromLink(link: String): GatewayFile? {
             var rest = link.trim()
             if (rest.isEmpty()) return null
-            val windowsPath = WINDOWS_DRIVE_PATH.containsMatchIn(rest) || WINDOWS_UNC_PATH.containsMatchIn(rest)
+            val windowsPath = isWindowsPath(rest)
             val scheme = if (windowsPath) null else SCHEME.find(rest)?.groupValues?.get(1)?.lowercase()
             if (scheme != null && scheme != "file") return null
             if (windowsPath) {
@@ -101,6 +111,10 @@ data class GatewayFile(val path: String, val line: Int? = null) {
                 line = line ?: match.groupValues[1].toIntOrNull()
                 path = path.substring(0, match.range.first)
             }
+            return checkedFile(path, line)
+        }
+
+        private fun checkedFile(path: String, line: Int?): GatewayFile? {
             if (path.isEmpty() || path == "/" || path == "~/" || DRIVE_ROOT_ONLY.matches(path) ||
                 path.startsWith("//") && (!UNC_SHARE_ROOT.containsMatchIn(path) || UNC_SHARE_ROOT_ONLY.matches(path))
             ) {

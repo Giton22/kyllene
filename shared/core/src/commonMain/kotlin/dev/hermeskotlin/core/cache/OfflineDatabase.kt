@@ -1,10 +1,13 @@
 package dev.hermeskotlin.core.cache
 
+import androidx.room.AutoMigration
 import androidx.room.ConstructedBy
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.MapColumn
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
@@ -45,9 +48,37 @@ class SavedMessageRow(
     val row: ByteArray,
 )
 
+/** Only the lookup key and ordering fields sit outside the sealed attachment metadata. */
+@Entity(tableName = "saved_attachment", primaryKeys = ["gateway", "profile", "sessionId", "sourceHash"])
+class SavedAttachmentRow(
+    val gateway: String,
+    val profile: String,
+    val sessionId: String,
+    val sourceHash: String,
+    val timestamp: Double,
+    val image: Boolean,
+    val row: ByteArray,
+)
+
 /** What [OfflineCache] reads and writes; whole lists and transcripts are replaced at once. */
 @Dao
 interface OfflineDao {
+    @Query("""SELECT * FROM saved_attachment WHERE gateway = :gateway AND profile = :profile
+        AND sessionId = :sessionId AND (:image IS NULL OR image = :image) ORDER BY timestamp DESC, rowid DESC LIMIT :count""")
+    suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean?, count: Int): List<SavedAttachmentRow>
+
+    @Query("""SELECT sourceHash, timestamp FROM saved_attachment WHERE gateway = :gateway
+        AND profile = :profile AND sessionId = :sessionId AND sourceHash IN (:hashes)""")
+    suspend fun attachmentTimes(gateway: String, profile: String, sessionId: String, hashes: Set<String>):
+        Map<@MapColumn(columnName = "sourceHash") String, @MapColumn(columnName = "timestamp") Double>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttachments(rows: List<SavedAttachmentRow>)
+
+    @Query("""DELETE FROM saved_attachment WHERE gateway = :gateway
+        AND (:profile IS NULL OR profile = :profile) AND (:sessionId IS NULL OR sessionId = :sessionId)""")
+    suspend fun clearAttachments(gateway: String, profile: String?, sessionId: String?)
+
     @Query("SELECT * FROM saved_list_row WHERE gateway = :gateway AND profile = :profile AND filter = :filter ORDER BY position")
     suspend fun list(gateway: String, profile: String, filter: String): List<SavedListRow>
 
@@ -121,6 +152,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetProfile(gateway: String, profile: String) {
+        clearAttachments(gateway, profile, null)
         clearProfileLists(gateway, profile)
         clearProfileTranscripts(gateway, profile)
         clearProfileMessages(gateway, profile)
@@ -128,6 +160,7 @@ interface OfflineDao {
 
     @Transaction
     suspend fun forgetGateway(gateway: String) {
+        clearAttachments(gateway, null, null)
         clearGatewayLists(gateway)
         clearGatewayTranscripts(gateway)
         clearGatewayMessages(gateway)
@@ -135,7 +168,11 @@ interface OfflineDao {
 }
 
 /** The copy of chats kept on the device, so they open without the gateway. */
-@Database(entities = [SavedListRow::class, SavedTranscriptRow::class, SavedMessageRow::class], version = 1)
+@Database(
+    entities = [SavedListRow::class, SavedTranscriptRow::class, SavedMessageRow::class, SavedAttachmentRow::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 @ConstructedBy(OfflineDatabaseConstructor::class)
 abstract class OfflineDatabase : RoomDatabase() {
     abstract fun dao(): OfflineDao

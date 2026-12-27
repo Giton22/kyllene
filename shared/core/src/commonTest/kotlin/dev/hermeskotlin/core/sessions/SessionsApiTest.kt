@@ -308,6 +308,23 @@ class SessionsApiTest {
     }
 
     @Test
+    fun searchKeepsTheTypedMessageAndHidesTruncatedMainChatContext() = runTest {
+        val header = "[Kyllene Main Chat] Interpret this message in the main conversation. " +
+            "Do not assume it replies to a thread. Previous main-chat exchange (quoted context only): "
+        val full = JsonPrimitive(header + "[]\n\n>>>ok<<<")
+        val cut = JsonPrimitive(header + "[\"User: >>>ok<<<...")
+        val api = api {
+            respond(
+                """{"results":[{"id":"a","title":"Bot Chat","snippet":$full},{"id":"b","title":"Bot Chat","snippet":$cut}]}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        val hits = assertIs<ApiResult.Success<List<SessionSummary>>>(api.search(url, "ok")).value
+        assertEquals(listOf("ok", null), hits.map { it.snippet })
+    }
+
+    @Test
     fun searchStripsSnippetMarkers() = runTest {
         var query: String? = null
         val api = api { request ->

@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
@@ -15,6 +16,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
 import dev.hermeskotlin.core.bots.BotsApi
@@ -202,7 +204,8 @@ internal data class ChatTranscript(
     val session: ChatSession? = null,
 )
 
-internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
+/** [visit] goes up when the open chat is opened again at another position; the first answer for a chat is visit 0. */
+internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?, val visit: Int = 0)
 
 /**
  * Where the reader was in the open chat's list when it last left the screen: the screen rebuilt (on waking the phone
@@ -224,6 +227,7 @@ internal data class TranscriptViewport(
     val unreadFrom: String?,
     val unreadPagesLoaded: Int,
     val previews: MutableMap<String, ReplyPreviews> = mutableMapOf(),
+    val visit: Any? = readUpTo,
 )
 
 /**
@@ -371,7 +375,9 @@ class ChatViewModel(
             // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
             readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
-            _readPosition.value = ChatReadPosition(owner, position)
+            val before = _readPosition.value
+            val visit = if (before == null) 0 else if (before.readUpTo == position) before.visit else before.visit + 1
+            _readPosition.value = ChatReadPosition(owner, position, visit)
         }
     }
 
@@ -1052,6 +1058,15 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
+    /** Files has its own history cursor so it never pages the open transcript. */
+    internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
+        val gateway = owner.gateway.gatewayUrl
+        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+            (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
+                as? ApiResult.Success)?.value?.messages
+        }
+    }
+
     private data class MediaCacheKey(
         val gateway: GatewayUrl?,
         val profile: String?,
@@ -1072,11 +1087,11 @@ class ChatViewModel(
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
     @OptIn(ExperimentalEncodingApi::class)
-    private suspend fun fetchMediaBytes(source: String): ByteArray? = when {
+    internal suspend fun fetchMediaBytes(source: String, owner: ChatTarget? = target): ByteArray? = when {
         source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
         source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
         else -> {
-            val gateway = target?.gateway?.gatewayUrl ?: return null
+            val gateway = owner?.gateway?.gatewayUrl ?: return null
             (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
         }
     }
@@ -1502,7 +1517,7 @@ class ChatViewModel(
      * setting when none was picked: steered into the running turn, queued for the next, or sent once the
      * turn is stopped. A steer can't carry files, so with attachments it queues instead.
      */
-    override fun send(mode: RunningSend?) {
+    override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) {
         val chat = session.value ?: return
         val text = withoutEmptyListItem(composer.text)
         val attachments = _attachments.value
@@ -1524,7 +1539,9 @@ class ChatViewModel(
         _attachments.value = emptyList()
         _comments.value = emptyList()
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
-        val running = sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(outgoing, attachments)
@@ -1539,6 +1556,45 @@ class ChatViewModel(
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) returnDraft(chat, text, attachments, comments)
+            // A new draft can have files or comments without any text when the acknowledgement arrives.
+            if (outcome == SendOutcome.Sent && chat === session.value &&
+                _attachments.value.isEmpty() && _comments.value.isEmpty() &&
+                settings.settings.value?.hideKeyboardAfterSend == true
+            ) {
+                hideKeyboard()
+            }
+        }
+    }
+
+    internal suspend fun refreshReplyThreads(owner: ChatTarget, retry: Boolean = false) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
+    }
+
+    internal suspend fun loadThreadRoot(owner: ChatTarget, root: Long) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.loadAllHistory(untilThread = root)
+    }
+
+    internal fun markThreadRead(owner: ChatTarget, root: Long, answer: Long) {
+        val chat = session.value ?: return
+        if (target?.sameChatAs(owner) == true && owner.bot != null) {
+            viewModelScope.launch { chat.markThreadRead(root, answer) }
+        }
+    }
+
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, steerKey: String?, onResult: (SendOutcome) -> Unit) {
+        val chat = session.value
+        if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
+            onResult(SendOutcome.NotSent)
+            return
+        }
+        viewModelScope.launch {
+            val current = chat.state.value
+            val outcome = if (steerKey != null && current.runningReplyThread() == (steerKey to root)) {
+                chat.steer(text, replyThreadRoot = root)
+            } else {
+                chat.submit(text, queue = current.running, replyThreadRoot = root)
+            }
+            onResult(outcome)
         }
     }
 
@@ -1569,7 +1625,9 @@ class ChatViewModel(
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
-        val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(text, emptyList())
@@ -1584,13 +1642,16 @@ class ChatViewModel(
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
         fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
         val state = chat.state.value
-        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+        val boundary = state.cardAnswerBoundary()
+        if (!ownsChat() || boundary != from.cardAnswerBoundary()) {
             return onResult(SendOutcome.NotSent)
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false, replyThreadRoot = boundary.thread)
+                else chat.submitCardAnswer(text, replyThreadRoot = boundary.thread)
+            onResult(outcome)
         }
     }
 
@@ -1796,6 +1857,10 @@ class ChatViewModel(
 
     override fun editMessage(key: String) {
         session.value?.takeBack(key)?.let(::giveBack)
+    }
+
+    override fun dismissUnconfirmedSend(key: String) {
+        session.value?.dismissUnconfirmedSend(key)
     }
 
     /**

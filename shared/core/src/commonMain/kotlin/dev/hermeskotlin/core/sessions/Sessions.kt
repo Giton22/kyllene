@@ -41,6 +41,7 @@ data class SessionSummary(
     @SerialName("_lineage_ids") val lineageIds: List<String>? = null,
     /** The folder the chat runs in, when it has one. */
     val cwd: String? = null,
+    @SerialName("created_source") val createdSource: String? = null,
     /**
      * The gateway's read state (`last_read_at` against `last_active`, `SessionDB.session_unread`): set when a client
      * marked the chat unread, or it had activity after a client last marked it read. False from a gateway without it.
@@ -144,6 +145,7 @@ enum class SessionListFilter(
 ) {
     Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES, minMessages = 1),
     Archived(ArchiveFilter.Only),
+    BotSessions(ArchiveFilter.Include),
 }
 
 /**
