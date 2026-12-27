@@ -941,10 +941,11 @@ class StreamedSpeechTest {
         val prompt = setup.voice.chat.first { it.phase == VoicePhase.Speaking || it.phase == VoicePhase.Thinking }
         assertEquals(recordings, recorder.recordings)
         assertEquals("Hermes needs something typed in the chat to go on.", prompt.caption)
+        // The mock speech engine runs off the test clock. Wait for playback to finish before checking the mic.
+        setup.voice.chat.first { it.phase == if (running) VoicePhase.Thinking else VoicePhase.Off }
         advanceTimeBy(2_000)
         assertEquals(recordings, recorder.recordings)
         assertEquals(1, setup.transcribed.value)
-        if (!running) assertEquals(VoicePhase.Off, setup.voice.chat.value.phase)
         assertEquals(1, setup.socket.submits.value.size)
         assertTrue(setup.socket.calls.value.drop(calls).none { it == "prompt.steer" || it == "clarify.respond" })
         assertTrue(setup.socket.answers.value.isEmpty())
