@@ -5,7 +5,13 @@ import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.push.NtfyEvent
+import dev.hermeskotlin.core.push.PushGateway
+import dev.hermeskotlin.core.push.PushInbox
 import dev.hermeskotlin.core.push.PushMessage
+import dev.hermeskotlin.core.push.PushSubscription
+import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.settings.AppSettings
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -35,7 +41,120 @@ class LinuxNotificationsTest {
     private val reply = DesktopNotice("Release", "```\r\nplain <b>text</b>", "s1", "Release")
 
     @Test
-    fun repeatedNoticesUpdateOneScopedIdWithFreshActions() {
+    fun numberedRepliesWinInEitherOrderEvenWhenTheWordsMatch() = runTest {
+        for (age in listOf(14L, 16L)) for (pushFirst in listOf(true, false)) {
+            var time = 0L
+            val sink = Delivery()
+            val notices = LinuxNotifications(sink, { labels }, nowNanos = { time }) { prefs }
+            val start = ChatState(storedSessionId = "s1", running = true)
+            val done = start.copy(running = false, messages = listOf(ChatMessage.Assistant("a", "Current",
+                outcome = TurnOutcome.Complete, reactionRowId = 103)))
+            val live = noticesFor(start, done, false, prefs, mutableSetOf(), NoticeWords("", "", "", "", "", "")).single()
+            val message = PushMessage("one", 100, PushMessage.BOT_MESSAGE, bot = "work", session = "s1",
+                text = "Current", replyRowId = 103)
+            val push = desktopPushNotice(message, { true })!!.notice
+            assertEquals(103L, live.replyRowId)
+            assertEquals(103L, push.replyRowId)
+            notices.post(live.copy(body = "Old", replyRowId = 101), owner)
+            time = (age - 1) * 1_000_000_000
+            notices.post(if (pushFirst) push else live, owner, pushFirst)
+            time += 1_000_000_000
+            notices.post(push.copy(body = "Old", replyRowId = 101), owner, true)
+            notices.post(push.copy(body = "Unnumbered", replyRowId = null), owner, true)
+            notices.post(push.copy(body = "Changed"), owner, true)
+            notices.post(if (pushFirst) live else push, owner, !pushFirst)
+            val (id, current) = sink.shown.entries.single()
+            assertEquals("Current", current.body)
+            assertEquals(2, sink.added)
+            notices.post(live.copy(replyRowId = 105), owner, !pushFirst)
+            assertEquals(3, sink.added)
+            notices.action(id, current.defaultAction)
+            assertTrue(id in sink.shown)
+            notices.action(id, sink.shown.getValue(id).defaultAction)
+            notices.post(push, owner, true)
+            assertTrue(sink.shown.isEmpty())
+        }
+        assertEquals(4, opened)
+    }
+
+    private class Inbox : PushInbox {
+        var pin = PushSubscription("https://example.invalid", "first", "server", "topic", PushGateway("g", "e", "s"), null)
+        override fun subscription(gatewayUrl: String) = pin.takeIf { it.gatewayUrl == gatewayUrl }
+        override fun current(subscription: PushSubscription) = subscription == pin.copy(sinceSeconds = null)
+        override fun receive(subscription: PushSubscription, event: NtfyEvent) = error("unused")
+        override suspend fun receivePersisting(subscription: PushSubscription, event: NtfyEvent,
+            persist: suspend (PushMessage) -> Unit) = error("unused")
+    }
+
+    @Test
+    fun reopeningProtectsOnlyTheOriginalRegistrationAndConversation() = runTest {
+        val store = InMemoryKeyValueStore()
+        val inbox = Inbox()
+        var now = 0L
+        fun reopen() = LinuxNotifications(delivery, { labels }, order = LinuxReplyOrder(inbox, store) { now }) { prefs }
+        val first = reopen()
+        val numbered = reply.copy(replyPreview = "Ready", replyRowId = 103)
+        val bot = owner.copy(profile = null)
+        first.post(numbered, bot)
+        first.close()
+        now = 86400 + 300 + 900
+        val second = reopen()
+        val old = numbered.copy(replyRowId = 101)
+        inbox.pin = inbox.pin.copy(sinceSeconds = 42)
+        second.post(old, owner.copy(profile = "default"), true, inbox.pin)
+        assertTrue(delivery.shown.isEmpty())
+        second.post(old.copy(sessionId = "s2"), bot)
+        second.post(old, owner)
+        second.post(old, bot.copy(gateway = "https://other.invalid"))
+        assertEquals(3, delivery.shown.size)
+        val before = inbox.pin
+        inbox.pin = before.copy(deviceId = "second")
+        second.post(old, bot, true, before)
+        assertEquals(4, delivery.added)
+        second.post(old, bot, true, inbox.pin)
+        inbox.pin = inbox.pin.copy(gateway = inbox.pin.gateway.copy(sigPub = "rotated"))
+        second.post(old, bot, true, inbox.pin)
+        assertEquals(6, delivery.added)
+        now += 87601
+        second.post(old.copy(replyRowId = null), bot, true, inbox.pin)
+        assertEquals(7, delivery.added)
+    }
+
+    @Test
+    fun ownerChangesDuringCommitCannotPostOrFallBack() = runTest {
+        val inbox = Inbox()
+        val store = object : KeyValueStore by InMemoryKeyValueStore() {
+            override suspend fun put(key: String, value: String) {
+                assertTrue("private body" !in value)
+                inbox.pin = inbox.pin.copy(topic = "new")
+            }
+        }
+        val notices = LinuxNotifications(delivery, { labels }, fallback = { _, _ -> error("obsolete") },
+            order = LinuxReplyOrder(inbox, store)) { prefs }
+        notices.post(reply.copy(body = "private body", replyRowId = 7), owner, true, inbox.pin)
+        assertEquals(0, delivery.added)
+    }
+
+    @Test
+    fun aRevokedLiveOwnerDoesNotConsumeTheSurvivingPush() = runTest {
+        val inbox = Inbox()
+        val data = InMemoryKeyValueStore()
+        val store = object : KeyValueStore by data {
+            override suspend fun put(key: String, value: String) {
+                data.put(key, value)
+                valid = false
+            }
+        }
+        val notices = LinuxNotifications(delivery, { labels }, order = LinuxReplyOrder(inbox, store)) { prefs }
+        val numbered = reply.copy(replyRowId = 103)
+        notices.post(numbered, owner)
+        assertEquals(0, delivery.added)
+        notices.post(numbered, owner.copy(current = { true }), true, inbox.pin)
+        assertEquals(1, delivery.added)
+    }
+
+    @Test
+    fun repeatedNoticesUpdateOneScopedIdWithFreshActions() = runTest {
         notifications.post(reply, owner)
         val id = delivery.shown.keys.single()
         val first = delivery.shown.getValue(id)
@@ -51,7 +170,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun liveAndPushRepliesPostOnceInEitherOrder() {
+    fun liveAndPushRepliesPostOnceInEitherOrder() = runTest {
         val reply = reply.copy(replyPreview = "Ready")
         for (pushFirst in listOf(false, true)) {
             val sink = Delivery()
@@ -104,7 +223,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun distinctOwnersAndUnpairedOrLaterRepliesStillPost() {
+    fun distinctOwnersAndUnpairedOrLaterRepliesStillPost() = runTest {
         var nanos = 0L
         val notices = LinuxNotifications(delivery, actionLabels = { labels }, nowNanos = { nanos }) { prefs }
         val reply = reply.copy(replyPreview = "Ready")
@@ -121,7 +240,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun gatewayAndProfileAndSessionAreSeparateOwners() {
+    fun gatewayAndProfileAndSessionAreSeparateOwners() = runTest {
         notifications.post(reply, owner)
         val first = delivery.shown.keys.single()
         notifications.post(reply, owner.copy(profile = "other"))
@@ -134,7 +253,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun obsoleteSourceCannotPostOrActivateEvenBeforeReconcile() {
+    fun obsoleteSourceCannotPostOrActivateEvenBeforeReconcile() = runTest {
         notifications.post(reply, owner)
         val (id, notice) = delivery.shown.entries.single()
         valid = false
@@ -145,7 +264,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun approvalCanOnlyBeAnsweredOnce() {
+    fun approvalCanOnlyBeAnsweredOnce() = runTest {
         val approval = InputRequest.Approval("q1", "echo hello", "Run command", null, listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
         notifications.post(reply.copy(request = approval), owner)
         val (id, notice) = delivery.shown.entries.single()
@@ -158,7 +277,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun denyingAnApprovalDoesNotOpenItsSource() {
+    fun denyingAnApprovalDoesNotOpenItsSource() = runTest {
         val request = InputRequest.Approval("deny", "example", "Run command", null, listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
         notifications.post(reply.copy(request = request), owner)
         val (id, notice) = delivery.shown.entries.single()
@@ -170,7 +289,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun deliveryAndOwnerExpiryDoNotOpenTheSource() {
+    fun deliveryAndOwnerExpiryDoNotOpenTheSource() = runTest {
         notifications.post(reply, owner)
         assertEquals(0, opened)
         valid = false
@@ -180,7 +299,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun approvalButtonsUseTheCurrentApplicationLanguage() {
+    fun approvalButtonsUseTheCurrentApplicationLanguage() = runTest {
         val approval = InputRequest.Approval("q1", "echo hello", "Run command", null, listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
         labels = "Einmal freigeben" to "Ablehnen"
         notifications.post(reply.copy(request = approval), owner)
@@ -188,7 +307,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun disablingPreferencesWithdrawsAndRejectsQueuedActions() {
+    fun disablingPreferencesWithdrawsAndRejectsQueuedActions() = runTest {
         notifications.post(reply, owner)
         val (id, notice) = delivery.shown.entries.single()
         prefs = prefs.copy(notifyReplies = false)
@@ -200,7 +319,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun pushNoticesWithoutTheReplyPreferenceStillPostAndOpen() {
+    fun pushNoticesWithoutTheReplyPreferenceStillPostAndOpen() = runTest {
         prefs = prefs.copy(notifyReplies = false)
         notifications.post(reply, owner.copy(usesReplyPreference = false))
         val (id, notice) = delivery.shown.entries.single()
@@ -210,7 +329,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun reconcileAndCloseWithdrawOwnedNotices() {
+    fun reconcileAndCloseWithdrawOwnedNotices() = runTest {
         notifications.post(reply, owner)
         valid = false
         notifications.reconcile()
@@ -224,7 +343,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun identityReplacementDoesNotReviveWhenProfileReturnsToItsOriginalName() {
+    fun identityReplacementDoesNotReviveWhenProfileReturnsToItsOriginalName() = runTest {
         val original = Any()
         var active = original
         val captured = owner.copy(current = { active === original })
@@ -239,7 +358,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun answeredRequestsWithdrawWithoutSendingAnAnswer() {
+    fun answeredRequestsWithdrawWithoutSendingAnAnswer() = runTest {
         val approval = InputRequest.Approval("q1", "echo hello", "Run command", null, listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
         notifications.post(reply.copy(request = approval), owner)
         val (id, notice) = delivery.shown.entries.single()
@@ -251,7 +370,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun nullAndEmptyProfileCannotCollideAndRetainedNoticesAreBounded() {
+    fun nullAndEmptyProfileCannotCollideAndRetainedNoticesAreBounded() = runTest {
         notifications.post(reply, owner.copy(profile = null))
         notifications.post(reply, owner.copy(profile = ""))
         assertEquals(2, delivery.shown.size)
@@ -262,7 +381,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun delayedFailureCannotWithdrawAReplacementWithTheSameId() {
+    fun delayedFailureCannotWithdrawAReplacementWithTheSameId() = runTest {
         var fallback = 0
         val notices = LinuxNotifications(delivery, actionLabels = { labels }, fallback = { _, _ -> fallback++ }) { prefs }
         notices.post(reply, owner)
@@ -279,7 +398,7 @@ class LinuxNotificationsTest {
     }
 
     @Test
-    fun failedDeliveryFallsBackOnlyWhileItsExactSourceIsStillCurrent() {
+    fun failedDeliveryFallsBackOnlyWhileItsExactSourceIsStillCurrent() = runTest {
         var fallback = 0
         val notices = LinuxNotifications(delivery, actionLabels = { labels }, fallback = { _, captured -> if (captured.current()) fallback++ }) { prefs }
         notices.post(reply, owner)

@@ -68,6 +68,17 @@ class LinuxPushInboxTest {
         assertNull(reopened.receive(resumed, f.event()))
     }
 
+    @Test fun theSignedReplyRowSurvivesWithoutReplacingEnvelopeReplayProtection() {
+        val f = Fixture()
+        val inbox = f.inbox()
+        val sub = assertNotNull(inbox.subscription(URL))
+        val message = f.message.copy(replyRowId = 103)
+        assertEquals(message, inbox.receive(sub, f.event(message)))
+        assertNull(inbox.receive(sub, f.event(message.copy(replyRowId = 105))))
+        val late = message.copy(id = "two", replyRowId = 101)
+        assertEquals(late, inbox.receive(sub, f.event(late)))
+    }
+
     @Test fun invalidAndStaleEventsCannotAdvanceTheCursorOrModifyStorage() {
         val f = Fixture()
         val inbox = f.inbox()

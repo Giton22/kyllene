@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.replyThreadRowId
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.desktop.resources.*
@@ -29,6 +30,7 @@ data class DesktopNotice(
     val request: InputRequest? = null,
     val origin: DesktopNoticeOrigin? = null,
     val replyPreview: String? = null,
+    val replyRowId: Long? = null,
 )
 
 /** The actual source lifetime, including for a chat window's separate host. */
@@ -94,6 +96,7 @@ internal fun noticesFor(
                 sessionId = state.storedSessionId,
                 chatTitle = chat,
                 replyPreview = if (failed) null else desktopReplyPreview(text),
+                replyRowId = if (failed) null else reply.replyThreadRowId()?.takeIf { it > 0 },
             )
         }
     }
