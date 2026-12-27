@@ -52,8 +52,9 @@ class ChatNotificationsTest {
 
     @Test
     fun blankSilentAndMarkupOnlyCompletionsDoNotPost() {
-        listOf("", "  ", "[SILENT]", "[](/document)").forEachIndexed { index, text ->
+        listOf("", "  ", "NO_REPLY", "[SILENT]", "[](/document)").forEachIndexed { index, text ->
             notifications.postReply("chat-$index", "Bot chat", text, failed = false)
+            notifications.postBotMessage(Bot("work"), null, "chat-$index", text, viaPush = true)
         }
         assertEquals(0, posted.activeNotifications.size)
     }
