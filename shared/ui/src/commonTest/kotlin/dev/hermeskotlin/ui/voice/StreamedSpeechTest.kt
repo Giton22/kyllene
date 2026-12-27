@@ -20,6 +20,7 @@ import dev.hermeskotlin.core.voice.SpeechStreamEvent
 import dev.hermeskotlin.core.voice.SpokenAudio
 import dev.hermeskotlin.core.voice.VoiceActivity
 import dev.hermeskotlin.core.voice.VoiceRecorder
+import dev.hermeskotlin.ui.JvmOnly
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -910,6 +911,45 @@ class StreamedSpeechTest {
         advanceTimeBy(1_000)
 
         assertTrue(recorder.listening.value > 2, "nobody could cut in while the agent worked")
+        setup.voice.stopChat()
+    }
+
+    @Test
+    @JvmOnly
+    fun chainedStartOnAPendingReviewRefersToTheScreenWithoutRecording() = runTest {
+        checkPendingReview(running = true)
+        checkPendingReview(running = false)
+    }
+
+    private suspend fun TestScope.checkPendingReview(running: Boolean) {
+        val recorder = OneRequest(requests = 2)
+        val setup = chat(recorder = recorder) { null }
+        setup.socket.event("message.start")
+        setup.session.state.first { it.running }
+        setup.voice.stopChat()
+        setup.voice.chat.first { it.phase == VoicePhase.Off }
+        if (!running) {
+            setup.socket.event("message.complete")
+            setup.session.state.first { !it.running }
+        }
+        setup.socket.push("""{"jsonrpc":"2.0","id":"srq-2","method":"clarify","params":{"session_id":"rt9","question":"[Review v1] Draft\n1. Map"}}""")
+        val pending = setup.session.state.first { it.inputRequests.isNotEmpty() }.inputRequests.single()
+        val calls = setup.socket.calls.value.size
+        val recordings = recorder.recordings
+
+        setup.voice.startChat(setup.session, gateway, "rin")
+        val prompt = setup.voice.chat.first { it.phase == VoicePhase.Speaking || it.phase == VoicePhase.Thinking }
+        assertEquals(recordings, recorder.recordings)
+        assertEquals("Hermes needs something typed in the chat to go on.", prompt.caption)
+        // The mock speech engine runs off the test clock. Wait for playback to finish before checking the mic.
+        setup.voice.chat.first { it.phase == if (running) VoicePhase.Thinking else VoicePhase.Off }
+        advanceTimeBy(2_000)
+        assertEquals(recordings, recorder.recordings)
+        assertEquals(1, setup.transcribed.value)
+        assertEquals(1, setup.socket.submits.value.size)
+        assertTrue(setup.socket.calls.value.drop(calls).none { it == "prompt.steer" || it == "clarify.respond" })
+        assertTrue(setup.socket.answers.value.isEmpty())
+        assertTrue(setup.session.state.value.inputRequests.single() === pending)
         setup.voice.stopChat()
     }
 

@@ -477,6 +477,7 @@ class ChatSession(
      * `session.resume`/`session.create` and us reading that reply. Claimed once the id is known.
      */
     private val unclaimed = ArrayDeque<Pair<String, InputRequest>>()
+    private var resumingClient: JsonRpcClient? = null
 
     /** The stored rows loaded so far, oldest first: the newest page and any older ones scrolled back to. */
     private var rows: List<SessionMessage> = emptyList()
@@ -3355,11 +3356,53 @@ class ChatSession(
     fun showModel(model: String?, provider: String?, error: String? = null) =
         _state.update { if (error != null) it.copy(error = error) else it.copy(model = model, provider = provider) }
 
+    // Never reattach a draft to another socket or let a stale callback consume the next prompt.
+    private suspend fun answerReview(request: InputRequest.Clarify, review: ReviewRound, result: JsonObject): Boolean {
+        val client = connectedClient() ?: return false
+        val runtime = liveRuntimeId(client)?.takeIf { it.isNotBlank() } ?: return false
+        if (jobs.isEmpty() || _state.value.inputRequests.firstOrNull() !== request || review.items.isEmpty()) return false
+        val pending = request.delivery as? InputRequestDelivery.PendingControl
+        if (pending != null && (pending.executionGeneration == null || pending.executionGeneration != executionGeneration)) {
+            review.finish(ReviewRound.Status.Closed)
+            return false
+        }
+        if (!review.claim()) return false
+        try {
+            val accepted = if (pending == null) {
+                // Classic JSON-RPC responses have no receipt. Success means written to this socket only.
+                client.respond(request.id, result)
+                true
+            } else {
+                val params = buildJsonObject {
+                    if (client.sessionAuthority) profile?.let { put("profile", it) }
+                    InputRequest.pendingControlParams(request, runtime, result).forEach { (name, value) -> put(name, value) }
+                }
+                val receipt = client.request("clarify.respond", params) as? JsonObject
+                if (receipt.string("prompt_id") != request.id) return false
+                when (receipt.string("status")) {
+                    "resolved" -> true
+                    "already_resolved" -> false
+                    else -> return false
+                }
+            }
+            review.finish(ReviewRound.Status.Closed)
+            _state.update { state -> state.copy(inputRequests = state.inputRequests.filterNot { it === request }) }
+            return accepted
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
+        } finally {
+            if (review.status.value == ReviewRound.Status.Sending) review.finish(ReviewRound.Status.Unknown)
+        }
+    }
+
     /**
      * Sends [result] as the answer to [request] (see [InputAnswers]). The request leaves the state
      * once the answer is out; another client may have answered first, which the gateway ignores.
      */
     suspend fun answer(request: InputRequest, result: JsonObject): Boolean {
+        if (request is InputRequest.Clarify) request.review?.let { return answerReview(request, it, result) }
         val client = connectedClient() ?: run {
             _state.update { it.copy(error = "Not connected to the gateway. Answer again once it reconnects.") }
             return false
@@ -3941,14 +3984,19 @@ class ChatSession(
     }
 
     private suspend fun followServerRequests() {
-        connection.serverRequests.collect { request ->
-            val sessionId = request.sessionId ?: return@collect
-            val parsed = InputRequest.parse(request.id, request.method, request.params) ?: return@collect
-            if (sessionId == _state.value.runtimeSessionId) {
-                _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
-            } else {
-                unclaimed.addLast(sessionId to parsed)
-                if (unclaimed.size > MAX_UNCLAIMED) unclaimed.removeFirst()
+        connection.state.collectLatest { state ->
+            val client = (state as? ConnectionState.Connected)?.client ?: return@collectLatest
+            client.serverRequests.collect { request ->
+                if (connectedClient() !== client) return@collect
+                val sessionId = request.params.string("session_id") ?: return@collect
+                val parsed = InputRequest.parse(request.id, request.method, request.params) ?: return@collect
+                val review = parsed is InputRequest.Clarify && parsed.review != null
+                if (sessionId == liveRuntimeId(client)) {
+                    _state.update { it.copy(inputRequests = it.inputRequests.plusNew(listOf(parsed))) }
+                } else if (!review || resumingClient === client) {
+                    unclaimed.addLast(sessionId to parsed)
+                    if (unclaimed.size > MAX_UNCLAIMED) unclaimed.removeFirst()
+                }
             }
         }
     }
@@ -4521,9 +4569,13 @@ class ChatSession(
         if (reuse) liveRuntimeId(client)?.let { return@withLock it }
         // History and the attach mutex can both wait long enough for a newer live list to arrive.
         if (canRetryLive?.invoke() == false) throw StaleResume()
+        resumingClient = client
         try {
             resume(client, reconnected, afterGap, liveRetry = canRetryLive != null)
         } finally {
+            // Only this attach attempt may claim a classic review received while its reply was in flight.
+            resumingClient = null
+            unclaimed.removeAll { (_, request) -> request is InputRequest.Clarify && request.review != null }
             if (reconnected && !afterGap) withContext(NonCancellable) {
                 streamMutex.withLock {
                     pendingResume?.let { client.endResume(it.boundary) }
@@ -4659,7 +4711,7 @@ class ChatSession(
                 messages = nextMessages,
                 // Rebuilt from the gateway's copy, the reply's current response begins somewhere unknown.
                 responseStart = state.responseStart.takeIf { resumable || (!running && !reconnected) },
-                inputRequests = open.plusNew(claimUnclaimed(runtimeId)),
+                inputRequests = open.plusNew(claimUnclaimed(runtimeId).distinctBy { it.id }),
                 keySeq = state.keySeq + 1,
             ).withInfo(result["info"] as? JsonObject).withTodos(TodoList.parse(result["todo_state"] as? JsonObject))
                 .withPendingAdmissions(result["pending"])

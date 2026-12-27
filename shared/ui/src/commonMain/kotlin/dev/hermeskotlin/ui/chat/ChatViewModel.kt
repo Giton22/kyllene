@@ -1822,7 +1822,10 @@ class ChatViewModel(
 
     override fun answer(request: InputRequest, result: JsonObject) {
         val chat = session.value ?: return
-        viewModelScope.launch { chat.answer(request, result) }
+        viewModelScope.launch {
+            if (request is InputRequest.Clarify && request.review != null && currentChat() !== chat) return@launch
+            chat.answer(request, result)
+        }
     }
 
     override fun checkDelivery(key: String) {

@@ -92,6 +92,7 @@ sealed interface InputRequest {
         override val id: String,
         val questions: List<ClarifyQuestion>,
         override val delivery: InputRequestDelivery = InputRequestDelivery.ServerRequest,
+        val review: ReviewRound? = ReviewRound.parse(id, questions, delivery),
     ) : InputRequest {
         val batch: Boolean get() = questions.any { it.qid != null }
     }
@@ -217,7 +218,12 @@ sealed interface InputRequest {
                     val id = snapshot.string("id") ?: return@forEach
                     val method = snapshot.string("method") ?: return@forEach
                     val params = snapshot["params"] as? JsonObject ?: JsonObject(emptyMap())
-                    add(parse(id, method, params))
+                    val request = parse(id, method, params)
+                    if (request is Clarify && request.review != null) {
+                        val runtime = result.string("session_id")
+                        if (runtime.isNullOrBlank() || params.string("session_id") != runtime) return@forEach
+                    }
+                    add(request)
                 }
             }
             when (val pending = result["pending_controls"]) {
@@ -370,7 +376,15 @@ sealed interface InputRequest {
             }
 
         private fun clarifyQuestions(params: JsonObject): List<ClarifyQuestion> {
-            val batch = (params["questions"] as? JsonArray)?.mapNotNull { item ->
+            val raw = params["questions"] as? JsonArray
+            // Check before dropping malformed neighbors. A marked batch must never become an ordinary question.
+            if (raw != null) {
+                val marked = raw.any { (it as? JsonObject).string("question")?.startsWith(ReviewRound.MARKER) == true }
+                if ((marked && (raw.size != 1 || (raw.first() as? JsonObject).string("qid").isNullOrBlank())) ||
+                    (raw.isNotEmpty() && params.string("question")?.startsWith(ReviewRound.MARKER) == true)
+                ) return listOf(ClarifyQuestion(null, ReviewRound.MARKER))
+            }
+            val batch = raw?.mapNotNull { item ->
                 val question = item as? JsonObject ?: return@mapNotNull null
                 ClarifyQuestion(
                     qid = question.string("qid") ?: return@mapNotNull null,

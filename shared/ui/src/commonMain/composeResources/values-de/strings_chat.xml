@@ -354,6 +354,16 @@
     <string name="chat_clarify_title">Hermes fragt</string>
     <string name="chat_clarify_answer">Deine Antwort</string>
     <string name="chat_clarify_other">Etwas anderes…</string>
+    <string name="chat_review_title">Rückmeldung</string>
+    <string name="chat_review_hint">Nur Feedback. Damit wird keine Aktion autorisiert.</string>
+    <string name="chat_review_approve">Zustimmen</string>
+    <string name="chat_review_change">Ändern</string>
+    <string name="chat_review_note">Notiz zu Punkt %1$s (optional)</string>
+    <string name="chat_review_submit">Feedback senden</string>
+    <string name="chat_review_invalid">Kläre Format und Länge mit dem Absender.</string>
+    <string name="chat_review_limit">Kürze lange Rückmeldungen. Maximal 500 Zeichen pro Notiz.</string>
+    <string name="chat_review_unknown">Zustellung unbestätigt. Frage vor erneutem Senden nach.</string>
+    <string name="chat_review_closed">Diese Anfrage ist bereits geschlossen.</string>
     <string name="chat_skip">Überspringen</string>
     <string name="chat_send">Senden</string>
     <string name="chat_next">Weiter</string>

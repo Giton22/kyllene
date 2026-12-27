@@ -354,6 +354,16 @@
     <string name="chat_clarify_title">Hermes pregunta</string>
     <string name="chat_clarify_answer">Tu respuesta</string>
     <string name="chat_clarify_other">Otra cosa…</string>
+    <string name="chat_review_title">Comentarios</string>
+    <string name="chat_review_hint">Solo comentarios. No autorizan ninguna acción.</string>
+    <string name="chat_review_approve">Aprobar</string>
+    <string name="chat_review_change">Cambiar</string>
+    <string name="chat_review_note">Nota para el punto %1$s (opcional)</string>
+    <string name="chat_review_submit">Enviar comentarios</string>
+    <string name="chat_review_invalid">Consulta el formato y la longitud con quien lo envió.</string>
+    <string name="chat_review_limit">Acorta los comentarios. Máximo 500 caracteres por nota.</string>
+    <string name="chat_review_unknown">Entrega sin confirmar. Consulta antes de volver a enviar.</string>
+    <string name="chat_review_closed">Esta solicitud ya se cerró.</string>
     <string name="chat_skip">Omitir</string>
     <string name="chat_send">Enviar</string>
     <string name="chat_next">Siguiente</string>

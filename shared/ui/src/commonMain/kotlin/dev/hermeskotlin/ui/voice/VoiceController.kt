@@ -478,7 +478,9 @@ class VoiceController(
         echoHolds = 0
         // Hermes already waits on an answer (the chat opened from a call for one): that comes first, then the rest of
         // its turn, whose reply follows the last prompt.
-        if (cutIn == null && session.state.value.inputRequests.any(VoiceAnswers::canAsk)) {
+        // A review also needs the waiting turn, even though only its on-screen card can answer it.
+        val pending = session.state.value.inputRequests
+        if (cutIn == null && pending.any { it is InputRequest.Clarify || VoiceAnswers.canAsk(it) }) {
             val from = session.state.value.messages.indexOfLast { it is ChatMessage.User } + 1
             return finishTurn(session, from, gateway, profile, activity, streamed = false)
         }
@@ -748,7 +750,11 @@ class VoiceController(
                 _chat.update { it.copy(phase = VoicePhase.Thinking) }
                 continue
             }
-            if (!chat.running && chat.inputRequests.none(VoiceAnswers::canAsk)) break
+            if (!chat.running && chat.inputRequests.none(VoiceAnswers::canAsk)) {
+                // A restored review can outlive the running flag. Don't restart the referral on every turn.
+                if (chat.inputRequests.any { it is InputRequest.Clarify && it.review != null }) return Turn.End
+                break
+            }
         }
         val messages = session.state.value.messages
         val text = when {

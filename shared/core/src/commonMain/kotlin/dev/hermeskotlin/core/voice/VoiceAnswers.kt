@@ -12,7 +12,8 @@ import dev.hermeskotlin.core.chat.InputRequest
 object VoiceAnswers {
 
     /** Whether [request] can be asked and answered by voice. */
-    fun canAsk(request: InputRequest): Boolean = request is InputRequest.Approval || request is InputRequest.Clarify
+    fun canAsk(request: InputRequest): Boolean = request is InputRequest.Approval ||
+        (request is InputRequest.Clarify && request.review == null)
 
     /** What to read aloud for [request]: what it's about and how to answer. */
     fun approvalPrompt(request: InputRequest.Approval): String {
@@ -72,6 +73,7 @@ object VoiceAnswers {
      * answer over: a lone "okay" too, which may only be "I heard you" and would run a command here.
      */
     fun takesAsAnswer(request: InputRequest, transcript: String): Boolean {
+        if (!canAsk(request)) return false
         // "Um, blue" is blue.
         val words = words(transcript).dropWhile(::filler)
         if ('?' in transcript) return false

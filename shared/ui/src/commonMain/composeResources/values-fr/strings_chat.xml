@@ -354,6 +354,16 @@
     <string name="chat_clarify_title">Hermes demande</string>
     <string name="chat_clarify_answer">Votre réponse</string>
     <string name="chat_clarify_other">Autre chose…</string>
+    <string name="chat_review_title">Avis</string>
+    <string name="chat_review_hint">Cet avis ne donne aucune autorisation.</string>
+    <string name="chat_review_approve">Approuver</string>
+    <string name="chat_review_change">Modifier</string>
+    <string name="chat_review_note">Note pour le point %1$s (facultatif)</string>
+    <string name="chat_review_submit">Envoyer mon avis</string>
+    <string name="chat_review_invalid">Vérifiez le format et la longueur avec la personne qui a envoyé la demande.</string>
+    <string name="chat_review_limit">Raccourcissez votre avis. Maximum 500 caractères par note.</string>
+    <string name="chat_review_unknown">Envoi non confirmé. Vérifiez avant de renvoyer.</string>
+    <string name="chat_review_closed">Cette demande est déjà close.</string>
     <string name="chat_skip">Passer</string>
     <string name="chat_send">Envoyer</string>
     <string name="chat_next">Suivant</string>
