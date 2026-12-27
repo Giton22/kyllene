@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.sessions
 
+import androidx.compose.runtime.snapshots.Snapshot
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.threads.ThreadsApi
@@ -102,12 +103,17 @@ class SessionsViewModelTest {
         rows: String = """{"id":"a","title":"Alpha","pinned":true},{"id":"b","title":"Beta"}""",
         /** The list's rows at each read, for a list that changes; [rows] by default. */
         rowsNow: () -> String = { rows },
+        history: suspend (Int) -> String = { "" },
         /** The whole `/api/sessions` body for each read (its `archived`, `offset` and `limit`), in place of [rowsNow]. */
         listPage: ((archived: String?, offset: Int, limit: Int) -> String)? = null,
         /** The `archived` filter and `offset` of each `/api/sessions` read, in order. */
         listRequests: MutableList<Pair<String?, Int>> = mutableListOf(),
+        /** The `min_messages` parameter of each `/api/sessions` read, in order. */
+        listMinMessages: MutableList<String?> = mutableListOf(),
         /** The `limit` of each `/api/sessions` read, in order. */
         listLimits: MutableList<Int> = mutableListOf(),
+        /** The `/api/sessions/search` results JSON, when a test exercises search. */
+        searchRows: String = "",
         /** Optional hook run before answering DELETE/PATCH requests, for simulating slow batches. */
         beforeMutate: suspend () -> Unit = {},
         /** Optional hook run before answering `/api/sessions` GET requests, for simulating slow refreshes. */
@@ -122,6 +128,10 @@ class SessionsViewModelTest {
         config.dispatcher = dispatcher
         config.addHandler { request ->
             when {
+                request.url.encodedPath == "/api/sessions/a/messages" -> {
+                    val messages = history(request.url.parameters["offset"]?.toInt() ?: 0)
+                    respond("""{"session_id":"a","messages":[$messages]}""", HttpStatusCode.OK, json)
+                }
                 request.url.encodedPath == "/api/auth/me" ->
                     respond("""{"display_name":"${accountName(request.url.host)}"}""", HttpStatusCode.OK, json)
                 request.url.encodedPath == "/api/sessions" -> {
@@ -129,6 +139,7 @@ class SessionsViewModelTest {
                     val offset = request.url.parameters["offset"]?.toInt() ?: 0
                     val limit = request.url.parameters["limit"]?.toInt() ?: 20
                     listRequests += request.url.parameters["archived"] to offset
+                    listMinMessages += request.url.parameters["min_messages"]
                     listLimits += limit
                     respond(
                         listPage?.invoke(request.url.parameters["archived"], offset, limit)
@@ -136,12 +147,21 @@ class SessionsViewModelTest {
                         if (listFails()) HttpStatusCode.InternalServerError else listStatus, json,
                     )
                 }
+                request.url.encodedPath == "/api/sessions/search" -> {
+                    respond("""{"results":[$searchRows]}""", HttpStatusCode.OK, json)
+                }
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
                     if (profilesFail()) respond("", HttpStatusCode.ServiceUnavailable)
                     else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"default"}""", HttpStatusCode.OK, json)
                 // A gateway without snapshots, so writes go without an identity (SessionsApiTest covers that).
                 request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"Not Found"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath == "/api/files" -> {
+                    respond(
+                        """{"path":"/home/me","entries":[{"name":"notes.txt","is_directory":false},{"name":"projects","is_directory":true}]}""",
+                        HttpStatusCode.OK, json,
+                    )
+                }
                 request.url.encodedPath == "/api/files/mkdir" -> {
                     madeFolders += request.body.toByteArray().decodeToString()
                     respond("""{"ok":true}""", HttpStatusCode.OK, json)
@@ -168,7 +188,7 @@ class SessionsViewModelTest {
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         return SessionsViewModel(
             SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
-            attention, seen, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            attention, seen, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection, client),
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
             cache,
             MediaApi(client),
@@ -528,6 +548,16 @@ class SessionsViewModelTest {
 
         assertEquals(null, vm.makeProjectFolder("~/projects/", "site"))
         assertEquals(listOf("""{"path":"~/projects/site"}"""), made)
+    }
+
+    @Test
+    fun projectFoldersListsDirectoriesOverFilesApi() = runTest(dispatcher) {
+        val socket = LiveGateway(live = emptyMap())
+        val vm = viewModel(socket = socket)
+        vm.bind(gateway)
+        vm.awaitLoaded()
+
+        assertEquals(dev.hermeskotlin.core.projects.FolderListing(listOf("projects")), vm.projectFolders("~/", ""))
     }
 
     @Test
@@ -1816,6 +1846,122 @@ class SessionsViewModelTest {
     }
 
     @Test
+    fun sharedReadTimeIgnoresSilentWakesButKeepsEarlierUnreadReplies() = runTest(dispatcher) {
+        var activity = 1300
+        var checks = 0
+        val wake = """{"role":"user","display_kind":"hidden","content":"wake","timestamp":1210},
+            {"role":"tool","content":"internal","timestamp":1220},
+            {"role":"assistant","content":"[SILENT]","timestamp":1300}"""
+        val vm = viewModel(
+            socket = LiveGateway(emptyMap()),
+            rowsNow = {
+                """{"id":"a","last_active":$activity,"unread":true,"last_read_at":1200,"message_count":4}"""
+            },
+            history = {
+                checks++
+                val at = if (activity == 1300) 1100 else 1205
+                """{"role":"assistant","content":"Hello","timestamp":$at},$wake"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+        assertEquals(1, checks)
+        vm.refresh()
+        runCurrent()
+        assertEquals(1, checks)
+        activity++
+        vm.refresh()
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        assertEquals(2, checks)
+    }
+
+    @Test
+    fun checksPastSilentPagesAndHonoursMarkUnread() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 0.0 }
+        val offsets = mutableListOf<Int>()
+        val vm = viewModel(
+            seen = seen,
+            rows = """{"id":"a","last_active":1400,"last_read_at":1200,"message_count":61}""",
+            history = { offset ->
+                offsets += offset
+                if (offset == 0) List(60) { """{"role":"assistant","content":"NO_REPLY","timestamp":1300}""" }.joinToString()
+                else """{"role":"assistant","content":"Read","timestamp":1200}"""
+            },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(listOf(0, 60), offsets)
+        assertNull(vm.statuses.value["a"])
+        seen.markUnread(gateway.gatewayUrl, "a", 1200.0)
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        assertEquals(2, offsets.size)
+    }
+
+    @Test
+    fun silentHistoryDoesNotCarryAcrossProfilesOrHideVisiblePrompts() = runTest(dispatcher) {
+        var message = """{"role":"assistant","content":"NO_REPLY","timestamp":1300}"""
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1300,"last_read_at":1200}""",
+            history = { message },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+        message = """{"role":"user","content":"Question","timestamp":1300}"""
+        vm.bind(gateway, profile = "work")
+        vm.awaitLoaded()
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+    }
+
+    @Test
+    fun incompleteHistoryKeepsUnreadUntilTheNextSuccessfulRefresh() = runTest(dispatcher) {
+        val read = """{"role":"assistant","content":"Read","timestamp":1200}"""
+        val silent = """{"role":"assistant","content":"NO_REPLY","timestamp":1300}"""
+        var page = "$read,$silent"
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1400,"last_read_at":1200,"message_count":3}""",
+            history = { page },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+        page += """,{"role":"assistant","content":"","timestamp":1400}"""
+        vm.refresh()
+        runCurrent()
+        assertNull(vm.statuses.value["a"])
+    }
+
+    @Test
+    fun visibleCommentaryIsUnreadEvenWithoutFinalText() = runTest(dispatcher) {
+        val vm = viewModel(
+            rows = """{"id":"a","last_active":1300,"last_read_at":1200}""",
+            history = { """{"role":"assistant","display_commentary":["Checking."],"timestamp":1300}""" },
+        )
+        vm.bind(gateway)
+        vm.awaitLoaded()
+        vm.setVisible(true)
+        backgroundScope.launch { vm.statuses.collect {} }
+        runCurrent()
+        assertEquals(true, vm.statuses.value["a"]?.unread)
+    }
+
+    @Test
     fun withoutASharedWatermarkHeartbeatsDoNotShowNewReplyUntilAMessageArrives() = runTest(dispatcher) {
         val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
         var lastActive = 1200.0
@@ -1889,5 +2035,95 @@ class SessionsViewModelTest {
         vm.state.first { s -> s.sessions.firstOrNull { it.id == "a" }?.messageCount == 8 }
         runCurrent()
         assertEquals(emptyMap(), vm.statuses.value)
+    }
+
+    @Test
+    fun recentRequestsMinMessagesOneWhileArchivedDoesNotAndHidesCachedEmptyUntitledRows() = runTest(dispatcher) {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl,
+            null,
+            SessionListFilter.Recent,
+            listOf(
+                SessionSummary("orphan", messageCount = 0),
+                SessionSummary("blank-orphan", title = "   ", preview = "", messageCount = 0),
+                SessionSummary("titled-empty", title = "Plan", messageCount = 0),
+                SessionSummary("preview-empty", preview = "Draft prompt", messageCount = 0),
+                SessionSummary("pinned-empty", pinned = true, messageCount = 0),
+                SessionSummary("compressed-empty", messageCount = 0, lineageIds = listOf("root", "compressed-empty")),
+                SessionSummary("unknown-count"),
+                SessionSummary("real", title = "Real chat", messageCount = 2),
+            ),
+        )
+        val minMessages = mutableListOf<String?>()
+        var offline = true
+        val vm = viewModel(
+            cache = cache,
+            listFails = { offline },
+            listMinMessages = minMessages,
+            rows = """{"id":"orphan","message_count":0},{"id":"real","title":"Real chat","message_count":2}""",
+            listPage = { archived, _, _ ->
+                if (archived == "only") {
+                    """{"sessions":[{"id":"archived-empty","archived":true,"message_count":0}],"total":1}"""
+                } else {
+                    """{"sessions":[{"id":"orphan","message_count":0},{"id":"real","title":"Real chat","message_count":2}],"total":2}"""
+                }
+            },
+            searchRows = """{"id":"orphan","message_count":0}""",
+        )
+
+        // While offline, pre-upgrade cached empty untitled rows are filtered out of Recent.
+        vm.bind(gateway)
+        assertEquals(
+            listOf("titled-empty", "preview-empty", "pinned-empty", "compressed-empty", "unknown-count", "real"),
+            vm.state.value.sessions.map { it.id },
+        )
+
+        // Online Recent requests min_messages=1 and still hides empty untitled rows if returned.
+        offline = false
+        vm.refresh()
+        assertEquals(listOf("real"), vm.state.value.sessions.map { it.id })
+
+        // Archived omits min_messages and keeps archived empty rows visible.
+        vm.setFilter(SessionListFilter.Archived)
+        assertEquals(listOf("archived-empty"), vm.state.value.sessions.map { it.id })
+        assertEquals(listOf("1", "1", null), minMessages)
+
+        // Search keeps 0-message untitled rows reachable.
+        vm.query.edit { append("orphan") }
+        Snapshot.sendApplyNotifications()
+        advanceTimeBy(350)
+        runCurrent()
+        assertEquals(listOf("orphan"), vm.state.value.searchResults?.map { it.id })
+    }
+
+    @Test
+    fun cachedRecentWithOnlyEmptyUntitledRowsStaysLoadingThenShowsErrorOffline() = runTest(dispatcher) {
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 7_000L }
+        cache.saveList(
+            gateway.gatewayUrl,
+            null,
+            SessionListFilter.Recent,
+            listOf(SessionSummary("orphan", messageCount = 0)),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val vm = viewModel(
+            cache = cache,
+            listStatus = HttpStatusCode.InternalServerError,
+            beforeList = { gate.await() },
+        )
+
+        vm.bind(gateway)
+        runCurrent()
+        assertTrue(vm.state.value.loading)
+        assertEquals(emptyList(), vm.state.value.sessions)
+        assertNull(vm.state.value.savedCopyAt)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loading)
+        assertEquals(emptyList(), vm.state.value.sessions)
+        assertNull(vm.state.value.savedCopyAt)
+        assertNotNull(vm.state.value.error)
     }
 }

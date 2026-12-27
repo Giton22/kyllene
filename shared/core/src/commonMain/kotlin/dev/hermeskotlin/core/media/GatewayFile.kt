@@ -26,11 +26,18 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         // A destination written `<my chart.png>` may come with its brackets.
         val trimmed = link.trim().removeSurrounding("<", ">").trim()
         if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("/") || trimmed.startsWith("~/") || SCHEME.containsMatchIn(trimmed) && !isNameAndLine(trimmed)) {
+        if (trimmed.startsWith("/") || trimmed.startsWith("~/") ||
+            WINDOWS_UNC_PATH.containsMatchIn(trimmed) ||
+            SCHEME.containsMatchIn(trimmed) && !isNameAndLine(trimmed)
+        ) {
             val absolute = fromLink(trimmed) ?: return null
-            // In a file on a Windows drive, `/b.md` is on that drive.
-            val drive = DRIVE_ROOT.find(path)?.value
-            return if (drive != null && absolute.path.startsWith("/")) absolute.copy(path = drive.dropLast(1) + absolute.path) else absolute
+            // In a file on a Windows drive or UNC share, `/b.md` stays on that root.
+            val root = DRIVE_ROOT.find(path)?.value ?: UNC_SHARE_ROOT.find(path)?.value
+            return if (root != null && absolute.path.startsWith("/") && !absolute.path.startsWith("//")) {
+                absolute.copy(path = root.dropLast(1) + absolute.path)
+            } else {
+                absolute
+            }
         }
         if (trimmed.startsWith("#")) {
             val line = LINE_FRAGMENT.matchEntire(trimmed.substring(1))?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
@@ -41,23 +48,28 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         val relative = fromLink("/" + trimmed.replace('\\', '/')) ?: return null
         if (relative.path.endsWith("/") || relative.path.substringAfterLast('/') in setOf(".", "..")) return null
         val joined = normalize(folder + relative.path)
-        if (joined == "/" || joined == "~/" || joined.endsWith(":/")) return null
+        if (joined == "/" || joined == "~/" || joined.endsWith(":/") || UNC_SHARE_ROOT.matches(joined)) return null
         return GatewayFile(joined, relative.line)
     }
 
     companion object {
         /**
          * The gateway file a link points at, or null for anything else (a web page, `mailto:`, another
-         * app's scheme, a relative path whose folder isn't known). Percent escapes are decoded, a
-         * `#L12` fragment or `:12` / `:12:5` suffix becomes [line], and a `file://` URI's host
-         * (`localhost` or none) is dropped.
+         * app's scheme, a relative path whose folder isn't known). Accepts Unix absolute paths, `~/`,
+         * `file://` URIs, and Windows drive (`E:/...`, `E:\...`) or UNC (`\\server\share\...`) paths
+         * with backslashes normalised to `/`. Percent escapes are decoded, a `#L12` fragment or
+         * `:12` / `:12:5` suffix becomes [line], and a `file://` URI's host (`localhost` or none) is
+         * dropped.
          */
         fun fromLink(link: String): GatewayFile? {
             var rest = link.trim()
             if (rest.isEmpty()) return null
-            val scheme = SCHEME.find(rest)?.groupValues?.get(1)?.lowercase()
+            val windowsPath = WINDOWS_DRIVE_PATH.containsMatchIn(rest) || WINDOWS_UNC_PATH.containsMatchIn(rest)
+            val scheme = if (windowsPath) null else SCHEME.find(rest)?.groupValues?.get(1)?.lowercase()
             if (scheme != null && scheme != "file") return null
-            if (scheme == "file") {
+            if (windowsPath) {
+                rest = rest.replace('\\', '/')
+            } else if (scheme == "file") {
                 rest = rest.substring(5)
                 if (rest.startsWith("//")) {
                     val host = rest.substring(2).substringBefore('/')
@@ -89,7 +101,11 @@ data class GatewayFile(val path: String, val line: Int? = null) {
                 line = line ?: match.groupValues[1].toIntOrNull()
                 path = path.substring(0, match.range.first)
             }
-            if (path.isEmpty() || path == "/" || path == "~/") return null
+            if (path.isEmpty() || path == "/" || path == "~/" || DRIVE_ROOT_ONLY.matches(path) ||
+                path.startsWith("//") && (!UNC_SHARE_ROOT.containsMatchIn(path) || UNC_SHARE_ROOT_ONLY.matches(path))
+            ) {
+                return null
+            }
             return GatewayFile(path, line?.takeIf { it > 0 })
         }
 
@@ -97,6 +113,11 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         private val LINE_FRAGMENT = Regex("""L(\d+)(?:-L?\d+)?(?:C\d+)?""")
         private val LINE_SUFFIX = Regex(""":(\d+)(?::\d+)?$""")
         private val WINDOWS_DRIVE = Regex("""^/[A-Za-z]:/""")
+        private val WINDOWS_DRIVE_PATH = Regex("""^[A-Za-z]:[\\/]""")
+        private val WINDOWS_UNC_PATH = Regex("""^\\\\(?![.?]\\)[^\\/]+\\""")
+        private val DRIVE_ROOT_ONLY = Regex("""^[A-Za-z]:/+$""")
+        private val UNC_SHARE_ROOT = Regex("""^//[^/]+/[^/]+/""")
+        private val UNC_SHARE_ROOT_ONLY = Regex("""^//[^/]+/[^/]+/+$""")
 
         /**
          * `App.kt:42` or `Makefile:12`: a name and a line, not a scheme. The name has a dot or is a file
@@ -116,6 +137,7 @@ data class GatewayFile(val path: String, val line: Int? = null) {
         internal fun normalize(path: String): String {
             val root = when {
                 path.startsWith("~/") -> "~/"
+                path.startsWith("//") -> UNC_SHARE_ROOT.find(path)?.value ?: "/"
                 path.startsWith("/") -> "/"
                 DRIVE_ROOT.containsMatchIn(path) -> path.substring(0, 3)
                 else -> ""

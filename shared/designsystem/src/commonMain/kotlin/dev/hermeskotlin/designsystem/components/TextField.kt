@@ -176,6 +176,7 @@ fun TextField(
                 .fillMaxWidth()
                 // Under a mouse a desktop field keeps to a desktop's 40dp, as a phone's does to a finger's 52dp.
                 .defaultMinSize(minHeight = if (desktop) 40.dp else 52.dp)
+                .claimHover(enabled)
                 // Focused, a soft 4dp ring of the accent sits round the field, outside its edge.
                 .drawBehind {
                     if (focused) {

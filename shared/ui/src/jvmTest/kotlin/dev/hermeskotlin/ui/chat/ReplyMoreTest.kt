@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -38,14 +39,84 @@ import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.HermesTheme
 import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.LocalAppSettings
+import dev.hermeskotlin.ui.ProvideAppLanguage
+import dev.hermeskotlin.ui.applyAppLanguage
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
+import java.util.Locale
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class ReplyMoreTest {
+    private val defaultLocale = Locale.getDefault()
+
+    @AfterTest
+    fun restoreLocale() {
+        applyAppLanguage(null)
+        Locale.setDefault(defaultLocale)
+    }
+
+    @Test
+    fun replyInThreadIsBetweenCopyAndMoreOnDesktopAndMobile() = runComposeUiTest {
+        val desktop = mutableStateOf(true)
+        val compact = mutableStateOf(false)
+        val count = mutableStateOf(0)
+        val language = mutableStateOf<String?>(null)
+        var opened = 0
+        setContent {
+            ProvideAppLanguage(language.value) {
+                HermesTheme(ColorScheme.Dark) {
+                    CompositionLocalProvider(LocalDesktopLayout provides desktop.value) {
+                        val width = if (desktop.value) 680.dp else if (compact.value) 200.dp else 360.dp
+                        Box(Modifier.size(width, 400.dp).padding(16.dp)) {
+                            AssistantReply(
+                                message = ChatMessage.Assistant("reply", text = "Ready to review."),
+                                onBranch = {}, onRegenerate = null, last = true,
+                                onOpenReplyThread = { opened++ },
+                                threadCount = count.value,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val copy = onNodeWithContentDescription("Copy")
+        val reply = onNodeWithContentDescription("Reply in thread")
+        val more = onNodeWithContentDescription("More")
+        repeat(2) {
+            val bounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(bounds.right - bounds.left > (if (desktop.value) 32.dp else 48.dp))
+            assertTrue(copy.getUnclippedBoundsInRoot().right <= bounds.left)
+            assertTrue(bounds.right <= more.getUnclippedBoundsInRoot().left)
+            if (it == 0) runOnIdle { desktop.value = false }
+        }
+        val labelledBounds = reply.getUnclippedBoundsInRoot()
+        runOnIdle { compact.value = true }
+        val compactBounds = reply.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(compactBounds.right - compactBounds.left < labelledBounds.right - labelledBounds.left)
+        reply.performClick()
+        runOnIdle {
+            assertEquals(1, opened)
+            compact.value = false
+        }
+        more.performClick()
+        onNodeWithText("Branch from here").assertIsDisplayed()
+        onNodeWithText("Reply in thread").assertDoesNotExist()
+        runOnIdle { language.value = "de" }
+        val german = onNodeWithContentDescription("Im Thread antworten").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(german.right - german.left > 48.dp)
+        runOnIdle { count.value = 12 }
+        onNodeWithContentDescription("Thread öffnen (12)").assertIsDisplayed().performClick()
+        runOnIdle { assertEquals(2, opened) }
+        runOnIdle { compact.value = true }
+        onNodeWithText("12").assertIsDisplayed()
+        onNodeWithContentDescription("Mehr").assertIsDisplayed()
+    }
+
     @Test
     fun desktopReplyKeepsCopyMoreAndUsageOnOneRowAndRoutesTheMenuActions() = runComposeUiTest {
         val reading = mutableStateOf(false)

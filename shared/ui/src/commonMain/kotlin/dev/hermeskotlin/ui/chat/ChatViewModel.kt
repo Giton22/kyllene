@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
 import dev.hermeskotlin.core.bots.BotsApi
@@ -289,7 +290,7 @@ class ChatViewModel(
     val usage = UsageController(sessions, viewModelScope)
 
     /** Background processes the agent started in the open chat. */
-    val processes = ProcessesController(viewModelScope)
+    val processes = ProcessesController(viewModelScope, connection.idle)
 
     /** The folder snapshots Hermes took before the agent changed files in the open chat. */
     val checkpoints = CheckpointsController(viewModelScope)
@@ -302,6 +303,7 @@ class ChatViewModel(
 
     override val composer = TextFieldState()
     val connectionState: StateFlow<ConnectionState> = connection.state
+    val connectionIdle: StateFlow<Boolean> = connection.idle
 
     override val runningSend: StateFlow<RunningSend> = settings.settings
         .map { it?.runningSend ?: RunningSend.Steer }
@@ -784,6 +786,9 @@ class ChatViewModel(
     private fun bind(target: ChatTarget) {
         discardImagePastes()
         val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
+        // Drop gateway/remote media bytes when binding a fresh session so files rewritten while away load fresh;
+        // inline data: URLs are immutable and stay keyed by gateway and profile.
+        if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
         session.value = chat
         widgetSession.value = chat?.let { it to target }
     }
@@ -1047,34 +1052,92 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    private val mediaCache = mutableMapOf<Triple<GatewayUrl?, String?, String>, ByteArray>()
+    private data class MediaCacheKey(
+        val gateway: GatewayUrl?,
+        val profile: String?,
+        val scope: String?,
+        val source: String,
+    )
 
-    private fun mediaKey(source: String) = Triple(target?.gateway?.gatewayUrl, target?.profile, source)
+    private val mediaCache = mutableMapOf<MediaCacheKey, ByteArray>()
 
-    override fun cachedMedia(source: String): ByteArray? = mediaCache[mediaKey(source)]
+    private fun mediaKey(source: String, scope: String?) =
+        MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, effectiveMediaScope(source, scope), source)
+
+    override fun cachedMedia(source: String, scope: String?): ByteArray? {
+        val key = mediaKey(source, scope)
+        return mediaCache.remove(key)?.also { mediaCache[key] = it }
+    }
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
-    /**
-     * The bytes behind a picture or file the chat shows: a gateway path (`@image:` in a stored prompt,
-     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per source; null when it can't be had.
-     */
     @OptIn(ExperimentalEncodingApi::class)
-    override suspend fun loadMedia(source: String): ByteArray? {
-        val key = mediaKey(source)
-        mediaCache[key]?.let { return it }
-        val result = when {
-            source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
-            source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
-            else -> {
-                val gateway = target?.gateway?.gatewayUrl ?: return null
-                (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+    private suspend fun fetchMediaBytes(source: String): ByteArray? = when {
+        source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
+        source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
+        else -> {
+            val gateway = target?.gateway?.gatewayUrl ?: return null
+            (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+        }
+    }
+
+    /**
+     * The bytes behind a picture in the chat: a gateway path (`@image:` in a stored prompt,
+     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per gateway, profile, message scope
+     * and source so overwritten same-path files in new messages or revisions load fresh; null when
+     * it can't be had.
+     */
+    override suspend fun loadMedia(source: String, scope: String?): ByteArray? {
+        val activeSession = session.value
+        val key = mediaKey(source, scope)
+        mediaCache.remove(key)?.let {
+            mediaCache[key] = it
+            return it
+        }
+        val result = fetchMediaBytes(source) ?: return null
+        if (session.value === activeSession && mediaKey(source, scope) == key) {
+            val supersededByNewer = key.scope?.let { nextScope ->
+                val baseScope = nextScope.substringBefore('#')
+                val nextRevision = mediaRevisionOf(nextScope)
+                val hasNewer = mediaCache.keys.any { existing ->
+                    existing != key &&
+                        existing.gateway == key.gateway &&
+                        existing.profile == key.profile &&
+                        existing.source == key.source &&
+                        existing.scope != null &&
+                        existing.scope.substringBefore('#') == baseScope &&
+                        mediaRevisionOf(existing.scope) > nextRevision
+                }
+                if (!hasNewer) {
+                    mediaCache.keys.removeAll { existing ->
+                        existing != key &&
+                            existing.gateway == key.gateway &&
+                            existing.profile == key.profile &&
+                            existing.source == key.source &&
+                            existing.scope != null &&
+                            existing.scope.substringBefore('#') == baseScope &&
+                            mediaRevisionOf(existing.scope) < nextRevision
+                    }
+                }
+                hasNewer
+            } ?: false
+            if (!supersededByNewer) {
+                mediaCache.remove(key)
+                mediaCache[key] = result
+                if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
             }
-        } ?: return null
-        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[key] = result
+        }
         return result
     }
+
+    private fun mediaRevisionOf(scope: String): Int =
+        scope.substringAfter('#', "").toIntOrNull() ?: 0
+
+    /**
+     * A delivered file fetched fresh without reading or writing [mediaCache], so Save and Share on
+     * a rewritten file always get its current bytes (like [downloadFile]).
+     */
+    override suspend fun downloadMedia(source: String): ByteArray? = fetchMediaBytes(source)
 
     /**
      * The start of a gateway file a reply linked to, for its viewer; the reason in plain words
@@ -1461,7 +1524,9 @@ class ChatViewModel(
         _attachments.value = emptyList()
         _comments.value = emptyList()
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
-        val running = sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(outgoing, attachments)
@@ -1483,6 +1548,38 @@ class ChatViewModel(
             ) {
                 hideKeyboard()
             }
+        }
+    }
+
+    internal suspend fun refreshReplyThreads(owner: ChatTarget, retry: Boolean = false) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
+    }
+
+    internal suspend fun loadThreadRoot(owner: ChatTarget, root: Long) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.loadAllHistory(untilThread = root)
+    }
+
+    internal fun markThreadRead(owner: ChatTarget, root: Long, answer: Long) {
+        val chat = session.value ?: return
+        if (target?.sameChatAs(owner) == true && owner.bot != null) {
+            viewModelScope.launch { chat.markThreadRead(root, answer) }
+        }
+    }
+
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, steerKey: String?, onResult: (SendOutcome) -> Unit) {
+        val chat = session.value
+        if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
+            onResult(SendOutcome.NotSent)
+            return
+        }
+        viewModelScope.launch {
+            val current = chat.state.value
+            val outcome = if (steerKey != null && current.runningReplyThread() == (steerKey to root)) {
+                chat.steer(text, replyThreadRoot = root)
+            } else {
+                chat.submit(text, queue = current.running, replyThreadRoot = root)
+            }
+            onResult(outcome)
         }
     }
 
@@ -1513,7 +1610,9 @@ class ChatViewModel(
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
-        val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(text, emptyList())
@@ -1528,13 +1627,16 @@ class ChatViewModel(
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
         fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
         val state = chat.state.value
-        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+        val boundary = state.cardAnswerBoundary()
+        if (!ownsChat() || boundary != from.cardAnswerBoundary()) {
             return onResult(SendOutcome.NotSent)
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false, replyThreadRoot = boundary.thread)
+                else chat.submitCardAnswer(text, replyThreadRoot = boundary.thread)
+            onResult(outcome)
         }
     }
 
@@ -1732,6 +1834,10 @@ class ChatViewModel(
 
     override fun editMessage(key: String) {
         session.value?.takeBack(key)?.let(::giveBack)
+    }
+
+    override fun dismissUnconfirmedSend(key: String) {
+        session.value?.dismissUnconfirmedSend(key)
     }
 
     /**

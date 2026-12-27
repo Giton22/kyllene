@@ -166,7 +166,7 @@ class OtherChatsViewModelTest {
         val attention = AttentionTracker(connection, ChatHost(connection, SessionsApi(client), scope), ActiveSessions(connection, scope), scope)
         sessions = SessionsViewModel(
             SessionsApi(client), auth, connection, LastChatStore(InMemoryKeyValueStore()), ProfilesApi(client),
-            attention, SeenStore(InMemoryKeyValueStore()) { LOOKED }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection),
+            attention, SeenStore(InMemoryKeyValueStore()) { LOOKED }, DraftStore(InMemoryKeyValueStore()), ProjectsApi(connection, client),
             ThreadsRepository(ThreadsApi(connection), SessionsApi(client), ProfilesApi(client)),
         )
         val vm = OtherChatsViewModel(sessions, SessionsApi(client), connection, attention)
@@ -222,6 +222,19 @@ class OtherChatsViewModelTest {
             assertEquals(SessionsBadge(replies = 1), vm.badge.value)
             assertEquals("b", vm.nextChat()?.id)
         }
+    }
+
+    @Test
+    fun slowHistoryCheckDoesNotConsumeTheNewReplyBeforeItsBanner() = runTest(dispatcher) {
+        val vm = watching()
+        readAt["b"] = LOOKED
+        transcript = """[{"id":1,"role":"assistant","content":"Ready","timestamp":1100}]"""
+        previewGate = CompletableDeferred()
+        replyIn("b")
+        assertNull(vm.banner.value)
+        previewGate?.complete(Unit)
+        advanceTimeBy(QUIET)
+        assertEquals("Ready", vm.banner.value?.preview)
     }
 
     @Test

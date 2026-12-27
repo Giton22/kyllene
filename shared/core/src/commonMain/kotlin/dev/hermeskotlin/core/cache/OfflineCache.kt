@@ -23,7 +23,7 @@ data class SavedList(val sessions: List<SessionSummary>, val savedAt: Long)
 
 /** Accepted by session.steer, but not yet seen in history. For display only. */
 @Serializable
-data class SavedSteer(val text: String, val afterRow: Long)
+data class SavedSteer(val text: String, val afterRow: Long, val replyThreadRoot: Long? = null)
 
 /** A chat's newest rows as last read from the gateway; [savedAt] in epoch ms. */
 data class SavedTranscript(
