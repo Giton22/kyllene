@@ -210,10 +210,10 @@ class RoomsViewModel(
     private var unansweredCreate: Pair<Pair<String, List<RoomMemberInput>>, String>? = null
 
     init {
-        // While the sidebar and the connection are live: read the rooms, then slowly besides.
+        // While the sidebar and the connection are live and active: read the rooms, then slowly besides.
         viewModelScope.launch {
-            combine(gateway, visible, connection.state) { url, shown, conn ->
-                url != null && shown && conn is ConnectionState.Connected
+            combine(gateway, visible, connection.state, connection.idle) { url, shown, conn, idle ->
+                url != null && shown && conn is ConnectionState.Connected && !idle
             }.distinctUntilChanged().collectLatest { live ->
                 while (live) {
                     readRooms()
@@ -282,13 +282,16 @@ class RoomsViewModel(
             retryText = pending?.text.orEmpty())
         pending?.let { composer.setTextAndPlaceCursorAtEnd(it.text) }
         roomJob = viewModelScope.launch {
-            while (true) {
-                val current = _opened.value ?: break
-                if (current.room.roomId != room.roomId) break
-                if (_state.value.loading) readRooms()
-                readRoom(room.roomId)
-                val after = _opened.value ?: break
-                delay(if (after.working || after.pendingActions.isNotEmpty()) ACTIVE_POLL_MS else IDLE_POLL_MS)
+            connection.idle.collectLatest { idle ->
+                if (idle) return@collectLatest
+                while (true) {
+                    val current = _opened.value ?: break
+                    if (current.room.roomId != room.roomId) break
+                    if (_state.value.loading) readRooms()
+                    readRoom(room.roomId)
+                    val after = _opened.value ?: break
+                    delay(if (after.working || after.pendingActions.isNotEmpty()) ACTIVE_POLL_MS else IDLE_POLL_MS)
+                }
             }
         }
     }

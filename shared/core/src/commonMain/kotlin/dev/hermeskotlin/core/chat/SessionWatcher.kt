@@ -177,7 +177,8 @@ class SessionWatcher(
                 }
                 client.request(method, params)
             } else {
-                client.respond(requestId, result)
+                val payload = found?.second?.let { InputRequest.serverRequestResult(it, result) } ?: result
+                client.respond(requestId, payload)
             }
             drop(requestId)
             attention.answered(requestId)

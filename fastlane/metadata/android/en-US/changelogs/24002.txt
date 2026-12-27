@@ -1,0 +1,8 @@
+- Filter and sort the chat list
+- Support Pangolin resource access tokens when connecting
+- Use /status, /model and /new in the Rooms composer
+- Render Markdown task lists in replies
+- Trust user-installed Root CAs on Android and OS bundles on Linux
+- Show Hermes plugin cards as cards, not your own message
+- Voice dictation microphone fallback when a source has no audio
+- Fixes for scroll jank, notifications, read state and Windows paths
