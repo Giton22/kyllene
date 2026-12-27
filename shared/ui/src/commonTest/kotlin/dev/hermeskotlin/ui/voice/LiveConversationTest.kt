@@ -106,7 +106,7 @@ class LiveConversationTest {
     }
 
     /** [calls]: shared by several, each connect and close, in order, by [name]. */
-    private class FakeCall(
+    internal class FakeCall(
         private val calls: MutableList<String>? = null,
         private val name: String = "",
         override val audioOutput: LiveAudioOutput? = null,

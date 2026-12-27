@@ -34,6 +34,7 @@ import dev.hermeskotlin.core.slash.SlashApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.core.storage.KeyValueStore
 import dev.hermeskotlin.core.voice.AudioApi
+import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.NoDeviceDictation
 import dev.hermeskotlin.core.voice.Recording
 import dev.hermeskotlin.core.voice.SpeechPlayer
@@ -465,13 +466,39 @@ class ChatViewModelTest {
     private var socket: ReadyGateway? = null
 
     /** Every frame the app sent on the gateway socket. */
-    private val sent = mutableListOf<String>()
+    internal val sent = mutableListOf<String>()
+
+    internal fun connectedCall(calls: LiveCalls): ChatViewModel {
+        val (vm, _) = viewModel(calls = calls, readState = { request ->
+            when (request.url.encodedPath) {
+                "/api/audio/voice-live/status" -> respond("""{"ok":true,"mode":"gpt-live","available":true,"model":"gpt-live-1","voice":"marin"}""", HttpStatusCode.OK, json)
+                "/api/audio/voice-live/session" -> respond("""{"ok":true,"session":{"id":"live-1"},"transport":{"type":"webrtc","sdp":"answer"}}""", HttpStatusCode.OK, json)
+                else -> null
+            }
+        }) { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "prompt.submit" -> """{"status":"streaming"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        dispatcher.scheduler.runCurrent()
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        dispatcher.scheduler.runCurrent()
+        vm.startVoiceChat()
+        dispatcher.scheduler.runCurrent()
+        return vm
+    }
+
+    internal fun flush() = dispatcher.scheduler.runCurrent()
 
     private fun viewModel(drafts: DraftStore = DraftStore(InMemoryKeyValueStore()), fileReads: MutableList<Pair<String, String?>>? = null,
         seenStore: SeenStore? = null,
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
+        calls: LiveCalls? = null,
         hideKeyboardAfterSend: Boolean = true,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
@@ -496,9 +523,9 @@ class ChatViewModelTest {
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
             SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend, hideKeyboardAfterSend = hideKeyboardAfterSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
-            NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
+            NoRecorder, NoPlayer, scope, BotsApi(connection), calls ?: LiveCalls { null },
             object : VoiceKeepAlive {
-                override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false
+                override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = calls != null
                 override fun release() = Unit
             },
             NoDeviceDictation,
