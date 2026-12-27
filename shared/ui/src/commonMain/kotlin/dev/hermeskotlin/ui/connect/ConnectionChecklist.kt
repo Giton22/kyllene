@@ -3,6 +3,7 @@ package dev.hermeskotlin.ui.connect
 import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.components.clientCertificatesAvailable
 import dev.hermeskotlin.ui.CopyableOnDesktop
+import dev.hermeskotlin.ui.settings.AddressAnswer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +31,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.composables.icons.lucide.Check
@@ -63,6 +66,8 @@ import dev.hermeskotlin.designsystem.success
 import dev.hermeskotlin.designsystem.text
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
+import dev.hermeskotlin.designsystem.caption
+import dev.hermeskotlin.designsystem.code
 import dev.hermeskotlin.designsystem.typography
 
 /**
@@ -74,11 +79,17 @@ internal fun ConnectionChecklist(
     results: Map<CheckStage, StageResult>,
     running: Boolean,
     modifier: Modifier = Modifier,
+    /** What each of the gateway's addresses answered on its own, before the stages: home first. */
+    addresses: List<AddressAnswer> = emptyList(),
     pendingNote: @Composable (CheckStage) -> String = { stringResource(Res.string.check_not_checked_yet) },
 ) {
     val current = if (running) CheckStage.entries.firstOrNull { it !in results } else null
     val stages = CheckStage.entries
     Column(modifier.fillMaxWidth()) {
+        if (addresses.isNotEmpty()) {
+            addresses.forEach { answer -> AddressRow(answer, home = answer.address == addresses.first().address && addresses.size > 1) }
+            Spacer(Modifier.height(10.dp))
+        }
         stages.forEachIndexed { index, stage ->
             StageRow(
                 stageTitle(stage),
@@ -90,6 +101,39 @@ internal fun ConnectionChecklist(
                 last = index == stages.lastIndex,
             )
         }
+    }
+}
+
+/**
+ * One of the gateway's addresses and what a plain probe of it said, in the same words a stage uses: it answers, it
+ * answers but is not a dashboard, it is blocked, it wants a certificate, or nothing answered. Shown above the
+ * stages so the address to fix is named before the check walks them.
+ */
+@Composable
+private fun AddressRow(answer: AddressAnswer, home: Boolean) {
+    val result = answer.result
+    val detail = when (result) {
+        is StageResult.Passed -> checkNoteText(result.detail)
+        is StageResult.Failed -> checkNoteText(result.problem)
+        is StageResult.Skipped -> checkNoteText(result.reason)
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(if (home) Res.string.gateways_via_home else Res.string.gateways_via_public),
+                style = Theme[typography][caption].copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                color = Theme[colors][if (home) accentText else textTertiary],
+            )
+            Text(
+                answer.address.substringAfter("://").trimEnd('/'),
+                style = Theme[typography][code].copy(fontSize = 11.5.sp),
+                color = Theme[colors][textSecondary],
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        CopyableOnDesktop { Text(detail, style = Theme[typography][bodySmall], color = Theme[colors][textSecondary]) }
+        (result as? StageResult.Failed)?.let { FixHint(checkNoteText(it.fix)) }
     }
 }
 

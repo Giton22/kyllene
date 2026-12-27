@@ -248,6 +248,12 @@
     <string name="gateways_same_machine_detail">Ha a(z) „%1$s” nem válaszol, a Kyllene átvált egy másik, ugyanehhez a géphez mentett címre.</string>
     <string name="gateways_same_machine_none">Egyik sem</string>
     <string name="gateways_same_machine_as">Ugyanaz a gép, mint %1$s</string>
+    <string name="gateways_home_address">Cím otthon</string>
+    <string name="gateways_home_address_title">Cím otthon</string>
+    <string name="gateways_home_address_detail">Az a cím, amelyen a(z) „%1$s” a saját hálózatán elérhető, például egy LAN- vagy Tailnet-név. A beszélgetések, profilok és a bejelentkezés ugyanazok maradnak.</string>
+    <string name="gateways_connected_at">Kapcsolódva ezen: %1$s</string>
+    <string name="gateways_via_home">otthoni cím</string>
+    <string name="gateways_via_public">nyilvános cím</string>
     <string name="gateways_failed_over">%1$s nem volt elérhető. Átváltva erre: %2$s.</string>
 
     <string name="connect_welcome">Üdv a Kyllene-ben</string>

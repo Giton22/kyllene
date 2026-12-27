@@ -248,6 +248,12 @@
     <string name="gateways_same_machine_detail">Cuando “%1$s” deje de responder, Kyllene pasará a otra dirección guardada para la misma máquina.</string>
     <string name="gateways_same_machine_none">Ninguna</string>
     <string name="gateways_same_machine_as">Misma máquina que %1$s</string>
+    <string name="gateways_home_address">Dirección en casa</string>
+    <string name="gateways_home_address_title">Dirección en casa</string>
+    <string name="gateways_home_address_detail">La dirección por la que se llega a «%1$s» en su propia red, como un nombre de LAN o de Tailnet. Sus chats, perfiles e inicio de sesión no cambian.</string>
+    <string name="gateways_connected_at">Conectado por %1$s</string>
+    <string name="gateways_via_home">dirección en casa</string>
+    <string name="gateways_via_public">dirección pública</string>
     <string name="gateways_failed_over">No se pudo llegar a %1$s. Se cambió a %2$s.</string>
 
     <string name="connect_welcome">Te damos la bienvenida a Kyllene</string>

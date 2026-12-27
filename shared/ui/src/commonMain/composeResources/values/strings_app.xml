@@ -254,6 +254,12 @@
     <string name="gateways_same_machine_detail">When “%1$s” stops answering, Kyllene moves to another address saved for the same machine.</string>
     <string name="gateways_same_machine_none">None</string>
     <string name="gateways_same_machine_as">Same machine as %1$s</string>
+    <string name="gateways_home_address">Address at home</string>
+    <string name="gateways_home_address_title">Address at home</string>
+    <string name="gateways_home_address_detail">The address “%1$s” is reached at on its own network, such as a LAN or Tailnet name. Its chats, profiles and sign-in stay the same.</string>
+    <string name="gateways_connected_at">Connected at %1$s</string>
+    <string name="gateways_via_home">home address</string>
+    <string name="gateways_via_public">public address</string>
     <string name="gateways_failed_over">Couldn’t reach %1$s. Switched to %2$s.</string>
 
     <string name="connect_welcome">Welcome to Kyllene</string>
