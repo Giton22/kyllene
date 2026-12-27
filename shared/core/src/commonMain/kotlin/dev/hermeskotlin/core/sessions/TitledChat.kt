@@ -41,6 +41,7 @@ internal suspend fun JsonRpcClient.createTitledChat(
             if (!authority || reuse) put("title", title)
             options()
             put("source", CLIENT_SOURCE)
+            put("client", clientLabel.toJson())
             put("cols", TERMINAL_COLUMNS)
         },
     ) as? JsonObject ?: throw RpcException(0, "Empty session.create reply")
