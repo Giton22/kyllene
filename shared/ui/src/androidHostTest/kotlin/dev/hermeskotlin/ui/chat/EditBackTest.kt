@@ -2,10 +2,21 @@ package dev.hermeskotlin.ui.chat
 
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelStore
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.auth.AuthApi
@@ -15,6 +26,8 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.LastChatStore
+import dev.hermeskotlin.core.chat.OutgoingAttachment
+import dev.hermeskotlin.core.chat.SessionRefusal
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.SavedGateway
@@ -73,7 +86,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** On a phone, Back while editing a sent prompt leaves the edit, before the chat list behind the chat takes it (#560). */
+/** Chat composer actions that need the real Android screen, including the refusal banner and Back (#560). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
 class EditBackTest {
@@ -82,6 +95,100 @@ class EditBackTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val gateway = SavedGateway("https://fixture.example")
     private lateinit var viewModel: ChatViewModel
+
+    private lateinit var host: ChatHost
+    private lateinit var focusManager: FocusManager
+    private val socket = FixtureSocket()
+    private var hides = 0
+    private val keyboard = object : SoftwareKeyboardController {
+        override fun show() = Unit
+        override fun hide() { hides++ }
+    }
+
+    @Test
+    fun sendAgainHidesOnlyAfterAcceptance() = retry(expectedHides = 1)
+
+    @Test
+    fun sendAgainRespectsOff() = retry(enabled = false)
+
+    @Test
+    fun sendAgainCanBeRefusedAgain() = retry(refused = true)
+
+    @Test
+    fun sendAgainLeavesNewTextAlone() = retry {
+        viewModel.composer.edit { append("next") }
+    }
+
+    @Test
+    fun sendAgainLeavesNewFilesAlone() = retry {
+        viewModel.addAttachments(listOf(OutgoingAttachment("file", "next.txt", "text/plain", byteArrayOf(1))))
+    }
+
+    @Test
+    fun sendAgainLeavesNewCommentsAlone() = retry {
+        viewModel.addComment(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Hi"), 0, 0, 0, 2))
+    }
+
+    @Test
+    fun sendAgainLeavesAnotherChatAlone() = retry {
+        val original = host.session.value
+        viewModel.open(ChatTarget(gateway, "other", "Other"))
+        assertFalse(original === host.session.value)
+    }
+
+    @Test
+    fun sendAgainLeavesAnUnfocusedComposerAlone() = retry {
+        focusManager.clearFocus()
+    }
+
+    @Test
+    fun ordinarySendStillHidesOnlyAfterAcceptance() {
+        showChat {}
+        composeRule.onNode(hasSetTextAction()).performClick().performTextInput("ordinary")
+        composeRule.onNodeWithContentDescription("Send").performClick()
+        composeRule.waitUntil(5_000) { socket.pending != null }
+        assertEquals(0, hides)
+        socket.answer(refused = false)
+        composeRule.waitUntil(5_000) { viewModel.state.value.running }
+        composeRule.waitForIdle()
+        assertEquals(1, hides)
+    }
+
+    private fun retry(
+        enabled: Boolean = true,
+        refused: Boolean = false,
+        expectedHides: Int = 0,
+        beforeAnswer: () -> Unit = {},
+    ) {
+        showChat(enabled) {}
+        val field = composeRule.onNode(hasSetTextAction())
+        field.performClick().performTextInput("retry me")
+        composeRule.onNodeWithContentDescription("Send").performClick()
+        composeRule.waitUntil(5_000) { socket.pending != null }
+        socket.answer(refused = true)
+        composeRule.waitUntil(5_000) { viewModel.state.value.refused == SessionRefusal.TooManyChats }
+        field.assertIsFocused()
+        assertEquals("retry me", viewModel.composer.text.toString())
+        assertEquals(0, hides)
+        composeRule.onNodeWithText("Send again").performClick()
+        composeRule.waitUntil(5_000) { socket.pending != null }
+        field.assertIsFocused()
+        assertEquals("", viewModel.composer.text.toString())
+        assertEquals(0, hides)
+        val sending = assertNotNull(host.session.value)
+        assertNull(sending.state.value.refused)
+        composeRule.runOnIdle(beforeAnswer)
+        composeRule.waitForIdle()
+        val before = hides
+        socket.answer(refused)
+        composeRule.waitUntil(5_000) {
+            val state = sending.state.value
+            if (refused) state.refused == SessionRefusal.TooManyChats else state.running
+        }
+        composeRule.waitForIdle()
+        assertEquals(expectedHides, hides - before)
+        if (refused) assertEquals("retry me", viewModel.composer.text.toString())
+    }
 
     @get:Rule
     val rules: TestRule = RuleChain.outerRule(TestRule { base, _ ->
@@ -132,7 +239,7 @@ class EditBackTest {
     }
 
     /** The chat, with [behind] composed before it as Home's chat-list Back is. */
-    private fun showChat(behind: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun showChat(enabled: Boolean = true, behind: @androidx.compose.runtime.Composable () -> Unit) {
         val store = InMemoryKeyValueStore()
         val cookies = PersistentCookiesStorage(store)
         val client = createHttpClient(MockEngine { request ->
@@ -145,10 +252,11 @@ class EditBackTest {
             }
             respond(body, headers = headersOf(HttpHeaders.ContentType, "application/json"))
         }, cookies)
-        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> FixtureSocket() }, scope)
+        val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, scope)
         val sessions = SessionsApi(client)
-        val host = ChatHost(connection, sessions, scope)
+        host = ChatHost(connection, sessions, scope)
         val settings = SettingsStore(store, scope)
+        if (!enabled) settings.update { it.copy(hideKeyboardAfterSend = false) }
         startKoin {
             modules(module {
                 single { settings }
@@ -182,7 +290,10 @@ class EditBackTest {
         composeRule.setContent {
             HermesTheme(ColorScheme.Light) {
                 behind()
-                ChatScreen(target, {}, {}, null, { _, _ -> }, {}, viewModel)
+                focusManager = LocalFocusManager.current
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    ChatScreen(target, {}, {}, null, { _, _ -> }, {}, viewModel)
+                }
             }
         }
         composeRule.waitUntil(5_000) {
@@ -196,10 +307,27 @@ class EditBackTest {
         }
         override val incoming = inbound.receiveAsFlow()
 
+        @Volatile var pending: String? = null
+
+        fun answer(refused: Boolean) {
+            val id = checkNotNull(pending)
+            pending = null
+            val body = if (refused) {
+                """"error":{"code":4090,"message":"busy","data":{"reason":"MAX_CONCURRENT_SESSIONS"}}"""
+            } else {
+                """"result":{"status":"started"}"""
+            }
+            inbound.trySend("""{"jsonrpc":"2.0","id":$id,$body}""").getOrThrow()
+        }
+
         override suspend fun send(text: String) {
             val call = Json.parseToJsonElement(text).jsonObject
             val method = call["method"]?.jsonPrimitive?.content ?: return
             val id = call["id"] ?: return
+            if (method == "prompt.submit") {
+                pending = id.toString()
+                return
+            }
             val result = when (method) {
                 "session.resume" -> """{"session_id":"runtime","running":false,"info":{"model":"fixture-model"}}"""
                 else -> "{}"

@@ -13,6 +13,7 @@ import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.ReleaseFocusWhenKeyboardPutAway
+import dev.hermeskotlin.ui.hideKeyboardOnSend
 import dev.hermeskotlin.ui.enterSends
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutHandler
@@ -1918,6 +1919,10 @@ private fun ColumnScope.Dock(
     }
     state.error?.let { Banner(it, actionLabel = null, onAction = actions::dismissError) }
     state.notices.forEach { notice -> key(notice.key) { NoticeBanner(notice, actions::dismissNotice) } }
+    // Send again submits the same composer. Keep the callback scoped to its presence in the dock.
+    val hideKeyboard = if (composerShown) {
+        hideKeyboardOnSend { composerFold.typing && actions.composer.text.isEmpty() }
+    } else ({})
     // Turned away, not failed: the prompt is back in the composer, ready to go again. Once the composer is
     // emptied there's nothing to send, so the banner can only be closed.
     state.refused?.let { refused ->
@@ -1925,7 +1930,7 @@ private fun ColumnScope.Dock(
         Banner(
             "${refused.title}. ${refused.detail}",
             actionLabel = stringResource(Res.string.chat_send_again).takeIf { canResend },
-            onAction = { if (canResend) actions.send(null) else actions.dismissError() },
+            onAction = { if (canResend) actions.send(hideKeyboard = hideKeyboard) else actions.dismissError() },
             icon = if (refused == SessionRefusal.OpenElsewhere) Lucide.MonitorSmartphone else Lucide.Hourglass,
         )
     }
@@ -2064,6 +2069,7 @@ private fun ColumnScope.Dock(
                 onCommentFocused = onCommentFocused,
                 focus = composerFocus,
                 fold = composerFold,
+                hideKeyboard = hideKeyboard,
                 onShrink = onComposerShrink,
                 onOpenModels = onOpenModels,
                 onAttach = onAttach,
@@ -4972,6 +4978,7 @@ private fun Composer(
     focus: FocusRequester,
     /** How near the end the reader is, which folds the composer to one line away from it. */
     fold: ComposerFold,
+    hideKeyboard: () -> Unit,
     /** How many px shorter than open the composer stands right now. */
     onShrink: (Int) -> Unit,
     onOpenModels: () -> Unit,
@@ -5045,13 +5052,13 @@ private fun Composer(
                                 } else {
                                     Modifier.onPreviewKeyEvent { event ->
                                         onKey(event) ||
-                                            onComposerKey(composerKey(event) ?: return@onPreviewKeyEvent false, actions, state, recall, connected, editing, attachments, comments)
+                                            onComposerKey(composerKey(event) ?: return@onPreviewKeyEvent false, actions, state, recall, connected, editing, attachments, comments, hideKeyboard)
                                     }
                                 },
                             ),
                         maxHeightInLines = if (isDesktop) 14 else 8,
                         onSend = {
-                            onComposerKey(ComposerKey.Send, actions, state, recall, connected, editing, attachments, comments)
+                            onComposerKey(ComposerKey.Send, actions, state, recall, connected, editing, attachments, comments, hideKeyboard)
                         },
                         placeholder = {
                             Text(
@@ -5114,14 +5121,14 @@ private fun Composer(
                                     mode = runningMode,
                                     attachments = attachments.isNotEmpty(),
                                     enabled = connected,
-                                    onSend = actions::send,
+                                    onSend = { actions.send(it, hideKeyboard) },
                                 )
                             }
                         } else {
                             // While a task runs this only waits: nothing typed yet, or an edit, which goes once it ends.
                             // A queued prompt's edit goes at once: it changes the prompt where it waits.
                             Snug {
-                                SendButton(SendIcon.Send, onClick = { actions.send() }, enabled = connected && hasText && (!state.running || editingQueued))
+                                SendButton(SendIcon.Send, onClick = { actions.send(hideKeyboard = hideKeyboard) }, enabled = connected && hasText && (!state.running || editingQueued))
                             }
                         }
                     }
@@ -5189,6 +5196,7 @@ private fun onComposerKey(
     editing: Boolean,
     attachments: List<OutgoingAttachment>,
     comments: List<PendingComment>,
+    hideKeyboard: () -> Unit,
 ): Boolean {
     val text = actions.composer.text.toString()
     val prompts = { state.messages.filterIsInstance<ChatMessage.User>().filterNot { it.hidden }.map { it.text }.filter { it.isNotBlank() } }
@@ -5198,7 +5206,7 @@ private fun onComposerKey(
             // An edit goes once the reply finishes, as the disabled Send says.
             if (!sendable || !connected || (state.running && editing)) return true
             val command = attachments.isEmpty() && SlashCommand.parse(text.trim()) != null
-            actions.send(if (key == ComposerKey.Queue && state.running && !command) RunningSend.Queue else null)
+            actions.send(if (key == ComposerKey.Queue && state.running && !command) RunningSend.Queue else null, hideKeyboard)
             recall.reset()
         }
         ComposerKey.Older -> actions.composer.setTextAndPlaceCursorAtEnd(recall.older(text, prompts()) ?: return false)

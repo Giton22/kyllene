@@ -87,6 +87,7 @@
     <string name="settings_sidebar_pages_each">Pages</string>
     <string name="settings_sidebar_pages_off">Masquées.</string>
     <string name="settings_sidebar_pages_all">Toutes affichées.</string>
+    <string name="settings_hide_keyboard_after_send">Masquer le clavier après l’envoi</string>
     <string name="settings_running_send">Pendant une réponse, Envoyer…</string>
     <string name="settings_running_send_detail">%1$s. Maintenez Envoyer pour choisir autrement pour un message.</string>
     <string name="running_send_steer">L’ajoute à la réponse en cours</string>
