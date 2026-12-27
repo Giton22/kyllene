@@ -576,8 +576,8 @@ internal class ClarifyDraft(questions: List<ClarifyQuestion>) {
 }
 
 private class ReviewDraft(round: ReviewRound) {
-    val decisions = mutableStateListOf<ReviewRound.Decision?>().apply { repeat(round.items.size) { add(null) } }
-    val notes = round.items.map { TextFieldState() }
+    val decisions = mutableStateListOf<ReviewRound.Decision?>().apply { addAll(round.draft.decisions) }
+    val notes = round.draft.notes.map { TextFieldState(initialText = it) }
 }
 
 @Composable
@@ -633,7 +633,9 @@ private fun ReviewContent(
         )
     }
     val notes = draft.notes.map { it.text.toString() }
-    val feedback = round.feedback(draft.decisions, notes)
+    val decisions = draft.decisions.toList()
+    SideEffect { round.draft = ReviewRound.Draft(decisions, notes) }
+    val feedback = round.feedback(decisions, notes)
     if (notes.any { it.length > 500 } || (feedback == null && draft.decisions.none { it == null })) {
         Text(stringResource(Res.string.chat_review_limit), color = Theme[colors][textColor])
     }

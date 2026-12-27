@@ -70,6 +70,27 @@ class ClarifyChoiceTest {
     }
 
     @Test
+    fun remountKeepsOnlyTheSameRequestsDraft() = runComposeUiTest {
+        val first = InputRequest.Clarify("srq-p1", listOf(ClarifyQuestion(null, "[Review v1] Draft\n1. Map")))
+        val current = mutableStateOf<InputRequest.Clarify?>(first)
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                current.value?.let { InputRequestPanel(listOf(it), connected = true, onAnswer = { _, _ -> }) }
+            }
+        }
+        onNodeWithContentDescription("Map, Change").performClick()
+        onAllNodes(hasSetTextAction())[0].performTextInput("North")
+        runOnIdle { current.value = null }
+        runOnIdle { current.value = first }
+        onNodeWithContentDescription("Map, Change").assertIsSelected()
+        onNodeWithText("North").assertExists()
+        runOnIdle { current.value = null }
+        runOnIdle { current.value = InputRequest.Clarify(first.id, first.questions) }
+        onNodeWithContentDescription("Map, Change").assertIsNotSelected()
+        onNodeWithText("North").assertDoesNotExist()
+    }
+
+    @Test
     fun choicesExposeTheirStateBeforeSending() = runComposeUiTest {
         val questions = listOf(
             ClarifyQuestion("fruit", "Fruit?", listOf("Apples", "Pears"), multiSelect = true),

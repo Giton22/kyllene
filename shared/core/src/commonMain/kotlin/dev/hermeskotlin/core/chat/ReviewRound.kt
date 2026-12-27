@@ -9,6 +9,10 @@ class ReviewRound private constructor(val title: String, val items: List<String>
     enum class Decision { Approve, Change, Skip }
     enum class Status { Open, Sending, Unknown, Closed }
 
+    // Keep edits in memory across layout changes, never in saved state keyed by a reusable prompt id.
+    data class Draft(val decisions: List<Decision?>, val notes: List<String>)
+    var draft = Draft(items.map { null }, items.map { "" })
+
     private val submission = MutableStateFlow(Status.Open)
     val status = submission.asStateFlow()
     internal fun claim() = submission.compareAndSet(Status.Open, Status.Sending)
