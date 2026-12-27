@@ -279,7 +279,7 @@ internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
 private fun liveToolPreview(tool: ToolActivity, detail: String): String {
     if (tool.risk != null) return stringResource(Res.string.chat_tool_risk)
     return sequenceOf(tool.summary, tool.output, tool.diff)
-        .mapNotNull { it?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
+        .mapNotNull { it?.let(::stripAnsiEscapes)?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
         .firstOrNull { it != detail }
         ?: stringResource(when {
             tool.failed -> Res.string.chat_tool_failed

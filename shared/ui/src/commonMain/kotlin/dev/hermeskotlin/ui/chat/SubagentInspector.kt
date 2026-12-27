@@ -96,6 +96,8 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -210,6 +212,7 @@ internal fun SubagentInspector(
     onDismiss: () -> Unit,
     desktop: Boolean,
     modifier: Modifier,
+    idle: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = if (desktop) {
@@ -248,7 +251,7 @@ internal fun SubagentInspector(
                 )
             }
         }
-        SubagentDetail(task, runtimeId, load, Modifier.weight(1f))
+        SubagentDetail(task, runtimeId, load, Modifier.weight(1f), idle)
     }
     if (desktop) LaunchedEffect(Unit) { focus.requestFocus() }
 }
@@ -360,6 +363,7 @@ private fun SubagentDetail(
     runtimeId: String?,
     load: suspend (String, String?) -> SubagentTranscriptRead?,
     modifier: Modifier,
+    idle: StateFlow<Boolean>,
 ) {
     val id = task.transcriptId
     val fetch by rememberUpdatedState(load)
@@ -369,9 +373,9 @@ private fun SubagentDetail(
     var rows by remember(id, runtimeId) { mutableStateOf(emptyList<SessionMessage>()) }
     var loading by remember(id, runtimeId) { mutableStateOf(id != null && runtimeId != null) }
     var available by remember(id, runtimeId) { mutableStateOf(false) }
-    LaunchedEffect(id, runtimeId) {
+    LaunchedEffect(id, runtimeId, idle) {
         if (id == null || runtimeId == null) return@LaunchedEffect
-        pollSubagentTranscript(load = { fetch(id, it) }, isChildLive = { childLive }) { ready, updated ->
+        pollSubagentTranscript(load = { fetch(id, it) }, isChildLive = { childLive }, idle = idle) { ready, updated ->
             if (rows.isNotEmpty() && updated != rows && !list.canScrollForward && !list.isScrollInProgress) {
                 followTail++
             }

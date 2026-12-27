@@ -59,6 +59,18 @@ data class SessionSummary(
 
     /** Latest activity in epoch seconds, falling back to when the session started. */
     val activityAt: Double? get() = lastActive ?: startedAt
+
+    /**
+     * Whether this row is an empty, untitled placeholder (zero messages, no title or preview, unpinned,
+     * and not a compressed lineage). Used to guard Recent against stale cached rows saved before
+     * `min_messages=1` was requested.
+     */
+    val isEmptyUntitled: Boolean
+        get() = !pinned &&
+            messageCount == 0 &&
+            title.isNullOrBlank() &&
+            preview.isNullOrBlank() &&
+            lineageIds.orEmpty().size <= 1
 }
 
 /**
@@ -120,15 +132,17 @@ fun isExternalSource(source: String?): Boolean {
 
 /**
  * The list views. Like Hermes Desktop, Recent leaves out machine-originated runs (cron, oneshot,
- * subagent, etc.) which would otherwise push real conversations off the first page. They stay
- * reachable through search, and cron runs also through their job (`CronApi.runs`).
+ * subagent, etc.) and empty sessions (0 messages) which would otherwise push real conversations
+ * off the first page. They stay reachable through search, the archive, and cron runs also through
+ * their job (`CronApi.runs`).
  */
 enum class SessionListFilter(
     val archived: ArchiveFilter,
     val source: String? = null,
     val excludeSources: List<String> = emptyList(),
+    val minMessages: Int = 0,
 ) {
-    Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES),
+    Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES, minMessages = 1),
     Archived(ArchiveFilter.Only),
 }
 

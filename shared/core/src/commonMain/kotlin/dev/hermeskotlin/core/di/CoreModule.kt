@@ -152,7 +152,7 @@ val coreModule = module {
     single { SlashApi(get()) }
     single { PetApi(get()) }
     single { BotsApi(get()) }
-    single { ProjectsApi(get()) }
+    single { ProjectsApi(get(), get()) }
     single { ThreadsApi(get()) }
     single { VaultApi(get()) }
     single {

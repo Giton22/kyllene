@@ -2401,6 +2401,46 @@ class ChatSessionTest {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
+    fun aSteerWhoseRowIsOlderThanTheNewestPageStillFindsIt() = runTest {
+        // 600 rows loaded, the steer's row lands at 601, and the rest of the turn takes 900: the newest page
+        // (HISTORY_PAGE rows) no longer holds the steer's row.
+        var total = 600
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            2 -> """{"id":2,"role":"assistant","content":"Hi! What next?"}"""
+            601 -> """{"id":601,"role":"user","display_kind":"steer","content":"use tabs"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":false}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val end = (total - offset).coerceIn(0, total)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"Working"}"""))
+        chat.state.first { s -> s.messages.any { it is ChatMessage.Assistant && it.text == "Working" } }
+        assertEquals(SendOutcome.Sent, chat.steer("use tabs"))
+        total = 900
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
+        assertEquals(601L, users.single { it.text == "use tabs" }.rowId)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
     fun aQueuedImageHandsOffToHistoryWithoutSubmissionMetadata() = runTest {
         val (chat, transport) = authorityChat(
             backgroundScope,
@@ -4995,6 +5035,40 @@ class ChatSessionTest {
         val done = chat.state.first { s -> s.messages.none { it is ChatMessage.Command && it.running } }.messages
         assertEquals("Finished while away.", (done[3] as ChatMessage.Command).output)
         assertEquals("Earlier answer", (done[4] as ChatMessage.Command).output)
+    }
+
+    @Test
+    fun backgroundTaskPollPausesWhileIdleAndChecksImmediatelyOnReturn() = runTest {
+        val (connection, _) = setup(backgroundScope, mapOf(
+            "session.resume" to """{"session_id":"rt1","running":false,"info":{}}""",
+            "prompt.background" to """{"task_id":"bg_idle"}""",
+        ))
+        storedSessions["bg_idle"] = """{"session_id":"bg_idle","messages":[]}"""
+        var bgPolls = 0
+        val baseHttp = gateway.http
+        gateway.http = { request ->
+            if (request.url.encodedPath == "/api/sessions/bg_idle/messages") bgPolls++
+            baseHttp(request)
+        }
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.historyLoaded && it.runtimeSessionId == "rt1" }
+
+        chat.runInBackground("long job")
+        connection.setIdle(true)
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(0, bgPolls)
+
+        // The task finishes while idle: returning from idle checks immediately without waiting 15 s.
+        storedSessions["bg_idle"] = """{"session_id":"bg_idle","messages":[{"id":1,"role":"assistant","content":"Done while idle."}]}"""
+        connection.setIdle(false)
+        runCurrent()
+        val card = chat.state.first { s ->
+            s.messages.filterIsInstance<ChatMessage.Command>().any { it.taskId == "bg_idle" && !it.running }
+        }.messages.filterIsInstance<ChatMessage.Command>().single { it.taskId == "bg_idle" }
+        assertEquals("Done while idle.", card.output)
+        assertEquals(1, bgPolls)
     }
 
     @Test

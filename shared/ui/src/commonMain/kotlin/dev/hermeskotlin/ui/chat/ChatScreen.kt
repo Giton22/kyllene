@@ -46,6 +46,7 @@ import dev.hermeskotlin.core.phone.AgentScreens
 import dev.hermeskotlin.core.phone.desktopAgentScreenChat
 import dev.hermeskotlin.core.phone.gatewayAgentScreenChat
 import dev.hermeskotlin.core.bots.MentionQuery
+import dev.hermeskotlin.core.chat.ReplyMedia
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.chat.PathRefKind
 import dev.hermeskotlin.core.chat.PathRefQuery
@@ -447,6 +448,8 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.produceState
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.koin.compose.viewmodel.koinViewModel
@@ -827,6 +830,7 @@ fun ChatScreen(
         loadSubagentTranscript = { id, cursor ->
             if (ownsTranscript) viewModel.loadSubagentTranscript(target, id, cursor) else null
         },
+        connectionIdle = viewModel.connectionIdle,
         onCardAnswer = onCardAnswer,
         widgetFiles = transcript.widgetFiles,
         editing = editing,
@@ -943,8 +947,21 @@ fun ChatScreen(
         load = { viewModel.previewFile(it, target) },
         download = { viewModel.downloadFile(it, target) },
     )
+    val viewerMediaCache = remember(viewModel) {
+        object : MediaCache {
+            override fun cached(source: String, scope: String?) = viewModel.cachedMedia(source, scope)
+            override suspend fun load(source: String, scope: String?) = viewModel.loadMedia(source, scope)
+            override suspend fun download(source: String) = viewModel.downloadMedia(source)
+        }
+    }
+    val viewerMediaLoader = remember<suspend (String) -> ByteArray?>(viewModel) { { source -> viewModel.loadMedia(source) } }
+    val viewerCachedMedia = remember<(String) -> ByteArray?>(viewModel) { { source -> viewModel.cachedMedia(source) } }
     viewing?.let { image ->
-        CompositionLocalProvider(LocalMediaLoader provides viewModel::loadMedia) {
+        CompositionLocalProvider(
+            LocalMediaCache provides viewerMediaCache,
+            LocalMediaLoader provides viewerMediaLoader,
+            LocalCachedMedia provides viewerCachedMedia,
+        ) {
             ImageViewer(image, onDismiss = { viewing = null })
         }
     }
@@ -1072,6 +1089,7 @@ internal fun ChatView(
     threadOverlay: (@Composable () -> Unit)? = null,
     onOpenSubagentTranscript: () -> Unit = {},
     loadSubagentTranscript: suspend (String, String?) -> SubagentTranscriptRead? = { _, _ -> null },
+    connectionIdle: StateFlow<Boolean> = MutableStateFlow(false),
     onOpenToolDetails: () -> Unit = {},
     onDetailRailWidthChange: (Int?) -> Unit = {},
 ) {
@@ -1145,12 +1163,23 @@ internal fun ChatView(
         val selected = selectedSubagentKey ?: return@remember null
         selectedDelegationRow(state.messages, subagents, reply, selected)
     }
+    val mediaCache = remember(actions) {
+        object : MediaCache {
+            override fun cached(source: String, scope: String?) = actions.cachedMedia(source, scope)
+            override suspend fun load(source: String, scope: String?) = actions.loadMedia(source, scope)
+            override suspend fun download(source: String) = actions.downloadMedia(source)
+        }
+    }
+    val mediaLoader = remember<suspend (String) -> ByteArray?>(actions) { { source -> actions.loadMedia(source) } }
+    val cachedMedia = remember<(String) -> ByteArray?>(actions) { { source -> actions.cachedMedia(source) } }
     val subagentInspector: (@Composable () -> Unit)? = inspected?.let { row ->
         {
             key(conversationKey, selectedDelegationReply, selectedSubagentKey) {
                 CompositionLocalProvider(
                     LocalCommentHost provides commentHost,
-                    LocalMediaLoader provides actions::loadMedia,
+                    LocalMediaCache provides mediaCache,
+                    LocalMediaLoader provides mediaLoader,
+                    LocalCachedMedia provides cachedMedia,
                     LocalOpenImage provides onViewImage,
                     LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                 ) {
@@ -1162,6 +1191,7 @@ internal fun ChatView(
                         onDismiss = ::closeSubagents,
                         desktop = isDesktop,
                         modifier = Modifier.fillMaxSize(),
+                        idle = connectionIdle,
                     )
                 }
             }
@@ -1511,8 +1541,9 @@ internal fun ChatView(
                         val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
                             LocalGalleryViewport provides viewport,
-                            LocalMediaLoader provides actions::loadMedia,
-                            LocalCachedMedia provides actions::cachedMedia,
+                            LocalMediaCache provides mediaCache,
+                            LocalMediaLoader provides mediaLoader,
+                            LocalCachedMedia provides cachedMedia,
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
@@ -3415,7 +3446,7 @@ internal fun UserBubble(
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments)
+                            if (message.attachments.isNotEmpty()) SentAttachments(message.attachments, message.key)
                             when {
                                 review != null -> SentReviewContent(review, onBubble)
                                 // A mouse selects part of a prompt to copy, as it does a reply; a phone's long press is the menu's.
@@ -3756,6 +3787,70 @@ internal fun replyReveal(
 private val ToolActivity.eligiblePluginResult: PluginResultRef?
     get() = if (completed && risk == null && !failed && !earlier) pluginResult else null
 
+/**
+ * Tracks a reply's media cache scope so unrelated tool completions during streaming do not trigger
+ * repeated re-downloads, while same-turn re-deliveries and turn completion after tools still pick
+ * up overwritten gateway images. Once settled, the scope is deterministic for remount cache hits.
+ */
+internal class ReplyMediaScopeTracker(private val messageKey: String) {
+    private var liveTools = -1
+    private var liveMentions = 0
+
+    fun scopeFor(streaming: Boolean, hasGatewayImage: Boolean, mentions: Int, completedTools: Int): String {
+        val revision = if (!hasGatewayImage) {
+            0
+        } else if (streaming) {
+            if (liveTools < 0) {
+                liveTools = completedTools
+                liveMentions = mentions
+            } else if (mentions > liveMentions) {
+                liveMentions = mentions
+                if (completedTools > liveTools) liveTools = completedTools
+            }
+            liveTools
+        } else {
+            completedTools
+        }
+        return if (revision == 0) messageKey else "$messageKey#$revision"
+    }
+}
+
+private fun gatewayMediaDeliveryCount(text: String, media: List<ReplyMedia>): Int {
+    val sources = media.filter { it.isImage && it.onGateway && !it.generated }
+    if (sources.isEmpty()) return 0
+    return sources.sumOf { item ->
+        countSubstring(text, "MEDIA:${item.source}") + countMarkdownSource(text, item.source)
+    }
+}
+
+private fun countMarkdownSource(text: String, source: String): Int {
+    if (source.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(source)
+    while (index >= 0) {
+        var before = index - 1
+        if (before >= 0 && text[before] == '<') before--
+        while (before >= 0 && (text[before] == ' ' || text[before] == '\t')) before--
+        val after = index + source.length
+        val endOk = after < text.length &&
+            (text[after] == ')' || text[after] == '>' || text[after] == ' ' || text[after] == '\t')
+        if (before >= 1 && text[before] == '(' && text[before - 1] == ']' && endOk) count++
+        index = text.indexOf(source, after)
+    }
+    return count
+}
+
+private fun countSubstring(text: String, needle: String): Int {
+    if (needle.isEmpty()) return 0
+    var count = 0
+    var index = text.indexOf(needle)
+    while (index >= 0) {
+        count++
+        index = text.indexOf(needle, index + needle.length)
+    }
+    return count
+}
+
 @Composable
 private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: PluginResultRef) {
     if (ref in session.dismissed) return
@@ -3775,7 +3870,11 @@ private fun PluginResultView(session: ResultSession, tool: ToolActivity, ref: Pl
         }
         // Literal text cannot open a widget or ask the gateway for a file.
         if (snapshot.text.isNotBlank()) Text(snapshot.text, style = Theme[typography][bodySmall])
-        if (snapshot.media.isNotEmpty()) ReplyMediaList(snapshot.media, imageState = entry.gallery)
+        if (snapshot.media.isNotEmpty()) ReplyMediaList(
+            snapshot.media,
+            imageState = entry.gallery,
+            mediaScope = "${ref.tool}:${ref.id}:${snapshot.revision}",
+        )
     }
 }
 
@@ -3823,6 +3922,13 @@ internal fun AssistantReply(
     val generatedMedia = remember(generated) { generated.map { it.asMedia() } }
     val gallery = remember(generatedMedia, media) { replyGalleryImages(generatedMedia + media) }
     val imageState = remember(message.key) { ReplyImageGalleryState() }
+    val scopeTracker = remember(message.key) { ReplyMediaScopeTracker(message.key) }
+    val completedTools = message.tools.count { it.completed }
+    val hasGatewayImage = remember(media) { media.any { it.isImage && it.onGateway && !it.generated } }
+    val mediaMentions = remember(visibleText, hasGatewayImage, media) {
+        if (hasGatewayImage) gatewayMediaDeliveryCount(visibleText, media) else 0
+    }
+    val mediaScope = scopeTracker.scopeFor(message.streaming, hasGatewayImage, mediaMentions, completedTools)
     val reveal = imageState.reveal(gallery.isNotEmpty(), galleryAtEnd, onRevealFrame)
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
@@ -3901,7 +4007,10 @@ internal fun AssistantReply(
                 }
             }
         }
-        if (generatedMedia.isNotEmpty()) ReplyMediaList(generatedMedia, gallery, imageState = imageState, messageKey = message.key, reveal = reveal)
+        if (generatedMedia.isNotEmpty()) ReplyMediaList(
+            generatedMedia, gallery, imageState = imageState,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal,
+        )
         // Shown whatever the tool-activity setting: the work happens out of sight, in other agents.
         DelegationActivity(message.tools.filter { it.name == "delegate_task" }, message.key)
         // Messages to other bots, said whatever the tool-activity setting: they're part of the conversation.
@@ -3936,7 +4045,7 @@ internal fun AssistantReply(
         }
         if (media.isNotEmpty()) ReplyMediaList(
             media, gallery, showGallery = generatedMedia.isEmpty(), imageState = imageState,
-            messageKey = message.key, reveal = reveal, modifier = growth.followingMedia,
+            messageKey = message.key, mediaScope = mediaScope, reveal = reveal, modifier = growth.followingMedia,
         )
         when (message.outcome) {
             TurnOutcome.Error -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
