@@ -15,6 +15,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
 import dev.hermeskotlin.core.bots.BotsApi
@@ -1523,7 +1524,9 @@ class ChatViewModel(
         _attachments.value = emptyList()
         _comments.value = emptyList()
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
-        val running = sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(outgoing, attachments)
@@ -1538,6 +1541,38 @@ class ChatViewModel(
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
             if (outcome == SendOutcome.NotSent) returnDraft(chat, text, attachments, comments)
+        }
+    }
+
+    internal suspend fun refreshReplyThreads(owner: ChatTarget, retry: Boolean = false) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
+    }
+
+    internal suspend fun loadThreadRoot(owner: ChatTarget, root: Long) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.loadAllHistory(untilThread = root)
+    }
+
+    internal fun markThreadRead(owner: ChatTarget, root: Long, answer: Long) {
+        val chat = session.value ?: return
+        if (target?.sameChatAs(owner) == true && owner.bot != null) {
+            viewModelScope.launch { chat.markThreadRead(root, answer) }
+        }
+    }
+
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, steerKey: String?, onResult: (SendOutcome) -> Unit) {
+        val chat = session.value
+        if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
+            onResult(SendOutcome.NotSent)
+            return
+        }
+        viewModelScope.launch {
+            val current = chat.state.value
+            val outcome = if (steerKey != null && current.runningReplyThread() == (steerKey to root)) {
+                chat.steer(text, replyThreadRoot = root)
+            } else {
+                chat.submit(text, queue = current.running, replyThreadRoot = root)
+            }
+            onResult(outcome)
         }
     }
 
@@ -1568,7 +1603,9 @@ class ChatViewModel(
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
-        val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(text, emptyList())
@@ -1583,13 +1620,16 @@ class ChatViewModel(
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
         fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
         val state = chat.state.value
-        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+        val boundary = state.cardAnswerBoundary()
+        if (!ownsChat() || boundary != from.cardAnswerBoundary()) {
             return onResult(SendOutcome.NotSent)
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false, replyThreadRoot = boundary.thread)
+                else chat.submitCardAnswer(text, replyThreadRoot = boundary.thread)
+            onResult(outcome)
         }
     }
 
@@ -1787,6 +1827,10 @@ class ChatViewModel(
 
     override fun editMessage(key: String) {
         session.value?.takeBack(key)?.let(::giveBack)
+    }
+
+    override fun dismissUnconfirmedSend(key: String) {
+        session.value?.dismissUnconfirmedSend(key)
     }
 
     /**

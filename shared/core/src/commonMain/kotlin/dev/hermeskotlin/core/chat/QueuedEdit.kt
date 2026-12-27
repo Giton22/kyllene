@@ -36,7 +36,8 @@ fun ChatState.canEditQueued(key: String): Boolean {
     val prompt = messages.firstOrNull { it.key == key } as? ChatMessage.User ?: return false
     val admission = prompt.admissionId ?: return false
     // What it shows must be what went out: a prompt with files, or one shown as something else, isn't plain text.
-    return prompt.queued && !prompt.pending && prompt.check == null && prompt.sentText != null &&
+    // replace_queued cannot carry the thread context in api_text.
+    return prompt.replyThreadRoot == null && prompt.queued && !prompt.pending && prompt.check == null && prompt.sentText != null &&
         prompt.sentText == prompt.text && admission in replaceableAdmissions && admission !in replacingAdmissions
 }
 
@@ -104,7 +105,8 @@ internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
         val row = item as? JsonObject ?: return@mapNotNull null
         val id = row.replaceableId() ?: return@mapNotNull null
         val input = row.string("input_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        val text = row.string("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val wire = row.string("text")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val text = wire.withoutThreadContext()
         if (id in admissions || input in submissions || row.string("display_kind") == "hidden" ||
             row.boolean("automation") == true || row.boolean("steering") == true
         ) return@mapNotNull null
@@ -115,6 +117,7 @@ internal fun ChatState.restoreQueued(pending: JsonElement?): ChatState {
         ChatMessage.User(
             key, shown, queued = true, attachments = files, sentText = text.takeIf { files.isEmpty() },
             submissionId = input, admissionId = id,
+            queuedMainContext = wire.removeSuffix(text).takeIf { it.isNotEmpty() },
         )
     }
     return copy(messages = kept + restored)

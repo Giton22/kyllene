@@ -652,9 +652,18 @@
     <string name="chat_cmd_profile_already">Schon in %1$s.</string>
     <string name="chat_cmd_help_failed">Die Befehlsliste ließ sich nicht laden. Tippe /, um es erneut zu versuchen.</string>
     <string name="chat_cmd_help_group">Befehle</string>
+    <string name="chat_reply_button">Antworten</string>
     <string name="chat_usage_subscription_unavailable">Nicht verfügbar</string>
     <string name="chat_usage_subscription_limited">Konto eingeschränkt</string>
     <string name="chat_usage_subscription_percent">%1$s% verbleibend · %2$s% verbraucht</string>
     <string name="chat_usage_subscription_cached">Abonnementnutzung</string>
     <string name="chat_usage_subscription_account">Konto %1$s</string>
+    <string name="chat_reply_in_thread">Im Thread antworten</string>
+    <string name="chat_view_thread_button">Ansehen (%1$d)</string>
+    <string name="chat_view_reply_thread">Thread öffnen (%1$d)</string>
+    <string name="chat_reply_thread">Thread</string>
+    <string name="chat_reply_thread_sync_failed">Die Nachricht wurde gesendet. Synchronisiere den Thread erneut.</string>
+    <string name="chat_reply_thread_link_unconfirmed">Die Thread-Verknüpfung konnte nicht bestätigt werden. Die Antwort findest du im Bot-Chat.</string>
+    <string name="chat_threads_empty">Noch keine Threads. Antworte auf eine Nachricht, um einen zu starten.</string>
+    <string name="chat_threads_older">Ältere Threads laden</string>
 </resources>
