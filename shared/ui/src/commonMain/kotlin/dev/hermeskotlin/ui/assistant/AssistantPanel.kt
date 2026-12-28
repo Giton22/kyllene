@@ -177,7 +177,7 @@ fun AssistantPanel(
     }
     val density = LocalDensity.current
     val palette = AccentPalette.named(settings.accent)
-    hermesTheme(palette)(scheme) {
+    hermesTheme(palette, settings.fontFamily)(scheme) {
         CompositionLocalProvider(
             LocalAccentPalette provides palette,
             LocalAppSettings provides settings,

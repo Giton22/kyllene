@@ -96,6 +96,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Connect to `/api/ws` with subprotocols `hermes-gateway-v1` and `hermes-gateway-ticket.<t>`
 - [x] Newline-delimited JSON-RPC 2.0: requests, responses, notifications
 - [x] Wait for `gateway.ready`, then send `client.capabilities {server_requests: true}`
+- [x] Name the app to the gateway: `client.capabilities` and `session.create` carry `client {name, version?, kind?}` (`kyllene`, `mobile` on Android / `desktop` on the JVM app), so compatible gateways and plugins can identify the connection and the app that created a chat. Older gateways that reject the label get the request again without it
 - [x] Handle server→client requests (`srq-<n>`) and answer them with the matching id (approval, clarify, sudo, secret, `vault.unlock_prompt`, `vault.code`, `vault.save_login`)
 - [x] Methods the app can't show (`preview.*`, `terminal.read`, `window.read`, `tour`) get the `4404` decline when the gateway counts declines (`client.capabilities` → `declines_not_shown`), so Desktop can still answer them and the agent stops waiting once every client declined; never `-32601`, which would settle them for Desktop too
 - [x] `gateway.ping` keepalive every 15 s, 45 s inbound deadline
@@ -381,7 +382,7 @@ Agent tools that run on the phone: a gateway plugin registers them, Kyllene answ
 - [x] App lock (Settings → Privacy): fingerprint, face or screen lock on launch and after a minute away; content hidden in Recents
 - [ ] Tablet and foldable adaptive layout (list and detail side by side)
 - [ ] Home-screen widget and Quick Settings tile
-- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy"; signing out of a gateway forgets its chats
+- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy", and at once on opening a chat until the gateway answers; signing out of a gateway forgets its chats
 - [ ] Send prompts typed offline once the gateway is back (an outbox)
 - [ ] iOS app
 - [ ] Desktop (JVM) app

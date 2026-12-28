@@ -790,7 +790,8 @@ fun ChatScreen(
         titleFace = LocalBotFaces.current.let { faces ->
             faces.find(target.bot?.name)?.let { bot -> { BotAvatar(bot, faces.picture(bot), size = 22.dp) } }
         },
-        state = if (readPosition == null || !ownsTranscript) state.copy(historyLoaded = false) else state,
+        // Not held back for the read position: the saved copy shows at once, and the "New messages" line follows.
+        state = if (ownsTranscript) state else state.copy(historyLoaded = false),
         conversationKey = conversationKey,
         agentScreenChat = state.storedSessionId?.let {
             desktopAgentScreenChat(target.gateway.gatewayUrl.value, target.profile, it)
@@ -843,7 +844,10 @@ fun ChatScreen(
         widgetFiles = transcript.widgetFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
-        readUpTo = readPosition?.readUpTo?.takeIf { state.storedSessionId == target.storedSessionId },
+        // Until the gateway says how far it was read, the chat list's own idea of it.
+        readUpTo = (if (readPosition == null) target.readUpTo else readPosition.readUpTo)
+            ?.takeIf { state.storedSessionId == target.storedSessionId },
+        visit = readPosition?.visit ?: 0,
         onReadLatest = if (latestThread == null && readPosition != null && ownsTranscript && screenShown && connected && state.historyRead && !state.running) {
             { viewModel.readLatest(target, state) }
         } else null,
@@ -1077,6 +1081,8 @@ internal fun ChatView(
     editing: String? = null,
     /** How far this chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** Changes when the open chat is opened again at another position; [readUpTo] alone may only be a better answer. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
     onOpenSidebar: () -> Unit,
     onNewChat: (() -> Unit)?,
@@ -1128,7 +1134,7 @@ internal fun ChatView(
     }
     val composerFocus = remember { FocusRequester() }
     var focusComment by remember { mutableStateOf<Long?>(null) }
-    val composerShown = state.inputRequests.isEmpty() && voiceChat.phase == VoicePhase.Off
+    val composerShown = !state.needsAnswer && voiceChat.phase == VoicePhase.Off
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
@@ -1620,6 +1626,7 @@ internal fun ChatView(
                                     editing = editing,
                                     replaceable = state.replaceableAdmissions - state.replacingAdmissions,
                                     readUpTo = readUpTo,
+                                    visit = visit,
                                     onReadLatest = onReadLatest,
                                     reading = readAloud.key,
                                     readingPaused = readAloud.paused,
@@ -1770,7 +1777,7 @@ internal fun ChatView(
                     )
                 }
                 // The pet sits on the composer's top edge, over the conversation rather than in the dock's height.
-                if (sprite != null && LocalAppSettings.current.showPet && state.inputRequests.isEmpty()) {
+                if (sprite != null && LocalAppSettings.current.showPet && !state.needsAnswer) {
                     PetView(
                         sprite = sprite,
                         state = rememberPetState(state),
@@ -1998,7 +2005,15 @@ private fun ColumnScope.Dock(
         if (state.inputRequests.isNotEmpty()) {
             // The task's Stop is on the live task card above.
             InputRequestPanel(state.inputRequests, connected, onAnswer = actions::answer, onStop = null)
-        } else if (voiceChat.phase != VoicePhase.Off) {
+        } else if (!state.connectionRequest?.installs.isNullOrEmpty()) {
+            // Measure the composer first when a tall, read-only card shares a short screen.
+            Box(Modifier.weight(1f, fill = false)) {
+                key(actions, state.runtimeSessionId) {
+                    ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+                }
+            }
+        }
+        if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off) {
             // Full screen, the voice screen has these; the panel would only animate unseen beneath it.
             if (!voiceFull) {
                 VoicePanel(
@@ -2011,7 +2026,7 @@ private fun ColumnScope.Dock(
                     onSendNow = actions::sendVoiceNow,
                 )
             }
-        } else {
+        } else if (composerShown) {
             Column(Modifier.onSizeChanged { onReferenceListsHeight(it.height) }) {
                 AnimatedVisibility(visible = mentions.isNotEmpty() && suggestions.isEmpty() && !listsAway, enter = fadeIn(), exit = fadeOut()) {
                     var shown by remember { mutableStateOf(mentions) }
@@ -2152,11 +2167,16 @@ internal data class ChatStatusPick(val text: Words, val tone: StatusTone)
 internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): BarStatus =
     chatStatusPick(state, connected, connectionLabel, place).let { BarStatus(it.text.text(), it.tone) }
 
+private val ChatState.needsAnswer: Boolean
+    get() = inputRequests.isNotEmpty() || connectionRequest?.let { request ->
+        request.sending == null && request.installs.any { it.actionable }
+    } == true
+
 /** [chatStatus]'s choice. */
 internal fun chatStatusPick(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): ChatStatusPick = when {
     !connected -> ChatStatusPick(Words.Said(connectionLabel), StatusTone.Trouble)
     state.attachment is Attachment.Attaching -> ChatStatusPick(Words.Of(Res.string.chat_screen_opening), StatusTone.Busy)
-    state.inputRequests.isNotEmpty() -> ChatStatusPick(Words.Of(Res.string.chat_status_needs_answer), StatusTone.Waiting)
+    state.needsAnswer -> ChatStatusPick(Words.Of(Res.string.chat_status_needs_answer), StatusTone.Waiting)
     state.running -> {
         // Once every step is done the agent is wrapping up, not on a step.
         val plan = state.livePlan()
@@ -2506,6 +2526,8 @@ internal fun Messages(
     replaceable: Set<String> = emptySet(),
     /** How far the chat had been read when it was opened (epoch seconds); later messages are marked new. */
     readUpTo: Double? = null,
+    /** What the reader does holds for one visit, also when a better [readUpTo] arrives during it. */
+    visit: Any? = readUpTo,
     onReadLatest: (() -> Unit)? = null,
     /** A thread link can arrive after its answer is already on screen. */
     unreadAnswer: Long? = null,
@@ -2563,9 +2585,10 @@ internal fun Messages(
         if (!showPreviews) previews.clear()
         else if (previews.isNotEmpty()) previews.keys.retainAll(messages.mapTo(HashSet()) { it.key })
     }
-    var readerNavigated by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.readerNavigated ?: false) }
+    var readerNavigated by remember(visit) { mutableStateOf(saved?.visit == visit && saved?.readerNavigated == true) }
     // Once the user sends from here, what follows is their own conversation, not news to mark or jump to.
-    var unreadSettled by remember(readUpTo) { mutableStateOf(restored(sameCopy = false)?.unreadSettled ?: false) }
+    var sentThisVisit by remember(visit) { mutableStateOf(false) }
+    var unreadSettled by remember(readUpTo) { mutableStateOf(sentThisVisit || restored(sameCopy = false)?.unreadSettled ?: false) }
     // The opening jump is done; only then may reaching the end mark the chat read. A saved copy giving way to
     // current history looks for the unread line again, so it waits for that too.
     var positioned by remember(readUpTo, savedCopy) {
@@ -2592,7 +2615,7 @@ internal fun Messages(
         }
     }
     // The composer folds by how near the end the list stands; scrolling back up lets go of one opened by a tap.
-    DisposableEffect(listState, fold, readUpTo) {
+    DisposableEffect(listState, fold, visit) {
         fold.list = listState
         fold.onNavigate = { readerNavigated = true }
         onDispose {
@@ -2608,7 +2631,7 @@ internal fun Messages(
         if (nearTop && olderMessages && !loadingOlder) actions.loadOlder()
     }
     val readBackTravel = with(LocalDensity.current) { READ_BACK_TRAVEL.toPx() }
-    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel) { fold.heldOpen = false } }
+    val readBack = remember(readBackTravel, fold) { ReadBackDetector(readBackTravel, onScroll = { fold.onNavigate() }) { fold.heldOpen = false } }
     // A prompt just sent here is always shown, wherever the reader was. One sent elsewhere, or a stored one coming
     // in with history, only pulls a reader who hasn't moved.
     // The newest message when the list came back where the reader was: it isn't news, so it pulls no one.
@@ -2617,6 +2640,7 @@ internal fun Messages(
         // A fast submit can acknowledge the local prompt before the screen ever draws it pending.
         val sentHere = newest is ChatMessage.User && (newest.pending || newest.key.startsWith("local-"))
         if (sentHere) {
+            sentThisVisit = true
             unreadSettled = true
             positioned = true
         }
@@ -2657,6 +2681,7 @@ internal fun Messages(
             readUpTo = readUpTo,
             savedCopy = savedCopy,
             readerNavigated = readerNavigated,
+            visit = visit,
             unreadSettled = unreadSettled,
             positioned = positioned,
             unreadFrom = unreadFrom,
@@ -2724,25 +2749,7 @@ internal fun Messages(
     }
     val unservable = remember(messages) { unservableEchoes(messages) }
     val unreadLine = remember(messages, unreadFrom, readUpTo) { unreadLineKey(messages, unreadFrom, readUpTo) }
-    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(readUpTo) {
-        awaitPointerEventScope {
-            var down: Offset? = null
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull() ?: continue
-                // The wheel, or a drag on the list, seen before children consume it. A tap on a link or an icon
-                // doesn't move the list, so it leaves the jump to the unread line alone.
-                when (event.type) {
-                    PointerEventType.Scroll -> readerNavigated = true
-                    PointerEventType.Press -> down = change.position
-                    PointerEventType.Release -> if (event.changes.none { it.pressed }) down = null
-                    PointerEventType.Move -> if (change.pressed && down?.let { (change.position - it).getDistance() > viewConfiguration.touchSlop } == true) {
-                        readerNavigated = true
-                    }
-                }
-            }
-        }
-    }) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         // The list spans the pane, so the wheel and the scrollbar work at its edges; what's read keeps to the
         // reading width in the middle. Desktop messages sit a little closer together, as a pointer's eye reads them.
         val side = 16.dp + ((maxWidth - READING_WIDTH) / 2).coerceAtLeast(0.dp)
@@ -2964,7 +2971,7 @@ internal fun Messages(
         VerticalScrollbar(
             listState,
             Modifier.align(Alignment.TopEnd).fillMaxHeight().padding(top = windowControlsHeight() + 4.dp, bottom = bottomInset + 4.dp, end = 2.dp)
-                .pointerInput(readUpTo) {
+                .pointerInput(visit) {
                     awaitPointerEventScope {
                         while (true) {
                             if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) readerNavigated = true
@@ -3079,10 +3086,16 @@ internal fun foldFor(hiddenBelow: Int, range: Float): Float =
  * messages, by a drag or the fling after it, calls [onReadBack]. Any move towards the end starts the count over,
  * and the list's own following never counts, as it doesn't pass through nested scrolling.
  */
-internal class ReadBackDetector(private val travel: Float, private val onReadBack: () -> Unit) : NestedScrollConnection {
+internal class ReadBackDetector(
+    private val travel: Float,
+    private val onScroll: () -> Unit = {},
+    private val onReadBack: () -> Unit,
+) : NestedScrollConnection {
     private var moved = 0f
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        // A wheel tick or drag against the end must leave the pending unread jump intact.
+        if (consumed.y != 0f) onScroll()
         // A positive delta pulls the content down, bringing older messages into view.
         moved = if (consumed.y > 0f) moved + consumed.y else 0f
         if (moved >= travel) {
@@ -3979,7 +3992,11 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
-    val threadAction = onOpenReplyThread?.let {
+    val toolsExpanded = rememberSaveable(message.key) { mutableStateOf(false) }
+    val hasReply = text.replyTextOrNull() != null || media.isNotEmpty() || generatedMedia.isNotEmpty()
+    val threadAction = onOpenReplyThread?.takeIf {
+        threadCount > 0 || hasReply || (showTools && toolsExpanded.value)
+    }?.let {
         val label = if (threadCount > 0) stringResource(Res.string.chat_view_reply_thread, threadCount)
             else stringResource(Res.string.chat_reply_in_thread)
         RowMenuItem(label, Lucide.MessageSquare, run = it)
@@ -4023,7 +4040,7 @@ internal fun AssistantReply(
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
             else Tools(
-                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                listedTools, message.key, silent = message.silentBackground, routine = routine, expansion = toolsExpanded,
                 reasoning = message.reasoning.takeIf { routine != null && showReasoning },
             )
         }
@@ -4821,7 +4838,7 @@ internal data class LiveStep(val title: Words, val detail: String? = null, val t
 
 /** [currentAction] in its two parts, for the live task card. */
 internal fun currentStep(state: ChatState): LiveStep {
-    if (state.inputRequests.isNotEmpty()) return LiveStep(Words.Of(Res.string.chat_screen_waiting))
+    if (state.needsAnswer) return LiveStep(Words.Of(Res.string.chat_screen_waiting))
     state.runningTool()?.let { tool ->
         if (tool.name == "delegate_task") {
             // The same rows the delegation's cards show, tasks not started yet included.

@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">深色模式下使用纯黑背景，对 OLED 屏幕更友好。</string>
     <string name="settings_glow">光晕</string>
     <string name="settings_glow_detail">每个界面顶部以及你的消息和按钮下方的柔和彩色光。关闭后，一切都是平面的。</string>
+    <string name="settings_font_family">字体</string>
     <string name="settings_text_size">文字大小</string>
     <string name="settings_text_size_detail">在手机自身字体大小的基础上调整。</string>
     <string name="text_size_small">小</string>
@@ -127,6 +128,7 @@
     <string name="settings_suggestions_install_row">在网关上安装 Next Prompt</string>
     <string name="settings_dictation">听写</string>
     <string name="settings_dictation_detail">输入框中的麦克风，用说话代替打字。关闭后，模型名称有更多空间。</string>
+    <string name="settings_dictation_language">听写语言</string>
     <string name="settings_dictate_with">听写方式</string>
     <string name="settings_dictate_device">手机的语音识别边听边写。手机没有语音识别时改用网关。</string>
     <string name="settings_dictate_gateway">在你说完后，由网关上该配置的语音转文字处理。</string>
@@ -172,7 +174,9 @@
     <string name="settings_vault">已保存的登录信息</string>
     <string name="settings_vault_detail">Hermes 用来登录网站的登录信息，保存在网关上此配置的保险库中。</string>
     <string name="settings_app_lock">应用锁</string>
-    <string name="settings_app_lock_detail">Kyllene 打开时和离开一分钟后，要求验证指纹、面容或屏幕锁。在最近任务中隐藏 Kyllene，并禁止截屏。通知中的操作仍可使用。</string>
+    <string name="settings_app_lock_detail">Kyllene 打开时和离开一分钟后，要求验证指纹、面容或屏幕锁。在最近任务中隐藏 Kyllene。通知中的操作仍可使用。</string>
+    <string name="settings_allow_screenshots">允许截屏</string>
+    <string name="settings_allow_screenshots_detail">关闭后，即使未开启应用锁，也会阻止截屏和录屏。</string>
     <string name="settings_app_lock_needs_screen_lock">请先在 Android 设置中设置屏幕锁。</string>
     <string name="settings_switch_gateway">切换或添加网关</string>
     <string name="settings_sign_out">退出登录</string>

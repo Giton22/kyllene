@@ -169,6 +169,8 @@ class JsonRpcClient(
      * which leaves it to a Desktop window and, once every client declined, ends the agent's wait at once.
      */
     private val answers: (String) -> Boolean = { true },
+    /** Who this app says it is on `client.capabilities` and `session.create`; see [ClientLabel]. */
+    val clientLabel: ClientLabel = ClientLabel(),
 ) {
     private val sendMutex = Mutex()
 
@@ -291,9 +293,18 @@ class JsonRpcClient(
     private suspend fun request(
         method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?,
     ): JsonElement {
-        if (!sessionAuthority) return call(method, params, timeoutMs, boundary)
-        val sent = authorityRequests.prepare(method, params)
-        return call(method, sent, timeoutMs, boundary).also { authorityRequests.answered(method, sent, it) }
+        val authority = sessionAuthority
+        var sent = if (authority) authorityRequests.prepare(method, params) else params
+        val result = try {
+            call(method, sent, timeoutMs, boundary)
+        } catch (error: RpcException) {
+            if ("client" !in sent || !error.rejectsClientLabel(method)) throw error
+            // Keep the prepared request_id and all other fields on an older gateway.
+            sent = JsonObject(sent - "client")
+            call(method, sent, timeoutMs, boundary)
+        }
+        if (authority) authorityRequests.answered(method, sent, result)
+        return result
     }
 
     private suspend fun call(method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?): JsonElement {
@@ -380,7 +391,10 @@ class JsonRpcClient(
             val readyPayload = payload as? JsonObject ?: JsonObject(emptyMap())
             scope.launch {
                 runCatching {
-                    val reply = request("client.capabilities", buildJsonObject { put("server_requests", true) }) as? JsonObject
+                    val reply = request("client.capabilities", buildJsonObject {
+                        put("server_requests", true)
+                        put("client", clientLabel.toJson())
+                    }) as? JsonObject
                     declinesNotShown = reply?.get("declines_not_shown")?.jsonPrimitive?.booleanOrNull == true
                 }
             }

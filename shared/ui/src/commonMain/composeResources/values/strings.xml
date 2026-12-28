@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">True black backgrounds in dark mode, easier on OLED screens.</string>
     <string name="settings_glow">Glow</string>
     <string name="settings_glow_detail">Soft colored light behind the top of each screen and under your messages and buttons. Off, everything sits flat.</string>
+    <string name="settings_font_family">Font family</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_text_size_detail">On top of your phone’s own font size.</string>
     <string name="text_size_small">Small</string>
@@ -127,6 +128,7 @@
     <string name="settings_suggestions_install_row">Install Next Prompt on the gateway</string>
     <string name="settings_dictation">Dictation</string>
     <string name="settings_dictation_detail">A mic in the composer to talk instead of type. Off, the model name gets its room.</string>
+    <string name="settings_dictation_language">Dictation language</string>
     <string name="settings_dictate_with">Dictate with</string>
     <string name="settings_dictate_device">The phone’s speech recognizer writes as you talk. Falls back to the gateway on a phone without one.</string>
     <string name="settings_dictate_gateway">The profile’s speech-to-text on the gateway, once you stop talking.</string>
@@ -172,7 +174,9 @@
     <string name="settings_vault">Saved logins</string>
     <string name="settings_vault_detail">The logins Hermes signs in to sites with, in this profile’s vault on the gateway.</string>
     <string name="settings_app_lock">App lock</string>
-    <string name="settings_app_lock_detail">Ask for your fingerprint, face or screen lock when Kyllene opens and after a minute away. Hides Kyllene in Recents and blocks screenshots of it. Notification actions keep working.</string>
+    <string name="settings_app_lock_detail">Ask for your fingerprint, face or screen lock when Kyllene opens and after a minute away. Hides Kyllene in Recents. Notification actions keep working.</string>
+    <string name="settings_allow_screenshots">Allow screenshots</string>
+    <string name="settings_allow_screenshots_detail">Turn off to block screenshots and screen recording, even when App lock is off.</string>
     <string name="settings_app_lock_needs_screen_lock">Set a screen lock in Android’s settings first.</string>
     <string name="settings_switch_gateway">Switch or add a gateway</string>
     <string name="settings_sign_out">Sign out</string>
