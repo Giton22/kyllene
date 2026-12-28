@@ -127,6 +127,7 @@
     <string name="settings_suggestions_install_row">Installer Next Prompt sur le Gateway</string>
     <string name="settings_dictation">Dictée</string>
     <string name="settings_dictation_detail">Un micro dans la zone de saisie pour parler au lieu de taper. Désactivé, le nom du modèle a plus de place.</string>
+    <string name="settings_dictation_language">Langue de dictée</string>
     <string name="settings_dictate_with">Dicter avec</string>
     <string name="settings_dictate_device">La reconnaissance vocale du téléphone écrit pendant que vous parlez. Passe par le Gateway sur un téléphone qui n’en a pas.</string>
     <string name="settings_dictate_gateway">La transcription vocale du profil sur le Gateway, une fois que vous avez fini de parler.</string>

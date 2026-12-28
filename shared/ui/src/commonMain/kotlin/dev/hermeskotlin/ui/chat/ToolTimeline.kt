@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -95,8 +96,9 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 internal fun Tools(
     tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false,
     routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
+    expansion: MutableState<Boolean> = rememberSaveable(messageKey) { mutableStateOf(false) },
 ) {
-    var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
+    var expanded by expansion
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
     val icons = remember(tools) { tools.map { toolIcon(it.name) }.distinct().take(3) }
