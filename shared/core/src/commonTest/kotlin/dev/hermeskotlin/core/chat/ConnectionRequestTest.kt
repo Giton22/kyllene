@@ -19,6 +19,22 @@ import kotlin.time.Duration.Companion.seconds
 
 class ConnectionRequestTest {
     @Test
+    fun onlyUnambiguousRemoteBrowserHandoffsCanOpenFromChat() {
+        fun link(url: String): McpBrowserLink? {
+            val row = target.replace("\"pending\"", """ "initiated","connect_url":"$url" """)
+            val request = ConnectionRequest.parse(Json.parseToJsonElement(snapshot(1, row)).jsonObject)
+            return requireNotNull(request).installs.single().browser
+        }
+        val start = "https://login.example.org/auth?redirect_uri="
+        val remote = "https%3A%2F%2Fexample.org%2Fdone"
+        assertEquals(start + remote, link(start + remote)?.url)
+        assertEquals(null, link(start + "http://127.0.0.1:8181/callback"))
+        assertEquals(null, link(start + remote + "&redirect_uri=" + remote))
+        assertEquals(null, link("https://login.example.org/auth"))
+        assertEquals(null, link("http://login.example.org/auth?redirect_uri=" + remote))
+    }
+
+    @Test
     fun unsupportedReplyAfterAnotherClientCompletesTheFirstServerStillDisablesTheSecond() = runTest(timeout = 5.seconds) {
         val other = target.replace("demo", "other")
         val (gw, chat) = open(snapshot(1, "$target,$other"))
