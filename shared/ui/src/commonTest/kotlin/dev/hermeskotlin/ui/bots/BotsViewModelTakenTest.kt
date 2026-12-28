@@ -603,6 +603,63 @@ class BotsViewModelTakenTest {
     }
 
     @Test
+    fun aBotThatCouldntBeHiddenIsShownAgainWithTheGatewayOutOfReach() = runTest(dispatcher, timeout = 10.seconds) {
+        val roster = """{"profiles":[{"name":"default"},{"name":"work","ui_meta":{"hermes-bots":{"pinned":true}}}],"bot_mode_protocol":true}"""
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = roster)
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        val work = vm.state.first { it.all.size == 2 }.all.single { it.name == "work" }
+
+        socket.editFails = true
+        socket.rosterFails = true
+        vm.setHidden(work, true)
+        assertEquals(listOf("work"), vm.state.value.hidden.map { it.name })
+        vm.state.first { it.notice != null }
+
+        assertEquals(work, vm.state.value.bots.single { it.name == "work" })
+        assertTrue(vm.state.value.hidden.isEmpty())
+    }
+
+    @Test
+    fun theListOfAllProfilesHasTheRosterReadNowAndThen() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        assertEquals(gateway.gatewayUrl, vm.state.first { it.all.size == 1 }.gateway)
+        vm.setVisible(true)
+        runCurrent()
+        val before = socket.sent("profiles.list").size
+        delay(61_000)
+        assertEquals(before, socket.sent("profiles.list").size)
+
+        // Hidden in Desktop meanwhile.
+        vm.setProfilesWanted(true)
+        socket.fixedRoster = """{"profiles":[{"name":"work","ui_meta":{"hermes-bots":{"hidden":true}}}],"bot_mode_protocol":true}"""
+        delay(31_000)
+        assertEquals(listOf("work"), vm.state.value.hidden.map { it.name })
+        vm.setProfilesWanted(false)
+        val read = socket.sent("profiles.list").size
+        delay(61_000)
+        assertEquals(read, socket.sent("profiles.list").size)
+        vm.setVisible(false)
+    }
+
+    @Test
+    fun signedOutTheBotsAreForgotten() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket, onConnection = { connection = it })
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+
+        connection.stop()
+        runCurrent()
+        assertEquals(BotsUiState(), vm.state.value)
+        vm.bind(gateway.gatewayUrl)
+        assertEquals(BotsUiState(gateway.gatewayUrl), vm.state.value)
+    }
+
+    @Test
     fun aFreshChatWhoseHistoryCantBeReadGoesByTheActivity() = runTest(dispatcher, timeout = 10.seconds) {
         fun roster(chat: String) =
             """{"profiles":[{"name":"work","canonical_session":{"id":"$chat","last_active":1100,"message_count":3}},""" +

@@ -73,6 +73,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlin.time.Clock
 
 data class BotsUiState(
+    /** The gateway they are of; null until bound. */
+    val gateway: GatewayUrl? = null,
     /** The roster in Desktop's order, hidden bots left out. */
     val bots: List<Bot> = emptyList(),
     /** Bots the user hid: still working, kept apart at the bottom. */
@@ -180,6 +182,12 @@ class BotsViewModel(
     private val avatarsAsked = mutableSetOf<String>()
 
     private val gateway = MutableStateFlow<GatewayUrl?>(null)
+
+    /** The signed-in session the bots were read in ([GatewayConnection.session]). */
+    private var session = connection.session.value
+
+    /** The list of all profiles goes by the roster ([setProfilesWanted]). */
+    private val profilesWanted = MutableStateFlow(false)
     private val unreadRefreshes = Channel<GatewayUrl>(Channel.CONFLATED)
 
     private data class CheckedHistory(val session: BotSession, val readUpTo: Double, val unread: Boolean)
@@ -196,9 +204,10 @@ class BotsViewModel(
         // While the roster shows, or a Desktop room's copy read from it: read it now, then on every change
         // the gateway reports, and slowly besides.
         viewModelScope.launch {
-            // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert.
-            val watchRoster = combine(_mode, failingRoutines) { mode, routines ->
-                mode == SidebarMode.Bots || routines.isNotEmpty()
+            // The Bots badge is visible on other tabs too. Keep refreshing while it shows a routine alert. The list of
+            // all profiles follows which ones are hidden, which may be changed in Desktop while it shows.
+            val watchRoster = combine(_mode, failingRoutines, profilesWanted) { mode, routines, profiles ->
+                mode == SidebarMode.Bots || routines.isNotEmpty() || profiles
             }.distinctUntilChanged()
             val linkActive = combine(connection.state, connection.idle) { conn, idle ->
                 conn is ConnectionState.Connected && !idle
@@ -272,6 +281,7 @@ class BotsViewModel(
                     else if (routinesPending) refreshRoutines()
                 }
         }
+        viewModelScope.launch { connection.session.collect { startOver() } }
         // On session-authority gateways, each bot is its own profile authority: keep them in the live poll
         // so every bot on the roster shows its Running and Waiting marks even when not open.
         if (active != null) {
@@ -292,11 +302,29 @@ class BotsViewModel(
         sessions.list(url, offset = offset, filter = SessionListFilter.BotSessions, profile = bot.name)
 
     fun bind(url: GatewayUrl) {
+        startOver()
         if (gateway.value == url) return
+        forget()
+        gateway.value = url
+        _state.value = BotsUiState(gateway = url)
+        viewModelScope.launch {
+            remembered = modes.get(url)
+            _mode.value = remembered
+        }
+    }
+
+    /** Signed out, or signed in to somewhere else: whoever is next sees bots of their own, on the same gateway too. */
+    private fun startOver() {
+        if (session == connection.session.value) return
+        session = connection.session.value
+        forget()
+    }
+
+    private fun forget() {
         // Another gateway's bots are other bots, whatever their names.
         if (gateway.value != null) health.reset()
         gatewayBinding++
-        gateway.value = url
+        gateway.value = null
         _state.value = BotsUiState()
         routineJobs.value = emptyList()
         routineReads++
@@ -307,14 +335,15 @@ class BotsViewModel(
         watched.clear()
         _modelPicker.value = ModelPickerState()
         modelsOf = null
-        viewModelScope.launch {
-            remembered = modes.get(url)
-            _mode.value = remembered
-        }
     }
 
     fun setVisible(shown: Boolean) {
         visible.value = shown
+    }
+
+    /** The sidebar is on screen, left on the list of all profiles: which there are to list, and which are hidden, it has from here. */
+    fun setProfilesWanted(wanted: Boolean) {
+        profilesWanted.value = wanted
     }
 
     fun setDesktopRoomOpen(open: Boolean) {
@@ -652,9 +681,13 @@ class BotsViewModel(
     }
 
     private fun changeMeta(bot: Bot, key: String, value: JsonElement) {
+        val binding = gatewayBinding
+        fun show(value: JsonElement?, unless: (Bot) -> Boolean = { false }) = _state.update { state ->
+            state.regroup(state.all.map { if (it.name == bot.name && !unless(it)) it.withMeta(key, value) else it })
+        }
         // Shown at once; the next roster read brings the gateway's version.
         dropRosterReadsInFlight()
-        _state.update { state -> state.regroup(state.all.map { if (it.name == bot.name) it.withMeta(key, value) else it }) }
+        show(value)
         viewModelScope.launch {
             try {
                 api.updateMeta(bot.name, mapOf(key to value))
@@ -663,6 +696,9 @@ class BotsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (gatewayBinding != binding) return@launch
+                // Back as it was: with the gateway out of reach no read would bring that.
+                show(bot.metaBlock[key], unless = { it.metaBlock[key] != value })
                 _state.update { it.copy(notice = wordsThen(Res.string.bots_change_failed, e.message, bot.label)) }
             }
             refreshNow()
@@ -825,8 +861,8 @@ class BotsViewModel(
         return SessionSummary(id = id, lastActive = chat.lastActive, startedAt = chat.startedAt)
     }
 
-    private fun Bot.withMeta(key: String, value: JsonElement): Bot {
-        val block = kotlinx.serialization.json.JsonObject(metaBlock + (key to value))
+    private fun Bot.withMeta(key: String, value: JsonElement?): Bot {
+        val block = kotlinx.serialization.json.JsonObject(if (value == null) metaBlock - key else metaBlock + (key to value))
         return copy(uiMeta = kotlinx.serialization.json.JsonObject((uiMeta ?: emptyMap<String, JsonElement>()) + (dev.hermeskotlin.core.bots.BotMeta.KEY to block)))
     }
 
