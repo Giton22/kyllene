@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">深色模式下使用纯黑背景，对 OLED 屏幕更友好。</string>
     <string name="settings_glow">光晕</string>
     <string name="settings_glow_detail">每个界面顶部以及你的消息和按钮下方的柔和彩色光。关闭后，一切都是平面的。</string>
+    <string name="settings_font_family">字体</string>
     <string name="settings_text_size">文字大小</string>
     <string name="settings_text_size_detail">在手机自身字体大小的基础上调整。</string>
     <string name="text_size_small">小</string>

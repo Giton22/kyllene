@@ -100,7 +100,7 @@ class SettingsStoreTest {
         val first = SettingsStore(disk, backgroundScope)
         assertEquals(AppSettings(), first.settings.filterNotNull().first())
 
-        first.update { it.copy(theme = ThemeMode.Dark, pureBlack = true, textSize = TextSize.Large) }
+        first.update { it.copy(theme = ThemeMode.Dark, pureBlack = true, textSize = TextSize.Large, fontFamily = "monospace") }
         advanceUntilIdle()
 
         val reopened = SettingsStore(disk, backgroundScope)
@@ -108,6 +108,7 @@ class SettingsStoreTest {
         assertEquals(ThemeMode.Dark, restored.theme)
         assertEquals(true, restored.pureBlack)
         assertEquals(TextSize.Large, restored.textSize)
+        assertEquals("monospace", restored.fontFamily)
     }
 
     @Test

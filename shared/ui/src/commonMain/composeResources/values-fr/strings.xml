@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Des fonds vraiment noirs en mode sombre, plus doux pour les écrans OLED.</string>
     <string name="settings_glow">Halo</string>
     <string name="settings_glow_detail">Une douce lumière colorée en haut de chaque écran et sous vos messages et boutons. Désactivé, tout reste à plat.</string>
+    <string name="settings_font_family">Police</string>
     <string name="settings_text_size">Taille du texte</string>
     <string name="settings_text_size_detail">En plus de la taille de police de votre téléphone.</string>
     <string name="text_size_small">Petite</string>

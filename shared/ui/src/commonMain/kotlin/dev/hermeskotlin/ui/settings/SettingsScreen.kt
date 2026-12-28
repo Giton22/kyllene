@@ -20,6 +20,8 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -126,6 +128,7 @@ import com.composables.icons.lucide.Undo2
 import com.composables.icons.lucide.Upload
 import com.composables.icons.lucide.LayoutGrid
 import com.composables.icons.lucide.Languages
+import com.composables.icons.lucide.Type
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.hermeskotlin.ui.gateways.savedLabel
 import dev.hermeskotlin.ui.LanguagePageReturn
@@ -209,6 +212,7 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.warning
 import dev.hermeskotlin.designsystem.title
+import dev.hermeskotlin.designsystem.systemFontFamilies
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.backup.BackupPages
 import dev.hermeskotlin.ui.backup.BackupStep
@@ -640,6 +644,32 @@ internal fun SettingsView(
                         checked = settings.glow,
                         onCheckedChange = { on -> onUpdate { it.copy(glow = on) } },
                     )
+                    Divider()
+                    var fontsOpen by remember { mutableStateOf(false) }
+                    val font = settings.fontFamily?.takeIf { it in systemFontFamilies }
+                    val fontTitle = stringResource(Res.string.settings_font_family)
+                    NavRow(title = fontTitle, detail = font ?: "Geist", icon = Lucide.Type, onClick = { fontsOpen = true })
+                    if (fontsOpen) {
+                        val select: (String?) -> Unit = { family ->
+                            fontsOpen = false
+                            onUpdate { it.copy(fontFamily = family) }
+                        }
+                        Dialog(
+                            visible = true,
+                            onDismissRequest = { fontsOpen = false },
+                            title = fontTitle,
+                            actions = {
+                                Button(stringResource(Res.string.common_cancel), onClick = { fontsOpen = false }, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
+                            },
+                        ) {
+                            LanguageRow("Geist", null, null, font == null) { select(null) }
+                            LazyColumn(Modifier.weight(1f, fill = false)) {
+                                items(systemFontFamilies) { family ->
+                                    LanguageRow(family, null, null, family == font) { select(family) }
+                                }
+                            }
+                        }
+                    }
                     Divider()
                     Field(stringResource(Res.string.settings_text_size), detail = if (isDesktop) stringResource(Res.string.settings_text_size_desktop_detail) else stringResource(Res.string.settings_text_size_detail)) {
                         TextSizeSlider(settings.textSize, onSelect = { size -> onUpdate { it.copy(textSize = size) } })
