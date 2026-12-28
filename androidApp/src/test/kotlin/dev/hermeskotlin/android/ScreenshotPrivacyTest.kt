@@ -24,6 +24,7 @@ class ScreenshotPrivacyTest {
         val activity = controller.get()
         val settings = MutableStateFlow<AppSettings?>(null)
         activity.followScreenshotSetting(activity.window, settings)
+        controller.windowFocusChanged(true)
         fun secure(): Boolean {
             shadowOf(Looper.getMainLooper()).idle()
             return activity.window.attributes.flags and FLAG_SECURE != 0
@@ -33,6 +34,11 @@ class ScreenshotPrivacyTest {
         settings.value = AppSettings()
         assertFalse(secure())
         settings.value = AppSettings(appLock = true)
+        assertFalse(secure())
+        // Recents can take focus while the activity remains resumed.
+        controller.windowFocusChanged(false)
+        assertTrue(secure())
+        controller.windowFocusChanged(true)
         assertFalse(secure())
         controller.pause()
         assertTrue(secure())
