@@ -174,7 +174,9 @@
     <string name="settings_vault">Saved logins</string>
     <string name="settings_vault_detail">The logins Hermes signs in to sites with, in this profile’s vault on the gateway.</string>
     <string name="settings_app_lock">App lock</string>
-    <string name="settings_app_lock_detail">Ask for your fingerprint, face or screen lock when Kyllene opens and after a minute away. Hides Kyllene in Recents and blocks screenshots of it. Notification actions keep working.</string>
+    <string name="settings_app_lock_detail">Ask for your fingerprint, face or screen lock when Kyllene opens and after a minute away. Hides Kyllene in Recents. Notification actions keep working.</string>
+    <string name="settings_allow_screenshots">Allow screenshots</string>
+    <string name="settings_allow_screenshots_detail">Turn off to block screenshots and screen recording, even when App lock is off.</string>
     <string name="settings_app_lock_needs_screen_lock">Set a screen lock in Android’s settings first.</string>
     <string name="settings_switch_gateway">Switch or add a gateway</string>
     <string name="settings_sign_out">Sign out</string>

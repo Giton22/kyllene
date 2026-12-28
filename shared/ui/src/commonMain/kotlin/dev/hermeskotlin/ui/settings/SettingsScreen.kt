@@ -1148,6 +1148,14 @@ internal fun SettingsView(
                         onCheckedChange = { on -> if (canLock || !on) onUpdate { it.copy(appLock = on) } },
                         icon = Lucide.Lock,
                     )
+                    Divider()
+                    SwitchRow(
+                        title = stringResource(Res.string.settings_allow_screenshots),
+                        detail = stringResource(Res.string.settings_allow_screenshots_detail),
+                        checked = settings.allowScreenshots,
+                        onCheckedChange = { on -> onUpdate { it.copy(allowScreenshots = on) } },
+                        icon = Lucide.Image,
+                    )
                 }
 
                 Section(stringResource(Res.string.settings_section_backup)) {

@@ -92,7 +92,7 @@ class HeraldActivity : FragmentActivity() {
         val lockOn = windowPrefs.getBoolean(KEY_APP_LOCK, false)
         // Switching the app icon restarts Herald in a new task: that's no fresh open, so it stays unlocked.
         appLock.onLaunch(lockOn, fresh = savedInstanceState == null && !AppIconRestart.take())
-        lockGate.hideFromRecents(lockOn)
+        followScreenshotSetting(window, settings.settings)
         promptOnResume = appLock.locked.value
         followAppLockSetting()
         askForNotificationsOnFirstTurn()
@@ -211,13 +211,12 @@ class HeraldActivity : FragmentActivity() {
         }
     }
 
-    /** Mirrors the App lock setting into the lock, the Recents privacy and the copy read at launch. */
+    /** Mirrors the App lock setting into the lock and the copy read at launch. */
     private fun followAppLockSetting() {
         lifecycleScope.launch {
             settings.settings.filterNotNull().map { it.appLock }.distinctUntilChanged().collect { on ->
                 windowPrefs.edit { putBoolean(KEY_APP_LOCK, on) }
                 appLock.setEnabled(on)
-                lockGate.hideFromRecents(on)
             }
         }
     }
