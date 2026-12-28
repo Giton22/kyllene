@@ -25,6 +25,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Flatpak release bundles: a tag attaches the stable `app.kyllene.Kyllene` as `kyllene-desktop-<version>_x86_64.flatpak` (it fetches its runtime from Flathub) for a manual install, smoke-tested in its sandbox first; the next release's bundle installs over it
 - [x] Our own signed Flatpak repository on flatpak.kyllene.app: `flatpak install --user https://kyllene.app/kyllene.flatpakref` once, then `flatpak update` and software centres deliver each published release (a Flatpak doesn't update itself); a release bundle installed by hand updates from it too
 - [x] Desktop: a text selection shows over an inline code span in a reply; the span's background is a faint wash of the text color instead of an opaque fill, which hid the selection behind it (#409). Fenced code blocks, and the highlighter that marks what a review comment is about, are unchanged
+- [x] Desktop: a click on a button in the title bar's row (Sessions, Settings, New chat, a page's Back) acts at once; it used to wait until the pointer moved, because the hover before it told Windows the spot was title bar and the press started a window drag (#781)
 - [x] Linux desktop supports Notifications anywhere. Encrypted bot replies, scheduled job runs and test notifications reach the Flatpak while it is running, including while it is in the tray.
 - [x] Flatpak can start in the tray at login when enabled from the tray menu and approved by the desktop background portal.
 - [x] Desktop: each window paints its own background in the app's theme color, so where the picture lags the window (moved to another screen, dragged larger) the gap matches the app instead of showing the system's light grey (#404). In the Flatpak, Skia draws with its software renderer unless `SKIKO_RENDER_API` says otherwise, which stops the tearing on enlarging under XWayland (#405)
@@ -87,6 +88,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Warning when a gateway would be reached over plain `http://` on a public address
 - [x] Warning for a Hermes Agent older than 0.22.0 (`/api/status` `version`, its leading `major.minor.patch`; never `release_date`): it still connects, and the connection check, the Connect screen and Settings → Gateway say to run `hermes update`. A commit or channel build reports hermes-agent's placeholder `0.0.0` (or `0.0.0+commit.<stamp>`), which reads as unknown and isn't warned. A missing `/api/ws` says to check that the proxy forwards it
 - [x] Gateways behind Cloudflare Access: a per-address service token (`CF-Access-Client-Id` / `CF-Access-Client-Secret`, stored encrypted, sent over HTTPS only) on every call and the `/api/ws` upgrade; an Access login redirect or Cloudflare 403 is named as such in the connection check and errors
+- [x] Gateways behind Pangolin: a per-address resource access token (`P-Access-Token-Id` / `P-Access-Token`, stored encrypted, sent over HTTPS only) on every call, the `/api/ws` upgrade and plugin WebViews; a 401 or 302 refusal on a token-carrying request is named as such in the connection check and errors
 - [x] Clear error messages for 401, 429, WS close 4401 (bad ticket) and 4403 (Host/peer guard). Note: the server rejects these before the upgrade, so they arrive as an HTTP 403 handshake failure
 - [x] Sign out (server-side revoke + local cookie wipe), and "use a different gateway"
 
@@ -94,6 +96,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Connect to `/api/ws` with subprotocols `hermes-gateway-v1` and `hermes-gateway-ticket.<t>`
 - [x] Newline-delimited JSON-RPC 2.0: requests, responses, notifications
 - [x] Wait for `gateway.ready`, then send `client.capabilities {server_requests: true}`
+- [x] Name the app to the gateway: `client.capabilities` and `session.create` carry `client {name, version?, kind?}` (`kyllene`, `mobile` on Android / `desktop` on the JVM app), so compatible gateways and plugins can identify the connection and the app that created a chat. Older gateways that reject the label get the request again without it
 - [x] Handle server→client requests (`srq-<n>`) and answer them with the matching id (approval, clarify, sudo, secret, `vault.unlock_prompt`, `vault.code`, `vault.save_login`)
 - [x] Methods the app can't show (`preview.*`, `terminal.read`, `window.read`, `tour`) get the `4404` decline when the gateway counts declines (`client.capabilities` → `declines_not_shown`), so Desktop can still answer them and the agent stops waiting once every client declined; never `-32601`, which would settle them for Desktop too
 - [x] `gateway.ping` keepalive every 15 s, 45 s inbound deadline
@@ -133,7 +136,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Search sessions by title, session id and message text from the sidebar search button (`GET /api/sessions/search`, debounced, with match snippet, one row per chat even when the gateway repeats one)
 
 ### 4. Chat
-- [x] Send a prompt (`prompt.submit`); prompts sent mid-turn are marked queued; unsent text returns to the composer. On the session authority the turn a `message.start` begins is named by its `admission_id`, so a queued prompt stops showing "Queued" when its own turn starts, even when that start is read before the `prompt.submit` reply or the turn before it ended unseen; a turn's end that names the prompt clears it too
+- [x] Send a prompt (`prompt.submit`); prompts sent mid-turn are marked queued; unsent text returns to the composer. On the session authority the turn a `message.start` begins is named by its `admission_id`, so a queued prompt stops showing "Queued" when its own turn starts, even when that start is read before the `prompt.submit` reply or the turn before it ended unseen; a turn's end that names the prompt clears it too. Reopening or reconnecting restores replaceable prompts still waiting and removes restored prompts cancelled elsewhere
 - [x] A prompt that lost its reply offers Check delivery (reads the transcript again), Resend (warns first that Hermes may get it twice) and Edit; nothing resends on its own. The chat's title line tells no connection, connecting again and signed out apart
 - [x] Streaming assistant text (`message.start`, `message.delta`, `message.complete`), including outcome (complete / stopped / error). The answer after a reply's last tool shows even when its deltas didn't arrive here (#546): `message.complete` `text` fills it in after the earlier segments, as on Desktop
 - [x] Interim commentary (`message.interim`) is folded into the live reply. Reopened chats show saved Codex commentary (`display_commentary`) in the transcript even when Reasoning is hidden. Find in chat, transcript export, and reply Copy include this text.
@@ -210,6 +213,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Attachments up to 100 MB: a file past 12 MB streams up over `POST /api/files/upload-stream` and is attached by its path (`file.attach`), with how far it has gone under the bubble; the upload is removed once attached, or after a week when the chat uses it in place. A failed upload says what the gateway said
 - [x] Images in history: stored `@image:` refs fetched through `GET /api/media`, `@file:` refs as file cards, the attached-context block hidden
 - [x] Pictures and files the agent delivers (`MEDIA:` paths, Markdown images, `::preview` widget files) shown inline or as cards, fetched through `GET /api/files/download`. On Android an animated GIF plays inline and in the viewer (#475), keeping the file's own loop count on Android 9+
+- [x] Browse the agent’s delivered images and files in a regular chat or Bot Chat under chat options → Files, with earlier messages available on demand. See [chat files](chat-files.md).
 - [x] Links to files on the gateway (`[name](/path)`, `file://`, `/src/App.kt:42`) open full screen: Markdown rendered, JSON indented, CSV/TSV as a table, code with line numbers at the linked line; Save and Share fetch the whole file (`GET /api/fs/read-text`, `GET /api/fs/download`)
 - [x] Full-screen image viewer with pinch-zoom, Save (Pictures / Download `Kyllene`) and Share for pictures and files. Multiple pictures in one reply share an inline preview and a thumbnail strip that also works in the full-screen viewer. On Android, swipe the large picture to switch images in chat or full screen.
 - [x] Chats open as the `desktop` surface (`source` on `session.create` / `session.resume`), so the agent knows Markdown and files render
@@ -298,6 +302,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Rooms: notifications for bots' lines while Kyllene is out of sight (one conversation per room, a tap opens it), and an unread dot on room rows
 - [x] Rooms: @mention a member (`@` lists Everyone and the members with their faces; the composer says who answers first, by the gateway's own rule)
 - [x] Rooms: who's replying and who's next, read off the room's log; a member that passes says so
+- [x] Rooms: `/status`, `/model` and `/new` in the composer (a `/` list offers them): `/status [@member…]` shows each member's turn, what waits on the user for it, how its last turn went, and the tokens, cost and model of its room session (the hidden `Group: <room id>` session under its profile, found by `session.list {title}` as the room's driver finds it, and read with `GET /api/sessions/{id}`), plus a rough count of its context from the messages it still holds (`include_compacted=false`), since the live count is only in the driver's memory; `/model @member` opens that bot's own model picker (`profiles.configure`, so it changes the bot everywhere, as its editor says); `/new` starts every member over in a new room with the same name and members (`groups.create`), the old room kept. Any other `/` line goes to the room as typed
 
 ### Automation & configuration
 - [x] Scheduled jobs in the sidebar (`GET /api/cron/jobs`): schedule in plain words, next run, state; a job page with its prompt, last error, Run now, Pause / Resume, and its runs (`/api/cron/jobs/{id}/runs`), each opening as a chat
@@ -324,6 +329,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Foreground service that keeps the WS alive during long runs (a turn that ends as the service starts no longer stops it before it is in the foreground, which crashed the app)
 - [x] A quiet ongoing notification keeps the connection alive. On Android 16 and later an optional Live Update for Notifications anywhere users follows running chats on the connected gateway, hands off when one finishes, and surfaces requests that need you.
 - [x] Local notifications: approval waiting, run finished; tapping one opens its chat
+- [x] Chat list filters and sorting, as Desktop has them: filter and sort sheet (sort by latest activity, oldest activity, newest chats, title A-Z or most messages; show All, Needs you, Running, Unread, Pinned or Drafts; source and model picks; pins first and hide scheduled switches; Reset), from the header on phones and the desktop, with the pinned chats and date buckets kept for the gateway's own order
 - [x] Session list filters Running and Needs you, with text labels for a waiting approval or question (tracked across chats this phone has opened), "Running" and "New reply" (read state kept per gateway and profile); a running chat shows under Running only, not Needs attention, and becomes a "New reply" once its turn ends unread
 - [x] Answer from the notification: approve/deny, clarify answers, inline reply to a finished turn (each asks for an unlock first)
 - [x] Notification toggles in Settings; permission asked on the first turn
@@ -375,7 +381,7 @@ Agent tools that run on the phone: a gateway plugin registers them, Kyllene answ
 - [x] App lock (Settings → Privacy): fingerprint, face or screen lock on launch and after a minute away; content hidden in Recents
 - [ ] Tablet and foldable adaptive layout (list and detail side by side)
 - [ ] Home-screen widget and Quick Settings tile
-- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy"; signing out of a gateway forgets its chats
+- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy", and at once on opening a chat until the gateway answers; signing out of a gateway forgets its chats
 - [ ] Send prompts typed offline once the gateway is back (an outbox)
 - [ ] iOS app
 - [ ] Desktop (JVM) app

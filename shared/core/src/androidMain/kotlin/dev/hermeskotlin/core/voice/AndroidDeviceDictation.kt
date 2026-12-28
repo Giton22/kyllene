@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import dev.hermeskotlin.core.settings.SettingsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -23,7 +24,7 @@ import kotlin.coroutines.resumeWithException
  * takes over when one can't start (its language pack is missing, say). Never Herald's own: as the
  * digital assistant it becomes the system's default recognizer, and that one only turns requests away.
  */
-class AndroidDeviceDictation(private val context: Context) : DeviceDictation {
+class AndroidDeviceDictation(private val context: Context, private val settings: SettingsStore) : DeviceDictation {
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -36,6 +37,7 @@ class AndroidDeviceDictation(private val context: Context) : DeviceDictation {
 
     override suspend fun listen(onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String = withContext(Dispatchers.Main) {
         finishRequested = false
+        val language = settings.settings.value?.dictationLanguage
         val recognizers = buildList<() -> SpeechRecognizer> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
                 add { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
@@ -51,7 +53,7 @@ class AndroidDeviceDictation(private val context: Context) : DeviceDictation {
                 continue
             }
             try {
-                return@withContext listenWith(recognizer, onPartial, onLevel)
+                return@withContext listenWith(recognizer, language, onPartial, onLevel)
             } catch (_: CantStart) {
                 // Nothing was heard yet: the next recognizer may manage.
             }
@@ -66,7 +68,7 @@ class AndroidDeviceDictation(private val context: Context) : DeviceDictation {
         main.post { if (active === recognizer) recognizer.stopListening() }
     }
 
-    private suspend fun listenWith(recognizer: SpeechRecognizer, onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String =
+    private suspend fun listenWith(recognizer: SpeechRecognizer, language: String?, onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String =
         try {
             active = recognizer
             suspendCancellableCoroutine { continuation ->
@@ -117,6 +119,7 @@ class AndroidDeviceDictation(private val context: Context) : DeviceDictation {
                     recognizer.startListening(
                         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .apply { if (!language.isNullOrBlank()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language) }
                             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
                     )

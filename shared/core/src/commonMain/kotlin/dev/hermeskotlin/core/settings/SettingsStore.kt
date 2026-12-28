@@ -101,6 +101,7 @@ data class AppSettings(
      */
     val glow: Boolean = true,
     val textSize: TextSize = TextSize.Default,
+    val fontFamily: String? = null,
     val opaqueComposer: Boolean = false,
     /**
      * The language picked in Settings › Language, as a BCP 47 tag (`de`, `pt-BR`); null follows the system. Kept here
@@ -135,8 +136,12 @@ data class AppSettings(
     val dictation: Boolean = true,
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
+    @PhoneOnly
+    val dictationLanguage: String? = null,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
+    @PhoneOnly
+    val hideKeyboardAfterSend: Boolean = true,
     /**
      * What every new chat started here tells the agent first, out of sight (`putStartInstruction`), such as "I'm on
      * my phone: keep replies short". Blank: nothing. Chats already going keep what they started with.
@@ -225,6 +230,8 @@ data class AppSettings(
     val checkForUpdates: Boolean = true,
     /** Ask for a fingerprint, face or the screen lock when Herald opens, and keep it out of Recents. */
     val appLock: Boolean = false,
+    @DeviceLocal
+    val allowScreenshots: Boolean = true,
     /** Models starred in the model picker (`provider/id`, see `ModelOption.starKey`), first starred first. */
     val starredModels: List<String> = emptyList(),
     /** Models last picked in the model picker (`provider/id`), newest first. */

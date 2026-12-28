@@ -38,6 +38,12 @@ sealed interface ProbeResult {
      */
     data class AccessBlocked(val url: GatewayUrl, val httpStatus: Int, val tokenSent: Boolean) : ProbeResult
 
+    /**
+     * Pangolin stopped the request before it reached Hermes (401 or 302) after a resource access token
+     * was sent, so the token was invalid or didn't cover this resource.
+     */
+    data class PangolinAccessBlocked(val url: GatewayUrl, val httpStatus: Int) : ProbeResult
+
     /** Nothing answered (DNS, refused, timeout, TLS...). */
     data class Unreachable(val url: GatewayUrl, val reason: String) : ProbeResult
 
@@ -60,9 +66,12 @@ class GatewayProbe(private val client: HttpClient) {
         val isJson = response.contentType()?.match(ContentType.Application.Json) == true
         val code = response.status.value
         val tokenSent = response.request.headers[CF_ACCESS_CLIENT_ID] != null
+        val pangolinTokenSent = response.request.headers[PANGOLIN_ACCESS_TOKEN_ID] != null
         val cloudflareRefused = isCloudflareRefusal(code, response.headers[HttpHeaders.Server], isJson)
         if (isAccessLoginRedirect(code, response.headers[HttpHeaders.Location]) || cloudflareRefused && tokenSent) {
             ProbeResult.AccessBlocked(url, code, tokenSent)
+        } else if (isPangolinRefusal(code, pangolinTokenSent)) {
+            ProbeResult.PangolinAccessBlocked(url, code)
         } else if (!isJson && code in CERT_REPLY_CODES && isClientCertReply(code, response.bodyAsText().take(CERT_REPLY_SCAN))) {
             ProbeResult.ClientCertRequired(url, "HTTP $code")
         } else if (!response.status.isSuccess() || !isJson) {

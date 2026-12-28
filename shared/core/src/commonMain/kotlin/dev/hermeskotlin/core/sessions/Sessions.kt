@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.chat.userReactionEmoji
 import dev.hermeskotlin.core.network.HermesJson
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,7 @@ data class SessionSummary(
     val model: String? = null,
     @SerialName("started_at") val startedAt: Double? = null,
     @SerialName("last_active") val lastActive: Double? = null,
-    @SerialName("message_count") val messageCount: Int = 0,
+    @SerialName("message_count") val messageCount: Int? = null,
     @Serializable(with = LenientBooleanSerializer::class) val pinned: Boolean = false,
     @Serializable(with = LenientBooleanSerializer::class) val archived: Boolean = false,
     @Serializable(with = LenientBooleanSerializer::class) @SerialName("is_active") val isActive: Boolean = false,
@@ -40,6 +41,7 @@ data class SessionSummary(
     @SerialName("_lineage_ids") val lineageIds: List<String>? = null,
     /** The folder the chat runs in, when it has one. */
     val cwd: String? = null,
+    @SerialName("created_source") val createdSource: String? = null,
     /**
      * The gateway's read state (`last_read_at` against `last_active`, `SessionDB.session_unread`): set when a client
      * marked the chat unread, or it had activity after a client last marked it read. False from a gateway without it.
@@ -58,6 +60,18 @@ data class SessionSummary(
 
     /** Latest activity in epoch seconds, falling back to when the session started. */
     val activityAt: Double? get() = lastActive ?: startedAt
+
+    /**
+     * Whether this row is an empty, untitled placeholder (zero messages, no title or preview, unpinned,
+     * and not a compressed lineage). Used to guard Recent against stale cached rows saved before
+     * `min_messages=1` was requested.
+     */
+    val isEmptyUntitled: Boolean
+        get() = !pinned &&
+            messageCount == 0 &&
+            title.isNullOrBlank() &&
+            preview.isNullOrBlank() &&
+            lineageIds.orEmpty().size <= 1
 }
 
 /**
@@ -80,6 +94,8 @@ data class SessionTotals(
     val model: String? = null,
     /** Also returned by this stored-row endpoint: the shared read watermark, not a message cursor. */
     @SerialName("last_read_at") val lastReadAt: Double? = null,
+    /** A native conversation with an explicit null watermark can start tracking on its first read. */
+    @Transient val canStartReadTracking: Boolean = false,
 ) {
     /** The billed amount when there is one, else the estimate. */
     val costUsd: Double? get() = actualCostUsd?.takeIf { it > 0 } ?: estimatedCostUsd
@@ -117,16 +133,19 @@ fun isExternalSource(source: String?): Boolean {
 
 /**
  * The list views. Like Hermes Desktop, Recent leaves out machine-originated runs (cron, oneshot,
- * subagent, etc.) which would otherwise push real conversations off the first page. They stay
- * reachable through search, and cron runs also through their job (`CronApi.runs`).
+ * subagent, etc.) and empty sessions (0 messages) which would otherwise push real conversations
+ * off the first page. They stay reachable through search, the archive, and cron runs also through
+ * their job (`CronApi.runs`).
  */
 enum class SessionListFilter(
     val archived: ArchiveFilter,
     val source: String? = null,
     val excludeSources: List<String> = emptyList(),
+    val minMessages: Int = 0,
 ) {
-    Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES),
+    Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES, minMessages = 1),
     Archived(ArchiveFilter.Only),
+    BotSessions(ArchiveFilter.Include),
 }
 
 /**

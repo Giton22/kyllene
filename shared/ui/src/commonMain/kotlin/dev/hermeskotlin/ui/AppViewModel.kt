@@ -182,7 +182,7 @@ class AppViewModel(
 
     /** Present each call once; rotation and unread-position updates keep later UI state. */
     internal fun consumeCallNavigation(target: ChatTarget): Boolean {
-        if (target.draft?.start != DraftStart.VoiceChat || shownCallTarget?.copy(readUpTo = null) == target.copy(readUpTo = null)) return false
+        if (target.draft?.start != DraftStart.VoiceChat || shownCallTarget?.sameChatIdentity() == target.sameChatIdentity()) return false
         shownCallTarget = target
         return true
     }
@@ -193,7 +193,7 @@ class AppViewModel(
     /** Keep the pre-call roster from redirecting a resolved call; later bot chat moves still follow. */
     internal fun shouldFollowBotChat(target: ChatTarget, canonical: BotSession?): Boolean {
         if (target.draft?.start != DraftStart.VoiceChat) return true
-        if (callBotTarget?.copy(readUpTo = null) != target.copy(readUpTo = null)) {
+        if (callBotTarget?.sameChatIdentity() != target.sameChatIdentity()) {
             callBotTarget = target
             initialCallBotChat = null
         }
@@ -614,12 +614,20 @@ class AppViewModel(
 
     /**
      * Opens [bot]'s permanent chat, the stored session [storedSessionId], in the bot's own profile; [readUpTo] is
-     * how far it had been read, when it has new messages since.
+     * how far it had been read, when it has new messages since. With [preferLocalRead], an unconfirmed local
+     * gateway-clock read outranks a lagging positive shared watermark.
      */
-    fun openBotChat(bot: Bot, storedSessionId: String, readUpTo: Double? = null) {
+    fun openBotChat(
+        bot: Bot,
+        storedSessionId: String,
+        readUpTo: Double? = null,
+        preferLocalRead: Boolean = false,
+    ) {
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
-        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(readUpTo = readUpTo))
+        _route.value = Route.Chat(botChatTarget(gateway, storedSessionId, bot.name, bot.label).copy(
+            readUpTo = readUpTo, preferLocalRead = preferLocalRead,
+        ))
     }
 
     /**
@@ -846,7 +854,8 @@ class AppViewModel(
         val bot = state.last?.bot
         val target = when {
             state.last == null -> freshChat(gateway, state.profile).also { if (settings.settings.value == null) startWhenRead(it) }
-            bot != null -> botChatTarget(gateway, state.last.sessionId, bot, state.last.botLabel ?: bot).also(::followBotChat)
+            bot != null -> botChatTarget(gateway, state.last.sessionId, bot, state.last.botLabel ?: bot)
+                .copy(preferLocalRead = isDesktop).also(::followBotChat)
             else -> ChatTarget(gateway, state.last.sessionId, state.last.title, profile = state.profile)
         }
         return Route.Chat(target)

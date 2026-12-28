@@ -11,14 +11,21 @@ internal const val HISTORY_PAGE = 60
 /** The most rows the dashboard hands out at once, for loading everything (to count rows for a branch). */
 internal const val HISTORY_PAGE_MAX = 500
 
+// A submitted prompt starts a turn even when hidden. Other hidden context can arrive mid-turn.
+internal fun SessionMessage.isHiddenSubmission(): Boolean =
+    role == "user" && isHidden && !displayMetadataObject(displayMetadata).string("submission_id").isNullOrBlank()
+
 /**
  * A full page from its first prompt on: the rows before it are the tail of a turn the page cut in two. Shown, that
  * tail would be a reply of its own that merges into the turn's start, and changes key, once the page before loads;
- * left out, it comes whole with that page. A page without a prompt (one very long turn) is kept as it is.
+ * left out, it comes whole with that page. A page without a prompt (one very long turn) is kept as it is unless the caller needs a complete turn.
  */
-internal fun List<SessionMessage>.fromFirstTurn(): List<SessionMessage> {
+internal fun List<SessionMessage>.fromFirstTurn(requirePrompt: Boolean = false): List<SessionMessage> {
     // A user row the chat leaves out (a compaction reminder mid-turn, say) isn't a prompt.
-    val first = indexOfFirst { it.isHiddenReactionPrompt() || it.role == "user" && !it.isHidden && !TranscriptRows.leavesOut(it) }
+    val first = indexOfFirst {
+        it.isHiddenSubmission() || it.isHiddenReactionPrompt() || it.role == "user" && !it.isHidden && !TranscriptRows.leavesOut(it)
+    }
+    if (first < 0 && requirePrompt) return emptyList()
     return if (first > 0) drop(first) else this
 }
 

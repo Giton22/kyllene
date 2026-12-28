@@ -70,7 +70,7 @@ class ConnectionCheckTest {
 
     @Test
     fun aSupportedOrUnreadableVersionHasNoNote() = runTest {
-        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "unknown", "garbage")) {
+        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "0.23.5", "unknown", "garbage")) {
             val server = assertIs<StageResult.Passed>(check(version = version).run(url).results[CheckStage.Server], version)
             assertNull(server.warning, version)
         }
@@ -218,5 +218,38 @@ class ConnectionCheckTest {
 
         assertEquals(setOf(CheckStage.Server), results.keys)
         assertIs<StageResult.Passed>(results[CheckStage.Server])
+    }
+
+    @Test
+    fun signInAndLiveStagesNamePangolinTokenRefusal() = runTest {
+        val httpsUrl = GatewayUrl.parse("https://hermes.example.com")
+        val tokens = AccessTokens(InMemoryKeyValueStore())
+        tokens.setPangolin(httpsUrl.host, PangolinAccessToken("p-id", "p-secret"))
+
+        suspend fun runWithRefusalOn(path: String): ConnectionReport {
+            val http = createHttpClient(
+                MockEngine { request ->
+                    when (request.url.encodedPath) {
+                        path -> respond("", HttpStatusCode.Found, headersOf(HttpHeaders.Location, "https://pangolin.example.com/auth"))
+                        "/api/status" -> respond("""{"version":"0.23.4","auth_required":true,"auth_providers":["basic"]}""", HttpStatusCode.OK, json)
+                        "/api/auth/me" -> respond("""{"display_name":"Zed"}""", HttpStatusCode.OK, json)
+                        else -> respondError(HttpStatusCode.NotFound)
+                    }
+                },
+                access = tokens,
+            )
+            val cc = ConnectionCheck(GatewayProbe(http), AuthApi(http, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> FakeTransport() })
+            return cc.run(httpsUrl)
+        }
+
+        val signInReport = runWithRefusalOn("/api/auth/me")
+        val signIn = assertIs<StageResult.Failed>(signInReport.results[CheckStage.SignIn])
+        assertEquals(CheckNote(CheckNote.Kind.PangolinTokenRefused, listOf("302")), signIn.problem)
+        assertEquals(CheckNote.Kind.FixCheckPangolinToken, signIn.fix.kind)
+
+        val liveReport = runWithRefusalOn("/api/auth/ws-ticket")
+        val live = assertIs<StageResult.Failed>(liveReport.results[CheckStage.Live])
+        assertEquals(CheckNote(CheckNote.Kind.PangolinTokenRefused, listOf("302")), live.problem)
+        assertEquals(CheckNote.Kind.FixCheckPangolinToken, live.fix.kind)
     }
 }

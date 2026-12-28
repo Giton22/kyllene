@@ -27,7 +27,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.hermeskotlin.android.HeraldActivity
 import dev.hermeskotlin.android.R
+import dev.hermeskotlin.core.chat.extractReplyMedia
+import dev.hermeskotlin.core.chat.findReplyLead
 import dev.hermeskotlin.core.chat.replyTextOrNull
+import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.choicesAway
@@ -746,7 +749,7 @@ class ChatNotifications(
             .setContentTitle(
                 if (failed) str(R.string.notification_turn_failed) else title?.takeIf { it.isNotBlank() } ?: str(R.string.notification_hermes_replied),
             )
-            .setContentText(preview)
+            .setContentText(if (failed) preview else text.replyLead(preview) ?: preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -790,8 +793,14 @@ class ChatNotifications(
         val shortcut = BotShortcuts.push(context, bot, picture)
         val person = BotShortcuts.person(bot, picture)
         val me = Person.Builder().setName(str(R.string.notification_you)).build()
-        // Messages stack like a messaging app's until the bot's notification is opened or cleared.
-        val history = (unreadBotMessages[bot.name].orEmpty() + (preview to System.currentTimeMillis())).takeLast(MAX_STACKED)
+        // MessagingStyle uses the same message collapsed and expanded. Keep the reply after
+        // its result, and pair on the original opening above since push can truncate the end.
+        val lead = text.replyLead(preview)
+        val message = if (lead == null || preview.lineSequence().first() == lead) preview else {
+            val body = preview.removeSuffix("\n$lead").trimEnd()
+            "$lead\n\n$body".take(MAX_PREVIEW).dropLastWhile { it.isHighSurrogate() }
+        }
+        val history = (unreadBotMessages[bot.name].orEmpty() + (message to System.currentTimeMillis())).takeLast(MAX_STACKED)
         unreadBotMessages[bot.name] = history
         val input = RemoteInput.Builder(NotificationActionReceiver.KEY_TEXT).setLabel(str(R.string.notification_message_bot, bot.label)).build()
         val notification = NotificationCompat.Builder(context, CHANNEL_BOTS)
@@ -1113,12 +1122,23 @@ private val ApprovalChoice.label: Int
 /** A Markdown picture, `![caption](url)`. */
 private val MARKDOWN_IMAGE = Regex("!\\[[^]]*]\\([^)]+\\)")
 
+private const val COMPACT_LIMIT = 200
+private val MARKDOWN_LINK = Regex("!?\\[([^]]*)]\\([^)]*\\)")
+
+/** A later paragraph can give the result of a long turn. Inspect fences before flattening the Markdown. */
+private fun String.replyLead(preview: String): String? {
+    if (preview.length <= COMPACT_LIMIT) return null
+    val text = stripGeneratedImageCacheEchoes(extractReplyMedia(this).first).trim()
+    if (text.isEmpty()) return null
+    return findReplyLead(text, COMPACT_LIMIT, format = String::toPlainText)
+}
+
 /** Markdown reads badly in the shade; keep the words, drop the markup. */
 internal fun String.toPlainText(): String = this
     .replace(Regex("```[^\\n]*\\n?"), "")
     .replace(Regex("(?m)^#{1,6}\\s+"), "")
     .replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
     .replace(Regex("`([^`]+)`"), "$1")
-    .replace(Regex("!?\\[([^]]*)]\\([^)]*\\)"), "$1")
+    .replace(MARKDOWN_LINK, "$1")
     .replace(Regex("\\n{3,}"), "\n\n")
     .trim()

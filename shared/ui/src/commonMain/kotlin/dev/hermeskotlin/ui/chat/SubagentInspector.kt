@@ -61,6 +61,7 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.Subagent
 import dev.hermeskotlin.core.chat.SubagentRow
 import dev.hermeskotlin.core.chat.SubagentStatus
@@ -95,6 +96,8 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.LocalAppSettings
 import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -105,6 +108,19 @@ internal class SubagentContext(
 )
 
 internal val LocalSubagents = compositionLocalOf { SubagentContext(emptyList()) { _, _ -> } }
+
+@Composable
+internal fun rememberSubagentToolOwners(state: ChatState): List<Subagent> {
+    return remember(state.messages, state.subagents) {
+        if (state.subagents.isEmpty()) state.subagents else {
+            val owners = state.messages.asSequence().filterIsInstance<ChatMessage.Assistant>()
+                .flatMap { it.tools.asSequence() }.filter { it.name == "delegate_task" }
+                .flatMap { call -> call.tasks.mapNotNull { task -> task.transcriptId?.let { it to call.id } } }
+                .toMap()
+            state.subagents.map { child -> owners[child.id]?.let { child.copy(toolId = it) } ?: child }
+        }
+    }
+}
 
 internal data class InspectorRow(val key: String, val task: SubagentRow, val depth: Int = 0) {
     val selectionKey: String get() = task.transcriptId?.let { "child:$it" } ?: key
@@ -196,6 +212,7 @@ internal fun SubagentInspector(
     onDismiss: () -> Unit,
     desktop: Boolean,
     modifier: Modifier,
+    idle: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = if (desktop) {
@@ -234,7 +251,7 @@ internal fun SubagentInspector(
                 )
             }
         }
-        SubagentDetail(task, runtimeId, load, Modifier.weight(1f))
+        SubagentDetail(task, runtimeId, load, Modifier.weight(1f), idle)
     }
     if (desktop) LaunchedEffect(Unit) { focus.requestFocus() }
 }
@@ -346,6 +363,7 @@ private fun SubagentDetail(
     runtimeId: String?,
     load: suspend (String, String?) -> SubagentTranscriptRead?,
     modifier: Modifier,
+    idle: StateFlow<Boolean>,
 ) {
     val id = task.transcriptId
     val fetch by rememberUpdatedState(load)
@@ -355,9 +373,9 @@ private fun SubagentDetail(
     var rows by remember(id, runtimeId) { mutableStateOf(emptyList<SessionMessage>()) }
     var loading by remember(id, runtimeId) { mutableStateOf(id != null && runtimeId != null) }
     var available by remember(id, runtimeId) { mutableStateOf(false) }
-    LaunchedEffect(id, runtimeId) {
+    LaunchedEffect(id, runtimeId, idle) {
         if (id == null || runtimeId == null) return@LaunchedEffect
-        pollSubagentTranscript(load = { fetch(id, it) }, isChildLive = { childLive }) { ready, updated ->
+        pollSubagentTranscript(load = { fetch(id, it) }, isChildLive = { childLive }, idle = idle) { ready, updated ->
             if (rows.isNotEmpty() && updated != rows && !list.canScrollForward && !list.isScrollInProgress) {
                 followTail++
             }

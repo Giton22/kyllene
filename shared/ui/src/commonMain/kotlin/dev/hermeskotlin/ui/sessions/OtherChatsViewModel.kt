@@ -331,13 +331,17 @@ class OtherChatsViewModel(
         viewModelScope.launch {
             chatShown.flatMapLatest { shown ->
                 if (!shown) return@flatMapLatest emptyFlow()
-                val listed = combine(recentRows, sessions.seen, waiting, running, requestsByChat) { rows, seen, waiting, running, requests ->
+                val chats = sessions.checkedChats(recentRows)
+                val listed = combine(chats, waiting, running, requestsByChat) { (rows, unread, pending), waiting, running, requests ->
                     Listed(
                         rows.map { s ->
+                            // A slow history read mustn't move the banner's cutoff past the reply it is checking.
+                            val prior = if (s.id in pending) _others.value.chats[s.id] else null
                             OtherChatRow(
                                 OtherChat(
-                                    s.id, s.displayTitle, waiting[s.id], seen?.isUnread(s) == true, running[s.id] == true, s.activityAt,
-                                    requestId = requests[s.id]?.id, readUpTo = seen?.readUpTo(s),
+                                    s.id, s.displayTitle, waiting[s.id], prior?.unread ?: (s.id in unread),
+                                    running[s.id] == true, if (prior == null) s.activityAt else prior.activityAt,
+                                    requestId = requests[s.id]?.id, readUpTo = prior?.readUpTo ?: unread[s.id],
                                 ),
                             )
                         },

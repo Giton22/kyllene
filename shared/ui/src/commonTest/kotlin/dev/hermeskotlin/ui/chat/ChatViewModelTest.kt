@@ -152,6 +152,128 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun lateAcceptanceKeepsTheKeyboardForANewAttachment() = runTest(dispatcher) {
+        val vm = acceptAfterDraftChange { it.addAttachments(listOf(attachment("next"))) }
+        assertEquals("next", vm.attachments.value.single().id)
+    }
+
+    @Test
+    fun lateAcceptanceKeepsTheKeyboardForANewComment() = runTest(dispatcher) {
+        val vm = acceptAfterDraftChange {
+            it.addComment(CommentSource("reply", LAST_REPLY), SelectionAnchor(listOf("Approved"), 0, 0, 0, 8))
+        }
+        assertEquals("Approved", vm.comments.value.single().quote)
+    }
+
+    @Test
+    fun lateAcceptanceHidesTheKeyboardForAnEmptyDraft() = runTest(dispatcher) {
+        acceptAfterDraftChange(expectedHides = 1) {}
+    }
+
+    private suspend fun TestScope.acceptAfterDraftChange(
+        expectedHides: Int = 0,
+        change: (ChatViewModel) -> Unit,
+    ): ChatViewModel {
+        val (vm, _) = viewModel { method ->
+            when (method) {
+                "session.resume" -> """{"session_id":"rt","running":false}"""
+                "prompt.submit" -> ReadyGateway.HOLD
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+        var hides = 0
+        vm.composer.setTextAndPlaceCursorAtEnd("first")
+        vm.send(null) { hides++ }
+        runCurrent()
+        assertEquals(0, hides)
+        val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+        change(vm)
+        assertTrue(vm.composer.text.isEmpty())
+        socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"started"}}""")
+        runCurrent()
+        assertEquals(expectedHides, hides)
+        return vm
+    }
+
+    @Test
+    fun queuedSendHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        for (enabled in listOf(true, false)) {
+            sent.clear()
+            val (vm, _) = viewModel(authority = true, hideKeyboardAfterSend = enabled) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"s1","running":true,"revision":1,"execution_generation":2}"""
+                    "prompt.submit" -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat"))
+            vm.state.first { it.runtimeSessionId == "s1" && it.running }
+            var hides = 0
+            vm.composer.setTextAndPlaceCursorAtEnd("second")
+            vm.send(RunningSend.Queue) { hides++ }
+            runCurrent()
+            assertEquals(0, hides)
+            val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "prompt.submit" }
+            socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},"result":{"status":"queued","admission_id":"adm-2","execution_generation":2}}""")
+            runCurrent()
+            assertEquals(if (enabled) 1 else 0, hides)
+        }
+    }
+
+    @Test
+    fun steerHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.Steer, listOf("session.steer"))
+    }
+
+    @Test
+    fun stopAndSendHidesTheKeyboardOnlyAfterAcceptance() = runTest(dispatcher) {
+        checkRunningSend(RunningSend.StopAndSend, listOf("session.interrupt", "prompt.submit"))
+    }
+
+    private suspend fun TestScope.checkRunningSend(mode: RunningSend, route: List<String>) {
+        for (enabled in listOf(true, false)) for (accepted in listOf(true, false)) {
+            sent.clear()
+            val (vm, _) = viewModel(hideKeyboardAfterSend = enabled) {
+                when (it) {
+                    "session.resume" -> """{"session_id":"rt1","running":true}"""
+                    "session.interrupt" -> """{"status":"interrupted"}"""
+                    "session.steer", "prompt.submit" -> ReadyGateway.HOLD
+                    else -> null
+                }
+            }
+            connection.start(gateway.gatewayUrl)
+            vm.connectionState.first { it is ConnectionState.Connected }
+            vm.open(ChatTarget(gateway, "s1", "Chat"))
+            vm.state.first { it.running && it.runtimeSessionId == "rt1" }
+            var hides = 0
+            vm.composer.setTextAndPlaceCursorAtEnd("second")
+            vm.send(mode) { hides++ }
+            runCurrent()
+            if (mode == RunningSend.StopAndSend) {
+                assertEquals(0, hides)
+                socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"rt1","payload":{"status":"interrupted"}}}""")
+                runCurrent()
+            }
+            assertEquals(route, sentMethods().filter { it in setOf("session.steer", "session.interrupt", "prompt.submit") })
+            assertTrue(vm.composer.text.isEmpty())
+            assertEquals(0, hides)
+            val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == route.last() }
+            val status = if (mode == RunningSend.Steer) "queued" else "started"
+            val reply = if (accepted) """"result":{"status":"$status"}""" else """"error":{"code":4001,"message":"refused"}"""
+            socket!!.push("""{"jsonrpc":"2.0","id":${call["id"]},$reply}""")
+            runCurrent()
+            assertEquals(if (enabled && accepted) 1 else 0, hides)
+            assertEquals(if (accepted) "" else "second", vm.composer.text.toString())
+        }
+    }
+
+    @Test
     fun aCardAnswerStillSettlesTheCardWhenTheChatChangesMeanwhile() = runTest(dispatcher) {
         val (vm, host) = viewModel {
             when (it) {
@@ -350,6 +472,7 @@ class ChatViewModelTest {
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
         authority: Boolean = false,
         runningSend: RunningSend = RunningSend.Steer,
+        hideKeyboardAfterSend: Boolean = true,
         answer: (String) -> String? = { null },
     ): Pair<ChatViewModel, ChatHost> {
         val cookies = PersistentCookiesStorage(InMemoryKeyValueStore())
@@ -372,7 +495,7 @@ class ChatViewModelTest {
         val vm = ChatViewModel(
             connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
-            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
+            SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend, hideKeyboardAfterSend = hideKeyboardAfterSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
             NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
             object : VoiceKeepAlive {
                 override fun hold(onEnd: () -> Unit, onLost: () -> Unit) = false
@@ -1067,15 +1190,174 @@ class ChatViewModelTest {
         }
     }
 
+    @Test
+    fun reopeningAReadBotChatUsesItsLocalReadWhenTheSharedWriteWasInterrupted() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1250.0 }
+        val snapshot = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes, snapshot)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+        vm.open(bot)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo, "Leaving above the latest is not a read")
+
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1", "scribe"))
+
+        vm.open(other)
+        runCurrent()
+        snapshot.complete(Unit)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+
+        vm.open(bot.copy(readUpTo = seen.lastLook(gateway.gatewayUrl, "s1", "scribe")))
+        runCurrent()
+        assertEquals(1300.0, vm.readPosition.value?.readUpTo)
+
+        // An explicit opening still uses the shared watermark.
+        vm.open(bot.copy(readUpTo = 1100.0, preferLocalRead = false))
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+
+        // The local mark remains authoritative for an ordinary switch.
+        seen.markUnread(gateway.gatewayUrl, "s1", 1200.0, "scribe")
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+    }
+
+    @Test
+    fun reopeningTheSameBotChatWithADifferentReadPreferenceKeepsItsSessionAndViewport() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1250.0 }
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val ordinary = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        vm.open(ordinary)
+        runCurrent()
+        val sessionBefore = assertNotNull(host.session.value)
+        val key = Triple(gateway.gatewayUrl, "scribe", "s1")
+        val saved = TranscriptViewport(
+            conversationKey = key,
+            firstKey = "row-1",
+            firstOffset = 42,
+            pinned = false,
+            readUpTo = 1200.0,
+            savedCopy = false,
+            readerNavigated = true,
+            unreadSettled = true,
+            positioned = true,
+            unreadFrom = "row-2",
+            unreadPagesLoaded = 0,
+        )
+        vm.saveViewport(saved)
+
+        // Reopening the same stored chat from another path with the same readUpTo keeps its session and viewport.
+        val explicit = ordinary.copy(preferLocalRead = false)
+        vm.open(explicit)
+        assertNotNull(vm.readPosition.value, "Same chat must not clear its read position while refreshing")
+        runCurrent()
+        assertSame(sessionBefore, host.session.value)
+        assertEquals(saved, vm.viewportFor(key, explicit))
+
+        // Joining a share into the already-open bot chat still reuses the open session when preferLocalRead differs.
+        vm.open(ordinary.copy(draft = ComposeDraft(text = "Shared note")))
+        runCurrent()
+        assertSame(sessionBefore, host.session.value)
+        assertEquals("Shared note", vm.composer.text.toString())
+    }
+
+    @Test
+    fun reopeningAReadBotChatStillWorksWhenTrackingStartedAfterTheReply() = runTest(dispatcher) {
+        // SeenStore initializes lazily after the stored reply (1300); leaving before reading must not poison the look.
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1350.0 }
+        val snapshot = CompletableDeferred<Unit>()
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes, snapshot)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+        vm.open(bot)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo, "Leaving above the latest is not a read")
+
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        vm.open(other)
+        runCurrent()
+        snapshot.complete(Unit)
+        runCurrent()
+        assertTrue(writes.isEmpty())
+
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1300.0, vm.readPosition.value?.readUpTo)
+    }
+
+    @Test
+    fun aSkewedLocalLookDoesNotHideAnUnreadReplyOnReopen() = runTest(dispatcher) {
+        val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+        val writes = mutableListOf<String>()
+        val (vm, host) = readableChat(seen, """{"last_read_at":1200}""", writes)
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val bot = ChatTarget(
+            gateway, "s1", "Scribe", profile = "scribe", bot = BotIdentity("scribe", "Scribe"), preferLocalRead = true,
+        )
+        val other = ChatTarget(gateway, "s2", "Other")
+
+        // A local look stamped ahead of the gateway clock (clock skew) must not hide a reply at 1300.
+        seen.markLooked(gateway.gatewayUrl, "s1", 1320.0, "scribe")
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+
+        // After the shared read write succeeds, reopening trusts the gateway watermark rather than a skewed local look.
+        vm.readLatest(bot, assertNotNull(host.session.value).state.value)
+        runCurrent()
+        assertEquals(listOf("/api/sessions/s1"), writes)
+        vm.open(other)
+        runCurrent()
+        vm.open(bot)
+        runCurrent()
+        assertEquals(1200.0, vm.readPosition.value?.readUpTo)
+    }
+
     /** A chat with a prompt at 1100 and a reply at 1300; the detail route answers [detail], PATCHes go to [writes]. */
-    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>, pending: () -> CompletableDeferred<Unit>? = { null }) =
-        viewModel(seenStore = seen, readState = { request ->
+    private fun readableChat(seen: SeenStore, detail: String, writes: MutableList<String>,
+        snapshot: CompletableDeferred<Unit>? = null, pending: () -> CompletableDeferred<Unit>? = { null }) =
+        viewModel(seenStore = seen, answer = {
+            if (it == "session.resume") """{"session_id":"s1","running":false}""" else null
+        }, readState = { request ->
             when {
                 request.url.encodedPath.endsWith("/messages") -> respond(
                     """{"session_id":"s1","messages":[{"id":1,"role":"user","content":"Hello","timestamp":1100},{"id":2,"role":"assistant","content":"Reply","timestamp":1300}]}""",
                     HttpStatusCode.OK, json,
                 )
-                request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                request.url.encodedPath.endsWith("/mutation-snapshot") -> {
+                    snapshot?.await()
+                    respond("""{"detail":"No such API endpoint"}""", HttpStatusCode.NotFound, json)
+                }
                 request.method == HttpMethod.Patch -> {
                     writes += request.url.encodedPath
                     respond("{}", HttpStatusCode.OK, json)
@@ -1099,6 +1381,88 @@ class ChatViewModelTest {
         runCurrent()
 
         assertNull(assertNotNull(vm.readPosition.value).readUpTo)
+    }
+
+    @Test
+    fun readingToTheEndStartsSharedTrackingOnlyForNativeChats() = runTest(dispatcher) {
+        for ((detail, expected) in listOf(
+            """{"source":"desktop","last_read_at":null}""" to true,
+            """{"source":" CLI ","last_read_at":null}""" to true,
+            """{"source":"desktop","created_source":"custom-bridge","last_read_at":null}""" to false,
+            """{"source":"desktop","created_source":"api","last_read_at":null}""" to false,
+            """{"source":"desktop","created_source":" CLI ","last_read_at":null}""" to true,
+            """{"source":"desktop"}""" to false,
+            """{"source":"desktop","last_read_at":-1}""" to false,
+            """{"last_read_at":null}""" to false,
+            """{"source":"unknown","last_read_at":null}""" to false,
+            """{"source":"discord","created_source":"desktop","last_read_at":null}""" to false,
+            """{"source":"telegram","last_read_at":null}""" to false,
+            """{"source":"custom-bridge","last_read_at":null}""" to false,
+            """{"source":"cron","last_read_at":null}""" to false,
+            """{"source":"oneshot","last_read_at":null}""" to false,
+            """{"source":"discord","last_read_at":0}""" to true,
+            """{"source":"telegram","last_read_at":1200}""" to true,
+        )) {
+            val seen = SeenStore(InMemoryKeyValueStore()) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, detail, writes)
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val loaded = assertNotNull(host.session.value).state.value
+            vm.readLatest(target, loaded.copy(messages = loaded.messages.dropLast(1)))
+            runCurrent()
+            assertTrue(writes.isEmpty(), detail)
+            repeat(2) { vm.readLatest(target, loaded) }
+            runCurrent()
+            assertEquals(if (expected) listOf("/api/sessions/s1") else emptyList(), writes, detail)
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"), detail)
+        }
+    }
+
+    @Test
+    fun aPendingReadSurvivesAShareButStopsForNewTurnsOrBackgrounding() = runTest(dispatcher) {
+        for (event in listOf("share", "background", "turn", "disconnect")) for (delaySnapshot in listOf(true, false)) {
+            val release = CompletableDeferred<Unit>()
+            val backing = InMemoryKeyValueStore()
+            val seen = SeenStore(object : KeyValueStore by backing {
+                override suspend fun put(key: String, value: String) {
+                    if (!delaySnapshot) release.await()
+                    backing.put(key, value)
+                }
+            }) { 1000.0 }
+            val writes = mutableListOf<String>()
+            val (vm, host) = readableChat(seen, """{"source":"desktop","last_read_at":null}""", writes,
+                snapshot = release.takeIf { delaySnapshot })
+            connection.start(gateway.gatewayUrl)
+            connection.state.first { it is ConnectionState.Connected }
+            val target = ChatTarget(gateway, "s1", "Chat")
+            vm.open(target)
+            runCurrent()
+            val chat = assertNotNull(host.session.value)
+            vm.readLatest(target, chat.state.value)
+            runCurrent()
+            when (event) {
+                "share" -> vm.open(target.copy(draft = ComposeDraft(text = "shared")))
+                "disconnect" -> connection.stop()
+                "background" -> vm.onScreen(false)
+                "turn" -> socket!!.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","session_id":"s1","payload":{}}}""")
+            }
+            runCurrent()
+            assertEquals(event == "turn", chat.state.value.running)
+            release.complete(Unit)
+            runCurrent()
+            assertEquals(1300.0, seen.lastLook(gateway.gatewayUrl, "s1"))
+            assertEquals(if (event == "share") listOf("/api/sessions/s1") else emptyList(), writes, "$event, delaySnapshot=$delaySnapshot")
+            if (event == "background") {
+                vm.onScreen(true)
+                repeat(2) { vm.readLatest(target, chat.state.value) }
+                runCurrent()
+                assertEquals(listOf("/api/sessions/s1"), writes, "delaySnapshot=$delaySnapshot")
+            }
+        }
     }
 
     @Test
@@ -1399,7 +1763,7 @@ class ChatViewModelTest {
         runCurrent()
         vm.composer.setTextAndPlaceCursorAtEnd("first")
         vm.addAttachments(listOf(attachment("one")))
-        vm.send(null)
+        vm.send(null) { error("A refusal must leave the keyboard alone") }
         runCurrent()
         val call = sent.map { Json.parseToJsonElement(it).jsonObject }.single { it["method"]?.jsonPrimitive?.content == "session.create" }
         vm.open(fresh.copy(nonce = 2))
@@ -1460,6 +1824,72 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals("first\n\nlater", vm.composer.text.toString())
         assertEquals(listOf("one"), vm.attachments.value.map { it.id })
+    }
+
+    @Test
+    fun deliveredFilesKeepTheirLiteralPathAndProfileAfterSwitchingChats() = runTest(dispatcher) {
+        val requests = mutableListOf<List<String?>>()
+        val (vm, _) = viewModel(readState = { request ->
+            val url = request.url
+            if (url.encodedPath.startsWith("/api/fs/")) {
+                requests.add(listOf(url.host, url.parameters["profile"], url.encodedPath, url.parameters["path"]))
+            }
+            null
+        })
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "writer")
+        vm.open(owner)
+        runCurrent()
+        val files = assertNotNull(vm.transcript.value.widgetFiles)
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example"), profile = "other"))
+        runCurrent()
+
+        val path = "E:/reports/a%20b.txt#L12"
+        val file = assertNotNull(dev.hermeskotlin.core.media.GatewayFile.fromDelivery(path))
+        assertTrue(files.load(file) is FileLoad.Ready)
+        assertTrue(files.downloadSharedFile(file) is FileDownload.Ready)
+        assertEquals<List<List<String?>>>(
+            listOf("/api/fs/read-text", "/api/fs/download").map { listOf("hermes.example.ts.net", "writer", it, path) },
+            requests,
+        )
+    }
+
+    @Test
+    fun filesReadsFreshBytesFromItsOwnerWithoutChangingTheCurrentChatsCache() = runTest(dispatcher) {
+        val owner = ChatTarget(gateway, "same-id", "First", profile = "work")
+        val path = "/tmp/photo.png"
+        val hosts = mutableListOf<String>()
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download") {
+                hosts.add(request.url.host)
+                respond(byteArrayOf(hosts.size.toByte()), HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(owner)
+        runCurrent()
+        assertEquals(listOf<Byte>(1), vm.loadMedia(path)?.toList())
+        assertEquals(listOf<Byte>(2), vm.fetchMediaBytes(path, owner)?.toList())
+        assertEquals(listOf<Byte>(1), vm.cachedMedia(path)?.toList())
+        vm.open(owner.copy(gateway = SavedGateway("https://other.example")))
+        runCurrent()
+        assertEquals(listOf<Byte>(3), vm.fetchMediaBytes(path, owner)?.toList())
+        assertNull(vm.cachedMedia(path))
+        assertEquals(List(3) { "hermes.example.ts.net" }, hosts)
+    }
+
+    @Test
+    fun cachedGalleryPicturesStayWithTheirGatewayAndProfile() = runTest(dispatcher) {
+        val (vm, _) = viewModel()
+        val first = ChatTarget(gateway, "same-id", "Chat", profile = "work")
+        val source = "data:image/png;base64,AQID"
+        vm.open(first)
+        val bytes = assertNotNull(vm.loadMedia(source))
+        assertSame(bytes, vm.cachedMedia(source))
+        vm.open(first.copy(profile = "home"))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first.copy(gateway = SavedGateway("https://other.example")))
+        assertNull(vm.cachedMedia(source))
+        vm.open(first)
+        assertSame(bytes, vm.cachedMedia(source))
     }
 
     @Test
@@ -1700,5 +2130,243 @@ class ChatViewModelTest {
         assertEquals(key, vm.editing.value)
         assertTrue(vm.attachmentError.value != ComposerNotice.QueuedEditOvertaken)
         assertEquals("second, edited", vm.composer.text.toString())
+    }
+
+    @Test
+    fun reopeningAChatAfterOverwritingASamePathFileLoadsTheUpdatedBytes() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        var current = byteArrayOf(1, 2, 3, 4)
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(path)?.toList())
+        assertEquals(1, downloads)
+        // Normal repeated read in the same session hits cache without refetching.
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.cachedMedia(path)?.toList())
+        assertEquals(listOf<Byte>(1, 2, 3, 4), vm.loadMedia(path)?.toList())
+        assertEquals(1, downloads)
+
+        // Overwrite the file in place with the same size, then switch away and reopen the chat.
+        current = byteArrayOf(9, 8, 7, 6)
+        vm.open(ChatTarget(gateway, "s2", "Other"))
+        runCurrent()
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        assertNull(vm.cachedMedia(path))
+        assertEquals(listOf<Byte>(9, 8, 7, 6), vm.loadMedia(path)?.toList())
+        assertEquals(2, downloads)
+    }
+
+    @Test
+    fun overwritingASamePathImageAcrossMessagesAndRevisionsLoadsUpdatedBytesWhilePreservingFirst() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val red = byteArrayOf(10, 20, 30, 40)
+        val blue = byteArrayOf(50, 60, 70, 80)
+        val green = byteArrayOf(90, 91, 92, 93)
+        var current = red
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        // First message loads the initial image and caches it for subsequent scrolls/recompositions.
+        assertEquals(red.toList(), vm.loadMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(1, downloads)
+        assertEquals(red.toList(), vm.cachedMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(red.toList(), vm.loadMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(1, downloads)
+
+        // Agent overwrites the same path with different bytes of the same length and sends it in a new message.
+        current = blue
+        assertNull(vm.cachedMedia(path, scope = "live-2#1"))
+        assertEquals(blue.toList(), vm.loadMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(2, downloads)
+        // First message preserves its snapshot while the second message serves the updated bytes from cache.
+        assertEquals(red.toList(), vm.cachedMedia(path, scope = "live-1#1")?.toList())
+        assertEquals(blue.toList(), vm.cachedMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(blue.toList(), vm.loadMedia(path, scope = "live-2#1")?.toList())
+        assertEquals(2, downloads)
+
+        // Agent overwrites the file again within the same streaming turn after another tool completes.
+        current = green
+        assertNull(vm.cachedMedia(path, scope = "live-2#2"))
+        assertEquals(green.toList(), vm.loadMedia(path, scope = "live-2#2")?.toList())
+        assertEquals(3, downloads)
+    }
+
+    @Test
+    fun overwritingASamePathNonImageFileAlwaysDownloadsLatestBytes() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/report.txt"
+        val first = "version-1".encodeToByteArray()
+        val second = "version-2".encodeToByteArray()
+        var current = first
+        var downloads = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                downloads++
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        assertEquals(first.toList(), vm.downloadMedia(path)?.toList())
+        assertEquals(1, downloads)
+        assertNull(vm.cachedMedia(path))
+
+        // Overwrite in place with same byte length; explicit Save/Share fetches the updated file.
+        current = second
+        assertEquals(second.toList(), vm.downloadMedia(path)?.toList())
+        assertEquals(2, downloads)
+        assertNull(vm.cachedMedia(path))
+    }
+
+    @Test
+    fun switchingChatsDropsAnInFlightMediaResponseInsteadOfCachingItUnderTheNewChat() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val firstResponse = CompletableDeferred<ByteArray>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                calls++
+                val body = if (calls == 1) firstResponse.await() else byteArrayOf(9, 9, 9, 9)
+                respond(body, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "First"))
+        runCurrent()
+
+        val stale = launch { vm.loadMedia(path, scope = "row-1") }
+        runCurrent()
+        assertEquals(1, calls)
+
+        // Switch to another chat before the first download finishes.
+        vm.open(ChatTarget(gateway, "s2", "Second"))
+        runCurrent()
+        firstResponse.complete(byteArrayOf(1, 1, 1, 1))
+        stale.join()
+
+        assertNull(vm.cachedMedia(path, scope = "row-1"))
+        assertEquals(listOf<Byte>(9, 9, 9, 9), vm.loadMedia(path, scope = "row-1")?.toList())
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun concurrentLoadMediaMissesAtCapacityDoNotEvictAnUnrelatedEntry() = runTest(dispatcher) {
+        val gate = CompletableDeferred<ByteArray>()
+        val targetPath = "/opt/data/cache/scratch/concurrent.png"
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download") {
+                val p = request.url.parameters["path"]
+                val body = if (p == targetPath) gate.await() else p!!.encodeToByteArray()
+                respond(body, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        val firstPath = "/opt/data/cache/scratch/img-0.png"
+        // MAX_CACHED_MEDIA is 24: fill 23 entries so adding one distinct key fills the cache without eviction.
+        repeat(23) { index ->
+            vm.loadMedia("/opt/data/cache/scratch/img-$index.png", scope = "m-$index")
+        }
+        assertEquals(firstPath.encodeToByteArray().toList(), vm.cachedMedia(firstPath, scope = "m-0")?.toList())
+        // Touch img-0 so img-1 is the oldest entry; total entries = MAX_CACHED_MEDIA - 1.
+        val oldestPath = "/opt/data/cache/scratch/img-1.png"
+
+        val first = launch { vm.loadMedia(targetPath, scope = "m-concurrent") }
+        val second = launch { vm.loadMedia(targetPath, scope = "m-concurrent") }
+        runCurrent()
+        gate.complete(byteArrayOf(7, 7, 7))
+        first.join()
+        second.join()
+
+        // Total distinct entries is MAX_CACHED_MEDIA, so the oldest entry must not have been evicted.
+        assertEquals(oldestPath.encodeToByteArray().toList(), vm.cachedMedia(oldestPath, scope = "m-1")?.toList())
+        assertEquals(listOf<Byte>(7, 7, 7), vm.cachedMedia(targetPath, scope = "m-concurrent")?.toList())
+    }
+
+    @Test
+    fun newerRevisionPrunesSupersededSameMessageEntryAndNormalizesDataUrls() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val dataUrl = "data:image/png;base64,AQID"
+        var current = byteArrayOf(1, 2, 3)
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                respond(current, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        assertEquals(listOf<Byte>(1, 2, 3), vm.loadMedia(path, scope = "live-1#1")?.toList())
+        current = byteArrayOf(4, 5, 6)
+        assertEquals(listOf<Byte>(4, 5, 6), vm.loadMedia(path, scope = "live-2#1")?.toList())
+        current = byteArrayOf(7, 8, 9)
+        assertEquals(listOf<Byte>(7, 8, 9), vm.loadMedia(path, scope = "live-2#2")?.toList())
+
+        // Earlier message keeps its snapshot, while superseded live revision of live-2 is pruned.
+        assertEquals(listOf<Byte>(1, 2, 3), vm.cachedMedia(path, scope = "live-1#1")?.toList())
+        assertNull(vm.cachedMedia(path, scope = "live-2#1"))
+        assertEquals(listOf<Byte>(7, 8, 9), vm.cachedMedia(path, scope = "live-2#2")?.toList())
+
+        // Inline data: URLs are immutable and share a single scope-independent cache slot.
+        val decoded = assertNotNull(vm.loadMedia(dataUrl, scope = "live-1#1"))
+        assertSame(decoded, vm.cachedMedia(dataUrl, scope = "live-1#2"))
+        assertSame(decoded, vm.cachedMedia(dataUrl, scope = "live-2#1"))
+    }
+
+    @Test
+    fun outOfOrderOlderRevisionCompletionDoesNotEvictNewerCachedRevision() = runTest(dispatcher) {
+        val path = "/opt/data/cache/scratch/repro.png"
+        val olderGate = CompletableDeferred<ByteArray>()
+        var calls = 0
+        val (vm, _) = viewModel(readState = { request ->
+            if (request.url.encodedPath == "/api/files/download" && request.url.parameters["path"] == path) {
+                calls++
+                val body = if (calls == 1) olderGate.await() else byteArrayOf(9, 9, 9)
+                respond(body, HttpStatusCode.OK)
+            } else null
+        })
+        vm.open(ChatTarget(gateway, "s1", "Chat"))
+        runCurrent()
+
+        val slowOlder = launch { vm.loadMedia(path, scope = "live-1#1") }
+        runCurrent()
+        assertEquals(listOf<Byte>(9, 9, 9), vm.loadMedia(path, scope = "live-1#2")?.toList())
+
+        olderGate.complete(byteArrayOf(1, 1, 1))
+        slowOlder.join()
+
+        assertEquals(listOf<Byte>(9, 9, 9), vm.cachedMedia(path, scope = "live-1#2")?.toList())
+        assertNull(vm.cachedMedia(path, scope = "live-1#1"))
+    }
+
+    @Test
+    fun replyMediaScopeTrackerIgnoresUnrelatedToolAfterMultipleImagesStreamed() {
+        val tracker = ReplyMediaScopeTracker("live-1")
+        // First image streams after tool 1.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 1, completedTools = 1))
+        // Second image streams before any new tool runs: scope stays pinned and liveMentions advances.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 2, completedTools = 1))
+        // An unrelated tool completes afterwards without a new mention: must NOT bump scope.
+        assertEquals("live-1#1", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 2, completedTools = 2))
+        // Re-delivering media after tool 3 bumps scope immediately.
+        assertEquals("live-1#3", tracker.scopeFor(streaming = true, hasGatewayImage = true, mentions = 3, completedTools = 3))
+        // Turn completion settles deterministically on completedTools.
+        assertEquals("live-1#3", tracker.scopeFor(streaming = false, hasGatewayImage = true, mentions = 3, completedTools = 3))
     }
 }
