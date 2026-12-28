@@ -63,6 +63,7 @@ internal class OffscreenBrowser(
     client: CefClient,
     url: String,
     transparent: Boolean,
+    context: org.cef.browser.CefRequestContext? = null,
 ) : CefRenderHandler {
     /** The page's latest frame, and the open `<select>` list's, which Chromium paints apart, at [popupAt]. */
     var frame by mutableStateOf<ImageBitmap?>(null)
@@ -88,7 +89,7 @@ internal class OffscreenBrowser(
     private var frameBytes = ByteArray(0)
     private var popupBytes = ByteArray(0)
 
-    val browser: CefBrowser = client.createBrowser(url, CefRendering.CefRenderingWithHandler(this, null), transparent, null).also {
+    val browser: CefBrowser = client.createBrowser(url, CefRendering.CefRenderingWithHandler(this, null), transparent, context).also {
         it.createImmediately()
     }
 

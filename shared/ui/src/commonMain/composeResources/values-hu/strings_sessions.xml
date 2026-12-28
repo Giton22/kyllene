@@ -530,6 +530,10 @@
     <string name="sessions_hub_subscription_usage_detail">Szolgáltatói keretek és visszaállítási időszakok</string>
     <string name="sessions_subscription_empty">Nincs elérhető keretidőszak</string>
     <string name="sessions_subscription_empty_detail">Csak az érvényes keretidőszakkal rendelkező szolgáltatók jelennek meg.</string>
+    <string name="sessions_mcp_signed_in">Sikeres bejelentkezés.</string>
+    <string name="sessions_mcp_sign_in_failed">Sikertelen bejelentkezés. Próbáld újra.</string>
+    <string name="sessions_mcp_sign_in_timeout">A bejelentkezési idő lejárt. Próbáld újra.</string>
+    <string name="sessions_mcp_browser">%1$s megnyitása böngészőben</string>
     <string name="sessions_filter_sort">Szűrés és rendezés</string>
     <string name="sessions_sort_by">Rendezés</string>
     <string name="sessions_sort_recent">Legutóbbi aktivitás</string>

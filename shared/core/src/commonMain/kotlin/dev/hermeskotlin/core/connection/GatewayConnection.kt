@@ -41,7 +41,7 @@ sealed interface ConnectionState {
 
     data class Connecting(val attempt: Int) : ConnectionState
 
-    data class Connected(val client: JsonRpcClient, val ready: JsonObject, val gateway: GatewayUrl) : ConnectionState
+    data class Connected(val client: JsonRpcClient, val ready: JsonObject, val gateway: GatewayUrl, val clockOffsetMillis: Long = 0) : ConnectionState
 
     /**
      * Lost or failed to connect; retrying at [retryAtMillis] (epoch ms). [failure] says why, for the words the user
@@ -91,7 +91,10 @@ class GatewayConnection(
     private var job: Job? = null
     private var url: GatewayUrl? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    private val idle = MutableStateFlow(false)
+    private val _idle = MutableStateFlow(false)
+
+    /** Whether nobody is looking (Android: out of sight with no voice call, assistant panel or watch turn; Desktop: always false). */
+    val idle: StateFlow<Boolean> = _idle.asStateFlow()
 
     fun start(gateway: GatewayUrl) {
         if (url == gateway && job?.isActive == true) return
@@ -110,9 +113,9 @@ class GatewayConnection(
         _state.value = ConnectionState.Idle
     }
 
-    /** Nobody is looking: the socket's heartbeat slows down ([JsonRpcClient.setIdle]), for this socket and the next. */
+    /** Nobody is looking: the socket's heartbeat slows down ([JsonRpcClient.setIdle]) and background pollers back off or pause. */
     fun setIdle(idle: Boolean) {
-        this.idle.value = idle
+        _idle.value = idle
     }
 
     /** Skip the current backoff wait, or restart after [ConnectionState.Failed]. */
@@ -129,7 +132,7 @@ class GatewayConnection(
             _state.value = ConnectionState.Connecting(attempt)
 
             val ticket = when (val result = auth.mintWsTicket(gateway)) {
-                is ApiResult.Success -> result.value.ticket
+                is ApiResult.Success -> result.value
                 ApiResult.SessionExpired -> {
                     _state.value = ConnectionState.SessionExpired
                     return
@@ -146,7 +149,7 @@ class GatewayConnection(
 
             var connectedAt: Long? = null
             val failure: Exception = try {
-                runSession(gateway, openSocket(gateway, ticket)) { connectedAt = clock() }
+                runSession(gateway, openSocket(gateway, ticket.ticket), ticket.clockOffsetMillis) { connectedAt = clock() }
             } catch (e: TimeoutCancellationException) {
                 // The ready wait gives up as a cancellation; that is a failed attempt, not a cancelled loop.
                 e
@@ -216,10 +219,10 @@ class GatewayConnection(
      * Waits for `gateway.ready`, publishes [ConnectionState.Connected], then pumps until the socket
      * dies. Never returns normally.
      */
-    private suspend fun runSession(gateway: GatewayUrl, transport: RpcTransport, onConnected: () -> Unit): Nothing = coroutineScope {
+    private suspend fun runSession(gateway: GatewayUrl, transport: RpcTransport, clockOffsetMillis: Long, onConnected: () -> Unit): Nothing = coroutineScope {
         val client = JsonRpcClient(transport, answers = InputRequest.METHODS::contains)
         // Followed for the socket's whole life, the wait for gateway.ready included: a change made then isn't lost.
-        launch { idle.collect { client.setIdle(it) } }
+        launch { _idle.collect { client.setIdle(it) } }
         val pump = async { client.run() }
         val ready = try {
             withTimeout(readyTimeoutMs) { client.ready.await() }
@@ -229,7 +232,7 @@ class GatewayConnection(
             throw e
         }
         onConnected()
-        _state.value = ConnectionState.Connected(client, ready, gateway)
+        _state.value = ConnectionState.Connected(client, ready, gateway, clockOffsetMillis)
         pump.await()
     }
 
