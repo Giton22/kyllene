@@ -11,12 +11,16 @@ import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.fromHttpToGmtDate
 import io.ktor.http.URLBuilder
 import io.ktor.http.Url
 import io.ktor.http.contentType
+import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 data class AuthUser(
@@ -29,7 +33,11 @@ data class AuthUser(
 }
 
 @Serializable
-data class WsTicket(val ticket: String, @SerialName("ttl_seconds") val ttlSeconds: Int = 30)
+data class WsTicket(
+    val ticket: String,
+    @SerialName("ttl_seconds") val ttlSeconds: Int = 30,
+    @Transient val clockOffsetMillis: Long = 0,
+)
 
 @Serializable
 private data class PasswordLoginBody(val provider: String, val username: String, val password: String)
@@ -86,9 +94,23 @@ class AuthApi(
     suspend fun me(url: GatewayUrl): ApiResult<AuthUser> =
         apiCall { client.get(url.resolve("api/auth/me")) }.map { it.body<AuthUser>() }
 
-    /** `POST /api/auth/ws-ticket` — single-use, ~30 s ticket for one `/api/ws` upgrade. */
+    /** `POST /api/auth/ws-ticket` - single-use, ~30 s ticket for one `/api/ws` upgrade. */
     suspend fun mintWsTicket(url: GatewayUrl): ApiResult<WsTicket> =
-        apiCall { client.post(url.resolve("api/auth/ws-ticket")) }.map { it.body<WsTicket>() }
+        apiCall { client.post(url.resolve("api/auth/ws-ticket")) }.map { response ->
+            // Use the gateway clock for absolute operation deadlines on this socket.
+            val date = runCatching { response.headers[HttpHeaders.Date]?.fromHttpToGmtDate() }.getOrNull()
+            response.body<WsTicket>().copy(clockOffsetMillis = date?.let { response.responseTime.timestamp - it.timestamp } ?: 0)
+        }
+
+    /** Refreshes a browser sign-in's bearer tokens directly via `/auth/native/refresh` under the shared gateway lock. */
+    internal suspend fun refreshNative(
+        url: GatewayUrl,
+        used: NativeSession,
+        clock: () -> Long = { getTimeMillis() },
+    ): Boolean {
+        val target = if (used.baseUrl.isBlank()) used.copy(baseUrl = url.value) else used
+        return refreshNativeSession(client, tokens, target, clock) is NativeRefreshOutcome.Done
+    }
 
     /**
      * Best-effort server-side revoke, then forget the local cookies and tokens regardless. The gateway has no revoke

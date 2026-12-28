@@ -10,6 +10,30 @@ class InMemoryOfflineDao : OfflineDao {
     private val messages = mutableListOf<SavedMessageRow>()
     private val mutex = Mutex()
 
+    private val files = mutableListOf<SavedAttachmentRow>()
+
+    override suspend fun attachments(gateway: String, profile: String, sessionId: String, image: Boolean?, count: Int) = mutex.withLock {
+        files.asReversed().filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && (image == null || it.image == image) }
+            .sortedByDescending { it.timestamp }.take(count)
+    }
+
+    override suspend fun attachmentTimes(gateway: String, profile: String, sessionId: String, hashes: Set<String>) = mutex.withLock {
+        files.filter { it.gateway == gateway && it.profile == profile && it.sessionId == sessionId && it.sourceHash in hashes }
+            .associate { it.sourceHash to it.timestamp }
+    }
+
+    override suspend fun insertAttachments(rows: List<SavedAttachmentRow>) = mutex.withLock {
+        for (row in rows) {
+            files.removeAll { it.gateway == row.gateway && it.profile == row.profile && it.sessionId == row.sessionId && it.sourceHash == row.sourceHash }
+            files += row
+        }
+    }
+
+    override suspend fun clearAttachments(gateway: String, profile: String?, sessionId: String?) = mutex.withLock {
+        files.removeAll { it.gateway == gateway && (profile == null || it.profile == profile) && (sessionId == null || it.sessionId == sessionId) }
+        Unit
+    }
+
     override suspend fun list(gateway: String, profile: String, filter: String) = mutex.withLock {
         lists.filter { it.gateway == gateway && it.profile == profile && it.filter == filter }.sortedBy { it.position }
     }

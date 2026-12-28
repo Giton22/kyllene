@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Des fonds vraiment noirs en mode sombre, plus doux pour les écrans OLED.</string>
     <string name="settings_glow">Halo</string>
     <string name="settings_glow_detail">Une douce lumière colorée en haut de chaque écran et sous vos messages et boutons. Désactivé, tout reste à plat.</string>
+    <string name="settings_font_family">Police</string>
     <string name="settings_text_size">Taille du texte</string>
     <string name="settings_text_size_detail">En plus de la taille de police de votre téléphone.</string>
     <string name="text_size_small">Petite</string>
@@ -87,6 +88,7 @@
     <string name="settings_sidebar_pages_each">Pages</string>
     <string name="settings_sidebar_pages_off">Masquées.</string>
     <string name="settings_sidebar_pages_all">Toutes affichées.</string>
+    <string name="settings_hide_keyboard_after_send">Masquer le clavier après l’envoi</string>
     <string name="settings_running_send">Pendant une réponse, Envoyer…</string>
     <string name="settings_running_send_detail">%1$s. Maintenez Envoyer pour choisir autrement pour un message.</string>
     <string name="running_send_steer">L’ajoute à la réponse en cours</string>
@@ -126,6 +128,7 @@
     <string name="settings_suggestions_install_row">Installer Next Prompt sur le Gateway</string>
     <string name="settings_dictation">Dictée</string>
     <string name="settings_dictation_detail">Un micro dans la zone de saisie pour parler au lieu de taper. Désactivé, le nom du modèle a plus de place.</string>
+    <string name="settings_dictation_language">Langue de dictée</string>
     <string name="settings_dictate_with">Dicter avec</string>
     <string name="settings_dictate_device">La reconnaissance vocale du téléphone écrit pendant que vous parlez. Passe par le Gateway sur un téléphone qui n’en a pas.</string>
     <string name="settings_dictate_gateway">La transcription vocale du profil sur le Gateway, une fois que vous avez fini de parler.</string>
@@ -171,7 +174,9 @@
     <string name="settings_vault">Identifiants enregistrés</string>
     <string name="settings_vault_detail">Les identifiants avec lesquels Hermes se connecte aux sites, dans le coffre de ce profil sur le Gateway.</string>
     <string name="settings_app_lock">Verrouillage de l’app</string>
-    <string name="settings_app_lock_detail">Demande votre empreinte, votre visage ou le verrouillage de l’écran quand Kyllene s’ouvre et après une minute d’absence. Masque Kyllene dans les apps récentes et bloque les captures d’écran. Les actions des notifications continuent de fonctionner.</string>
+    <string name="settings_app_lock_detail">Demande votre empreinte, votre visage ou le verrouillage de l’écran quand Kyllene s’ouvre et après une minute d’absence. Masque Kyllene dans les apps récentes. Les actions des notifications continuent de fonctionner.</string>
+    <string name="settings_allow_screenshots">Autoriser les captures d’écran</string>
+    <string name="settings_allow_screenshots_detail">Désactivez cette option pour bloquer les captures et les enregistrements d’écran même sans verrouillage de l’application.</string>
     <string name="settings_app_lock_needs_screen_lock">Configurez d’abord un verrouillage de l’écran dans les paramètres d’Android.</string>
     <string name="settings_switch_gateway">Changer ou ajouter un Gateway</string>
     <string name="settings_sign_out">Se déconnecter</string>

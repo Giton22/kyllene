@@ -175,6 +175,7 @@ fun main(args: Array<String>) {
     val startup = if (startupCapable) runBlocking { BackgroundStartup.load(koin.get(), portal::request) } else null
     val startHidden = startup != null && backgroundLaunch(args, startup.state.value.choice, startupCapable)
     val saved = WindowMemory.read(koin.get())
+    WindowMemory.preload(koin.get(), WindowMemory.CHAT_KEY)
     // The same mark as docs/logo.svg, for the title bar, the taskbar and the tray.
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("herald.svg")!!.use { loadSvgPainter(it, Density(1f)) }
     WindowsToasts.register(icon.toAwtImage(Density(1f), LayoutDirection.Ltr, Size(256f, 256f)), appDataDir)

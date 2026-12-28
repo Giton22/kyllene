@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /** How far an approval reaches: this command once, the pattern for the session, or permanently. */
@@ -33,6 +34,13 @@ val ApprovalChoice.label: String
 
 /** The choices offered outside the app: "Always" is too big a decision for a notification or a watch. */
 val InputRequest.Approval.choicesAway: List<ApprovalChoice> get() = choices.filter { it != ApprovalChoice.Always }
+
+/** One job on a batched schedule approval card; [index] is the 1-based number `include` sends back. */
+data class ApprovalJob(
+    val index: Int,
+    val name: String,
+    val summary: String,
+)
 
 data class ClarifyQuestion(
     /** Batch question id; null for a single-question request. */
@@ -64,7 +72,7 @@ sealed interface InputRequest {
     /** How the answer is delivered back to the gateway. */
     val delivery: InputRequestDelivery get() = InputRequestDelivery.ServerRequest
 
-    /** A dangerous command waits for a decision. The gateway already redacted [command]. */
+    /** A dangerous command, sandbox request, or scheduled job waits for a decision. The gateway already redacted [command]. */
     data class Approval(
         override val id: String,
         val command: String,
@@ -73,6 +81,10 @@ sealed interface InputRequest {
         /** What the gateway will accept, in its order; always holds [ApprovalChoice.Once] and [ApprovalChoice.Deny]. */
         val choices: List<ApprovalChoice>,
         override val delivery: InputRequestDelivery = InputRequestDelivery.ServerRequest,
+        /** Card kind (`command`, `access`, `network`, `schedule`, `schedule_edit`), or null when omitted. */
+        val approvalKind: String? = null,
+        /** Jobs on a batched schedule card (1-based [ApprovalJob.index]); empty on other approvals. */
+        val jobs: List<ApprovalJob> = emptyList(),
     ) : InputRequest
 
     /** The clarify tool: one question, or a batch answered together. */
@@ -133,6 +145,8 @@ sealed interface InputRequest {
                 toolName = params.string("tool_name"),
                 choices = approvalChoices(params),
                 delivery = delivery,
+                approvalKind = approvalKind(params),
+                jobs = approvalJobs(params),
             )
             "clarify" -> clarifyQuestions(params).takeIf { it.isNotEmpty() }?.let { Clarify(id, it, delivery) }
             "sudo" -> Secret(id, Secret.Kind.Sudo, "Password for sudo", envVar = null, command = params.string("command"))
@@ -246,14 +260,15 @@ sealed interface InputRequest {
 
         /**
          * The [respondMethod] params for a [InputRequestDelivery.PendingControl] [request] answered with [result]
-         * (an [InputAnswers] object): the ids and the one answer key, nothing else. `clarify.respond` takes exactly
+         * (an [InputAnswers] object): the ids and the answer keys, nothing else. `clarify.respond` takes exactly
          * `session_id`, `execution_generation`, `prompt_id` and `answer` (hermes-agent `ClarifyRespondParams`, closed
          * and all required) and refuses anything else with 4001, so [InputAnswers.clarify]'s batch `answers` and
          * [InputAnswers.clarifyCancel]'s `{}`, shaped for the classic `clarify` request, are mapped here: one batch
          * answer goes as `answer`, a cancel as `answer: ""` (a skip, the only thing the method can say). An answer
          * to a prompt of two or more questions can't be carried ([pendingControlRefusal]) and throws
-         * [IllegalArgumentException] without sending anything. An approval sends only `choice`. A null generation is
-         * left out, as before.
+         * [IllegalArgumentException] without sending anything. An approval sends `choice`, plus `include` (the
+         * 1-based job indices) only on a non-deny answer when the prompt listed `jobs`. A null generation is left out,
+         * as before.
          */
         fun pendingControlParams(request: InputRequest, sessionId: String, result: JsonObject): JsonObject {
             pendingControlRefusal(request, result)?.let { throw IllegalArgumentException(it) }
@@ -264,10 +279,37 @@ sealed interface InputRequest {
                 put("prompt_id", request.id)
                 when (request) {
                     is Clarify -> put("answer", clarifyAnswer(result))
-                    is Approval -> result["choice"]?.let { put("choice", it) }
+                    is Approval -> {
+                        result["choice"]?.let { put("choice", it) }
+                        approvalInclude(request, result)?.let { put("include", it) }
+                    }
                     else -> Unit
                 }
             }
+        }
+
+        /**
+         * The response payload for a classic server-to-client [request] answered with [result]. Leaves [result]
+         * unchanged except on a batched schedule approval with [Approval.jobs]: non-deny answers carry `include`
+         * (1-based job indices), while deny and cards without jobs never send `include`.
+         */
+        fun serverRequestResult(request: InputRequest, result: JsonObject): JsonObject {
+            if (request !is Approval) return result
+            val include = approvalInclude(request, result) ?: return result
+            if ("include" in result) return result
+            return buildJsonObject {
+                result.forEach { (k, v) -> put(k, v) }
+                put("include", include)
+            }
+        }
+
+        private fun approvalInclude(request: Approval, result: JsonObject): JsonArray? {
+            if (request.jobs.isEmpty()) return null
+            val choice = result.string("choice") ?: return null
+            if (choice == ApprovalChoice.Deny.wire) return null
+            val explicit = (result["include"] as? JsonArray)?.takeIf { it.isNotEmpty() }
+            if (explicit != null) return explicit
+            return buildJsonArray { request.jobs.map { it.index }.distinct().forEach { add(JsonPrimitive(it)) } }
         }
 
         /**
@@ -308,6 +350,24 @@ sealed interface InputRequest {
             }
             return (listOf(ApprovalChoice.Once) + choices + ApprovalChoice.Deny).distinct().sortedBy { it.ordinal }
         }
+
+        /**
+         * Card kind from `approval_kind` (session-authority `CanonicalPendingPrompt`) or `kind` (legacy
+         * `ApprovalRequestParams`), ignoring `"approval"` which is the prompt-type discriminator on canonical prompts.
+         */
+        private fun approvalKind(params: JsonObject): String? =
+            params.string("approval_kind")?.takeIf { it.isNotBlank() }
+                ?: params.string("kind")?.takeIf { it.isNotBlank() && it != "approval" }
+
+        private fun approvalJobs(params: JsonObject): List<ApprovalJob> =
+            params["jobs"].asObjectList().mapNotNull { job ->
+                val index = (job["index"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return@mapNotNull null
+                ApprovalJob(
+                    index = index,
+                    name = job.string("name").orEmpty(),
+                    summary = job.string("summary").orEmpty(),
+                )
+            }
 
         private fun clarifyQuestions(params: JsonObject): List<ClarifyQuestion> {
             val batch = (params["questions"] as? JsonArray)?.mapNotNull { item ->

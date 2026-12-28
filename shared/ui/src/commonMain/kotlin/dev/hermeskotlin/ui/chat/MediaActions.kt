@@ -2,6 +2,8 @@ package dev.hermeskotlin.ui.chat
 
 import androidx.compose.runtime.Composable
 
+internal const val KYLLENE_MEDIA_FOLDER = "Kyllene"
+
 /** Saving and sharing a picture or file the chat shows. */
 interface MediaActions {
     /** Saves to the device's shared storage; returns a sentence saying where, or what went wrong. */

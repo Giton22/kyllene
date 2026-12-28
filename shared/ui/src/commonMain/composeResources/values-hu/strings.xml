@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Valódi fekete háttér sötét módban, kíméli az OLED kijelzőt.</string>
     <string name="settings_glow">Ragyogás</string>
     <string name="settings_glow_detail">Lágy színes fény minden képernyő tetején, valamint az üzeneteid és a gombok alatt. Kikapcsolva minden lapos.</string>
+    <string name="settings_font_family">Betűtípus</string>
     <string name="settings_text_size">Szövegméret</string>
     <string name="settings_text_size_detail">A telefonod saját betűméretén felül.</string>
     <string name="text_size_small">Kicsi</string>
@@ -87,6 +88,7 @@
     <string name="settings_sidebar_pages_each">Oldalak</string>
     <string name="settings_sidebar_pages_off">Rejtve.</string>
     <string name="settings_sidebar_pages_all">Mind látható.</string>
+    <string name="settings_hide_keyboard_after_send">Billentyűzet elrejtése küldés után</string>
     <string name="settings_running_send">Futó válasz közben a Küldés…</string>
     <string name="settings_running_send_detail">%1$s. Tartsd lenyomva a Küldést, ha egy üzenetnél másképp szeretnéd.</string>
     <string name="running_send_steer">Hozzáadja a futó válaszhoz</string>
@@ -126,6 +128,7 @@
     <string name="settings_suggestions_install_row">Next Prompt telepítése a Gateway-re</string>
     <string name="settings_dictation">Diktálás</string>
     <string name="settings_dictation_detail">Mikrofon a beviteli mezőben, hogy gépelés helyett beszélhess. Kikapcsolva a modell neve több helyet kap.</string>
+    <string name="settings_dictation_language">Diktálás nyelve</string>
     <string name="settings_dictate_with">Diktálás ezzel</string>
     <string name="settings_dictate_device">A telefon beszédfelismerője beszéd közben ír. Ha a telefonon nincs ilyen, a Gateway-t használja.</string>
     <string name="settings_dictate_gateway">A profil beszédfelismerése a Gateway-en, amikor abbahagyod a beszédet.</string>
@@ -171,7 +174,9 @@
     <string name="settings_vault">Mentett belépési adatok</string>
     <string name="settings_vault_detail">A belépési adatok, amelyekkel a Hermes bejelentkezik az oldalakra, ennek a profilnak a Gateway-en lévő tárolójában.</string>
     <string name="settings_app_lock">Alkalmazászár</string>
-    <string name="settings_app_lock_detail">Ujjlenyomatot, arcot vagy képernyőzárat kér, amikor a Kyllene megnyílik, és egy perc távollét után. Elrejti a Kyllene-t a legutóbbi alkalmazások között, és letiltja a képernyőképeket. Az értesítések műveletei továbbra is működnek.</string>
+    <string name="settings_app_lock_detail">Ujjlenyomatot, arcot vagy képernyőzárat kér, amikor a Kyllene megnyílik, és egy perc távollét után. Elrejti a Kyllene-t a legutóbbi alkalmazások között. Az értesítések műveletei továbbra is működnek.</string>
+    <string name="settings_allow_screenshots">Képernyőképek engedélyezése</string>
+    <string name="settings_allow_screenshots_detail">Kikapcsolva akkor is tiltja a képernyőképeket és a képernyőfelvételt, ha az alkalmazászár ki van kapcsolva.</string>
     <string name="settings_app_lock_needs_screen_lock">Előbb állíts be képernyőzárat az Android beállításaiban.</string>
     <string name="settings_switch_gateway">Gateway váltása vagy hozzáadása</string>
     <string name="settings_sign_out">Kijelentkezés</string>

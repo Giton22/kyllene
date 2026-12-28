@@ -76,14 +76,20 @@ class DesktopPushNoticeTest {
         assertEquals(result, body("$reply\n\nSent from my phone"))
         assertEquals("Starting.", body("$opening\n\n```kt\n\nunfinished"))
         assertEquals("a".repeat(199), body("$opening\n\n" + "a".repeat(199) + "😀"))
-        val fallback = body("")
-        for (controls in listOf("\u0000\t", "[SILENT]", "MEDIA:/tmp/x.png", "::preview{file=\"/tmp/x.html\"}")) {
+        val fallback = desktopPushNotice(bot.copy(text = null), { true })!!.notice.body
+        for (controls in listOf("\u0000\t", "MEDIA:/tmp/x.png", "::preview{file=\"/tmp/x.html\"}")) {
             assertEquals(fallback, body(controls))
         }
     }
 
+    @Test fun silentBotPushDoesNotPostAGenericReply() = runTest {
+        for (body in listOf("", " \r\n ", "NO_REPLY", "[SILENT]")) {
+            assertNull(desktopPushNotice(bot.copy(text = body), { true }), body)
+        }
+    }
+
     @Test fun textOnlyPushHidesGeneratedImageEchoes() = runTest {
-        val fallback = desktopPushNotice(bot.copy(text = ""), { true })!!.notice.body
+        val fallback = desktopPushNotice(bot.copy(text = null), { true })!!.notice.body
         assertImageNotices(fallback) { text, _ -> desktopPushNotice(bot.copy(text = text), { true })!!.notice }
     }
 
@@ -95,7 +101,7 @@ class DesktopPushNoticeTest {
     @Test fun reviewRegressionsHandleSilenceHeadingsMarkdownStructuresAndCachePaths() = runTest {
         suspend fun body(text: String) = desktopPushNotice(bot.copy(text = text), { true })!!.notice.body
         val opening = "Still investigating. " + "work ".repeat(50)
-        val fallback = body("")
+        val fallback = desktopPushNotice(bot.copy(text = null), { true })!!.notice.body
         // Line 1 matching a silence token must not drop a non-silent reply.
         assertEquals("No reply.", body("No reply.\n\nThe staging server timed out after 30 seconds."))
         assertEquals("Speech starts at 0:31.", body("### Silent\n\n" + "Checking audio track. ".repeat(15) + "\n\nSpeech starts at 0:31."))
