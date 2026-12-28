@@ -101,6 +101,7 @@ data class AppSettings(
      */
     val glow: Boolean = true,
     val textSize: TextSize = TextSize.Default,
+    val fontFamily: String? = null,
     val opaqueComposer: Boolean = false,
     /**
      * The language picked in Settings › Language, as a BCP 47 tag (`de`, `pt-BR`); null follows the system. Kept here

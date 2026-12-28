@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Fundos realmente pretos no modo escuro, melhor para telas OLED.</string>
     <string name="settings_glow">Brilho</string>
     <string name="settings_glow_detail">Uma luz colorida suave no topo de cada tela e sob suas mensagens e botões. Desativado, tudo fica plano.</string>
+    <string name="settings_font_family">Fonte</string>
     <string name="settings_text_size">Tamanho do texto</string>
     <string name="settings_text_size_detail">Além do tamanho de fonte do seu celular.</string>
     <string name="text_size_small">Pequeno</string>

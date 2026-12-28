@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">True black backgrounds in dark mode, easier on OLED screens.</string>
     <string name="settings_glow">Glow</string>
     <string name="settings_glow_detail">Soft colored light behind the top of each screen and under your messages and buttons. Off, everything sits flat.</string>
+    <string name="settings_font_family">Font family</string>
     <string name="settings_text_size">Text size</string>
     <string name="settings_text_size_detail">On top of your phone’s own font size.</string>
     <string name="text_size_small">Small</string>

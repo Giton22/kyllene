@@ -100,7 +100,7 @@ internal fun LanguageView(picked: String?, system: AppLanguage, onBack: () -> Un
 
 /** One choice: its name ([tag]'s language reads it, so a screen reader says it right), a check when picked. */
 @Composable
-private fun LanguageRow(title: String, detail: String?, tag: String?, selected: Boolean, onClick: () -> Unit) {
+internal fun LanguageRow(title: String, detail: String?, tag: String?, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
