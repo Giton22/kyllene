@@ -306,6 +306,7 @@ class SettingsBackupTest {
             "cookies.v1" to "made-up-session-cookie",
             "native_tokens.v1" to "made-up-access-token",
             "cf_access_tokens.v1" to "made-up-access-secret",
+            "pangolin_access_tokens.v1" to "made-up-pangolin-secret",
             "push.identity.v1" to "made-up-push-key",
             "linux.push.identity.v1" to "made-up-linux-push-key",
             "linux.push.replay.v1" to "made-up-replay-window",

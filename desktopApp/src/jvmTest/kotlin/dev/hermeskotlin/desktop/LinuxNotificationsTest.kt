@@ -1,8 +1,13 @@
 package dev.hermeskotlin.desktop
 
-import dev.hermeskotlin.core.chat.InputRequest
 import dev.hermeskotlin.core.chat.ApprovalChoice
+import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.TurnOutcome
+import dev.hermeskotlin.core.push.PushMessage
 import dev.hermeskotlin.core.settings.AppSettings
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -58,6 +63,44 @@ class LinuxNotificationsTest {
             assertEquals(1, sink.added)
             assertEquals(1, sink.shown.size)
         }
+    }
+
+    @Test
+    fun outcomePreviewsStillPairAcrossRoutesEvenWhenPushOnlyHasTheOpening() = runTest {
+        val start = ChatState(storedSessionId = "s1", running = true)
+        val words = NoticeWords("failed", "reply", "in", "approval", "question", "you")
+        val opening = "Checking.\n\n" + "Progress. ".repeat(30)
+        val result = "All checks passed."
+        val text = "$opening\n\n$result\n\n::preview{file=\"/tmp/report.html\"}"
+        val done = start.copy(running = false, messages = listOf(ChatMessage.Assistant("a", text, outcome = TurnOutcome.Complete)))
+        val live = noticesFor(start, done, false, prefs, mutableSetOf(), words).single()
+        val message = PushMessage("p", 100, PushMessage.BOT_MESSAGE, bot = "work", session = "s1", text = text)
+        val push = desktopPushNotice(message, { true })!!.notice
+        val clipped = desktopPushNotice(message.copy(text = "Checking."), { true })!!.notice
+        assertEquals(result, live.body)
+        assertEquals(result, push.body)
+        assertEquals("Checking.", clipped.body)
+        for (other in listOf(push, clipped)) {
+            for (pushFirst in listOf(false, true)) {
+                val sink = Delivery()
+                val notices = LinuxNotifications(sink, actionLabels = { labels }) { prefs }
+                notices.post(if (pushFirst) other else live, owner, fromPush = pushFirst)
+                notices.post(if (pushFirst) live else other, owner, fromPush = !pushFirst)
+                assertEquals(1, sink.added)
+                assertEquals(if (pushFirst) other.body else result, sink.shown.values.single().body)
+            }
+        }
+        // Distinct openings with a common conclusion must not become a new false match.
+        notifications.post(live, owner)
+        val different = desktopPushNotice(message.copy(id = "p2", text = "Other $text"), { true })!!.notice
+        notifications.post(different, owner, fromPush = true)
+        assertEquals(2, delivery.added)
+        notifications.post(push, owner, fromPush = true)
+        assertEquals(2, delivery.added)
+        val later = desktopPushNotice(message.copy(id = "p3", text = "$opening\n\nDeployment deferred."), { true })!!.notice
+        notifications.post(later, owner, fromPush = true)
+        assertEquals(3, delivery.added)
+        assertEquals("Deployment deferred.", delivery.shown.values.single().body)
     }
 
     @Test

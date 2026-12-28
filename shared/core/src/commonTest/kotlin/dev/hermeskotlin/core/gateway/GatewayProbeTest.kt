@@ -74,7 +74,7 @@ class GatewayProbeTest {
     @Test
     fun aSupportedOrUnreadableVersionIsntWarned() = runTest {
         // Only `version` counts: `release_date` stays at 2026.9.24 on every release.
-        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "0.23.4+canary.20261120T000000Z", "1.0.0", "unknown", "garbage", "0.22", "")) {
+        for (version in listOf("0.22.0", "0.23.4", "0.23.4+abc", "0.23.4+canary.20261120T000000Z", "0.23.5", "1.0.0", "unknown", "garbage", "0.22", "")) {
             val engine = MockEngine { respond("""{"version":"$version","release_date":"2026.9.24"}""", HttpStatusCode.OK, json) }
             val result = assertIs<ProbeResult.Reachable>(probeWith(engine).probe(url), version)
             assertFalse(result.unsupportedVersion, version)

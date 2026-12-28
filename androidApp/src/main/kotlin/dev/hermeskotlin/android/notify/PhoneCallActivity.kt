@@ -22,6 +22,9 @@ import dev.hermeskotlin.ui.calls.PickedUpCall
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import dev.hermeskotlin.android.followScreenshotSetting
+import dev.hermeskotlin.core.settings.SettingsStore
+import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.androidx.viewmodel.ext.android.viewModel
 
@@ -42,6 +45,7 @@ class PhoneCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        followScreenshotSetting(window, get<SettingsStore>().settings)
         // Stays over the lock screen once on, as a call does when the screen locks mid-call.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)

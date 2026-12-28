@@ -146,4 +146,42 @@ class PersistentCookiesStorageTest {
         assertEquals(listOf("__Host-hermes_session_at", "__Host-hermes_session_provider"), lent.values.map { it.substringBefore('=') })
         assertEquals(now + 3_600_000, lent.accessExpiresAt)
     }
+
+    @Test
+    fun webCookiesExcludeWebappSuffixedRefreshTokenAndKeepSignInBinding() = runTest {
+        val gw = "7ded938bf98a6e38"
+        storage.addCookie(https, Cookie("__Host-hermes_session_at_$gw", "at", maxAge = 900, path = "/", secure = true, httpOnly = true))
+        storage.addCookie(https, Cookie("__Host-hermes_session_rt_$gw", "rt", maxAge = 86400, path = "/", secure = true, httpOnly = true))
+        storage.addCookie(https, Cookie("__Host-hermes_session_provider_$gw", "basic", path = "/", secure = true, httpOnly = true))
+        storage.addCookie(https, Cookie("__Host-hermes_webapp_signin_$gw", "sig", maxAge = 86400, path = "/", secure = true, httpOnly = true))
+
+        val lent = storage.webCookies("https://hermes.example.ts.net/kanban")
+
+        assertEquals(
+            listOf(
+                "__Host-hermes_session_at_$gw",
+                "__Host-hermes_session_provider_$gw",
+                "__Host-hermes_webapp_signin_$gw",
+            ),
+            lent.values.map { it.substringBefore('=') },
+        )
+        assertEquals(now + 900_000, lent.accessExpiresAt)
+    }
+
+    @Test
+    fun webCookiesExcludeSecureAndBareSuffixedRefreshTokens() = runTest {
+        val gw = "0123456789abcdef"
+        storage.addCookie(https, Cookie("__Secure-hermes_session_at_$gw", "at", maxAge = 600, path = "/hermes", secure = true, httpOnly = true))
+        storage.addCookie(https, Cookie("__Secure-hermes_session_rt_$gw", "rt", maxAge = 86400, path = "/hermes", secure = true, httpOnly = true))
+        val lentHttps = storage.webCookies("https://hermes.example.ts.net/hermes/kanban")
+        assertEquals(listOf("__Secure-hermes_session_at_$gw"), lentHttps.values.map { it.substringBefore('=') })
+        assertEquals(now + 600_000, lentHttps.accessExpiresAt)
+
+        val http = Url("http://127.0.0.1:9119/api/status")
+        storage.addCookie(http, Cookie("hermes_session_at_$gw", "at2", maxAge = 300, path = "/", secure = false, httpOnly = true))
+        storage.addCookie(http, Cookie("hermes_session_rt_$gw", "rt2", maxAge = 86400, path = "/", secure = false, httpOnly = true))
+        val lentHttp = storage.webCookies("http://127.0.0.1:9119/kanban")
+        assertEquals(listOf("hermes_session_at_$gw"), lentHttp.values.map { it.substringBefore('=') })
+        assertEquals(now + 300_000, lentHttp.accessExpiresAt)
+    }
 }

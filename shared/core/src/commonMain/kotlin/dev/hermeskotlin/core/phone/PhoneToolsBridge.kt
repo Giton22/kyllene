@@ -90,6 +90,9 @@ class PhoneToolsBridge(
     /** Whether the gateway's plugin lists phones ([PushApi.PHONE_LIST_PLUGIN_VERSION]). */
     private var canListPhones = false
 
+    /** Whether the last accepted tool report registered a push nudge (`push_id`) with the gateway. */
+    private var reportedPushNudge = false
+
     /** What the user asked of the gateway's plugin: [n] counts the asks, [update] when the last was Update. */
     private data class Ask(val n: Int = 0, val update: Boolean = false)
 
@@ -157,10 +160,12 @@ class PhoneToolsBridge(
         if (client !== listedOn) _phones.value = emptyList()
         listedOn = client
         if (client == null) {
+            reportedPushNudge = false
             _status.value = PhoneToolsStatus(if (on.isEmpty()) State.Off else State.Offline)
             return
         }
         if (on.isEmpty()) {
+            reportedPushNudge = false
             // Told once, so the gateway stops offering them; a phone that never had any isn't announced.
             if (store.get(reportedKey()) == "1") report(on, install = false, update = false)
             _status.value = PhoneToolsStatus(State.Off)
@@ -203,9 +208,20 @@ class PhoneToolsBridge(
                         }
                     }
             }
-            while (true) {
-                drain()
-                delay(POLL_MS)
+            // One drain right after reporting catches any call queued while disconnected. While idle, pause when
+            // push nudges cover unwatched chats and back off to IDLE_POLL_MS otherwise; leaving idle drains at once.
+            drain()
+            var first = true
+            connection.idle.collectLatest { idle ->
+                val resuming = !first
+                first = false
+                if (idle && reportedPushNudge) return@collectLatest
+                if (resuming && !idle) drain()
+                val interval = if (idle) IDLE_POLL_MS else POLL_MS
+                while (true) {
+                    delay(interval)
+                    drain()
+                }
             }
         }
     }
@@ -326,7 +342,9 @@ class PhoneToolsBridge(
             canListPhones = ready.info.versionAtLeast(PushApi.PHONE_LIST_PLUGIN_VERSION)
             if (!canListPhones) _phones.value = emptyList()
             val me = identity()
-            val offered = api.phoneTools(me.id, me.key, deviceName(), on.map { it.id }.sorted(), pushId()) ?: return false
+            val push = pushId()
+            val offered = api.phoneTools(me.id, me.key, deviceName(), on.map { it.id }.sorted(), push) ?: return false
+            reportedPushNudge = push != null
             store.put(reportedKey(), if (on.isEmpty()) "0" else "1")
             val missing = on.filter { it.id !in offered }
             _status.value = PhoneToolsStatus(
@@ -598,6 +616,9 @@ class PhoneToolsBridge(
 
         /** For chats this phone doesn't watch: how long a call may wait before the phone looks. */
         const val POLL_MS = 15_000L
+
+        /** Fallback poll interval while idle without a push nudge, matching the idle socket heartbeat. */
+        const val IDLE_POLL_MS = 60_000L
 
         /** After a chat's `phone_*` tool starts: when to look for its call. */
         val EVENT_DRAINS_MS = longArrayOf(300, 700, 1_500, 3_000)

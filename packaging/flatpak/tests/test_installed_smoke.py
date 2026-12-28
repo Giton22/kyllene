@@ -179,3 +179,41 @@ class InstalledSmokeTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'existing remote'):
                 smoke.main(Path('flatpak-repo'), from_repo=True, branch='devel')
         self.assertFalse(any(c[:2] == ('flatpak', 'remote-add') for c in commands))
+
+    def test_connect_and_sign_in_uses_keyboard_instead_of_fixed_button_points(self):
+        actions = []
+        service = Mock(server_port=41234, calls=[], served=[], authenticated=False)
+
+        def click(x, y):
+            actions.append(('click', x, y))
+
+        def xdo(*args):
+            actions.append(('xdo', *args))
+            if args == ('key', 'Return'):
+                if ('GET', '/api/status') not in service.served:
+                    service.calls.append(('GET', '/api/status'))
+                    service.served.append(('GET', '/api/status'))
+                elif service.served.count(('GET', '/api/status')) == 1:
+                    service.calls.append(('GET', '/api/status'))
+                    service.served.append(('GET', '/api/status'))
+                else:
+                    service.authenticated = True
+
+        def attempt(step, done, description, tries=3):
+            for _ in range(tries):
+                step()
+                if done():
+                    return True
+            raise TimeoutError(description)
+
+        with patch.object(smoke.time, 'sleep'):
+            smoke.connect_and_sign_in(service, attempt, click, xdo)
+
+        self.assertTrue(service.authenticated)
+        self.assertEqual(service.served.count(('GET', '/api/status')), 2)
+        clicks = [(a[1], a[2]) for a in actions if a[0] == 'click']
+        # Never click fixed button points below the address field (such as Continue or Sign in):
+        # extra help rows on ConnectScreen (like Behind Pangolin?) shift those buttons downward.
+        self.assertTrue(all(y <= 300 for _, y in clicks), f'unexpected clicks: {clicks}')
+        self.assertIn(('xdo', 'type', '--clearmodifiers', 'http://127.0.0.1:41234'), actions)
+        self.assertEqual(actions.count(('xdo', 'key', 'Return')), 3)

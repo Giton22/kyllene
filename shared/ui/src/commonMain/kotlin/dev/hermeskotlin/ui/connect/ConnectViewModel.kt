@@ -11,6 +11,7 @@ import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.InvalidGatewayUrlException
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.gateway.ProbeResult
 import dev.hermeskotlin.core.gateway.accessHostKey
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
@@ -26,6 +27,7 @@ data class ConnectUiState(
     /** Why the address isn't one; the screen words it. */
     val urlError: InvalidGatewayUrlException? = null,
     val accessError: AccessTokenProblem? = null,
+    val pangolinError: AccessTokenProblem? = null,
     val result: ProbeResult? = null,
 )
 
@@ -48,6 +50,10 @@ class ConnectViewModel(
     val accessClientId = TextFieldState()
     val accessClientSecret = TextFieldState()
 
+    /** A Pangolin resource access token, for a gateway behind Pangolin. Both blank: keep the one saved for the host. */
+    val pangolinAccessTokenId = TextFieldState()
+    val pangolinAccessTokenSecret = TextFieldState()
+
     private val _state = MutableStateFlow(ConnectUiState())
     val state: StateFlow<ConnectUiState> = _state.asStateFlow()
 
@@ -55,6 +61,11 @@ class ConnectViewModel(
 
     /** Whether a service token is saved for the address typed, so blank fields keep using it. */
     val accessSaved: StateFlow<Boolean> = _accessSaved.asStateFlow()
+
+    private val _pangolinSaved = MutableStateFlow(false)
+
+    /** Whether a Pangolin access token is saved for the address typed, so blank fields keep using it. */
+    val pangolinSaved: StateFlow<Boolean> = _pangolinSaved.asStateFlow()
 
     private val _certAlias = MutableStateFlow<String?>(null)
 
@@ -64,15 +75,27 @@ class ConnectViewModel(
     private var probeJob: Job? = null
     private var lookupJob: Job? = null
 
+    /** The last access or Pangolin token forget in flight; reads and probes wait for it. */
+    private var tokenJob: Job? = null
+
     /** The last certificate pick being stored; the probe waits for it so it presents what was just picked. */
     private var certJob: Job? = null
 
-    fun forgetAccessToken() {
+    fun forgetAccessToken() = forgetToken({ access.set(it, null) }, { _accessSaved.value = false })
+
+    fun forgetPangolinAccessToken() = forgetToken({ access.setPangolin(it, null) }, { _pangolinSaved.value = false })
+
+    private fun forgetToken(clear: suspend (String) -> Unit, clearSaved: () -> Unit) {
         val host = GatewayUrl.parseOrNull(url.text.toString())?.host ?: return
+        val hostKey = accessHostKey(host)
         lookupJob?.cancel()
-        lookupJob = viewModelScope.launch {
-            access.set(host, null)
-            _accessSaved.value = false
+        val previous = tokenJob
+        tokenJob = viewModelScope.launch {
+            previous?.join()
+            clear(host)
+            if (GatewayUrl.parseOrNull(url.text.toString())?.host?.let(::accessHostKey) == hostKey) {
+                clearSaved()
+            }
         }
     }
 
@@ -115,23 +138,39 @@ class ConnectViewModel(
             _state.value = ConnectUiState(urlError = e)
             return
         }
-        val clientId = accessClientId.text.trim().toString()
-        val clientSecret = accessClientSecret.text.trim().toString()
-        if (clientId.isEmpty() != clientSecret.isEmpty()) {
-            _state.value = ConnectUiState(accessError = AccessTokenProblem.HalfFilled)
+        val clientId = accessClientId.text.trimToken()
+        val clientSecret = accessClientSecret.text.trimToken()
+        val accessHalfFilled = clientId.isEmpty() != clientSecret.isEmpty()
+        val pangolinId = pangolinAccessTokenId.text.trimToken()
+        val pangolinSecret = pangolinAccessTokenSecret.text.trimToken()
+        val pangolinHalfFilled = pangolinId.isEmpty() != pangolinSecret.isEmpty()
+        if (accessHalfFilled || pangolinHalfFilled) {
+            _state.value = ConnectUiState(
+                accessError = if (accessHalfFilled) AccessTokenProblem.HalfFilled else null,
+                pangolinError = if (pangolinHalfFilled) AccessTokenProblem.HalfFilled else null,
+            )
             return
         }
 
         probeJob?.cancel()
         _state.value = ConnectUiState(testing = true)
         probeJob = viewModelScope.launch {
-            // Saved before the probe, so the probe, the sign-in and the chat all go through Access with it.
-            if (clientId.isNotEmpty()) {
+            tokenJob?.join()
+            // Saved before the probe, so the probe, the sign-in and the chat all go through Access / Pangolin with them.
+            if (clientId.isNotEmpty() || pangolinId.isNotEmpty()) {
                 lookupJob?.cancel()
-                access.set(gatewayUrl.host, AccessToken(clientId, clientSecret))
-                _accessSaved.value = true
-                accessClientId.clearText()
-                accessClientSecret.clearText()
+                if (clientId.isNotEmpty()) {
+                    access.set(gatewayUrl.host, AccessToken(clientId, clientSecret))
+                    _accessSaved.value = access.get(gatewayUrl.host) != null
+                    accessClientId.clearText()
+                    accessClientSecret.clearText()
+                }
+                if (pangolinId.isNotEmpty()) {
+                    access.setPangolin(gatewayUrl.host, PangolinAccessToken(pangolinId, pangolinSecret))
+                    _pangolinSaved.value = access.getPangolin(gatewayUrl.host) != null
+                    pangolinAccessTokenId.clearText()
+                    pangolinAccessTokenSecret.clearText()
+                }
             }
             certJob?.join()
             val result = probe.probe(gatewayUrl)
@@ -141,14 +180,21 @@ class ConnectViewModel(
 
     /** Typing invalidates the previous result, and looks up what the new address already has picked or saved. */
     fun onUrlEdited() {
-        if (_state.value.testing || _state.value.result != null || _state.value.urlError != null || _state.value.accessError != null) {
+        if (_state.value.testing || _state.value.result != null || _state.value.urlError != null || _state.value.accessError != null || _state.value.pangolinError != null) {
             probeJob?.cancel()
             _state.value = ConnectUiState()
         }
         val host = GatewayUrl.parseOrNull(url.text.toString())?.host
         lookupJob?.cancel()
         lookupJob = viewModelScope.launch {
-            _accessSaved.value = host != null && access.get(host) != null
+            val pendingToken = tokenJob
+            pendingToken?.join()
+            val accessFound = host != null && access.get(host) != null
+            val pangolinFound = host != null && access.getPangolin(host) != null
+            if (tokenJob === pendingToken) {
+                _accessSaved.value = accessFound
+                _pangolinSaved.value = pangolinFound
+            }
             // Pending picks first, then the saved gateways: retyping a saved address shows its certificate.
             // A pick made meanwhile is stored first and shows itself, so this never shows the one it replaced.
             val pick = certJob
@@ -158,3 +204,6 @@ class ConnectViewModel(
         }
     }
 }
+
+private fun CharSequence.trimToken(): String =
+    trim { it.isWhitespace() || it == '\u00A0' || it == '\u200B' || it == '\uFEFF' }.toString()

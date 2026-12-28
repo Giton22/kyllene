@@ -2,7 +2,6 @@ package dev.hermeskotlin.android
 
 import android.app.KeyguardManager
 import android.os.Build
-import android.view.WindowManager
 import androidx.biometric.BiometricManager.Authenticators
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -10,8 +9,7 @@ import androidx.fragment.app.FragmentActivity
 import dev.hermeskotlin.core.settings.AppLockTimer
 
 /**
- * App lock's Android side for [activity]: asks for a fingerprint, face or the screen lock through
- * BiometricPrompt, and keeps the app's content out of Recents while the lock is on.
+ * App lock's Android side for [activity]: asks for a fingerprint, face or the screen lock through BiometricPrompt.
  */
 class AppLockGate(private val activity: FragmentActivity, private val timer: AppLockTimer, private val onUnlocked: () -> Unit) {
 
@@ -43,17 +41,6 @@ class AppLockGate(private val activity: FragmentActivity, private val timer: App
             .setAllowedAuthenticators(AUTHENTICATORS)
             .build()
         prompt.authenticate(info)
-    }
-
-    /** Hides the app's content in Recents while [on]. */
-    fun hideFromRecents(on: Boolean) {
-        // Not setRecentsScreenshotEnabled: it only drops the stored snapshot, and Recents still shows the app
-        // live while swiping up from it. FLAG_SECURE blanks both, and also blocks screenshots of the app.
-        if (on) {
-            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
     }
 
     private fun unlock() {

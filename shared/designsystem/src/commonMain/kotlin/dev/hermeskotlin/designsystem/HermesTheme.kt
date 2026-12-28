@@ -2,7 +2,10 @@ package dev.hermeskotlin.designsystem
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -14,7 +17,7 @@ import com.composeunstyled.theme.buildThemeV2
 // Body text sits a hair tighter than the default, as the design's -0.005em does.
 // Content: every string takes its base direction from its own first strong character, so Arabic reads
 // right to left — ordered and start-aligned — while English sentences are untouched.
-private val baseText = TextStyle(fontFamily = Geist, letterSpacing = (-0.005).em, textDirection = TextDirection.Content)
+private fun baseText(family: FontFamily) = TextStyle(fontFamily = family, letterSpacing = (-0.005).em, textDirection = TextDirection.Content)
 
 /** Dark with true black backgrounds, for OLED screens. */
 val PureBlack = ColorScheme("pure_black")
@@ -31,7 +34,14 @@ private val accentThemes = AccentPalette.all.associateWith { if (it == AccentPal
 /** The app theme with the [accent] picked in Settings. */
 fun hermesTheme(accent: AccentPalette) = accentThemes.getValue(accent)
 
-private fun buildHermesTheme(palette: AccentPalette) = buildThemeV2 {
+@Composable
+fun hermesTheme(accent: AccentPalette, fontFamily: String?) = remember(accent, fontFamily) {
+    if (fontFamily == null || fontFamily !in systemFontFamilies) hermesTheme(accent)
+    else buildHermesTheme(accent, systemFontFamily(fontFamily))
+}
+
+private fun buildHermesTheme(palette: AccentPalette, family: FontFamily = Geist) = buildThemeV2 {
+    val baseText = baseText(family)
     name = "HermesTheme" + palette.name.takeIf { palette != AccentPalette.Blue }.orEmpty()
     colorSchemeTransitionSpec = tween(180)
 
