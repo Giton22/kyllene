@@ -55,6 +55,7 @@ kotlin {
             implementation(libs.a2ui.compose.ui.tooling.preview)
             implementation(libs.a2ui.material3)
             implementation(libs.androidx.material3)
+            implementation(libs.androidsvg)
             implementation(libs.coil.compose)
             implementation(libs.coil.gif)
             implementation(libs.coil.network.okhttp)

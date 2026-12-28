@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.svg.SVGDOM
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.Rect
@@ -114,3 +116,26 @@ internal fun decodeScaled(bytes: ByteArray, maxEdge: Int): Bitmap? {
 /** [this] as a JPEG at [quality]. */
 internal fun Bitmap.jpeg(quality: Int): ByteArray? =
     Image.makeFromBitmap(this).use { it.encodeToData(EncodedImageFormat.JPEG, quality)?.bytes }
+
+internal actual fun decodeSvg(bytes: ByteArray, maxEdge: Int): ImageBitmap? = try {
+    val sketch = readSketch(bytes, maxEdge)
+    Data.makeFromBytes(sketch.source.encodeToByteArray()).use { data ->
+        SVGDOM(data).use { svg ->
+            svg.setContainerSize(sketch.width, sketch.height)
+            val bitmap = Bitmap()
+            if (!bitmap.allocN32Pixels(sketch.pixelsWide, sketch.pixelsHigh)) {
+                bitmap.close()
+                return null
+            }
+            Canvas(bitmap).use { canvas ->
+                canvas.clear(0)
+                canvas.scale(sketch.scale, sketch.scale)
+                svg.render(canvas)
+            }
+            bitmap.setImmutable()
+            bitmap.asComposeImageBitmap()
+        }
+    }
+} catch (_: Exception) {
+    null
+}

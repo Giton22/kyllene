@@ -61,6 +61,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -104,8 +105,10 @@ import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Loads a picture or file the chat shows by source (see `ChatViewModel.loadMedia`); null when unavailable. */
@@ -819,10 +822,26 @@ private fun rememberPictureTransition(
 
 internal class AttachmentPicture(val painter: Painter?, val decoding: Boolean)
 
+internal expect fun decodeSvg(bytes: ByteArray, maxEdge: Int): ImageBitmap?
+
+@Composable
+internal fun rememberChatImage(bytes: ByteArray, maxEdge: Int): DecodedImage {
+    val xml = remember(bytes) {
+        bytes.size in 1..524288 && bytes.decodeToString(endIndex = minOf(128, bytes.size))
+            .trimStart { it.isWhitespace() || it == '\uFEFF' }.startsWith('<')
+    }
+    if (!xml) return rememberDecodedImage(bytes, maxEdge)
+    return key(bytes, maxEdge) {
+        produceState(DecodedImage(null, decoding = true)) {
+            value = DecodedImage(withContext(Dispatchers.Default) { decodeSvg(bytes, maxEdge) }, decoding = false)
+        }.value
+    }
+}
+
 @Composable
 private fun rememberAttachmentPicture(bytes: ByteArray, maxEdge: Int): AttachmentPicture {
     rememberGifPicture(bytes, maxEdge)?.let { return it }
-    val decoded = rememberDecodedImage(bytes, maxEdge)
+    val decoded = rememberChatImage(bytes, maxEdge)
     val painter = decoded.bitmap?.let { bitmap -> remember(bitmap) { BitmapPainter(bitmap) } }
     return AttachmentPicture(painter, decoded.decoding)
 }
