@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.composables.icons.lucide.AlarmClock
 import com.composables.icons.lucide.ArrowLeft
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
@@ -67,11 +69,14 @@ import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.chat.ToolActivity
+import dev.hermeskotlin.core.chat.TranscriptEvent
 import dev.hermeskotlin.designsystem.*
 import dev.hermeskotlin.designsystem.components.IconButton
+import dev.hermeskotlin.designsystem.components.MarkdownText
 import dev.hermeskotlin.designsystem.components.MinTouchTarget
 import dev.hermeskotlin.designsystem.components.handCursor
 import dev.hermeskotlin.designsystem.components.verticalScrollWithBar
+import dev.hermeskotlin.ui.CopyableOnDesktop
 import dev.hermeskotlin.ui.PlatformBackHandler
 import dev.hermeskotlin.ui.clearOfWindowControls
 import dev.hermeskotlin.ui.fullScreenDialogProperties
@@ -88,8 +93,12 @@ internal val LocalOpenToolDetails = staticCompositionLocalOf<((String, String) -
 
 /** Completed tools read like the other disclosures in the reply. The list itself is a flat timeline. */
 @Composable
-internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false) {
-    var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
+internal fun Tools(
+    tools: List<ToolActivity>, messageKey: String, inlineDetails: Boolean = false, silent: Boolean = false,
+    routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
+    expansion: MutableState<Boolean> = rememberSaveable(messageKey) { mutableStateOf(false) },
+) {
+    var expanded by expansion
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
     val icons = remember(tools) { tools.map { toolIcon(it.name) }.distinct().take(3) }
@@ -111,15 +120,25 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-                icons.forEach { ToolKindIcon(it) }
+            val name = routine?.name?.takeIf { it.isNotBlank() }
+            if (name != null) {
+                UnstyledIcon(Lucide.AlarmClock, null, Modifier.size(16.dp), tint = Theme[colors][textMuted])
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                    icons.forEach { ToolKindIcon(it) }
+                }
             }
             Text(
-                pluralStringResource(Res.plurals.chat_tools_ran, tools.size, tools.size),
+                when {
+                    name != null -> pluralStringResource(Res.plurals.chat_silent_routine_tools, tools.size, name, tools.size)
+                    silent -> pluralStringResource(Res.plurals.chat_silent_tools, tools.size, tools.size)
+                    else -> pluralStringResource(Res.plurals.chat_tools_ran, tools.size, tools.size)
+                },
+                modifier = Modifier.weight(1f, fill = false),
                 style = Theme[typography][caption],
                 color = Theme[colors][textSecondary],
             )
-            total?.let {
+            if (!silent) total?.let {
                 Text("· " + formatDuration(it), style = Theme[typography][caption], color = Theme[colors][textTertiary])
             }
             UnstyledIcon(
@@ -130,17 +149,40 @@ internal fun Tools(tools: List<ToolActivity>, messageKey: String, inlineDetails:
             )
         }
         if (expanded) {
+            routine?.body?.takeIf { it.isNotBlank() }?.let { body ->
+                val shape = RoundedCornerShape(Theme[radii][radiusMedium])
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp)
+                        .border(1.dp, Theme[colors][stroke], shape)
+                        .background(Theme[colors][surface], shape)
+                        .padding(12.dp),
+                ) {
+                    CopyableOnDesktop { MarkdownText(body) }
+                }
+            }
+            if (!reasoning.isNullOrBlank()) {
+                Box(Modifier.padding(bottom = 4.dp)) {
+                    Reasoning(reasoning, streaming = false, messageKey = messageKey)
+                }
+            }
             val limit = if (inlineDetails) tools.size else INLINE_TOOL_LIMIT
-            val visibleCalls = tools.takeLast(limit)
-            // Keep each visible call's offset relative to the first call in the turn.
-            val offsets = remember(tools, limit) { toolTimelineOffsets(tools).takeLast(limit) }
-            val showOffsets = offsets.any { it != null }
-            visibleCalls.forEachIndexed { index, tool ->
+            // Keep early failures in a silent summary, with offsets measured from the first call.
+            val visible = remember(tools, limit, silent) {
+                tools.indices.filter { it >= tools.size - limit || (silent && tools[it].failed) }
+            }
+            val offsets = remember(tools) { toolTimelineOffsets(tools) }
+            val showOffsets = visible.any { offsets[it] != null }
+            visible.forEachIndexed { index, position ->
+                val tool = tools[position]
+                val hasPrevious = visible.getOrNull(index - 1) == position - 1
+                val hasNext = visible.getOrNull(index + 1) == position + 1
                 key(tool.id) {
                     if (inlineDetails) {
-                        InlineTranscriptToolRow(tool, messageKey, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex)
+                        InlineTranscriptToolRow(tool, messageKey, offsets[position], showOffsets, hasPrevious, hasNext)
                     } else {
-                        ToolTimelineRow(tool, offsets[index], showOffsets, index > 0, index < visibleCalls.lastIndex) {
+                        ToolTimelineRow(tool, offsets[position], showOffsets, hasPrevious, hasNext) {
                             if (openToolDetails != null) openToolDetails(messageKey, tool.id)
                             else selectedToolId = tool.id
                         }
@@ -239,7 +281,7 @@ internal fun LiveSteps(tools: List<ToolActivity>, messageKey: String) {
 private fun liveToolPreview(tool: ToolActivity, detail: String): String {
     if (tool.risk != null) return stringResource(Res.string.chat_tool_risk)
     return sequenceOf(tool.summary, tool.output, tool.diff)
-        .mapNotNull { it?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
+        .mapNotNull { it?.let(::stripAnsiEscapes)?.lineSequence()?.firstOrNull(String::isNotBlank)?.trim()?.take(240) }
         .firstOrNull { it != detail }
         ?: stringResource(when {
             tool.failed -> Res.string.chat_tool_failed
@@ -395,6 +437,7 @@ internal fun ToolDetailsViewer(
     messageKey: String,
     selectedToolId: String,
     docked: Boolean = false,
+    showBack: Boolean = !docked,
     onDismiss: () -> Unit,
 ) {
     var expandedIds by rememberSaveable { mutableStateOf(arrayOf(selectedToolId)) }
@@ -421,13 +464,13 @@ internal fun ToolDetailsViewer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (!docked) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
+                if (showBack) IconButton(Lucide.ArrowLeft, stringResource(Res.string.common_back), onDismiss)
                 Text(
                     stringResource(Res.string.chat_tool_details_page),
-                    modifier = if (docked) Modifier.weight(1f) else Modifier,
+                    modifier = if (showBack) Modifier else Modifier.weight(1f),
                     style = Theme[typography][title], color = Theme[colors][text],
                 )
-                if (docked) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
+                if (!showBack) IconButton(Lucide.X, stringResource(Res.string.chat_close), onDismiss)
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScrollWithBar().padding(horizontal = 16.dp, vertical = 8.dp),

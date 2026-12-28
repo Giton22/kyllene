@@ -30,6 +30,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ClientCertAliases
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
 import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -891,15 +892,20 @@ class AppViewModelTest {
     @Test
     fun launchForgetsAccessTokensOfAddressesNeverSignedInTo() = runTest {
         val token = AccessToken("id.access", "secret")
+        val pangolin = PangolinAccessToken("p-id", "p-secret")
         gateways.save(work)
         signedIn(work)
         access.set(work.gatewayUrl.host, token)
         access.set("typo.example.com", token)
+        access.setPangolin(work.gatewayUrl.host, pangolin)
+        access.setPangolin("typo.example.com", pangolin)
 
         viewModel().awaitChat(work)
 
         assertEquals(token, access.get(work.gatewayUrl.host))
         assertNull(access.get("typo.example.com"))
+        assertEquals(pangolin, access.getPangolin(work.gatewayUrl.host))
+        assertNull(access.getPangolin("typo.example.com"))
     }
 
     @Test
@@ -1769,5 +1775,30 @@ class AppViewModelTest {
         val moved = vm.awaitChat(wifi).target
         assertEquals("s2", moved.storedSessionId)
         assertEquals("Second", moved.title)
+    }
+
+    @Test
+    fun openingPreferenceDoesNotSplitBotChatIdentityOrSkipDesktopRestore() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s1", "Scribe", bot = "scribe", botLabel = "Scribe"))
+        val vm = viewModel()
+        val restored = vm.awaitChat(home).target
+        assertEquals(isDesktop, restored.preferLocalRead)
+
+        val call = restored.copy(
+            draft = ComposeDraft(start = DraftStart.VoiceChat),
+            preferLocalRead = true,
+        )
+        assertTrue(vm.consumeCallNavigation(call))
+        assertFalse(vm.consumeCallNavigation(call.copy(preferLocalRead = false)))
+        val canonical = BotSession(id = "s1", resolvedId = "s1")
+        assertFalse(vm.shouldFollowBotChat(call, canonical))
+        assertFalse(vm.shouldFollowBotChat(call.copy(preferLocalRead = false), canonical))
+
+        vm.openBotChat(Bot(name = "scribe", displayName = "Scribe"), "s1", readUpTo = 1200.0, preferLocalRead = true)
+        val opened = assertIs<Route.Chat>(vm.route.value).target
+        assertTrue(opened.preferLocalRead)
+        assertEquals(1200.0, opened.readUpTo)
     }
 }

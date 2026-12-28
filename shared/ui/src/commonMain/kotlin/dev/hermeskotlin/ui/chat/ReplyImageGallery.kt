@@ -1,5 +1,7 @@
 package dev.hermeskotlin.ui.chat
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,11 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -63,6 +68,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun replyGalleryImages(media: List<ReplyMedia>): List<ReplyMedia> =
@@ -77,6 +83,47 @@ internal class ReplyImageGalleryState {
     // A tool result can move the gallery to the earlier media slot in the same reply.
     val content = movableContentOf { images: List<ReplyMedia> -> ReplyImageGallery(images, this) }
 
+    @Composable
+    fun reveal(hasImages: Boolean, atEnd: Boolean, onFrame: () -> Unit): Modifier? {
+        // Rows opening from history start at full height. Only a new gallery fades in.
+        var shown by remember(this) { mutableStateOf(hasImages) }
+        if (!hasImages) {
+            SideEffect { shown = false }
+            return null
+        }
+        val height = remember(this) { Animatable(if (shown) -1f else 0f) }
+        var entering by remember(this) { mutableStateOf(!shown) }
+        val fromTop = remember(this) { atEnd }
+        val anchor by rememberUpdatedState(onFrame)
+        val scope = rememberCoroutineScope()
+        if (!shown) {
+            // Anchor before inserting the gallery, including the space between reply elements.
+            LaunchedEffect(this) {
+                anchor()
+                shown = true
+            }
+            return null
+        }
+        return Modifier.clipToBounds().layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            val visible = if (height.value < 0f) child.height else height.value.toInt()
+            layout(child.width, visible) {
+                child.placeRelativeWithLayer(0, if (fromTop) 0 else visible - child.height) {
+                    if (entering && child.height > 0) alpha = (height.value / child.height).coerceIn(0f, 1f)
+                }
+            }
+        }.onSizeChanged { size ->
+            // The decoded photo's proportions and the thumbnail strip can arrive separately.
+            scope.launch {
+                val target = size.height.toFloat()
+                if (height.targetValue == target) return@launch
+                if (height.value < 0f) height.snapTo(target)
+                else height.animateTo(target, tween(if (entering) 440 else 220)) { anchor() }
+                entering = false
+            }
+        }
+    }
+
     fun loadAttempt(source: String): Int = retries[source] ?: 0
 
     fun retry(source: String) {
@@ -90,12 +137,25 @@ internal class ReplyImageGalleryState {
     }
 }
 
-internal class ViewerGallery(images: List<ReplyMedia>, private val state: ReplyImageGalleryState) {
+internal class ViewerGallery(
+    images: List<ReplyMedia>,
+    private val state: ReplyImageGalleryState,
+    private val thumbnails: ChatThumbnailCache? = null,
+) {
+    fun thumbnail(item: ReplyMedia) = if (canLoad(item)) thumbnails?.peek(ChatThumbnailKey("reply:${item.source}")) else null
+
     var images by mutableStateOf(images)
+        private set
+
+    var mediaScope by mutableStateOf<String?>(null)
         private set
 
     fun updateImages(images: List<ReplyMedia>) {
         this.images = images
+    }
+
+    fun updateMediaScope(scope: String?) {
+        mediaScope = scope
     }
 
     val selected: ReplyMedia
@@ -170,7 +230,11 @@ internal fun Modifier.gallerySwipe(
 @Composable
 private fun ReplyImageGallery(images: List<ReplyMedia>, state: ReplyImageGalleryState) {
     val gallery = remember(state) { ViewerGallery(images, state) }
-    SideEffect { gallery.updateImages(images) }
+    val mediaScope = LocalMediaScope.current
+    SideEffect {
+        gallery.updateImages(images)
+        gallery.updateMediaScope(mediaScope)
+    }
     val selected = gallery.selected
     if (state.chosenSource == null) SideEffect { gallery.select(selected) }
     val hasThumbnails = gallery.images.size > 1
@@ -209,13 +273,7 @@ internal fun GalleryThumbnails(gallery: ViewerGallery, modifier: Modifier = Modi
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(gallery.images, key = { it.source }, contentType = { "image" }) { item ->
-            GalleryThumbnail(
-                item,
-                selected = item.source == selected.source,
-                canLoad = gallery.canLoad(item),
-                attempt = gallery.loadAttempt(item),
-                onSelect = { gallery.select(item) },
-            )
+            GalleryThumbnail(item, gallery)
         }
     }
 }
@@ -250,12 +308,23 @@ internal fun rememberGalleryLoader(timeout: Long? = null): suspend (String) -> B
 }
 
 @Composable
-private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boolean, attempt: Int, onSelect: () -> Unit) {
+private fun GalleryThumbnail(item: ReplyMedia, gallery: ViewerGallery) {
+    val selected = item.source == gallery.selected.source
     val load = LocalMediaLoader.current
-    val bytes by produceState<ByteArray?>(null, item.source, canLoad, attempt) {
-        if (canLoad && value == null) value = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
-    }
-    val bitmap = bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    val bitmap = gallery.thumbnail(item) ?: if (gallery.canLoad(item)) {
+        val cache = LocalCachedMedia.current
+        val mediaScope = effectiveMediaScope(item.source, LocalMediaScope.current, item.generated)
+        val cached = remember(cache, item.source, mediaScope) { cache(item.source) }
+        val bytes by produceState<ByteArray?>(cached, item.source, gallery.loadAttempt(item), mediaScope) {
+            if (cached != null) {
+                value = cached
+            } else if (value == null || mediaScope != null) {
+                val loaded = withTimeoutOrNull(INLINE_IMAGE_LOAD_TIMEOUT) { load(item.source) }
+                if (loaded != null || value == null) value = loaded
+            }
+        }
+        bytes?.let { rememberDecodedImage(it, maxEdge = 240).bitmap }
+    } else null
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Box(
         Modifier.size(width = 72.dp, height = GalleryThumbnailHeight)
@@ -263,7 +332,7 @@ private fun GalleryThumbnail(item: ReplyMedia, selected: Boolean, canLoad: Boole
             .background(Theme[colors][surface])
             .border(if (selected) 2.dp else 1.dp, Theme[colors][if (selected) accent else stroke], shape)
             .handCursor()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = { gallery.select(item) })
             .semantics { contentDescription = item.name }
             .padding(3.dp),
         contentAlignment = Alignment.Center,

@@ -27,10 +27,20 @@ class HistoryPagesTest {
     }
 
     @Test
-    fun aHiddenPromptIsNoTurnStart() {
+    fun hiddenContextIsNoTurnStart() {
         val page = listOf(row(4, "assistant"), SessionMessage(id = 5, role = "user", displayKind = "hidden"), row(6, "assistant"), row(7, "user"))
 
         assertEquals(listOf(7L), ids(page.fromFirstTurn()))
+    }
+
+    @Test
+    fun aHiddenSubmissionStartsACompleteTurnOnThePage() {
+        val prompt = SessionMessage(
+            id = 5, role = "user", displayKind = "hidden", displayMetadata = JsonPrimitive("""{"submission_id":"new"}"""),
+        )
+        val page = listOf(row(4, "assistant"), prompt, row(6, "assistant"), row(7, "user"))
+
+        assertEquals(listOf(5L, 6L, 7L), ids(page.fromFirstTurn()))
     }
 
     @Test

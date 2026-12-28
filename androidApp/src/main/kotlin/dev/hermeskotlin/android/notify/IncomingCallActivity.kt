@@ -17,6 +17,9 @@ import dev.hermeskotlin.ui.calls.agentCallReasonText
 import dev.hermeskotlin.ui.calls.callReasonText
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import dev.hermeskotlin.android.followScreenshotSetting
+import dev.hermeskotlin.core.settings.SettingsStore
+import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 
 /**
@@ -30,6 +33,7 @@ class IncomingCallActivity : ComponentActivity(), OutOfSight {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        followScreenshotSetting(window, get<SettingsStore>().settings)
         showOverLockScreen()
         enableEdgeToEdge()
         val requestId = intent.getStringExtra(NotificationActionReceiver.EXTRA_REQUEST_ID)

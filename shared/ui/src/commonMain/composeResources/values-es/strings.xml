@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Fondos negros de verdad en modo oscuro, mejor para pantallas OLED.</string>
     <string name="settings_glow">Resplandor</string>
     <string name="settings_glow_detail">Una luz de color suave en la parte superior de cada pantalla y bajo tus mensajes y botones. Desactivado, todo queda plano.</string>
+    <string name="settings_font_family">Tipo de letra</string>
     <string name="settings_text_size">Tamaño del texto</string>
     <string name="settings_text_size_detail">Además del tamaño de letra de tu teléfono.</string>
     <string name="text_size_small">Pequeño</string>
@@ -87,6 +88,7 @@
     <string name="settings_sidebar_pages_each">Páginas</string>
     <string name="settings_sidebar_pages_off">Ocultas.</string>
     <string name="settings_sidebar_pages_all">Todas visibles.</string>
+    <string name="settings_hide_keyboard_after_send">Ocultar el teclado después de enviar</string>
     <string name="settings_running_send">Con una respuesta en curso, Enviar…</string>
     <string name="settings_running_send_detail">%1$s. Mantén pulsado Enviar para elegir otra opción solo para ese mensaje.</string>
     <string name="running_send_steer">Lo añade a la respuesta en curso</string>
@@ -126,6 +128,7 @@
     <string name="settings_suggestions_install_row">Instalar Next Prompt en el Gateway</string>
     <string name="settings_dictation">Dictado</string>
     <string name="settings_dictation_detail">Un micrófono en el cuadro de texto para hablar en vez de escribir. Desactivado, el nombre del modelo tiene más espacio.</string>
+    <string name="settings_dictation_language">Idioma de dictado</string>
     <string name="settings_dictate_with">Dictar con</string>
     <string name="settings_dictate_device">El reconocimiento de voz del teléfono escribe mientras hablas. Usa el Gateway en un teléfono que no lo tenga.</string>
     <string name="settings_dictate_gateway">La transcripción de voz del perfil en el Gateway, cuando dejas de hablar.</string>
@@ -171,7 +174,9 @@
     <string name="settings_vault">Inicios de sesión guardados</string>
     <string name="settings_vault_detail">Los inicios de sesión con los que Hermes entra en sitios, en la bóveda de este perfil en el Gateway.</string>
     <string name="settings_app_lock">Bloqueo de la app</string>
-    <string name="settings_app_lock_detail">Pide tu huella, tu cara o el bloqueo de pantalla cuando Kyllene se abre y tras un minuto fuera. Oculta Kyllene en Recientes y bloquea las capturas de pantalla. Las acciones de las notificaciones siguen funcionando.</string>
+    <string name="settings_app_lock_detail">Pide tu huella, tu cara o el bloqueo de pantalla cuando Kyllene se abre y tras un minuto fuera. Oculta Kyllene en Recientes. Las acciones de las notificaciones siguen funcionando.</string>
+    <string name="settings_allow_screenshots">Permitir capturas de pantalla</string>
+    <string name="settings_allow_screenshots_detail">Desactiva esta opción para bloquear las capturas y grabaciones de pantalla incluso sin bloqueo de la aplicación.</string>
     <string name="settings_app_lock_needs_screen_lock">Primero configura un bloqueo de pantalla en los ajustes de Android.</string>
     <string name="settings_switch_gateway">Cambiar o añadir un Gateway</string>
     <string name="settings_sign_out">Cerrar sesión</string>

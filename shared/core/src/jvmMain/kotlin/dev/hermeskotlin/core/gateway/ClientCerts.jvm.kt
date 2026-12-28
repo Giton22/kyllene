@@ -17,11 +17,23 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-internal actual fun mtlsEngine(certs: ClientCertAliases, gateways: GatewayRepository, store: KeyValueStore): HttpClientEngine =
-    linuxClientCertificates(store)?.let { desktopMtlsEngine(certs, gateways, it, desktopTrustManager()) } ?: OkHttp.create()
+internal actual fun mtlsEngine(certs: ClientCertAliases, gateways: GatewayRepository, store: KeyValueStore): HttpClientEngine {
+    val defaultTrust = defaultJvmTrustManager()
+    val trust = desktopTrustManager(defaultTrust = defaultTrust)
+    return linuxClientCertificates(store)?.let { desktopMtlsEngine(certs, gateways, it, trust) }
+        ?: if (trust === defaultTrust) OkHttp.create() else desktopPlainEngine(trust)
+}
+
+internal fun desktopPlainEngine(trust: X509TrustManager): HttpClientEngine {
+    val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+    return OkHttp.create {
+        config {
+            sslSocketFactory(context.socketFactory, trust)
+        }
+    }
+}
 
 internal fun desktopMtlsEngine(
     certs: ClientCertAliases,
@@ -93,9 +105,3 @@ private class ClientSocketFactory(
         select(host.hostAddress, port).createSocket(host, port, local, localPort)
     override fun createSocket(): Socket = ordinary.createSocket()
 }
-
-private fun desktopTrustManager(): X509TrustManager =
-    TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).run {
-        init(null as KeyStore?)
-        trustManagers.filterIsInstance<X509TrustManager>().single()
-    }

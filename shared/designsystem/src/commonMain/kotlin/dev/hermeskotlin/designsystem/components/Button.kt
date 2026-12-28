@@ -41,6 +41,12 @@ import dev.hermeskotlin.designsystem.danger
 import dev.hermeskotlin.designsystem.inverse
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.unit.IntSize
 import dev.hermeskotlin.designsystem.label
 import dev.hermeskotlin.designsystem.onAccent
 import dev.hermeskotlin.designsystem.onInverse
@@ -50,8 +56,35 @@ import dev.hermeskotlin.designsystem.surface3
 import dev.hermeskotlin.designsystem.text as textColor
 import dev.hermeskotlin.designsystem.typography
 
-/** The pointing hand under the mouse while [enabled], as a link has: what it's over can be clicked. */
-fun Modifier.handCursor(enabled: Boolean = true): Modifier = if (enabled) pointerHoverIcon(PointerIcon.Hand) else this
+/**
+ * The pointing hand under the mouse while [enabled], as a link has: what it's over can be clicked. The control also
+ * takes the hover moves over it ([claimHover]), so the desktop window's title bar knows a click there is the app's.
+ */
+fun Modifier.handCursor(enabled: Boolean = true): Modifier =
+    if (enabled) pointerHoverIcon(PointerIcon.Hand).claimHover() else this
+
+/**
+ * Takes the hover moves over a control while [enabled], which Compose otherwise leaves untaken. The desktop app's
+ * title bar counts an untaken event as its own, and the system decides who gets a press from the event before it.
+ * Over a control in the bar's row (a button, a search box, a resize grip), a hover the bar counted as its own turned
+ * a click or drag into a window drag that lost the release. Presses and drags are left alone.
+ */
+fun Modifier.claimHover(enabled: Boolean = true): Modifier = if (enabled) then(ClaimHover) else this
+
+private data object ClaimHover : ModifierNodeElement<ClaimHoverNode>() {
+    override fun create() = ClaimHoverNode()
+    override fun update(node: ClaimHoverNode) = Unit
+}
+
+private class ClaimHoverNode : Modifier.Node(), PointerInputModifierNode {
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Main) return
+        if (pointerEvent.type != PointerEventType.Move && pointerEvent.type != PointerEventType.Enter) return
+        pointerEvent.changes.forEach { if (!it.pressed && !it.previousPressed) it.consume() }
+    }
+
+    override fun onCancelPointerInput() = Unit
+}
 
 /** [Inverse] is the text color filled in, for a strong action that isn't the screen's one primary, like Run now. */
 enum class ButtonVariant { Primary, Secondary, Outline, Ghost, Danger, Inverse }
