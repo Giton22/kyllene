@@ -1183,6 +1183,7 @@ internal fun ChatView(
         }
     }
     val screenProviders = arrayOf(
+        LocalOpenHtml provides onOpenHtml,
         LocalAgentScreenChat provides agentScreenChat,
         LocalScreenViews provides LocalAgentScreens.current.let { screens ->
             // Worked out again when a tool call changes, not on every token of a reply.
@@ -1594,7 +1595,6 @@ internal fun ChatView(
                             LocalWidgetFiles provides widgetFiles,
                             LocalLinkPreviewLoader provides linkPreviewLoader,
                             LocalOpenImage provides onViewImage,
-                            LocalOpenHtml provides onOpenHtml,
                             LocalFileLinks provides { link -> GatewayFile.fromLink(link)?.let(onOpenFile) },
                             LocalNotice provides onNotice,
                             LocalSubagents provides SubagentContext(
