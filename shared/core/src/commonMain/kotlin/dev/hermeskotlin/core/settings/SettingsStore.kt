@@ -135,6 +135,8 @@ data class AppSettings(
     val dictation: Boolean = true,
     @PhoneOnly
     val dictationEngine: DictationEngine = DictationEngine.Device,
+    @PhoneOnly
+    val dictationLanguage: String? = null,
     /** What tapping Send does while a reply is running; a long press on Send picks another for one message. */
     val runningSend: RunningSend = RunningSend.Steer,
     @PhoneOnly
