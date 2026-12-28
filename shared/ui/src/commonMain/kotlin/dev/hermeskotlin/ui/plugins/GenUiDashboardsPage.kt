@@ -18,9 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
+import dev.hermeskotlin.core.config.ConfigApi
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.plugins.GENUI_TODAY
@@ -29,6 +31,7 @@ import dev.hermeskotlin.core.plugins.GenUiDashboard
 import dev.hermeskotlin.core.plugins.GenUiDashboardStatus
 import dev.hermeskotlin.core.plugins.dashboardStatus
 import dev.hermeskotlin.core.plugins.dashboards
+import dev.hermeskotlin.core.plugins.genUiDashboardLink
 import dev.hermeskotlin.core.plugins.refreshDashboard
 import dev.hermeskotlin.core.plugins.today
 import dev.hermeskotlin.designsystem.body
@@ -38,6 +41,7 @@ import dev.hermeskotlin.designsystem.components.ButtonVariant
 import dev.hermeskotlin.designsystem.textSecondary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.PlatformBackHandler
+import dev.hermeskotlin.ui.SystemBrowserUriHandler
 import dev.hermeskotlin.ui.resources.*
 import dev.hermeskotlin.ui.sessions.CenteredSpinner
 import dev.hermeskotlin.ui.sessions.SubpageHeader
@@ -45,10 +49,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 
 @Composable
-internal fun GenUiDashboardsPage(api: GenUiApi, gateway: GatewayUrl, profile: String?, onBack: () -> Unit) {
-    key(gateway, profile) {
+internal fun GenUiDashboardsPage(
+    api: GenUiApi,
+    gateway: GatewayUrl,
+    profile: String?,
+    onBack: () -> Unit,
+    onOpenInApp: (url: String, title: String) -> Unit,
+    webappProfile: String?,
+) {
+    val configApi: ConfigApi = koinInject()
+    val browser = LocalUriHandler.current
+    key(gateway, profile, webappProfile) {
         var selected by remember { mutableStateOf<GenUiDashboard?>(null) }
         var retry by remember { mutableIntStateOf(0) }
         val index by produceState<DashboardIndex?>(null, retry) {
@@ -66,6 +80,19 @@ internal fun GenUiDashboardsPage(api: GenUiApi, gateway: GatewayUrl, profile: St
         if (page == null) {
             GenUiDashboardIndex(index?.entries.orEmpty(), index == null, index?.failed == true, onBack, { retry++ }) { selected = it }
         } else key(page.slug) {
+            LaunchedEffect(page.slug, webappProfile) {
+                if (webappProfile == null) return@LaunchedEffect
+                // Read Web Access for the connected gateway; the link itself targets the selected profile.
+                val config = (configApi.values(gateway, null) as? ApiResult.Success)?.value ?: return@LaunchedEffect
+                val link = genUiDashboardLink(gateway, config, webappProfile, page.slug) ?: return@LaunchedEffect
+                ensureActive()
+                if (selected != page) return@LaunchedEffect
+                when {
+                    link.inApp -> onOpenInApp(link.url, page.title.ifBlank { page.slug })
+                    browser is SystemBrowserUriHandler -> browser.openInSystemBrowser(link.url)
+                    else -> runCatching { browser.openUri(link.url) }.getOrDefault(Unit)
+                }
+            }
             GenUiDashboardStatusPage(api, gateway, profile, page) { selected = null }
         }
     }

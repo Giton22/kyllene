@@ -91,6 +91,8 @@ internal fun PluginsPage(
     onBack: () -> Unit,
     onSessionExpired: () -> Unit,
     onOpenPlugin: (DashboardPlugin) -> Unit,
+    onOpenGenUiDashboard: (url: String, title: String) -> Unit,
+    webappProfile: String?,
     viewModel: PluginsViewModel = koinViewModel(),
 ) {
     val snapshot = viewModel.state.collectAsStateWithLifecycle().value
@@ -107,7 +109,12 @@ internal fun PluginsPage(
     var genUiOpen by remember(gateway.gatewayUrl, profile) { mutableStateOf(false) }
     if (genUiOpen) {
         val api: GenUiApi = koinInject()
-        GenUiDashboardsPage(api, gateway.gatewayUrl, profile, onBack = { genUiOpen = false })
+        GenUiDashboardsPage(
+            api, gateway.gatewayUrl, profile,
+            onBack = { genUiOpen = false },
+            onOpenInApp = onOpenGenUiDashboard,
+            webappProfile = webappProfile,
+        )
     } else {
         PluginsView(state, onBack = onBack, onOpenPlugin = { plugin ->
             if (plugin.name == GENUI_PLUGIN) genUiOpen = true else onOpenPlugin(plugin)

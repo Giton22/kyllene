@@ -371,6 +371,7 @@ fun SessionsSidebar(
     onOpenDesktopRoom: (DesktopRoom) -> Unit = {},
     /** Opens a plugin's page over the app, from the Plugins page. */
     onOpenPlugin: (DashboardPlugin) -> Unit = {},
+    onOpenGenUiDashboard: (url: String, title: String) -> Unit = { _, _ -> },
     /** The open chat has a turn running. */
     selectedRunning: Boolean = false,
     /** A tapped Inbox notification the app passed on: the Inbox opens, at its run; [onInboxLinkTaken] once it has. */
@@ -937,6 +938,8 @@ fun SessionsSidebar(
                 onBack = ::backFromPage,
                 onSessionExpired = onSessionExpired,
                 onOpenPlugin = onOpenPlugin,
+                onOpenGenUiDashboard = onOpenGenUiDashboard,
+                webappProfile = profile ?: roster?.takeIf { it.launchKnown }?.launch,
             )
             subscriptionUsageOpen -> SubscriptionUsagePage(gateway, profile, visible = pageVisible, onBack = ::backFromPage)
             insightsOpen -> InsightsPage(
