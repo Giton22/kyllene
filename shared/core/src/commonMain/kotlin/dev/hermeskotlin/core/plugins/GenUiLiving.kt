@@ -39,7 +39,7 @@ suspend fun GenUiApi.versions(url: GatewayUrl, profile: String?, board: String):
 suspend fun GenUiApi.markdown(url: GatewayUrl, profile: String?, board: String, revision: Int?): ApiResult<String> =
     boardResource<MarkdownResponse>(url, profile, board, "/markdown", revision).map { it.markdown }
 
-private suspend inline fun <reified T> GenUiApi.boardResource(
+internal suspend inline fun <reified T> GenUiApi.boardResource(
     url: GatewayUrl,
     profile: String?,
     board: String,

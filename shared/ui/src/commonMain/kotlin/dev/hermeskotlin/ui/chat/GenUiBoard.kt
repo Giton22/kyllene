@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.plugins.GenUiPage
+import dev.hermeskotlin.core.plugins.GenUiRow
+import dev.hermeskotlin.core.plugins.rows
 import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Spinner
@@ -41,7 +43,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 
-internal data class GenUiPreviewKey(val messageKey: String, val boardId: String)
+internal data class GenUiPreviewKey(val messageKey: String, val boardId: String, val text: String, val rowId: Long?)
 
 @Composable
 internal fun GenUiPageCard(
@@ -58,17 +60,21 @@ internal fun GenUiPageCard(
             .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface]),
     ) {
         val width = maxWidth
-        key(reload, attempt) {
+        key(reload, attempt, source) {
+            var rows by remember { mutableStateOf<List<GenUiRow>?>(null) }
             val cached = remember { cache[previewKey] }
-            val page by produceState<GenUiPage?>(cached) {
-                if (cached == null) {
-                    val loaded = withTimeoutOrNull(20_000) {
-                        source.api.page(source.gateway, source.profile, previewKey.boardId)
-                    } ?: GenUiPage.TimedOut
-                    ensureActive()
-                    if (loaded is GenUiPage.Ready) cache.store(previewKey, loaded)
-                    value = loaded
+            val page by produceState<GenUiPage?>(if (isDesktop) cached else null) {
+                val loaded = cached ?: withTimeoutOrNull(20_000) {
+                    source.api.page(source.gateway, source.profile, previewKey.boardId)
+                } ?: GenUiPage.TimedOut
+                ensureActive()
+                if (loaded is GenUiPage.Ready) {
+                    if (cached == null) cache.store(previewKey, loaded)
+                    if (!isDesktop) rows = withTimeoutOrNull(5_000) {
+                        source.api.rows(source.gateway, source.profile, previewKey.boardId, loaded)
+                    }
                 }
+                value = loaded
             }
             val restored = remember(width, theme) { cache.height(previewKey, width, theme) }
             var height by remember(width, theme) {
@@ -93,6 +99,19 @@ internal fun GenUiPageCard(
                         attempt++
                     }.padding(12.dp),
                 )
+                document is GenUiPage.Ready && rows != null ->
+                    GenUiControls(source, previewKey, document, requireNotNull(rows)) { isolated ->
+                        var size by remember(isolated, width, theme) { mutableStateOf(160.dp) }
+                        val sizing = remember(isolated, width, theme) { WidgetHeightTracker() }
+                        WidgetWebView(
+                            isolated, theme, "Hermes GenUI",
+                            Modifier.fillMaxWidth().height(size),
+                            onReport = { report ->
+                                sizing.measuredHeight(report)?.let { size = it.dp.coerceIn(160.dp, 640.dp) }
+                            },
+                            onFailure = { browserFailure = it },
+                        )
+                    }
                 document is GenUiPage.Ready -> {
                     val sizing = remember(document, theme, width) { WidgetHeightTracker() }
                     WidgetWebView(

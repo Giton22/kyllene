@@ -517,7 +517,12 @@ class ChatViewModel(
                     { previewFile(it, owner) },
                     { downloadFile(it, owner) },
                     cache,
-                    genUi = genUiApi?.let { GenUiBoardSource(it, owner.gateway.gatewayUrl, owner.profile) },
+                    genUi = genUiApi?.let {
+                        GenUiBoardSource(it, owner.gateway.gatewayUrl, owner.profile, submit = { text, thread ->
+                            // Once admitted, scrolling the card offscreen must not cancel delivery.
+                            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { chat.submitCardAnswer(text, thread) }
+                        }) { chat.takeIf { currentChat() === chat && widgetSession.value === bound } }
+                    },
                 )
                 chat.state.map { ChatTranscript(it, files, owner, chat) }
             }

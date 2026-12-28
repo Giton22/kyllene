@@ -585,6 +585,9 @@ fun ChatScreen(
     val voiceChat = viewModel.voice.chat.collectAsStateWithLifecycle().value
     val dictation = viewModel.voice.dictation.collectAsStateWithLifecycle().value
     var notice by remember { mutableStateOf<String?>(null) }
+    val mainFiles = remember(transcript.widgetFiles, conversationKey) {
+        transcript.widgetFiles?.forPane(null) { isDesktop || (replyThread == null && !threadList) }
+    }
     val threadPane: (@Composable () -> Unit)? = if (threadList && canThread && threadRoot == null) {
         { BotThreadList(state, onOpen = { replyThread = it }, onClose = closeThreads, onOlder = viewModel::loadOlder) }
     } else threadRoot?.let { root ->
@@ -596,7 +599,9 @@ fun ChatScreen(
         val content: @Composable () -> Unit = {
             CompositionLocalProvider(
                 LocalMediaLoader provides viewModel::loadMedia,
-                LocalWidgetFiles provides transcript.widgetFiles,
+                LocalWidgetFiles provides remember(transcript.widgetFiles, root, conversationKey) {
+                    transcript.widgetFiles?.forPane(root) { replyThread == root }
+                },
                 LocalLinkPreviewLoader provides viewModel::loadLinkPreview,
                 LocalOpenImage provides { viewing = it },
                 LocalNotice provides { notice = it },
@@ -842,7 +847,7 @@ fun ChatScreen(
         },
         connectionIdle = viewModel.connectionIdle,
         onCardAnswer = onCardAnswer,
-        widgetFiles = transcript.widgetFiles,
+        widgetFiles = mainFiles,
         editing = editing,
         // Only for the chat it was taken for, not one the screen moved on to (a branch, a fresh start).
         // Until the gateway says how far it was read, the chat list's own idea of it.
@@ -4106,7 +4111,7 @@ internal fun AssistantReply(
         if (genUi != null) {
             boards.forEach { boardId ->
                 key(widgetFiles.identity, widgetFiles.cache, message.key, boardId) {
-                    GenUiBoard(boardId, genUi, widgetFiles.cache.genUi, message.key)
+                    GenUiBoard(boardId, genUi, widgetFiles.cache.genUi, message)
                 }
             }
         }

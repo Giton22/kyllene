@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
+import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.plugins.GenUiApi
@@ -35,24 +37,31 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
-internal data class GenUiBoardSource(val api: GenUiApi, val gateway: GatewayUrl, val profile: String?)
+internal data class GenUiBoardSource(
+    val api: GenUiApi,
+    val gateway: GatewayUrl,
+    val profile: String?,
+    val pane: BoardPane = BoardPane(null) { true },
+    val submit: ((String, Long?) -> Unit)? = null,
+    val current: () -> ChatSession? = { null },
+)
 
 @Composable
 internal fun GenUiBoard(
     boardId: String,
     source: GenUiBoardSource,
     cache: WidgetDocumentCache<GenUiPreviewKey, GenUiPage.Ready>,
-    messageKey: String,
+    message: ChatMessage.Assistant,
 ) {
     var active by remember { mutableStateOf(boardId) }
     var details by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
-    val previewKey = GenUiPreviewKey(messageKey, active)
+    val previewKey = GenUiPreviewKey(message.key, active, message.text, message.reactionRowId)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (active != boardId) {
             Button(stringResource(Res.string.chat_genui_original), { active = boardId }, variant = ButtonVariant.Ghost, size = ButtonSize.Small)
         }
-        key(active) { GenUiPageCard(previewKey, source, cache, reload) }
+        key(previewKey) { GenUiPageCard(previewKey, source, cache, reload) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 stringResource(Res.string.chat_genui_reload),
