@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Fondos negros de verdad en modo oscuro, mejor para pantallas OLED.</string>
     <string name="settings_glow">Resplandor</string>
     <string name="settings_glow_detail">Una luz de color suave en la parte superior de cada pantalla y bajo tus mensajes y botones. Desactivado, todo queda plano.</string>
+    <string name="settings_font_family">Tipo de letra</string>
     <string name="settings_text_size">Tamaño del texto</string>
     <string name="settings_text_size_detail">Además del tamaño de letra de tu teléfono.</string>
     <string name="text_size_small">Pequeño</string>

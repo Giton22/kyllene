@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Echt schwarze Hintergründe im Dunkelmodus, schont OLED-Displays.</string>
     <string name="settings_glow">Leuchten</string>
     <string name="settings_glow_detail">Sanftes farbiges Licht oben auf jedem Bildschirm und unter deinen Nachrichten und Buttons. Aus wirkt alles flach.</string>
+    <string name="settings_font_family">Schriftart</string>
     <string name="settings_text_size">Textgröße</string>
     <string name="settings_text_size_detail">Zusätzlich zur Schriftgröße deines Telefons.</string>
     <string name="text_size_small">Klein</string>
