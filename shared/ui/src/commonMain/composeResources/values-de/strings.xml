@@ -174,7 +174,9 @@
     <string name="settings_vault">Gespeicherte Zugangsdaten</string>
     <string name="settings_vault_detail">Die Zugangsdaten, mit denen Hermes sich auf Websites anmeldet, im Tresor dieses Profils auf dem Gateway.</string>
     <string name="settings_app_lock">App-Sperre</string>
-    <string name="settings_app_lock_detail">Fragt nach Fingerabdruck, Gesicht oder Bildschirmsperre, wenn Kyllene öffnet und nach einer Minute weg. Versteckt Kyllene in den letzten Apps und blockiert Screenshots. Benachrichtigungs-Aktionen funktionieren weiter.</string>
+    <string name="settings_app_lock_detail">Fragt nach Fingerabdruck, Gesicht oder Bildschirmsperre, wenn Kyllene öffnet und nach einer Minute weg. Versteckt Kyllene in den letzten Apps. Benachrichtigungs-Aktionen funktionieren weiter.</string>
+    <string name="settings_allow_screenshots">Screenshots zulassen</string>
+    <string name="settings_allow_screenshots_detail">Deaktiviere diese Option, um Screenshots und Bildschirmaufnahmen auch ohne App-Sperre zu blockieren.</string>
     <string name="settings_app_lock_needs_screen_lock">Richte zuerst eine Bildschirmsperre in den Android-Einstellungen ein.</string>
     <string name="settings_switch_gateway">Gateway wechseln oder hinzufügen</string>
     <string name="settings_sign_out">Abmelden</string>

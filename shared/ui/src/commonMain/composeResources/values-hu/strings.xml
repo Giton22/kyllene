@@ -174,7 +174,9 @@
     <string name="settings_vault">Mentett belépési adatok</string>
     <string name="settings_vault_detail">A belépési adatok, amelyekkel a Hermes bejelentkezik az oldalakra, ennek a profilnak a Gateway-en lévő tárolójában.</string>
     <string name="settings_app_lock">Alkalmazászár</string>
-    <string name="settings_app_lock_detail">Ujjlenyomatot, arcot vagy képernyőzárat kér, amikor a Kyllene megnyílik, és egy perc távollét után. Elrejti a Kyllene-t a legutóbbi alkalmazások között, és letiltja a képernyőképeket. Az értesítések műveletei továbbra is működnek.</string>
+    <string name="settings_app_lock_detail">Ujjlenyomatot, arcot vagy képernyőzárat kér, amikor a Kyllene megnyílik, és egy perc távollét után. Elrejti a Kyllene-t a legutóbbi alkalmazások között. Az értesítések műveletei továbbra is működnek.</string>
+    <string name="settings_allow_screenshots">Képernyőképek engedélyezése</string>
+    <string name="settings_allow_screenshots_detail">Kikapcsolva akkor is tiltja a képernyőképeket és a képernyőfelvételt, ha az alkalmazászár ki van kapcsolva.</string>
     <string name="settings_app_lock_needs_screen_lock">Előbb állíts be képernyőzárat az Android beállításaiban.</string>
     <string name="settings_switch_gateway">Gateway váltása vagy hozzáadása</string>
     <string name="settings_sign_out">Kijelentkezés</string>
