@@ -1782,9 +1782,9 @@ internal object PreviewBotActions : BotActions {
 
 private val SessionListFilter.label: StringResource
     get() = when (this) {
-        SessionListFilter.Recent -> Res.string.sessions_mode_chats
         SessionListFilter.Archived -> Res.string.sessions_nav_archived
         SessionListFilter.BotSessions -> Res.string.sessions_badge
+        else -> Res.string.sessions_mode_chats
     }
 
 /**

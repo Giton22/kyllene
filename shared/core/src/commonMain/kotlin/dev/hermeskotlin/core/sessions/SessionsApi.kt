@@ -82,7 +82,7 @@ class SessionsApi(private val client: HttpClient) {
             if (filter.minMessages > 0) parameter("min_messages", filter.minMessages)
             parameter("archived", filter.archived.wire)
             parameter("order", "recent")
-            filter.source?.let { parameter("source", it) }
+            if (filter.sources.isNotEmpty()) parameter("sources", filter.sources.joinToString(","))
             if (filter.excludeSources.isNotEmpty()) parameter("exclude_sources", filter.excludeSources.joinToString(","))
         }
     }.map { it.body<SessionPage>() }
