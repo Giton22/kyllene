@@ -115,6 +115,11 @@ class ChatSession(
     /** When a running turn left behind on this device began (epoch ms), kept by [ChatHost] across chat switches. */
     initialTurnStartedAtMillis: Long? = null,
     private val replyThreadJournal: BotReplyThreadJournal? = null,
+    /**
+     * [profile] as this device's stores name it. What it keeps of the launch profile's chats goes by no name (null), also
+     * for one that asks the gateway by it.
+     */
+    val keptIn: String? = profile,
 ) {
     /** Consumed once an idle resume or any turn lifecycle event supersedes the stashed start time. */
     @kotlin.concurrent.Volatile private var stashedTurnStartedAtMillis: Long? = initialTurnStartedAtMillis
@@ -4106,7 +4111,7 @@ class ChatSession(
         ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
         if (rows.isEmpty() && !_state.value.historyLoaded) {
-            cache?.savedTranscript(gateway, profile, id)?.let { saved ->
+            cache?.savedTranscript(gateway, keptIn, id)?.let { saved ->
                 if (saved.steers.isNotEmpty()) _state.update { state ->
                     val restored = saved.steers.mapIndexed { index, steer ->
                         ChatMessage.User("saved-steer-$index", steer.text, steerAfter = steer.afterRow, replyThreadRoot = steer.replyThreadRoot)
@@ -4156,7 +4161,7 @@ class ChatSession(
                     savedCopyKey = null
                     latestSavedRows = null
                     forgetLocalSteers(deleted = true)
-                    cache?.forgetChat(gateway, profile, id)
+                    cache?.forgetChat(gateway, keptIn, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
                         rows = emptyList()
@@ -4217,7 +4222,7 @@ class ChatSession(
         savedCopyKey = key
         latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId, timing, steers, steersOnly) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, keptIn, id, retained, savedSessionId, timing, steers, steersOnly) }
     }
 
     private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {

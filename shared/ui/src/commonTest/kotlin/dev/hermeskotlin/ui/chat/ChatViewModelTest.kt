@@ -13,6 +13,7 @@ import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.OutgoingAttachment
+import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
@@ -467,6 +468,9 @@ class ChatViewModelTest {
     /** Every frame the app sent on the gateway socket. */
     private val sent = mutableListOf<String>()
 
+    /** Where the last [viewModel] remembers the chat to reopen. */
+    private lateinit var lastChats: LastChatStore
+
     private fun viewModel(drafts: DraftStore = DraftStore(InMemoryKeyValueStore()), fileReads: MutableList<Pair<String, String?>>? = null,
         seenStore: SeenStore? = null,
         readState: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData? = { null },
@@ -492,8 +496,9 @@ class ChatViewModelTest {
         connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> ReadyGateway(sent, authority, answer).also { socket = it } }, scope)
         val sessions = SessionsApi(client)
         val chatHost = ChatHost(connection, sessions, scope)
+        lastChats = LastChatStore(InMemoryKeyValueStore())
         val vm = ChatViewModel(
-            connection, chatHost, LastChatStore(InMemoryKeyValueStore()), drafts,
+            connection, chatHost, lastChats, drafts,
             ModelsApi(connection), MediaApi(client), SlashApi(connection), sessions, ProfilesApi(client),
             SettingsStore(InMemoryKeyValueStore(), scope).apply { update { it.copy(runningSend = runningSend, hideKeyboardAfterSend = hideKeyboardAfterSend) } }, PetApi(connection), JourneyApi(client), AudioApi(client),
             NoRecorder, NoPlayer, scope, BotsApi(connection), { null },
@@ -1912,6 +1917,37 @@ class ChatViewModelTest {
         vm.open(first)
         runCurrent()
         assertEquals("first draft", vm.composer.text.toString())
+    }
+
+    @Test
+    fun aChatThatGoesByTheLaunchProfilesNameKeepsWhatWasTypedInItUnderNone() = runTest(dispatcher) {
+        val drafts = DraftStore(InMemoryKeyValueStore())
+        val (vm, host) = viewModel(drafts) { if (it == "session.resume") """{"session_id":"rt1","running":false}""" else null }
+        connection.start(gateway.gatewayUrl)
+        vm.connectionState.first { it is ConnectionState.Connected }
+        val byName = ChatTarget(gateway, "same-id", "Chat", profile = "default", launchByName = true)
+        vm.open(byName)
+        runCurrent()
+        vm.composer.setTextAndPlaceCursorAtEnd("half a thought")
+
+        // The same chat, opened from the list of one profile.
+        vm.open(ChatTarget(gateway, "same-id", "Chat"))
+        runCurrent()
+        assertEquals("half a thought", vm.composer.text.toString())
+        // The other profile's chat of that id has none of it, also when the gateway runs as that profile now.
+        vm.open(byName.copy(profile = "research", launchByName = false))
+        runCurrent()
+        assertEquals("", vm.composer.text.toString())
+        assertEquals("half a thought", drafts.get(gateway.gatewayUrl, "same-id", null))
+
+        // The gateway is asked by the name, and what was typed is back.
+        vm.open(byName)
+        runCurrent()
+        assertEquals("default" to null, assertNotNull(host.session.value).let { it.profile to it.keptIn })
+        assertEquals("half a thought", vm.composer.text.toString())
+        // So it is on the next launch, when this is the chat to go on with.
+        assertEquals(LastChat("same-id", "Chat", launch = "default"), byName.lastChat("same-id", "Chat"))
+        assertNull(lastChats.get(gateway.gatewayUrl, "default"))
     }
 
     @Test

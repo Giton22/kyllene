@@ -234,6 +234,92 @@ class AppViewModelTest {
     }
 
     @Test
+    fun aChatOfAnotherProfileOpensAtOnceAndItsProfileIsTheOneInUse() = runTest {
+        cookies.addCookie(Url(home.url), Cookie("session", "test"))
+        gateways.save(home)
+        val vm = viewModel()
+        vm.route.first { it is Route.Chat }
+        fun target() = assertIs<Route.Chat>(vm.route.value).target
+        val before = chatHost.ownerVersion.value
+
+        // Saving which profile is in use takes its time; the chat doesn't wait for it.
+        val gate = CompletableDeferred<Unit>()
+        profileGate = gate
+        vm.openOf(ChatTarget(home, "s9", "Theirs", profile = "work", readUpTo = 5.0))
+        assertEquals(Triple("s9", "work", 5.0), Triple(target().storedSessionId, target().profile, target().readUpTo))
+        assertEquals("work", vm.chatsProfile.value)
+        assertTrue(chatHost.ownerVersion.value > before)
+        gate.complete(Unit)
+        assertEquals("work", ProfileStore(store).get(home.gatewayUrl))
+
+        vm.newChat()
+        assertEquals("work", target().profile)
+
+        // The launch profile is the one in use by no name, also for a chat that goes by it.
+        vm.openOf(ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true))
+        assertEquals("default", target().profile)
+        assertNull(vm.chatsProfile.value)
+        // Another chat of the same profile leaves its context as it is.
+        val same = chatHost.ownerVersion.value
+        vm.openOf(ChatTarget(home, "s2", "Ours too", profile = "default", launchByName = true))
+        assertEquals("s2", target().storedSessionId)
+        assertEquals(same, chatHost.ownerVersion.value)
+    }
+
+    @Test
+    fun aChatThatGoesByTheLaunchProfilesNamePassesItOn() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        fun open() = vm.target().let { Triple(it.storedSessionId, it.profile, it.keptIn) }
+        val ours = ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true)
+
+        vm.openOf(ours)
+        assertEquals(Triple("s1", "default", null), open())
+        // To the chat that takes its place when it is deleted, and to a new one, also one that waits for the settings.
+        vm.openInPlace("s2", "Next")
+        assertEquals(Triple("s2", "default", null), open())
+        vm.newChat()
+        callSettings.settings.filterNotNull().first()
+        assertEquals(Triple(null, "default", null), open())
+        vm.openOf(ours)
+        vm.newChat()
+        assertEquals(Triple(null, "default", null), open())
+
+        // One from the list of one profile is whoever's the gateway runs as, as that list is.
+        vm.openSession("s3", "Listed")
+        assertEquals(Triple("s3", null, null), open())
+        vm.newChat()
+        assertEquals(Triple(null, null, null), open())
+
+        // A chat of another profile has its name already.
+        vm.openOf(ours)
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        assertEquals(Triple(null, "work", "work"), open())
+        vm.openInPlace("s9", "Theirs")
+        assertEquals(Triple("s9", "work", "work"), open())
+
+        // A bot's other chat leaves the profile in use alone, and what comes in its place is the bot's too.
+        vm.openBotSession(Bot(name = "sample_bot"), "b1", "Notes")
+        vm.openInPlace("b2", "Notes, continued", readUpTo = 5.0)
+        assertEquals(Triple("b2", "sample_bot", "sample_bot"), open())
+        assertEquals(5.0, vm.target().readUpTo)
+        assertEquals("work", vm.chatsProfile.value)
+    }
+
+    @Test
+    fun aChatThatWentByTheLaunchProfilesNameIsReopenedByItOnTheNextLaunch() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s1", "Ours", launch = "default"))
+        val vm = viewModel()
+        vm.awaitChat(home)
+        assertEquals(ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true), vm.target())
+        assertNull(vm.chatsProfile.value)
+    }
+
+    @Test
     fun signingInAgainToTheSameGatewayCannotRestoreTheOldNotificationOwner() = runTest {
         cookies.addCookie(Url(home.url), Cookie("session", "test"))
         gateways.save(home)

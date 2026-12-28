@@ -729,7 +729,7 @@ private fun Home(
     // in its place, and a new chat only when none is left.
     val shownChats = remember { ShownChats() }
     val leaveDeleted: (next: SessionSummary?) -> Unit = { next ->
-        if (next != null) app.openSession(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newChat()
+        if (next != null) app.openInPlace(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newChat()
     }
     val profileRoster by sessions.roster.collectAsStateWithLifecycle()
     // The bot answering in the open chat, named above its replies. Only a launch profile the gateway named counts:
@@ -753,9 +753,9 @@ private fun Home(
     val gatewayChoices by app.gatewayChoices.collectAsStateWithLifecycle()
     val greetingPlaces = remember(listedFor, listedProjects, profileRoster, gatewayChoices, route.target.gateway, route.target.profile, chatsProfile) {
         val target = route.target
-        if (target.profile != chatsProfile) return@remember null
+        if (target.keptIn != chatsProfile) return@remember null
         GreetingPlaces(
-            projects = listedProjects.takeIf { listedFor == target.gateway.gatewayUrl to target.profile }.orEmpty(),
+            projects = listedProjects.takeIf { listedFor == target.gateway.gatewayUrl to target.keptIn }.orEmpty(),
             profiles = profileRoster?.profiles.orEmpty(),
             profile = target.profile ?: profileRoster?.launch,
             gateways = gatewayChoices.list.gateways,
@@ -1024,7 +1024,7 @@ private fun Home(
                                 menuOpen = true
                             }
                         },
-                        onOpenChat = app::openSession,
+                        onOpenChat = app::openInPlace,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
                         filesOpen = filesOpen.value,

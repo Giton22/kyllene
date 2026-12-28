@@ -299,7 +299,7 @@ class AppViewModel(
                         // Usually the notification is for the chat left open: the reply came in while away.
                         // It stays open, with the line placed from the last look.
                         else -> (_route.value as? Route.Chat)?.let { route ->
-                            val readUpTo = lastLook(stored, route.target.profile)
+                            val readUpTo = lastLook(stored, route.target.keptIn)
                             _route.value = Route.Chat(route.target.copy(readUpTo = readUpTo))
                         }
                     }
@@ -508,6 +508,39 @@ class AppViewModel(
     }
 
     /**
+     * Opens [target], a chat of any of the gateway's profiles or a new one there. That profile becomes the one in use, and
+     * the next new chat is in it too. For the list of all profiles; [switchProfile] goes to the chat the profile was left on.
+     */
+    fun openOf(target: ChatTarget) {
+        val gateway = signedInGateway()?.takeIf { it.url == target.gateway.url } ?: return
+        cancelPendingCall()
+        if (target.keptIn != currentProfile()) {
+            userMoved()
+            host.invalidateOwner()
+            _chatsProfile.value = target.keptIn
+            launchTransition { profiles.set(gateway.gatewayUrl, target.keptIn) }
+        }
+        _route.value = Route.Chat(
+            if (target.storedSessionId != null) target
+            else target.copy(nonce = ++newChatCount, cwd = settings.settings.value?.startProject(gateway.gatewayUrl, target.keptIn)),
+        )
+    }
+
+    /** Opens a chat of the open one's profile in its place: a branch of it, or the next one listed when it was deleted. */
+    fun openInPlace(sessionId: String, title: String?, readUpTo: Double? = null) {
+        cancelPendingCall()
+        val open = openTarget() ?: return
+        _route.value = Route.Chat(open.beside(sessionId, title).copy(readUpTo = readUpTo))
+    }
+
+    /**
+     * A chat of the launch profile goes by its name if [open], the chat it is opened from, does: the gateway may run as
+     * another one since that was opened.
+     */
+    private fun ChatTarget.namedAs(open: ChatTarget?): ChatTarget =
+        if (profile == null && open?.launchByName == true) copy(profile = open.profile, launchByName = true) else this
+
+    /**
      * A new chat in the picked profile; [draft] fills its composer (shared from another app, a shortcut).
      * [cwd] is the folder it runs in, when it starts in a project.
      */
@@ -515,6 +548,7 @@ class AppViewModel(
         cancelPendingCall()
         val gateway = signedInGateway() ?: return
         val profile = currentProfile()
+        val open = openTarget()
         // [picked]: started in a project on purpose (the list's, Home included). The next new chat starts there too.
         if (picked) rememberProject(gateway, profile, cwd)
         if (!picked && settings.settings.value == null) {
@@ -522,12 +556,12 @@ class AppViewModel(
             // starts in the last project. Moved once open, a draft that sends itself would already be on its way.
             viewModelScope.launch {
                 val read = settings.settings.filterNotNull().first()
-                _route.value = Route.Chat(freshChat(gateway, profile, read).copy(draft = draft))
+                _route.value = Route.Chat(freshChat(gateway, profile, read).copy(draft = draft).namedAs(open))
             }
             return
         }
         val target = if (picked) newChatTarget(gateway, profile).copy(cwd = cwd) else freshChat(gateway, profile)
-        _route.value = Route.Chat(target.copy(draft = draft))
+        _route.value = Route.Chat(target.copy(draft = draft).namedAs(open))
     }
 
     /**
@@ -537,7 +571,7 @@ class AppViewModel(
     fun pickProject(cwd: String?) {
         val target = (_route.value as? Route.Chat)?.target ?: return
         if (target.storedSessionId != null || target.bot != null || !unstarted()) return
-        rememberProject(target.gateway, target.profile, cwd)
+        rememberProject(target.gateway, target.keptIn, cwd)
         if (target.cwd == cwd) return
         cancelPendingCall()
         // The draft it opened with is in the composer already; given again, it would be put there twice.
@@ -592,7 +626,7 @@ class AppViewModel(
         _route.value = when {
             stored == null -> Route.Chat(newChatTarget(gateway, profile).copy(draft = chat.draft))
             // Already open: it stays as it is, draft and place and all.
-            open != null && open.storedSessionId == stored && open.profile == profile -> return true
+            open != null && open.storedSessionId == stored && (open.profile == profile || open.profile == chat.profile) -> return true
             else -> Route.Chat(ChatTarget(gateway, stored, chat.title, profile = profile))
         }
         return true
@@ -793,7 +827,7 @@ class AppViewModel(
             val stored = live?.storedSessionId ?: open.storedSessionId
             val title = live?.title ?: open.title
             profiles.set(to.gatewayUrl, currentProfile())
-            if (stored != null) lastChats.set(to.gatewayUrl, LastChat(stored, title, open.bot?.name, open.bot?.label), open.rememberedIn)
+            if (stored != null) lastChats.set(to.gatewayUrl, open.lastChat(stored, title), open.rememberedIn)
             // Those may have waited: if the user switched chat on this gateway meanwhile, carry the new one over;
             // if they left this gateway, stop.
             if (_route.value != route) continue
@@ -856,7 +890,10 @@ class AppViewModel(
             state.last == null -> freshChat(gateway, state.profile).also { if (settings.settings.value == null) startWhenRead(it) }
             bot != null -> botChatTarget(gateway, state.last.sessionId, bot, state.last.botLabel ?: bot)
                 .copy(preferLocalRead = isDesktop).also(::followBotChat)
-            else -> ChatTarget(gateway, state.last.sessionId, state.last.title, profile = state.profile)
+            else -> ChatTarget(
+                gateway, state.last.sessionId, state.last.title,
+                profile = state.last.launch ?: state.profile, launchByName = state.last.launch != null,
+            )
         }
         return Route.Chat(target)
     }
@@ -880,6 +917,8 @@ class AppViewModel(
     }
 
     private fun signedInGateway(): SavedGateway? = (_route.value as? Route.Chat)?.gateway
+
+    private fun openTarget(): ChatTarget? = (_route.value as? Route.Chat)?.target
 
     private fun currentProfile(): String? = _chatsProfile.value
 

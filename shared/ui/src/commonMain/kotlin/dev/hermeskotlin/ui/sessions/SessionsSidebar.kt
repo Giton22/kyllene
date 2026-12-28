@@ -144,6 +144,8 @@ import org.koin.compose.koinInject
 import dev.hermeskotlin.designsystem.components.LocalOpenModals
 import androidx.compose.runtime.mutableIntStateOf
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.Retitled
+import dev.hermeskotlin.core.chat.StoredChat
 import com.composables.icons.lucide.Inbox
 import dev.hermeskotlin.core.inbox.InboxLink
 import dev.hermeskotlin.core.inbox.InboxStore
@@ -679,11 +681,18 @@ fun SessionsSidebar(
         if (!popped) openHere(s) else if (s.id == selectedId) onNewChat(null)
     }
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
-    val windowed by chatHost.sideChats.collectAsStateWithLifecycle()
-    val open: (SessionSummary) -> Unit = { s -> if (isDesktop && s.id in windowed) popOut(s) else openHere(s) }
+    val windows by chatHost.windows.collectAsStateWithLifecycle()
+    val launch = roster?.takeIf { it.launchKnown }?.launch
+    val inWindow: (String?, String) -> Boolean = { owner, id ->
+        val chat = StoredChat(gateway.gatewayUrl, owner, id)
+        windows.any { it.isSame(chat, launch) }
+    }
+    /** The ones of the profile in use, by id. */
+    val windowed = remember(windows, gateway, profile, launch) { windows.map { it.id }.filterTo(HashSet()) { inWindow(profile, it) } }
+    val open: (SessionSummary) -> Unit = { s -> if (s.id in windowed) popOut(s) else openHere(s) }
     // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
     val readMarkOf: (SessionSummary) -> Boolean? = { s ->
-        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, if (isDesktop) windowed else emptySet()))
+        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, windowed))
     }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
@@ -775,7 +784,7 @@ fun SessionsSidebar(
             )
         }
         // A chat in a window of its own never also opens in the main window.
-        shownChats.windowed = { if (isDesktop) windowed else emptySet() }
+        shownChats.windowed = { windowed }
     }
     val modals = LocalOpenModals.current
     ShortcutHandler { shortcut ->
@@ -1479,7 +1488,7 @@ fun SessionsSidebar(
         // On the desktop the chat itself shows the new name too, open here or in a window of its own, once the
         // gateway has it: a refused rename goes back in the list, and so stays the old name there.
         viewModel.rename(session, title) {
-            if (isDesktop) chatHost.retitled(session.id, title.trim().ifBlank { null })
+            if (isDesktop) chatHost.retitled(Retitled(StoredChat(gateway.gatewayUrl, profile, session.id), title.trim().ifBlank { null }, launch))
         }
     })
     ProjectActionsSheet(

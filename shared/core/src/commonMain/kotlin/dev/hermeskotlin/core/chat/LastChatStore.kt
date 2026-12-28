@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * The stored session the user last had open, so the app can reopen it on launch. When it was a bot's
- * permanent chat, [bot] names the bot's profile and [botLabel] what it goes by, so it reopens as that bot's.
+ * permanent chat, [bot] names the bot's profile and [botLabel] what it goes by, so it reopens as that bot's. [launch] is
+ * the launch profile's name, when a chat of its was opened by that, so it reopens by it too.
  */
 @Serializable
 data class LastChat(
@@ -15,6 +16,7 @@ data class LastChat(
     val title: String? = null,
     val bot: String? = null,
     val botLabel: String? = null,
+    val launch: String? = null,
 )
 
 /**

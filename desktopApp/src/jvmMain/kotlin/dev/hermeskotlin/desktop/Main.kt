@@ -89,6 +89,7 @@ import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutBus
 import dev.hermeskotlin.ui.ShortcutHandler
 import dev.hermeskotlin.ui.chat.ChatTarget
+import dev.hermeskotlin.ui.chat.ReplySpeakerSource
 import dev.hermeskotlin.ui.chat.dialogOwner
 import dev.hermeskotlin.ui.di.sharedModules
 import dev.hermeskotlin.ui.update.LocalUpdateInstaller
@@ -393,6 +394,12 @@ fun main(args: Array<String>) {
         // Chats opened in windows of their own, each with its own key so closing one keeps the others' state.
         val chatWindows = remember { mutableStateListOf<PoppedChat>() }
         var nextWindow by remember { mutableStateOf(0) }
+        /** The window that shows [target]'s chat already, or -1. */
+        fun windowOf(target: ChatTarget): Int {
+            val chat = target.storedChat ?: return -1
+            val launch = koin.get<ReplySpeakerSource>().launch
+            return chatWindows.indexOfFirst { it.target.storedChat?.isSame(chat, launch) == true }
+        }
         // The taskbar button flashes (the Dock icon bounces once) until the user comes back.
         fun askForAttention() {
             if (!focused.value) runCatching {
@@ -532,8 +539,8 @@ fun main(args: Array<String>) {
                 ShortcutHandler { shortcut ->
                     when (shortcut) {
                         is Shortcut.PopOut -> {
-                            val id = shortcut.target.storedSessionId ?: return@ShortcutHandler false
-                            val open = chatWindows.indexOfFirst { it.target.storedSessionId == id }
+                            if (shortcut.target.storedSessionId == null) return@ShortcutHandler false
+                            val open = windowOf(shortcut.target)
                             if (open >= 0) chatWindows[open] = chatWindows[open].let { it.copy(raise = it.raise + 1, raiseGuard = null) }
                             else chatWindows += PoppedChat(shortcut.target, nextWindow++)
                             true
@@ -568,7 +575,7 @@ fun main(args: Array<String>) {
                     onShown = { next ->
                         val at = chatWindows.indexOfFirst { it.key == popped.key }
                         // A chat already in a window of its own comes forward there rather than open twice.
-                        val other = next.storedSessionId?.let { id -> chatWindows.indexOfFirst { it.target.storedSessionId == id } } ?: -1
+                        val other = windowOf(next)
                         when {
                             other >= 0 -> chatWindows[other] = chatWindows[other].let { it.copy(raise = it.raise + 1, raiseGuard = null) }
                             at >= 0 -> chatWindows[at] = chatWindows[at].copy(target = next)
