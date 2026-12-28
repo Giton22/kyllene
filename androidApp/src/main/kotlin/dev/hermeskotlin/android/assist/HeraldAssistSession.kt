@@ -34,6 +34,7 @@ import dev.hermeskotlin.android.notify.AppVisibility
 import dev.hermeskotlin.android.notify.ChatNotifications
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.profiles.ProfilesApi
+import dev.hermeskotlin.android.followScreenshotSetting
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.ui.assistant.AssistantPanel
@@ -92,6 +93,7 @@ class HeraldAssistSession(context: Context) :
         }
         // Edge to edge, so the panel sits on the navigation bar and rides up with the keyboard.
         window.window?.let { w ->
+            followScreenshotSetting(w, get<SettingsStore>().settings)
             WindowCompat.setDecorFitsSystemWindows(w, false)
             @Suppress("DEPRECATION")
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

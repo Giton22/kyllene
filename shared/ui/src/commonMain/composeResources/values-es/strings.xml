@@ -174,7 +174,9 @@
     <string name="settings_vault">Inicios de sesión guardados</string>
     <string name="settings_vault_detail">Los inicios de sesión con los que Hermes entra en sitios, en la bóveda de este perfil en el Gateway.</string>
     <string name="settings_app_lock">Bloqueo de la app</string>
-    <string name="settings_app_lock_detail">Pide tu huella, tu cara o el bloqueo de pantalla cuando Kyllene se abre y tras un minuto fuera. Oculta Kyllene en Recientes y bloquea las capturas de pantalla. Las acciones de las notificaciones siguen funcionando.</string>
+    <string name="settings_app_lock_detail">Pide tu huella, tu cara o el bloqueo de pantalla cuando Kyllene se abre y tras un minuto fuera. Oculta Kyllene en Recientes. Las acciones de las notificaciones siguen funcionando.</string>
+    <string name="settings_allow_screenshots">Permitir capturas de pantalla</string>
+    <string name="settings_allow_screenshots_detail">Desactiva esta opción para bloquear las capturas y grabaciones de pantalla incluso sin bloqueo de la aplicación.</string>
     <string name="settings_app_lock_needs_screen_lock">Primero configura un bloqueo de pantalla en los ajustes de Android.</string>
     <string name="settings_switch_gateway">Cambiar o añadir un Gateway</string>
     <string name="settings_sign_out">Cerrar sesión</string>

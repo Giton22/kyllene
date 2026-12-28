@@ -174,7 +174,9 @@
     <string name="settings_vault">Identifiants enregistrés</string>
     <string name="settings_vault_detail">Les identifiants avec lesquels Hermes se connecte aux sites, dans le coffre de ce profil sur le Gateway.</string>
     <string name="settings_app_lock">Verrouillage de l’app</string>
-    <string name="settings_app_lock_detail">Demande votre empreinte, votre visage ou le verrouillage de l’écran quand Kyllene s’ouvre et après une minute d’absence. Masque Kyllene dans les apps récentes et bloque les captures d’écran. Les actions des notifications continuent de fonctionner.</string>
+    <string name="settings_app_lock_detail">Demande votre empreinte, votre visage ou le verrouillage de l’écran quand Kyllene s’ouvre et après une minute d’absence. Masque Kyllene dans les apps récentes. Les actions des notifications continuent de fonctionner.</string>
+    <string name="settings_allow_screenshots">Autoriser les captures d’écran</string>
+    <string name="settings_allow_screenshots_detail">Désactivez cette option pour bloquer les captures et les enregistrements d’écran même sans verrouillage de l’application.</string>
     <string name="settings_app_lock_needs_screen_lock">Configurez d’abord un verrouillage de l’écran dans les paramètres d’Android.</string>
     <string name="settings_switch_gateway">Changer ou ajouter un Gateway</string>
     <string name="settings_sign_out">Se déconnecter</string>
