@@ -55,6 +55,8 @@ class FakeGateway(private val scope: CoroutineScope, private val reconnects: Boo
      */
     var answer: (Call) -> String? = { "{}" }
 
+    var ticketDate: String? = null
+
     /** Answers each request but the ws-ticket; fails the test unless set. */
     var http: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { error("unexpected ${it.url}") }
 
@@ -81,7 +83,12 @@ class FakeGateway(private val scope: CoroutineScope, private val reconnects: Boo
             MockEngineConfig().apply {
                 (scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher)?.let { dispatcher = it }
                 addHandler { request ->
-                    if (request.url.encodedPath == "/api/auth/ws-ticket") json("""{"ticket":"T","ttl_seconds":30}""")
+                    if (request.url.encodedPath == "/api/auth/ws-ticket") {
+                        respond("""{"ticket":"T","ttl_seconds":30}""", headers = io.ktor.http.headers {
+                            append(HttpHeaders.ContentType, "application/json")
+                            ticketDate?.let { append(HttpHeaders.Date, it) }
+                        })
+                    }
                     else http(request)
                 }
             },

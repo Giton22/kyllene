@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Echt schwarze Hintergründe im Dunkelmodus, schont OLED-Displays.</string>
     <string name="settings_glow">Leuchten</string>
     <string name="settings_glow_detail">Sanftes farbiges Licht oben auf jedem Bildschirm und unter deinen Nachrichten und Buttons. Aus wirkt alles flach.</string>
+    <string name="settings_font_family">Schriftart</string>
     <string name="settings_text_size">Textgröße</string>
     <string name="settings_text_size_detail">Zusätzlich zur Schriftgröße deines Telefons.</string>
     <string name="text_size_small">Klein</string>
@@ -127,6 +128,7 @@
     <string name="settings_suggestions_install_row">Next Prompt auf dem Gateway installieren</string>
     <string name="settings_dictation">Diktat</string>
     <string name="settings_dictation_detail">Ein Mikro im Eingabefeld, um zu sprechen statt zu tippen. Aus bekommt der Modellname seinen Platz.</string>
+    <string name="settings_dictation_language">Diktiersprache</string>
     <string name="settings_dictate_with">Diktieren mit</string>
     <string name="settings_dictate_device">Die Spracherkennung des Telefons schreibt mit, während du sprichst. Ohne eine fällt es auf das Gateway zurück.</string>
     <string name="settings_dictate_gateway">Die Spracherkennung des Profils auf dem Gateway, sobald du aufhörst zu sprechen.</string>
@@ -172,7 +174,9 @@
     <string name="settings_vault">Gespeicherte Zugangsdaten</string>
     <string name="settings_vault_detail">Die Zugangsdaten, mit denen Hermes sich auf Websites anmeldet, im Tresor dieses Profils auf dem Gateway.</string>
     <string name="settings_app_lock">App-Sperre</string>
-    <string name="settings_app_lock_detail">Fragt nach Fingerabdruck, Gesicht oder Bildschirmsperre, wenn Kyllene öffnet und nach einer Minute weg. Versteckt Kyllene in den letzten Apps und blockiert Screenshots. Benachrichtigungs-Aktionen funktionieren weiter.</string>
+    <string name="settings_app_lock_detail">Fragt nach Fingerabdruck, Gesicht oder Bildschirmsperre, wenn Kyllene öffnet und nach einer Minute weg. Versteckt Kyllene in den letzten Apps. Benachrichtigungs-Aktionen funktionieren weiter.</string>
+    <string name="settings_allow_screenshots">Screenshots zulassen</string>
+    <string name="settings_allow_screenshots_detail">Deaktiviere diese Option, um Screenshots und Bildschirmaufnahmen auch ohne App-Sperre zu blockieren.</string>
     <string name="settings_app_lock_needs_screen_lock">Richte zuerst eine Bildschirmsperre in den Android-Einstellungen ein.</string>
     <string name="settings_switch_gateway">Gateway wechseln oder hinzufügen</string>
     <string name="settings_sign_out">Abmelden</string>

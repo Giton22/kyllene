@@ -1140,7 +1140,7 @@ internal fun ChatView(
     val voiceOn = voiceChat.phase != VoicePhase.Off
     val voiceFull = voiceOn && !voiceFolded
     // A folded live call has its own microphone. Typing still belongs to the open Hermes chat.
-    val composerShown = state.inputRequests.isEmpty() && (!voiceOn || (voiceFolded && voiceChat.live))
+    val composerShown = !state.needsAnswer && (!voiceOn || (voiceFolded && voiceChat.live))
     val commentHost = remember(comments, actions, composerShown) {
         if (!composerShown) return@remember null
         object : CommentHost {
@@ -1780,7 +1780,7 @@ internal fun ChatView(
                     )
                 }
                 // The pet sits on the composer's top edge, over the conversation rather than in the dock's height.
-                if (sprite != null && LocalAppSettings.current.showPet && state.inputRequests.isEmpty()) {
+                if (sprite != null && LocalAppSettings.current.showPet && !state.needsAnswer) {
                     PetView(
                         sprite = sprite,
                         state = rememberPetState(state),
@@ -2008,7 +2008,15 @@ private fun ColumnScope.Dock(
         if (state.inputRequests.isNotEmpty()) {
             // The task's Stop is on the live task card above.
             InputRequestPanel(state.inputRequests, connected, onAnswer = actions::answer, onStop = null)
-        } else if (voiceChat.phase != VoicePhase.Off && !voiceFull) {
+        } else if (!state.connectionRequest?.installs.isNullOrEmpty()) {
+            // Measure the composer first when a tall, read-only card shares a short screen.
+            Box(Modifier.weight(1f, fill = false)) {
+                key(actions, state.runtimeSessionId) {
+                    ConnectionPanel(requireNotNull(state.connectionRequest), connected && state.runtimeSessionId != null, actions::answerConnection)
+                }
+            }
+        }
+        if (!state.needsAnswer && voiceChat.phase != VoicePhase.Off && !voiceFull) {
             // Leave room for typing when the keyboard opens. Keep the call controls at the visible edge.
             val panel = if (composerShown) {
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(), reverseScrolling = true)
@@ -2167,11 +2175,16 @@ internal data class ChatStatusPick(val text: Words, val tone: StatusTone)
 internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): BarStatus =
     chatStatusPick(state, connected, connectionLabel, place).let { BarStatus(it.text.text(), it.tone) }
 
+private val ChatState.needsAnswer: Boolean
+    get() = inputRequests.isNotEmpty() || connectionRequest?.let { request ->
+        request.sending == null && request.installs.any { it.actionable }
+    } == true
+
 /** [chatStatus]'s choice. */
 internal fun chatStatusPick(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): ChatStatusPick = when {
     !connected -> ChatStatusPick(Words.Said(connectionLabel), StatusTone.Trouble)
     state.attachment is Attachment.Attaching -> ChatStatusPick(Words.Of(Res.string.chat_screen_opening), StatusTone.Busy)
-    state.inputRequests.isNotEmpty() -> ChatStatusPick(Words.Of(Res.string.chat_status_needs_answer), StatusTone.Waiting)
+    state.needsAnswer -> ChatStatusPick(Words.Of(Res.string.chat_status_needs_answer), StatusTone.Waiting)
     state.running -> {
         // Once every step is done the agent is wrapping up, not on a step.
         val plan = state.livePlan()
@@ -3987,7 +4000,11 @@ internal fun AssistantReply(
     val pauseReadingLabel = stringResource(Res.string.chat_pause_reading)
     val resumeReadingLabel = stringResource(Res.string.chat_resume_reading)
     val readAloudLabel = stringResource(Res.string.chat_read_aloud)
-    val threadAction = onOpenReplyThread?.let {
+    val toolsExpanded = rememberSaveable(message.key) { mutableStateOf(false) }
+    val hasReply = text.replyTextOrNull() != null || media.isNotEmpty() || generatedMedia.isNotEmpty()
+    val threadAction = onOpenReplyThread?.takeIf {
+        threadCount > 0 || hasReply || (showTools && toolsExpanded.value)
+    }?.let {
         val label = if (threadCount > 0) stringResource(Res.string.chat_view_reply_thread, threadCount)
             else stringResource(Res.string.chat_reply_in_thread)
         RowMenuItem(label, Lucide.MessageSquare, run = it)
@@ -4031,7 +4048,7 @@ internal fun AssistantReply(
         if (showTools) {
             if (message.streaming) LiveSteps(listedTools, message.key)
             else Tools(
-                listedTools, message.key, silent = message.silentBackground, routine = routine,
+                listedTools, message.key, silent = message.silentBackground, routine = routine, expansion = toolsExpanded,
                 reasoning = message.reasoning.takeIf { routine != null && showReasoning },
             )
         }
@@ -4829,7 +4846,7 @@ internal data class LiveStep(val title: Words, val detail: String? = null, val t
 
 /** [currentAction] in its two parts, for the live task card. */
 internal fun currentStep(state: ChatState): LiveStep {
-    if (state.inputRequests.isNotEmpty()) return LiveStep(Words.Of(Res.string.chat_screen_waiting))
+    if (state.needsAnswer) return LiveStep(Words.Of(Res.string.chat_screen_waiting))
     state.runningTool()?.let { tool ->
         if (tool.name == "delegate_task") {
             // The same rows the delegation's cards show, tasks not started yet included.
