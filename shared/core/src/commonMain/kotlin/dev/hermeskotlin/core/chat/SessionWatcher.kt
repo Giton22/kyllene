@@ -234,7 +234,10 @@ class SessionWatcher(
                             storedId = storedId, profile = profile, launchScope = client.sessionAuthority && profile == null,
                         ))
                     }
-                    attention.watched(row.runtimeId, storedId, row.status.running, emptyList(), profile = row.profile ?: old.profile)
+                    val profile = row.profile ?: old.profile
+                    attention.watched(
+                        row.runtimeId, storedId, row.status.running, emptyList(), profile, profileKnown = client.sessionAuthority || profile != null,
+                    )
                     if (attached.remove(old.storedId)) attached += storedId
                 }
                 // Read for each chat: following may stop while an earlier attach waits on its reply.
@@ -313,7 +316,7 @@ class SessionWatcher(
             all + (storedId to chat.copy(runtimeId = runtimeId, requests = requests, arrivals = requests.associate { it.id to (chat.arrivals[it.id] ?: now) }))
         }
         val running = result.boolean("running") == true
-        attention.watched(runtimeId, storedId, running, open, profile = row.profile)
+        attention.watched(runtimeId, storedId, running, open, profile = row.profile, profileKnown = client.sessionAuthority || row.profile != null)
         // A turn that started while this socket wasn't attached (an idle chat isn't attached again).
         if (running) _turnStarts.emit(storedId)
         // The list showed it running, but the turn ended before the attach: its end never reaches this socket.

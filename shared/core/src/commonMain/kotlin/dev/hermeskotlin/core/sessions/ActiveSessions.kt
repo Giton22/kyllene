@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.profiles.ProfileStore
+import dev.hermeskotlin.core.profiles.ProfilesApi
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.RpcException
 import io.ktor.util.date.getTimeMillis
@@ -77,7 +78,8 @@ enum class LiveStatus {
  * One live session: its runtime id on the gateway, what it's doing, its title (blank before it has one),
  * the profile it lives in (null for the launch profile), and when that profile was last asked (epoch ms;
  * 0 uses the enclosing [LiveSessions.askedAtMillis]). [source] is what started it (`cron` for a scheduled
- * job's run); null where the gateway doesn't say, as the legacy active list doesn't.
+ * job's run); null where the gateway doesn't say, as the legacy active list doesn't. That list doesn't say whose the
+ * session is either: [owner] is its profile's name, when it was asked for ([ActiveSessions.nameOwners]).
  */
 data class LiveSession(
     val runtimeId: String,
@@ -86,23 +88,45 @@ data class LiveSession(
     val profile: String? = null,
     val askedAtMillis: Long = 0,
     val source: String? = null,
+    val owner: String? = null,
 )
 
 /**
  * The gateway's live sessions by stored session id, as asked at [askedAtMillis] (epoch ms; 0 before any answer).
  * On session-authority gateways, [profileAskedAt] records when each polled profile last answered successfully so
- * a failed profile never advances freshness for its own cached or missing sessions.
+ * a failed profile never advances freshness for its own cached or missing sessions. [twins] are the sessions [rows]
+ * has no room for: a profile imported from another's export has chats with the same ids.
  */
 data class LiveSessions(
     val rows: Map<String, LiveSession> = emptyMap(),
     val askedAtMillis: Long = 0,
     val profileAskedAt: Map<String?, Long> = emptyMap(),
     private val client: JsonRpcClient? = null,
+    private val twins: List<Pair<String, LiveSession>> = emptyList(),
 ) {
     val statuses: Map<String, LiveStatus> get() = rows.mapValues { it.value.status }
 
     /** A cached answer is valid only for the socket that supplied it. */
     fun belongsTo(client: JsonRpcClient): Boolean = this.client === client
+
+    /**
+     * The sessions of [profile] alone, by its name; [launch] is the gateway's launch profile. One that nobody says the
+     * profile of counts for each that has a chat of its id.
+     */
+    fun of(profile: String, launch: String?): LiveSessions {
+        val own = LinkedHashMap<String, LiveSession>()
+        // The session authority lists one profile at a time, the launch profile when none is named.
+        val scope = profile.takeIf { it in profileAskedAt || it != launch }
+        for ((storedId, row) in rows.map { it.toPair() } + twins) {
+            val known = if (profileAskedAt.isEmpty()) row.owner?.let { it == profile } else row.profile == scope
+            if (known ?: (storedId !in own)) own[storedId] = row
+        }
+        return copy(rows = own, twins = emptyList())
+    }
+
+    /** The profile of the live session [runtimeId], when an older gateway was asked for it. */
+    fun ownerOf(runtimeId: String): String? =
+        rows.values.firstOrNull { it.runtimeId == runtimeId }?.owner ?: twins.firstOrNull { it.second.runtimeId == runtimeId }?.second?.owner
 
     /** When [storedId] (in [knownProfile], when known) was last answered for by the gateway (epoch ms; 0 if never). */
     fun askedAtForSession(storedId: String, knownProfile: String? = null): Long {
@@ -164,6 +188,17 @@ class ActiveSessions(
         watchedProfiles.update { it - owner }
     }
 
+    /** The profiles to tell the busy sessions apart by on a legacy gateway, keyed by who wants to know. */
+    private val ownersWanted = MutableStateFlow<Map<Any, Set<String>>>(emptyMap())
+
+    /**
+     * Has a legacy gateway asked which of [profiles] each busy session is of ([LiveSession.owner]), for as long as
+     * [asker] wants to know; none, and it no longer does. One short call per session, once.
+     */
+    fun nameOwners(asker: Any, profiles: Set<String>) {
+        ownersWanted.update { if (profiles.isEmpty()) it - asker else it + (asker to profiles) }
+    }
+
     val live: StateFlow<LiveSessions> = connection.state
         .map { state -> (state as? ConnectionState.Connected)?.let { it.client to it.gateway } }
         .distinctUntilChanged()
@@ -186,6 +221,9 @@ class ActiveSessions(
         launch(start = CoroutineStart.UNDISPATCHED) {
             connection.idle.drop(1).collect { idleChanged.trySend(Unit) }
         }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            ownersWanted.map { it.isNotEmpty() }.distinctUntilChanged().drop(1).collect { wanted -> if (wanted) wakes.trySend(Unit) }
+        }
         if (client.sessionAuthority) {
             profiles?.let { store ->
                 launch(start = CoroutineStart.UNDISPATCHED) {
@@ -201,6 +239,7 @@ class ActiveSessions(
             }
         }
         val lastByProfile = mutableMapOf<String?, ProfileSnapshot>()
+        val owners = mutableMapOf<String, String?>()
         var fetch = true
         while (true) {
             if (fetch) {
@@ -208,7 +247,7 @@ class ActiveSessions(
                 wakes.tryReceive()
                 idleChanged.tryReceive()
                 val askedAt = clock()
-                val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
+                val snapshot = fetchAll(client, gateway, askedAt, lastByProfile, owners)
                 if (snapshot != null) send(snapshot)
             }
             fetch = true
@@ -244,11 +283,14 @@ class ActiveSessions(
         gateway: GatewayUrl,
         askedAt: Long,
         lastByProfile: MutableMap<String?, ProfileSnapshot>,
+        owners: MutableMap<String, String?>,
     ): LiveSessions? {
         if (!client.sessionAuthority) {
             return try {
-                val rows = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
-                LiveSessions(rows, askedAt, client = client)
+                val listed = parse(client.request("session.active_list"), profile = null, askedAtMillis = askedAt)
+                val named = withOwners(client, listed, owners)
+                val rows = named.toMap()
+                LiveSessions(rows, askedAt, client = client, twins = named.filter { (key, row) -> rows[key] !== row })
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -278,7 +320,7 @@ class ActiveSessions(
                             profile = scope,
                             askedAtMillis = scopeAskedAt,
                         )
-                        Triple(scope, ProfileSnapshot(parsed, scopeAskedAt), true)
+                        Triple(scope, ProfileSnapshot(parsed.toMap(), scopeAskedAt), true)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: RpcException) {
@@ -298,6 +340,7 @@ class ActiveSessions(
             }.awaitAll()
         }
         val merged = LinkedHashMap<String, LiveSession>()
+        val twins = mutableListOf<Pair<String, LiveSession>>()
         val askedByProfile = LinkedHashMap<String?, Long>()
         var anySucceeded = false
         for ((scope, fresh, succeeded) in results) {
@@ -311,12 +354,47 @@ class ActiveSessions(
             val effective = fresh ?: lastByProfile[scope] ?: continue
             if (effective.askedAtMillis > 0L) askedByProfile[scope] = effective.askedAtMillis
             // Launch profile is queried first, so its sessions keep profile = null even if also queried by name.
-            effective.rows.forEach { (key, session) -> if (key !in merged) merged[key] = session }
+            effective.rows.forEach { (key, session) -> if (key !in merged) merged[key] = session else twins += key to session }
         }
-        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client) else null
+        return if (anySucceeded) LiveSessions(merged, askedAt, askedByProfile, client, twins) else null
     }
 
-    private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): Map<String, LiveSession> =
+    /**
+     * [listed], the busy ones with the profile they are of when someone wants to know. A legacy gateway's list leaves it
+     * out, but `session.status` shows the folder the session's profile is kept in. [owners] keeps the answers by
+     * runtime id.
+     */
+    private suspend fun withOwners(
+        client: JsonRpcClient,
+        listed: List<Pair<String, LiveSession>>,
+        owners: MutableMap<String, String?>,
+    ): List<Pair<String, LiveSession>> {
+        val profiles = ownersWanted.value.values.flatten().toSet()
+        if (profiles.isEmpty()) return listed
+        val busy = listed.map { it.second }.filter { it.status.running }
+        owners.keys.retainAll(listed.mapTo(HashSet()) { it.second.runtimeId })
+        val asked = coroutineScope {
+            busy.map { it.runtimeId }.filter { it !in owners }.map { runtimeId ->
+                async {
+                    try {
+                        val status = client.request("session.status", buildJsonObject { put("session_id", runtimeId) }, timeoutMs = OWNER_TIMEOUT_MS)
+                        runtimeId to (status as? JsonObject)?.string("output")?.let(::profileInStatus)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: RpcException) {
+                        // It won't say: the session counts for each profile that has a chat of its id, as it did before.
+                        runtimeId to null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll()
+        }
+        owners += asked.filterNotNull()
+        return listed.map { (key, row) -> key to row.copy(owner = owners[row.runtimeId]?.takeIf { it in profiles }) }
+    }
+
+    private fun parse(result: JsonElement, profile: String?, askedAtMillis: Long): List<Pair<String, LiveSession>> =
         ((result as? JsonObject)?.get("sessions") as? JsonArray).orEmpty().mapNotNull { row ->
             val obj = runCatching { row.jsonObject }.getOrNull() ?: return@mapNotNull null
             val key = obj.string("session_key")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -329,7 +407,7 @@ class ActiveSessions(
                 askedAtMillis = askedAtMillis,
                 source = obj.string("source")?.takeIf { it.isNotBlank() },
             )
-        }.toMap()
+        }
 
     private companion object {
         /** Events after which a status may have changed. */
@@ -341,7 +419,20 @@ class ActiveSessions(
         /** Short per-profile timeout so one wedged profile can't stall status polling for 30 s. */
         const val ACTIVE_LIST_TIMEOUT_MS = 10_000L
 
+        /** The live marks wait for whose sessions they are, so not for long. */
+        const val OWNER_TIMEOUT_MS = 3_000L
+
         /** Brief gaps (a screen rotating) keep the poll going. */
         const val STOP_AFTER_MS = 5_000L
     }
+}
+
+/**
+ * The profile in the text of `session.status`, whose `Path:` line is the profile's folder (`display_hermes_home` in
+ * hermes_constants.py): `~/.hermes/profiles/work` is `work`, and Hermes's own folder is the default profile's.
+ */
+internal fun profileInStatus(output: String): String? {
+    val path = output.lineSequence().firstOrNull { it.startsWith("Path: ") }?.removePrefix("Path: ")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val folders = path.split('/', '\\').filter { it.isNotEmpty() }
+    return if (folders.getOrNull(folders.size - 2) == "profiles") folders.last() else ProfilesApi.DEFAULT
 }

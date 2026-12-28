@@ -8,10 +8,12 @@ import dev.hermeskotlin.core.sessions.LiveStatus
 import io.ktor.util.date.getTimeMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -53,6 +55,9 @@ data class LiveAttention(
     val waiting: Map<String, Waiting> = emptyMap(),
 )
 
+/** The chats of one profile with a turn running and those waiting on the user, by stored session id. */
+data class ProfileAttention(val running: Map<String, Boolean> = emptyMap(), val waiting: Map<String, Waiting> = emptyMap())
+
 /**
  * The chats waiting on the user, and the chats with a turn running, by stored session id. Two sources feed
  * it. The first is what this phone hears itself: requests and turn events arrive by runtime session id, so
@@ -67,7 +72,7 @@ data class LiveAttention(
 class AttentionTracker(
     connection: GatewayConnection,
     host: ChatHost,
-    active: ActiveSessions,
+    private val active: ActiveSessions,
     scope: CoroutineScope,
     private val clock: () -> Long = { getTimeMillis() },
 ) {
@@ -191,13 +196,33 @@ class AttentionTracker(
         }
 
     /**
+     * [running] and [waiting] of [profile]'s chats alone, by its name; [launch] is the gateway's launch profile, once known. Those
+     * two go by the stored id, which a profile imported from another's export shares with that one.
+     */
+    fun of(profile: String, launch: Flow<String?>): Flow<ProfileAttention> =
+        combine(linkedProfiles, turns, requests, open, combine(active.live, launch, ::Pair)) { linked, turns, requests, openPair, (everyLive, launch) ->
+            val (links, profiles) = linked
+            // One whose profile nobody knows counts for each that has a chat of its id, as in the maps above.
+            val own = links.filterKeys { runtimeId ->
+                val owner = if (runtimeId in profiles) profiles[runtimeId] ?: launch else everyLive.ownerOf(runtimeId)
+                owner == null || owner == profile
+            }
+            val open = openPair?.takeIf { (openProfile, _) -> (openProfile ?: launch) == profile }?.second
+            val live = everyLive.of(profile, launch)
+            ProfileAttention(running(own, profiles, turns, open, live), waiting(own, profiles, requests, open, turns, live))
+        }.distinctUntilChanged()
+
+    /**
      * A chat this phone attached to without opening it ([SessionWatcher]): its requests and turns now count
      * for [storedId]. [running] and [openRequests] come from the attach reply, which also returns the
-     * requests asked before this socket was attached.
+     * requests asked before this socket was attached. [profileKnown] is false where the gateway doesn't say whose
+     * chat it is; [profile] is null then too.
      */
-    fun watched(runtimeId: String, storedId: String, running: Boolean, openRequests: List<InputRequest>, profile: String? = null) {
+    fun watched(
+        runtimeId: String, storedId: String, running: Boolean, openRequests: List<InputRequest>, profile: String? = null, profileKnown: Boolean = true,
+    ) {
         val now = clock()
-        runtimeProfiles.update { it + (runtimeId to profile) }
+        if (profileKnown) runtimeProfiles.update { it + (runtimeId to profile) }
         links.update { it + (runtimeId to storedId) }
         turns.update { it + (runtimeId to Turn(running, now)) }
         if (openRequests.isNotEmpty()) requests.update { all -> all + openRequests.associate { it.id to OpenRequest(runtimeId, it, now) } }

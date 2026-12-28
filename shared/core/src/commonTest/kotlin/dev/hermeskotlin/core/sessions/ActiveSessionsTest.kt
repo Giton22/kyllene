@@ -24,18 +24,26 @@ class ActiveSessionsTest {
         /** What `session.active_list` answers next: a result object, or an `"error":{…}` member. */
         var answer: String = """{"sessions":[]}"""
         var asked = 0
+
+        /** The folder of the profile a session is of, by runtime id, as `session.status` shows it; and who was asked about. */
+        val folders = mutableMapOf<String, String>()
+        val statusAsked = mutableListOf<String?>()
         val transport get() = fake.socket
         val connection get() = fake.connection
     }
 
-    private fun row(key: String, status: String) =
-        """{"id":"rt-$key","session_key":"$key","status":"$status","title":"","preview":"","current":false}"""
+    private fun row(key: String, status: String, runtimeId: String = "rt-$key") =
+        """{"id":"$runtimeId","session_key":"$key","status":"$status","title":"","preview":"","current":false}"""
 
     private suspend fun connect(scope: CoroutineScope, reconnects: Boolean = false): Gateway {
         val fake = FakeGateway(scope, reconnects).apply { ready = { FakeGateway.QUIET_READY } }
         val gateway = Gateway(fake)
         fake.answer = { call ->
-            if (call.method != "session.active_list") {
+            if (call.method == "session.status") {
+                val runtimeId = call.param("session_id").also { gateway.statusAsked += it }
+                gateway.folders[runtimeId]?.let { """{"output":"Hermes TUI Status\n\nSession ID: s\nPath: $it\nTitle: t\nAgent Running: Yes"}""" }
+                    ?: """{"jsonrpc":"2.0","id":${call.id},"error":{"code":4001,"message":"session not found"}}"""
+            } else if (call.method != "session.active_list") {
                 "{}"
             } else {
                 gateway.asked++
@@ -301,6 +309,67 @@ class ActiveSessionsTest {
         advanceTimeBy(10_001)
         val gone = active.live.first { "bot-1" !in it.statuses }
         assertTrue(gone.askedAtForSession("bot-1", "bot-a") > firstAsked)
+    }
+
+    @Test
+    fun aLegacyGatewaysCopiedChatsAreToldApartOnceSomeoneWantsToKnow() = runTest {
+        val gateway = connect(backgroundScope)
+        gateway.folders += mapOf("ours" to "~/.hermes", "theirs" to "~/.hermes/profiles/research")
+        gateway.answer = """{"sessions":[${row("same", "waiting", "ours")},${row("same", "working", "theirs")},${row("quiet", "idle")},${row("gone", "working")}]}"""
+        val active = active(gateway)
+        backgroundScope.launch { active.live.collect {} }
+        active.live.first { it.rows.isNotEmpty() }
+        assertEquals(emptyList(), gateway.statusAsked)
+
+        active.nameOwners(this, setOf("default", "research"))
+        val live = active.live.first { it.ownerOf("theirs") != null }
+        assertEquals(LiveStatus.Waiting, live.of("default", launch = "default").statuses["same"])
+        assertEquals(LiveStatus.Working, live.of("research", launch = "default").statuses["same"])
+        // One it can't say the profile of counts for each, and nobody asks about one that does nothing.
+        assertEquals(LiveStatus.Working, live.of("research", launch = "default").statuses["gone"])
+        assertEquals(listOf<String?>("ours", "theirs", "rt-gone"), gateway.statusAsked)
+
+        // Each is asked about once.
+        advanceTimeBy(30_000)
+        assertEquals(3, gateway.statusAsked.size)
+    }
+
+    @Test
+    fun theSessionAuthoritysCopiedChatsAreKeptApartByProfile() = runTest {
+        val byProfile = mapOf<String?, String>(
+            null to """{"sessions":[${row("same", "idle", "same")}]}""",
+            "default" to """{"sessions":[${row("same", "idle", "same")}]}""",
+            "research" to """{"sessions":[${row("same", "working", "same")}]}""",
+        )
+        val fake = FakeGateway(backgroundScope, reconnects = false).apply {
+            ready = { """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"session_authority":true}}}""" }
+            answer = { call -> if (call.method == "session.active_list") byProfile.getValue(call.param("profile")) else "{}" }
+        }
+        val active = ActiveSessions(fake.start(), backgroundScope, clock = { testScheduler.currentTime + 1 })
+        backgroundScope.launch { active.live.collect {} }
+
+        active.watchProfiles(this, setOf("research"))
+        val one = active.live.first { "research" in it.profileAskedAt }
+        assertEquals(LiveStatus.Idle, one.of("default", launch = "default").statuses["same"])
+        assertEquals(LiveStatus.Working, one.of("research", launch = "default").statuses["same"])
+        // A profile nobody asked about has nothing live, whatever has its chats' ids.
+        assertEquals(emptyMap(), one.of("lab", launch = "default").statuses)
+
+        // The launch profile by its name too, as the bots ask about it.
+        active.watchProfiles(this, setOf("default", "research"))
+        val both = active.live.first { "default" in it.profileAskedAt }
+        assertEquals(LiveStatus.Idle, both.of("default", launch = "default").statuses["same"])
+    }
+
+    @Test
+    fun aSessionsProfileIsReadFromItsFolder() {
+        fun of(path: String) = profileInStatus("Hermes TUI Status\n\nSession ID: s\nPath: $path\nTitle: Path: x")
+        assertEquals("work", of("~/.hermes/profiles/work"))
+        assertEquals("work", of("/srv/hermes/profiles/work/"))
+        assertEquals("work", of("C:\\Users\\me\\.hermes\\profiles\\work"))
+        assertEquals("default", of("~/.hermes"))
+        assertEquals("default", of("/profiles/hermes/home"))
+        assertEquals(null, profileInStatus("Hermes TUI Status\n\nSession ID: s\nTitle: t"))
     }
 
     @Test
