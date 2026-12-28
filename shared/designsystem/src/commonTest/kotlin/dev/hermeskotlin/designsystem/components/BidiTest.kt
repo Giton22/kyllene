@@ -181,6 +181,18 @@ class BidiTest {
     }
 
     @Test
+    fun aNumberStaysOneRunAcrossItsThousandsSeparators() {
+        assertEquals("دفعت ${lri}4,000$pdi جنيه", Bidi.isolateLtrRuns("دفعت 4,000 جنيه"))
+        assertEquals("دفعت ${lri}1,250,000$pdi جنيه", Bidi.isolateLtrRuns("دفعت 1,250,000 جنيه"))
+    }
+
+    @Test
+    fun aCommaAfterANumberIsStillPunctuation() {
+        val input = "دفعت 4,000, ثم 5"
+        assertEquals("دفعت ${lri}4,000$pdi, ثم ${lri}5$pdi", Bidi.isolateLtrRuns(input))
+    }
+
+    @Test
     fun aTaskBoxOrAComparisonDoesNotHideTheRunsAfterIt() {
         assertTrue(Bidi.isolateLtrRuns("- [ ] مهمة 2026-11-20 (مهم)").contains("${lri}2026-11-20$pdi"))
         val out = Bidi.isolateLtrRuns("إذا كان 3 < 5 و v2.1 > 2")

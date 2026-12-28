@@ -201,7 +201,8 @@ internal object Bidi {
                     while (true) {
                         val tokenStart = end
                         // A URL glued on (`Docs:https://…`) ends the run here and is appended as a link.
-                        while (end < line.length && line[end].isRunChar() && !(end > tokenStart && urlAt(line, end))) end++
+                        while (end < line.length && (line[end].isRunChar() || line[end].isThousandsSeparator(line, end)) &&
+                            !(end > tokenStart && urlAt(line, end))) end++
                         if (end == tokenStart) break
                         var next = end
                         while (next < line.length && line[next] == ' ') next++
@@ -350,6 +351,14 @@ internal object Bidi {
 
     /** What a run may be made of: the characters of an identifier, a path, a URL, a date or an amount. */
     private fun Char.isRunChar(): Boolean = isAsciiLetter() || this in '0'..'9' || this in RUN_CHARS
+
+    /**
+     * A comma that groups digit runs inside one number: `4,000` is one run, while the comma in `4,000, then`
+     * or the sentence's own comma stays in the prose around it. Splitting the number at this comma would
+     * give each digit group its own isolate, and in a right-to-left paragraph the groups then swap places.
+     */
+    private fun Char.isThousandsSeparator(line: String, at: Int): Boolean =
+        this == ',' && at > 0 && line[at - 1] in '0'..'9' && line.getOrNull(at + 1)?.let { it in '0'..'9' } == true
 
     /**
      * Whether [text] should be laid out right to left: true when most of its words are Arabic or Hebrew,
