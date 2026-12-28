@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
+import dev.hermeskotlin.core.rpc.ChatNames
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.ResumeBoundary
@@ -4750,7 +4751,7 @@ class ChatSession(
             state.copy(
                 // Only the authority's reply to this exact row can establish a rotation mapping.
                 attachment = Attachment.Attached(runtimeId, stored.takeIf {
-                    client.sessionAuthority && it != runtimeId && result.string("stored_session_id") == runtimeId
+                    client.sessionAuthority && it != runtimeId && result.string("stored_session_id") == ChatNames.gatewayId(runtimeId)
                 }),
                 running = running,
                 turnStartedAtMillis = nextTurnStart,

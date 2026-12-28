@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -171,6 +172,7 @@ class JsonRpcClient(
     private val answers: (String) -> Boolean = { true },
     /** Who this app says it is on `client.capabilities` and `session.create`; see [ClientLabel]. */
     val clientLabel: ClientLabel = ClientLabel(),
+    chatNames: ChatNames = ChatNames(),
 ) {
     private val sendMutex = Mutex()
 
@@ -241,7 +243,7 @@ class JsonRpcClient(
         _replyReactionsSupported.value = false
     }
 
-    private val authorityRequests = AuthorityRequests()
+    private val authorityRequests = AuthorityRequests(chatNames)
 
     /**
      * The `subscription_id` the session authority attached the chat [sessionId] to this socket with, which
@@ -303,8 +305,7 @@ class JsonRpcClient(
             sent = JsonObject(sent - "client")
             call(method, sent, timeoutMs, boundary)
         }
-        if (authority) authorityRequests.answered(method, sent, result)
-        return result
+        return if (authority) authorityRequests.answered(method, params, result) else result
     }
 
     private suspend fun call(method: String, params: JsonObject, timeoutMs: Long, boundary: ResumeBoundary?): JsonElement {
@@ -330,6 +331,7 @@ class JsonRpcClient(
             try {
                 // A cast, not jsonPrimitive: a request whose session_id isn't a string must still go out.
                 _sent.tryEmit(SentRequest(method, (params["session_id"] as? JsonPrimitive)?.contentOrNull, clock()))
+                if (sessionAuthority && method in AuthorityRequests.OPENS) authorityRequests.opening(id, params)
                 sendText(frame)
                 // withTimeout would throw a cancellation, indistinguishable from the caller being cancelled.
                 return withTimeoutOrNull(timeoutMs) { deferred.await() } ?: throw RpcTimeoutException(method)
@@ -360,10 +362,15 @@ class JsonRpcClient(
 
         when {
             method == "event" -> handleEvent(frame["params"] as? JsonObject ?: return, scope)
-            method != null && id != null -> handleServerRequest(id, method, frame["params"])
+            method != null && id != null -> handleServerRequest(id, method, frame["params"], scope)
             id != null -> {
                 val error = frame["error"] as? JsonObject
-                val result = frame["result"] ?: JsonNull
+                var result = frame["result"] ?: JsonNull
+                if (sessionAuthority) {
+                    val answer = authorityRequests.replied(id, result.takeIf { error == null })
+                    result = answer.result ?: result
+                    answer.events.forEach { emitEvent(it) }
+                }
                 val call = pendingMutex.withLock {
                     pending.remove(id)?.also { if (error == null) it.boundary?.answered(result, receivedEvents) }
                 } ?: return
@@ -386,9 +393,8 @@ class JsonRpcClient(
 
     private suspend fun handleEvent(params: JsonObject, scope: CoroutineScope) {
         val type = params["type"]?.jsonPrimitive?.contentOrNull ?: return
-        val payload = params["payload"]
         if (type == "gateway.ready") {
-            val readyPayload = payload as? JsonObject ?: JsonObject(emptyMap())
+            val readyPayload = params["payload"] as? JsonObject ?: JsonObject(emptyMap())
             scope.launch {
                 runCatching {
                     val reply = request("client.capabilities", buildJsonObject {
@@ -402,9 +408,13 @@ class JsonRpcClient(
             sessionAuthority = (readyPayload["session_authority"] as? JsonPrimitive)?.booleanOrNull == true
             ready.complete(readyPayload)
         }
+        emitEvent((if (sessionAuthority) authorityRequests.event(params) else params) ?: return)
+    }
+
+    private suspend fun emitEvent(params: JsonObject) {
         val event = GatewayEvent(
-            type = type,
-            payload = payload,
+            type = params["type"]?.jsonPrimitive?.contentOrNull ?: return,
+            payload = params["payload"],
             sessionId = params["session_id"]?.jsonPrimitive?.contentOrNull,
             seq = params["seq"]?.jsonPrimitive?.longOrNull,
             executionGeneration = (params["execution_generation"] as? JsonPrimitive)?.longOrNull,
@@ -417,15 +427,47 @@ class JsonRpcClient(
         _events.emit(event)
     }
 
-    private suspend fun handleServerRequest(id: String, method: String, params: JsonElement?) {
+    private suspend fun handleServerRequest(id: String, method: String, params: JsonElement?, scope: CoroutineScope) {
         // Any error settles a request for every client, and Desktop may show what this app can't (its window
         // bridges, guided tours), so the rest gets the decline the gateway only counts (settling once every
         // client declined). A gateway that doesn't count declines would take it as the answer and cut Desktop
         // off: say nothing there.
         if (answers(method)) {
-            _serverRequests.emit(ServerRequest(id, method, params as? JsonObject ?: JsonObject(emptyMap())))
+            val request = ServerRequest(id, method, params as? JsonObject ?: JsonObject(emptyMap()))
+            val sessionId = request.sessionId
+            if (!sessionAuthority || sessionId == null || !authorityRequests.isShared(sessionId)) {
+                _serverRequests.emit(request)
+            } else scope.launch {
+                val chat = askedIn(sessionId, id) ?: return@launch
+                _serverRequests.emit(request.copy(params = JsonObject(request.params + ("session_id" to JsonPrimitive(chat)))))
+            }
         } else if (declinesNotShown) {
             respondError(id, SESSION_NOT_SHOWN, "This app can't show $method.")
+        }
+    }
+
+    /**
+     * The chat that waits on server request [id], by the app's id. [sessionId], all the request says of it, may be that
+     * of two; `session.events.since` tells what each has open. Null when that can't be told: the request then waits for
+     * its chat to be opened, where its attach hands it over, rather than show in another agent's.
+     */
+    private suspend fun askedIn(sessionId: String, id: String): String? {
+        val asked = mutableListOf<String>()
+        var unsaid = false
+        while (true) {
+            // Up to v0.22.5 the gateway doesn't say: it is the chat's only when there is no other.
+            val chat = authorityRequests.attached(sessionId, except = asked) ?: return asked.singleOrNull()?.takeIf { unsaid }
+            asked += chat
+            val reply = try {
+                request("session.events.since", buildJsonObject { put("session_id", chat) }) as? JsonObject
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val open = reply?.get("open_requests") as? JsonArray
+            if (open == null) unsaid = true
+            else if (open.any { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull == id }) return chat
         }
     }
 

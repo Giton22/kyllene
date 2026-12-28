@@ -81,6 +81,27 @@ class GatewayConnectionTest {
     }
 
     @Test
+    fun aSessionEndsWhenItIsLeftButNotWhenTheLinkIsLost() = runTest {
+        val sockets = mutableListOf<FakeTransport>()
+        val connection = GatewayConnection(auth(), { _, _ -> FakeTransport().also { it.push(FakeTransport.READY); sockets += it } }, backgroundScope)
+        // Nothing to end yet.
+        connection.stop()
+        connection.start(url)
+        connection.state.first { it is ConnectionState.Connected }
+        sockets.last().serverClose(1006, "gone")
+        connection.state.first { it is ConnectionState.Reconnecting }
+        connection.state.first { it is ConnectionState.Connected }
+        connection.start(url)
+        assertEquals(0, connection.session.value)
+
+        connection.start(GatewayUrl.parse("https://other.example"))
+        assertEquals(1, connection.session.value)
+        connection.stop()
+        connection.stop()
+        assertEquals(2, connection.session.value)
+    }
+
+    @Test
     fun expiredSessionStopsWithSessionExpired() = runTest {
         val connection = GatewayConnection(auth(HttpStatusCode.Unauthorized), { _, _ -> error("must not open") }, backgroundScope)
         connection.start(url)
