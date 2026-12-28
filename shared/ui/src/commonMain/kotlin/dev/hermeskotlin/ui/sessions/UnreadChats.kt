@@ -14,23 +14,30 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 
 /** The list and the read positions of just its unread chats. Never advance a user's read marker for a silent wake. */
 internal data class CheckedChats(val rows: List<SessionSummary>, val unread: Map<String, Double>, val pending: Set<String>)
 
 /** Shared by the sidebar, other chats and share sheet. Check the same snapshot only once across collectors. */
-internal class UnreadChats(private val api: SessionsApi) {
+internal class UnreadChats(
+    private val api: SessionsApi,
+    /** Reads take turns with other lists', when there are many of them. */
+    private val turns: Semaphore? = null,
+) {
     private data class Check(val scope: Pair<GatewayUrl, String?>, val row: SessionSummary, val read: Double)
     private val checked = linkedMapOf<Check, Boolean>()
     private val lock = Mutex()
 
+    /** With [ask] false the gateway isn't asked about any chat, so those it would be stay pending. */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun watch(
         rows: Flow<List<SessionSummary>>,
         seen: Flow<SeenChats?>,
         bound: Flow<Pair<GatewayUrl, String?>?>,
         refreshes: Flow<ListRead>,
+        ask: Boolean = true,
     ) =
         combine(rows, seen, bound, ::Triple).distinctUntilChanged().transformLatest { (list, read, scope) ->
             val unread = mutableMapOf<String, Double>()
@@ -53,7 +60,7 @@ internal class UnreadChats(private val api: SessionsApi) {
             }
             val checking = pending.mapTo(mutableSetOf()) { it.row.id }
             emit(CheckedChats(list, unread.toMap(), checking.toSet()))
-            while (pending.isNotEmpty()) {
+            while (ask && pending.isNotEmpty()) {
                 val remaining = pending.iterator()
                 while (remaining.hasNext()) {
                     val check = remaining.next()
@@ -79,7 +86,7 @@ internal class UnreadChats(private val api: SessionsApi) {
         val row = check.row
         val limit = 60
         repeat(4) { page ->
-            val result = api.messages(url, row.id, limit, profile, offset = page * limit, inlineImages = false)
+            val result = turns.inTurn { api.messages(url, row.id, limit, profile, offset = page * limit, inlineImages = false) }
             val history = (result as? ApiResult.Success)?.value ?: return null
             if (history.sessionId != row.id || history.messages.isEmpty()) return null
             val rows = history.messages

@@ -86,9 +86,16 @@ internal fun SessionSummary.matchesList(scope: ChatListScope): Boolean =
  * messages) goes last; chats that tie keep the gateway's order, by id.
  */
 internal fun sortChats(rows: List<SessionSummary>, sort: ChatSort, pinsFirst: Boolean): List<SessionSummary> {
+    val ordered = rows.sortedWith(chatOrder(sort))
+    // sortedWith is stable, so the pinned chats keep the order they were put in, before the rest.
+    return if (pinsFirst) ordered.sortedWith(compareBy { if (it.pinned) 0 else 1 }) else ordered
+}
+
+/** [sort] as an order between two chats: see [sortChats]. */
+internal fun chatOrder(sort: ChatSort): Comparator<SessionSummary> {
     fun Number?.orLow(): Double = this?.toDouble()?.takeIf { it.isFinite() } ?: Double.NEGATIVE_INFINITY
     fun Number?.orHigh(): Double = this?.toDouble()?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY
-    val ordered = rows.sortedWith { a, b ->
+    return Comparator { a, b ->
         var order = when (sort) {
             ChatSort.Recent -> b.activityAt.orLow().compareTo(a.activityAt.orLow())
             ChatSort.Oldest -> a.activityAt.orHigh().compareTo(b.activityAt.orHigh())
@@ -100,8 +107,6 @@ internal fun sortChats(rows: List<SessionSummary>, sort: ChatSort, pinsFirst: Bo
         if (order == 0) order = a.id.compareTo(b.id)
         order
     }
-    // sortedWith is stable, so the pinned chats keep the order they were put in, before the rest.
-    return if (pinsFirst) ordered.sortedWith(compareBy { if (it.pinned) 0 else 1 }) else ordered
 }
 
 /**

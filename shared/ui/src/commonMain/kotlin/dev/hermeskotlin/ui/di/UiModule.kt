@@ -20,6 +20,7 @@ import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.inbox.NoInboxNotices
 import dev.hermeskotlin.ui.sessions.ScheduledViewModel
 import dev.hermeskotlin.ui.rooms.RoomsViewModel
+import dev.hermeskotlin.ui.sessions.ListPart
 import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
 import dev.hermeskotlin.ui.settings.PhoneToolsViewModel
@@ -31,13 +32,21 @@ import dev.hermeskotlin.core.phone.WatchedPlaces
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
+import org.koin.core.scope.Scope
 import org.koin.dsl.module
+
+/** The sidebar's own list, or a [part] of the list of all profiles, which keeps the filters and the order itself. */
+private fun Scope.chatList(part: ListPart? = null) = SessionsViewModel(
+    get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), getOrNull(), getOrNull(),
+    listPrefs = if (part == null) get() else null,
+    part = part,
+)
 
 val uiModule = module {
     viewModelOf(::AppViewModel)
     viewModelOf(::ConnectViewModel)
     viewModelOf(::SignInViewModel)
-    viewModelOf(::SessionsViewModel)
+    viewModel { chatList() }
     // Handed the sidebar's list view model, whose list it reads.
     viewModel { params -> OtherChatsViewModel(params.get(), get(), get(), get()) }
     viewModelOf(::BotsViewModel)
