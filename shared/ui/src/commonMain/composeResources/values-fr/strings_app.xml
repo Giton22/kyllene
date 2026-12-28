@@ -216,6 +216,13 @@
     <string name="plugins_empty">Aucune page de plugin</string>
     <string name="plugins_empty_detail">Un plugin avec sa propre page, comme Kanban, apparaît ici.</string>
     <string name="plugins_open">Ouvrir %1$s</string>
+    <string name="plugins_genui_no_dashboards">Aucun tableau de bord GenUI</string>
+    <string name="plugins_genui_preview_unavailable">Ce tableau de bord n’a pas d’aperçu intégré.</string>
+    <string name="plugins_genui_snapshot">Dernier instantané : %1$s</string>
+    <string name="plugins_genui_check_status">Vérifier l’état</string>
+    <string name="plugins_genui_refresh_unconfirmed">Impossible de confirmer l’actualisation.</string>
+    <string name="plugins_genui_refreshing">Actualisation du tableau de bord…</string>
+    <string name="plugins_genui_refresh">Actualiser le tableau de bord</string>
     <string name="plugins_close_page">Fermer la page</string>
     <string name="plugins_page_failed">Impossible d’ouvrir la page.</string>
     <string name="app_open_link">Ouvrir le lien</string>

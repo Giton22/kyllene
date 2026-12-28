@@ -222,6 +222,13 @@
     <string name="plugins_empty">No plugin pages</string>
     <string name="plugins_empty_detail">A plugin with a page, like Kanban, shows up here.</string>
     <string name="plugins_open">Open %1$s</string>
+    <string name="plugins_genui_no_dashboards">No GenUI dashboards</string>
+    <string name="plugins_genui_preview_unavailable">This dashboard has no embedded preview.</string>
+    <string name="plugins_genui_snapshot">Last snapshot: %1$s</string>
+    <string name="plugins_genui_check_status">Check status</string>
+    <string name="plugins_genui_refresh_unconfirmed">Couldn’t confirm the refresh.</string>
+    <string name="plugins_genui_refreshing">Refreshing dashboard…</string>
+    <string name="plugins_genui_refresh">Refresh dashboard</string>
     <string name="plugins_close_page">Close the page</string>
     <string name="plugins_page_failed">Couldn’t open the page.</string>
     <string name="app_open_link">Open link</string>

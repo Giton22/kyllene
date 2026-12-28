@@ -34,6 +34,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +54,8 @@ import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.plugins.DashboardPlugin
+import dev.hermeskotlin.core.plugins.GENUI_PLUGIN
+import dev.hermeskotlin.core.plugins.GenUiApi
 import dev.hermeskotlin.designsystem.accentText
 import dev.hermeskotlin.designsystem.body
 import dev.hermeskotlin.designsystem.bodySmall
@@ -72,6 +77,7 @@ import dev.hermeskotlin.ui.sessions.CenteredSpinner
 import dev.hermeskotlin.ui.sessions.SubpageHeader
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -87,7 +93,8 @@ internal fun PluginsPage(
     onOpenPlugin: (DashboardPlugin) -> Unit,
     viewModel: PluginsViewModel = koinViewModel(),
 ) {
-    val state = viewModel.state.collectAsStateWithLifecycle().value
+    val snapshot = viewModel.state.collectAsStateWithLifecycle().value
+    val state = snapshot.takeIf { it.owner == (gateway.gatewayUrl to profile) } ?: PluginsUiState()
     LaunchedEffect(gateway, profile) { viewModel.bind(gateway, profile) }
     // Consume before the callback: the route changes on it, and the view model outlives the screen,
     // so a stale flag must not bounce the next mount after a fresh sign-in.
@@ -97,7 +104,15 @@ internal fun PluginsPage(
             onSessionExpired()
         }
     }
-    PluginsView(state, onBack = onBack, onOpenPlugin = onOpenPlugin, onRetry = viewModel::refresh)
+    var genUiOpen by remember(gateway.gatewayUrl, profile) { mutableStateOf(false) }
+    if (genUiOpen) {
+        val api: GenUiApi = koinInject()
+        GenUiDashboardsPage(api, gateway.gatewayUrl, profile, onBack = { genUiOpen = false })
+    } else {
+        PluginsView(state, onBack = onBack, onOpenPlugin = { plugin ->
+            if (plugin.name == GENUI_PLUGIN) genUiOpen = true else onOpenPlugin(plugin)
+        }, onRetry = viewModel::refresh)
+    }
 }
 
 /** The page's layout, apart from its view model, so a preview can draw it from sample data. */

@@ -2,12 +2,15 @@ package dev.hermeskotlin.ui.plugins
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import dev.hermeskotlin.core.plugins.DashboardPlugin
+import dev.hermeskotlin.core.plugins.GENUI_PLUGIN
 import dev.hermeskotlin.core.plugins.PluginsApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,9 +22,10 @@ data class PluginsUiState(
     val plugins: List<DashboardPlugin>? = null,
     val error: String? = null,
     val sessionExpired: Boolean = false,
+    val owner: Pair<GatewayUrl, String?>? = null,
 ) {
-    /** The plugins with a page to open, in the gateway's own order. */
-    val openable: List<DashboardPlugin> get() = plugins.orEmpty().filter { it.openPath != null }
+    /** Plugins with an in-app destination, in the gateway’s own order. */
+    val openable: List<DashboardPlugin> get() = plugins.orEmpty().filter { it.openPath != null || it.name == GENUI_PLUGIN }
 }
 
 /** The gateway's dashboard plugins with a page — Kanban, Achievements — one tap from a view. */
@@ -38,16 +42,18 @@ class PluginsViewModel(private val api: PluginsApi) : ViewModel() {
         if (this.gateway == gateway && this.profile == profile) return
         this.gateway = gateway
         this.profile = profile
-        _state.value = PluginsUiState()
+        _state.value = PluginsUiState(owner = gateway.gatewayUrl to profile)
         refresh()
     }
 
     fun refresh() {
         val url = gateway?.gatewayUrl ?: return
+        val requestProfile = profile
         loadJob?.cancel()
         _state.update { it.copy(error = null) }
         loadJob = viewModelScope.launch {
-            val result = api.list(url, profile)
+            val result = api.list(url, requestProfile)
+            ensureActive()
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> state.copy(plugins = result.value)
