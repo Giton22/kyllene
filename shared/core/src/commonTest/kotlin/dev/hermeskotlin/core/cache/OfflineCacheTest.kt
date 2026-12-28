@@ -147,6 +147,24 @@ class OfflineCacheTest {
     }
 
     @Test
+    fun oneKindOfListIsForgottenForEveryProfileOfAGatewayAndNothingElse() = runTest {
+        for (gateway in listOf(home, work)) for (profile in listOf(null, "coder")) {
+            cache.saveList(gateway, profile, SessionListFilter.Chats, listOf(SessionSummary("a")))
+            cache.saveList(gateway, profile, SessionListFilter.Recent, listOf(SessionSummary("a")))
+        }
+        cache.saveTranscript(home, "coder", "a", listOf(message(1, "user")), rowsSessionId = "a")
+
+        cache.forgetLists(home, listOf(SessionListFilter.Chats))
+
+        for (profile in listOf(null, "coder")) {
+            assertNull(cache.savedList(home, profile, SessionListFilter.Chats))
+            assertNotNull(cache.savedList(home, profile, SessionListFilter.Recent))
+            assertNotNull(cache.savedList(work, profile, SessionListFilter.Chats))
+        }
+        assertNotNull(cache.savedTranscript(home, "coder", "a"))
+    }
+
+    @Test
     fun rowsThatNoLongerOpenAreNoSavedCopy() = runTest {
         val locked = OfflineCache(dao, object : Sealer {
             override suspend fun seal(plain: String) = plain.encodeToByteArray()

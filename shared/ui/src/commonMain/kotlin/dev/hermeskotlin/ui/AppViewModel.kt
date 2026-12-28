@@ -31,6 +31,7 @@ import dev.hermeskotlin.ui.inbox.ReportChat
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.profiles.ProfileStore
 import dev.hermeskotlin.core.bots.BotsApi
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.settings.CallTarget
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.hermeskotlin.ui.resources.*
+import dev.hermeskotlin.ui.sessions.PART_FILTERS
 import org.jetbrains.compose.resources.getString
 
 /** Why the sign-in page opened on its own; the page words it. */
@@ -134,6 +136,8 @@ class AppViewModel(
     private val backups: GatewayBackups? = null,
     /** When to move to another address for the same machine. */
     private val failover: GatewayFailover = GatewayFailover(),
+    /** Each gateway's profiles as the chat list last had them, which go with signing out too. */
+    private val listPrefs: ChatListPrefsStore? = null,
     /** Aliases picked on the Connect screen before their gateway is saved; saved gateways carry their own. */
     private val certs: ClientCertAliases,
 ) : ViewModel() {
@@ -247,6 +251,9 @@ class AppViewModel(
             forgetUnusedAccessTokens()
             val list = gateways.all()
             val saved = list.current ?: list.primary?.also { gateways.select(it.url) }
+            // Read by now, the list of all profiles is there with the first screen if the sidebar was left on it, rather than
+            // drawn over the list of one profile a moment later.
+            listPrefs?.read()
             _route.value = when {
                 saved == null -> Route.Connect()
                 auth.hasStoredSession(saved.gatewayUrl) -> home(saved).also { connection.start(saved.gatewayUrl) }
@@ -376,6 +383,11 @@ class AppViewModel(
             certs.clear()
             if (saved.clientCertAlias != null) certs.changed(saved.gatewayUrl.host)
             sessionsChanged.update { it + 1 }
+            // Added again while it was open, it may be somebody else who signed in: nothing goes on from before.
+            connection.stop()
+            // A sign-in that ran out, unlike one signed out of, leaves the list of all profiles as it was read under it.
+            listPrefs?.forgetProfiles(saved.gatewayUrl)
+            cache?.forgetLists(saved.gatewayUrl, PART_FILTERS)
             connection.start(saved.gatewayUrl)
             _route.value = home(saved)
             // Only here, after a sign-in: a reconnect or a switch to a gateway still signed in to never asks.
@@ -471,7 +483,7 @@ class AppViewModel(
         userMoved()
         launchTransition {
             // First, so the chats go even if what follows waits on an unreachable gateway and the app is closed.
-            cache?.forgetGateway(gateway.gatewayUrl)
+            forgetChats(gateway)
             val wasCurrent = currentGateway()?.url == gateway.url || gateways.current()?.url == gateway.url
             if (wasCurrent) {
                 // While the socket is still up: the gateway forgets this phone's push identity.
@@ -481,7 +493,7 @@ class AppViewModel(
             }
             auth.signOut(gateway.gatewayUrl)
             // Again: a list read that was under way may have saved itself since.
-            cache?.forgetGateway(gateway.gatewayUrl)
+            forgetChats(gateway)
             gateways.remove(gateway.url)
             // The saved alias goes with the gateway: no connection made with it is reused.
             if (gateway.clientCertAlias != null) certs.changed(gateway.gatewayUrl.host)
@@ -493,6 +505,12 @@ class AppViewModel(
                 if (next == null) _route.value = Route.Connect() else open(next)
             }
         }
+    }
+
+    /** Drops what this device keeps of [gateway]'s chats and of whose they are. */
+    private suspend fun forgetChats(gateway: SavedGateway) {
+        cache?.forgetGateway(gateway.gatewayUrl)
+        listPrefs?.forgetProfiles(gateway.gatewayUrl)
     }
 
     /** An Access token belongs to a host: it stays while a saved gateway uses that host, and goes with the last one. */
@@ -526,11 +544,21 @@ class AppViewModel(
         )
     }
 
-    /** Opens a chat of the open one's profile in its place: a branch of it, or the next one listed when it was deleted. */
+    /**
+     * Opens a chat of the open one's profile in its place: a branch of it, or the next one listed when it was deleted.
+     * [newInPlace] when none is.
+     */
     fun openInPlace(sessionId: String, title: String?, readUpTo: Double? = null) {
         cancelPendingCall()
         val open = openTarget() ?: return
         _route.value = Route.Chat(open.beside(sessionId, title).copy(readUpTo = readUpTo))
+    }
+
+    /** A new chat in the open one's place, of its profile too: a bot's other chat may be open while another is in use. */
+    fun newInPlace() {
+        cancelPendingCall()
+        val open = openTarget() ?: return
+        _route.value = Route.Chat(freshChat(open.gateway, open.keptIn).copy(profile = open.profile, launchByName = open.launchByName))
     }
 
     /**
@@ -768,14 +796,14 @@ class AppViewModel(
         _sharePicker.value = null
         launchTransition {
             // First, so the chats go even if what follows waits on an unreachable gateway and the app is closed.
-            cache?.forgetGateway(gateway.gatewayUrl)
+            forgetChats(gateway)
             // While the socket is still up: the gateway forgets this phone's push identity.
             push.forget()
             connection.stop()
             host.close()
             auth.signOut(gateway.gatewayUrl)
             // Again: a list read that was under way may have saved itself since.
-            cache?.forgetGateway(gateway.gatewayUrl)
+            forgetChats(gateway)
             sessionsChanged.update { it + 1 }
             _route.value = Route.SignIn(gateway)
         }
@@ -827,6 +855,7 @@ class AppViewModel(
             val stored = live?.storedSessionId ?: open.storedSessionId
             val title = live?.title ?: open.title
             profiles.set(to.gatewayUrl, currentProfile())
+            listPrefs?.moveProfiles(from.gatewayUrl, to.gatewayUrl)
             if (stored != null) lastChats.set(to.gatewayUrl, open.lastChat(stored, title), open.rememberedIn)
             // Those may have waited: if the user switched chat on this gateway meanwhile, carry the new one over;
             // if they left this gateway, stop.

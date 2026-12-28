@@ -20,6 +20,7 @@ import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.inbox.NoInboxNotices
 import dev.hermeskotlin.ui.sessions.ScheduledViewModel
 import dev.hermeskotlin.ui.rooms.RoomsViewModel
+import dev.hermeskotlin.ui.sessions.AllChatsViewModel
 import dev.hermeskotlin.ui.sessions.ListPart
 import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
@@ -47,6 +48,7 @@ val uiModule = module {
     viewModelOf(::ConnectViewModel)
     viewModelOf(::SignInViewModel)
     viewModel { chatList() }
+    viewModel { AllChatsViewModel(get(), get(), get(), get()) { part -> chatList(part) } }
     // Handed the sidebar's list view model, whose list it reads.
     viewModel { params -> OtherChatsViewModel(params.get(), get(), get(), get()) }
     viewModelOf(::BotsViewModel)

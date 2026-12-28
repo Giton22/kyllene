@@ -46,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -1495,7 +1497,8 @@ class SessionsViewModel(
             )
         }
         viewModelScope.launch {
-            val result = call(url, profile)
+            // It goes through also when this list ends meanwhile: a chat that is deleted is left at once.
+            val result = withContext(NonCancellable) { call(url, profile) }
             if (bound.value != scope) return@launch
             if (result is ApiResult.Success) {
                 onSuccess()

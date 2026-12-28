@@ -61,6 +61,8 @@ fun Chip(
     /** A long press, such as for the chip's options; [onLongClickLabel] says what it does. Null: none. */
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** Drawn before the label, such as a face. */
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val shape = CircleShape
     val content = if (selected) Theme[colors][onInverse] else Theme[colors][textSecondary]
@@ -115,6 +117,7 @@ fun Chip(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            leading?.invoke()
             Text(
                 text,
                 style = Theme[typography][label].copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),

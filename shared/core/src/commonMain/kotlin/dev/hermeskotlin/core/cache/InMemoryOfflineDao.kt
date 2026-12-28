@@ -76,6 +76,11 @@ class InMemoryOfflineDao : OfflineDao {
         transcripts.sortedByDescending { it.savedAt }.drop(keep)
     }
 
+    override suspend fun clearLists(gateway: String, filters: Set<String>) = mutex.withLock {
+        lists.removeAll { it.gateway == gateway && it.filter in filters }
+        Unit
+    }
+
     override suspend fun clearProfileLists(gateway: String, profile: String) = mutex.withLock {
         lists.removeAll { it.gateway == gateway && it.profile == profile }
         Unit

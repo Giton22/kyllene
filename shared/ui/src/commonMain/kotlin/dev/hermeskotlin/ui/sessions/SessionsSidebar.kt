@@ -151,6 +151,7 @@ import dev.hermeskotlin.core.inbox.InboxLink
 import dev.hermeskotlin.core.inbox.InboxStore
 import dev.hermeskotlin.ui.inbox.InboxPage
 import dev.hermeskotlin.ui.inbox.ReportChat
+import dev.hermeskotlin.ui.inbox.text
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
@@ -214,6 +215,7 @@ import com.composables.icons.lucide.Settings
 import com.composables.icons.lucide.SearchX
 import com.composables.icons.lucide.SquarePen
 import com.composables.icons.lucide.Trash2
+import com.composables.icons.lucide.Users
 import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
@@ -239,7 +241,10 @@ import dev.hermeskotlin.core.push.PushSetup
 import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.isExternalSource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import dev.hermeskotlin.designsystem.accent
 import dev.hermeskotlin.designsystem.accentSoft
@@ -348,6 +353,10 @@ fun SessionsSidebar(
     openSessionId: String? = selectedId,
     /** Opens a chat, with how far it had been read when it has new messages since (null otherwise). */
     onOpenSession: (session: SessionSummary, readUpTo: Double?) -> Unit,
+    /** Opens a chat from the list of all profiles, or a new one in the profile that is narrowed to. */
+    onOpenOf: (ChatTarget) -> Unit,
+    /** The profile of the open chat, which [profile] isn't always: a bot's chat leaves the profile in use alone. */
+    openProfile: String? = profile,
     /** A new chat, in the project the list shows when one is picked (Home among them); null when none is. */
     onNewChat: (project: Project?) -> Unit,
     /** [deleted] is gone; [next] is the chat listed in its place, to open if [deleted] was open (null: none is left). */
@@ -387,11 +396,17 @@ fun SessionsSidebar(
     shownChats: ShownChats = remember { ShownChats() },
     /** The archive's Undo toast shows above the footer: on the phone's drawer, which the window's would reach past. */
     undoToast: Boolean = false,
+    /** It stays open beside the chat, on a wide screen, rather than being a drawer over it. */
+    docked: Boolean = false,
     viewModel: SessionsViewModel = koinViewModel(),
+    all: AllChatsViewModel = koinViewModel(),
     bots: BotsViewModel = koinViewModel(),
     rooms: RoomsViewModel = koinViewModel(),
 ) {
     val state = viewModel.state.collectAsStateWithLifecycle().value
+    val allState = all.state.collectAsStateWithLifecycle().value
+    // The list of all profiles, in its groups. The archive and the other pages stay those of the profile in use.
+    val allShown = allState.on && allState.gateway == gateway.gatewayUrl && state.filter == SessionListFilter.Recent
     val pickedMode by bots.mode.collectAsStateWithLifecycle()
     val botsState by bots.state.collectAsStateWithLifecycle()
     val avatars by bots.avatars.collectAsStateWithLifecycle()
@@ -401,17 +416,21 @@ fun SessionsSidebar(
     val runningBots by bots.runningBots.collectAsStateWithLifecycle()
     val roomsState by rooms.state.collectAsStateWithLifecycle()
     LaunchedEffect(gateway) {
+        all.bind(gateway)
         bots.bind(gateway.gatewayUrl)
         rooms.bind(gateway.gatewayUrl)
     }
     // The sidebar stays composed while closed: the live statuses (a gateway poll) are worked out only while it shows.
-    LaunchedEffect(visible) {
-        viewModel.setVisible(visible)
-        rooms.setVisible(visible)
-    }
+    LaunchedEffect(visible) { rooms.setVisible(visible) }
+    val ownShown = visible && !allShown
+    LaunchedEffect(ownShown) { viewModel.setVisible(ownShown) }
     val connection by viewModel.connectionState.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
     val roster by viewModel.roster.collectAsStateWithLifecycle()
+    LaunchedEffect(gateway, botsState.gateway, botsState.all) { all.setProfiles(botsState) }
+    // A profile hidden in Desktop meanwhile leaves the list of all profiles, and one made there joins it. Reading the bots
+    // also has the gateway say when their chats change, which it has to be asked for on each connection.
+    LaunchedEffect(visible, allState.chosen) { bots.setProfilesWanted(visible && allState.chosen) }
     val statuses by viewModel.statuses.collectAsStateWithLifecycle()
     val attentionFilter by viewModel.attentionFilter.collectAsStateWithLifecycle()
     val drafts by viewModel.draftChats.collectAsStateWithLifecycle()
@@ -547,6 +566,7 @@ fun SessionsSidebar(
     fun closeSearch() {
         searchOpen = false
         viewModel.query.clearText()
+        all.query.clearText()
     }
 
     // The pages open beside a docked sidebar on the desktop, where it stays the list: any one opened puts the last away.
@@ -606,6 +626,10 @@ fun SessionsSidebar(
         }
     }
 
+    LaunchedEffect(visible, allShown, sidebarTab) {
+        all.setVisible(visible && allShown && sidebarTab == MobileSidebarTab.Chats)
+    }
+
     val dockFocus = remember { MobileSidebarTab.entries.associateWith { FocusRequester() } }
     val inputMode = LocalInputModeManager.current
     var returnDockFocus by remember { mutableStateOf<MobileSidebarTab?>(null) }
@@ -634,23 +658,29 @@ fun SessionsSidebar(
         }
     }
     LaunchedEffect(gateway, profile) { viewModel.bind(gateway, profile) }
-    var wasVisible by remember { mutableStateOf(visible) }
-    LaunchedEffect(visible) {
-        if (visible && !wasVisible) viewModel.refreshQuietly()
-        wasVisible = visible
+    var wasShown by remember { mutableStateOf(ownShown) }
+    LaunchedEffect(ownShown) {
+        if (ownShown && !wasShown) viewModel.refreshQuietly()
+        wasShown = ownShown
     }
     // Consume before the callback: the route changes on it, and the view model outlives the screen,
     // so a stale flag must not bounce the next mount after a fresh sign-in.
-    LaunchedEffect(state.sessionExpired) {
-        if (state.sessionExpired) {
+    LaunchedEffect(state.sessionExpired, allState.sessionExpired) {
+        if (state.sessionExpired || allState.sessionExpired) {
             viewModel.consumeSessionExpired()
+            all.consumeSessionExpired()
             onSessionExpired()
         }
     }
-    LaunchedEffect(state.message) {
-        if (state.message != null) {
+    val message = allState.message ?: state.message
+    val dismissMessage = {
+        viewModel.dismissMessage()
+        all.dismissMessage()
+    }
+    LaunchedEffect(message) {
+        if (message != null) {
             delay(4_000)
-            viewModel.dismissMessage()
+            dismissMessage()
         }
     }
 
@@ -682,7 +712,7 @@ fun SessionsSidebar(
     }
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windows by chatHost.windows.collectAsStateWithLifecycle()
-    val launch = roster?.takeIf { it.launchKnown }?.launch
+    val launch = roster?.takeIf { it.launchKnown }?.launch ?: allState.launch
     val inWindow: (String?, String) -> Boolean = { owner, id ->
         val chat = StoredChat(gateway.gatewayUrl, owner, id)
         windows.any { it.isSame(chat, launch) }
@@ -705,6 +735,32 @@ fun SessionsSidebar(
         }
     }
     val recentNow = Clock.System.now().toEpochMilliseconds()
+    val allFolds = rememberSaveable(gateway.gatewayUrl.value, saver = GroupFolds.Saver) { GroupFolds() }
+    val allSections = remember(allShown, allState.chats, allState.picked, allState.groupBy, allState.partlyRead, recentNow / 60_000L) {
+        if (allShown) sectionsOf(allState.narrowed, allState.groupBy, recentNow, allState.partlyRead) else emptyList()
+    }
+    // A profile imported from another's export has chats with the same ids, so a chat is told by its profile too.
+    val isOpen: (OwnedChat, String?) -> Boolean = { chat, id ->
+        id != null && chat.session.isChat(id) && chat.owner.profile.name == (openProfile ?: launch)
+    }
+    val targetOf: (OwnedChat) -> ChatTarget = { chat ->
+        all.target(gateway, chat.owner.profile, chat.session.id, chat.session.displayTitle, all.listOf(chat)?.readUpTo(chat.session))
+    }
+    val popOutOf: (OwnedChat) -> Unit = { chat ->
+        val target = targetOf(chat)
+        when {
+            !shortcutBus.fire(Shortcut.PopOut(target)) -> onOpenOf(target)
+            isOpen(chat, selectedId) -> onNewChat(null)
+        }
+    }
+    val openOf: (OwnedChat) -> Unit = { chat ->
+        if (inWindow(chat.owner.profile.name, chat.session.id)) {
+            popOutOf(chat)
+        } else {
+            onOpenOf(targetOf(chat))
+            if (searchOpen) closeSearch()
+        }
+    }
     val recentChats = remember(sections.others, listScope, attentionFilter, statuses, drafts) {
         sections.others.filter(keeps)
     }
@@ -762,14 +818,28 @@ fun SessionsSidebar(
         isDesktop -> visibleRecent
         else -> shownThreads.map { it.session } + recentChats
     }
-    fun openShortcutChat(session: SessionSummary) {
+    fun showChatsForShortcut() {
         if (isDesktop && sidebarTab == MobileSidebarTab.Hub && MobileSidebarTab.Chats in sidebarTabs) {
             selectSidebarTab(MobileSidebarTab.Chats)
         }
+    }
+    fun openShortcutChat(session: SessionSummary) {
+        showChatsForShortcut()
         open(session)
     }
+    fun openShortcutOf(chat: OwnedChat) {
+        showChatsForShortcut()
+        openOf(chat)
+    }
     SideEffect {
-        shownChats.rows = {
+        // Only a chat of the same profile takes the open one's place when that is deleted, and [profile] isn't always the
+        // open one's: a bot's chat leaves the profile in use alone, and the gateway may run as another one since.
+        val openIn = openProfile ?: launch
+        shownChats.rows = if (allShown) ({
+            allSections.flatMap(allFolds::rows).filter { it.owner.profile.name == openIn }.map { it.session }
+        }) else if (openIn != (profile ?: launch)) ({
+            emptyList()
+        }) else ({
             chatsInView(
                 recent = visibleRecent,
                 others = sections.others,
@@ -782,7 +852,7 @@ fun SessionsSidebar(
                 desktop = isDesktop,
                 filteredPinsFirst = !ordered && state.pinsFirst,
             )
-        }
+        })
         // A chat in a window of its own never also opens in the main window.
         shownChats.windowed = { windowed }
     }
@@ -798,10 +868,21 @@ fun SessionsSidebar(
                 searchFocusAsks++
             }
             // Not behind a dialog or sheet: the chat it's about would change under it. Taken then, so nothing else steps.
-            Shortcut.NextChat, Shortcut.PreviousChat -> modals.any || listed.isNotEmpty().also {
-                if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == openSessionId }, listed.size, forward = shortcut == Shortcut.NextChat)])
+            Shortcut.NextChat, Shortcut.PreviousChat -> modals.any || if (allShown) {
+                val rows = allSections.flatMap(allFolds::rows)
+                rows.isNotEmpty().also {
+                    if (it) openShortcutOf(rows[stepChat(rows.indexOfFirst { chat -> isOpen(chat, openSessionId) }, rows.size, forward = shortcut == Shortcut.NextChat)])
+                }
+            } else {
+                listed.isNotEmpty().also {
+                    if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == openSessionId }, listed.size, forward = shortcut == Shortcut.NextChat)])
+                }
             }
-            is Shortcut.OpenChatAt -> modals.any || listed.getOrNull(shortcut.index)?.let(::openShortcutChat) != null
+            is Shortcut.OpenChatAt -> modals.any || if (allShown) {
+                allSections.flatMap(allFolds::rows).getOrNull(shortcut.index)?.let(::openShortcutOf) != null
+            } else {
+                listed.getOrNull(shortcut.index)?.let(::openShortcutChat) != null
+            }
             is Shortcut.OpenListed -> state.sessions.firstOrNull { it.id == shortcut.id }?.let(::openShortcutChat) != null
             // A page from the palette, in place of whatever the sidebar shows. Left to the app too, as search is.
             is Shortcut.Go -> false.also {
@@ -828,6 +909,18 @@ fun SessionsSidebar(
             else -> false
         }
     }
+    // One profile picked: its chats alone, in place of those of all profiles.
+    val pickProfile: (Profile) -> Unit = { picked ->
+        all.setOn(false)
+        val stored = profileToStore(picked, roster)
+        if (stored != profile) onSwitchProfile(stored)
+    }
+    // With the list narrowed to one profile, a new chat is that profile's.
+    val startChat: (Project?) -> Unit = { project ->
+        val narrowedTo = allState.picked.singleOrNull()?.takeIf { allShown }?.let { name -> allState.profiles.find { it.name == name } }
+        if (narrowedTo != null) onOpenOf(all.target(gateway, narrowedTo, null, null)) else onNewChat(project.takeUnless { allShown })
+    }
+    val profileFaces = rememberProfileFaces(allState.profiles, botsState.all, avatars)
     val openAccount = {
         accountOpen = true
         viewModel.refreshProfiles()
@@ -1050,7 +1143,12 @@ fun SessionsSidebar(
                     onCancel = { selection = selection.clear() },
                     onToggleAll = { selection = selection.toggleAll(selectableSessions.map { it.id }) },
                 )
-                searchOpen -> SearchHeader(viewModel, focusAsks = searchFocusAsks, list = searchList, onClose = ::closeSearch, onSubmit = {
+                searchOpen && allShown -> SearchHeader(all.query, focusAsks = searchFocusAsks, list = searchList, onClose = ::closeSearch, onSubmit = {
+                    val typed = all.query.text.toString().trim()
+                    val shown = if (typed.isEmpty()) allSections.flatMap(allFolds::rows) else allState.results.takeIf { allState.searchedFor == typed }
+                    shown?.firstOrNull()?.let(openOf)
+                })
+                searchOpen -> SearchHeader(viewModel.query, focusAsks = searchFocusAsks, list = searchList, onClose = ::closeSearch, onSubmit = {
                     // Only results for the words in the box now: none while a search is on its way or still to start.
                     // An empty box shows the recent chats, so Enter opens the first of them.
                     val typed = viewModel.query.text.toString().trim()
@@ -1097,12 +1195,18 @@ fun SessionsSidebar(
                         sidebarTab == MobileSidebarTab.Chats || (!modeSwitch && sidebarTab == MobileSidebarTab.Bots)
                     },
                     onFilters = { filterOpen = true }.takeIf { sidebarTab == MobileSidebarTab.Chats },
-                    filtersActive = filtered || ordered,
+                    filtersActive = if (allShown) allState.sort != ChatSort.Recent || allState.runs.isNotEmpty() else filtered || ordered,
+                    allProfiles = allState.on.takeIf { allState.gateway == gateway.gatewayUrl && allState.profiles.size > 1 },
+                    onAllProfiles = { all.setOn(true) },
                     profiles = roster?.profiles.orEmpty(),
                     activeProfile = roster?.active(profile)?.name,
-                    // Profiles made or removed on the host since show up, as the account sheet's do.
-                    onOpenMenu = viewModel::refreshProfiles,
-                    onProfile = { picked -> onSwitchProfile(profileToStore(picked, roster)) },
+                    // Profiles made or removed on the host since show up, as the account sheet's do. The bots say
+                    // whether there is more than one to list together.
+                    onOpenMenu = {
+                        viewModel.refreshProfiles()
+                        bots.refresh()
+                    },
+                    onProfile = pickProfile,
                     onOpenGateways = onOpenGateways,
                 )
             }
@@ -1187,6 +1291,20 @@ fun SessionsSidebar(
                             },
                         )
                     }
+                    allShown -> AllChatsPane(
+                        all, allState, allSections, allFolds, profileFaces,
+                        isSelected = { isOpen(it, selectedId) },
+                        isBeingRead = { isOpen(it, openSessionId) || inWindow(it.owner.profile.name, it.session.id) },
+                        onOpen = openOf,
+                        onPopOut = popOutOf,
+                        onDelete = { if (isOpen(it, openSessionId)) onDeleted(it.session, shownChats.after(it.session)) },
+                        onRenamed = { chat, title ->
+                            if (isDesktop) chatHost.retitled(Retitled(StoredChat(gateway.gatewayUrl, chat.owner.profile.name, chat.session.id), title, launch))
+                        },
+                        staysOpen = docked,
+                        searchOpen = searchOpen,
+                        focus = searchList,
+                    )
                     // On a desktop, the recent chats stay in view until a word is typed, so search (opened from
                     // the keyboard as often as not) never shows a blank list. A phone keeps the field alone.
                     searchOpen && searchResults == null && !isDesktop -> Unit
@@ -1361,7 +1479,7 @@ fun SessionsSidebar(
             }
         }
 
-        SidebarFooterStack(undo = viewModel.takeIf { undoToast }) {
+        SidebarFooterStack(undo = rememberUndoList(viewModel, all).takeIf { undoToast }) {
             if (selection.active) {
                 val archiveTarget = selectedSessions.any { !it.archived }
                 val archivedView = state.filter == SessionListFilter.Archived || !archiveTarget
@@ -1391,12 +1509,12 @@ fun SessionsSidebar(
                     botsBadge = needsYou.size,
                     hubBadge = inboxUnread.takeIf { SidebarPage.Inbox in navPages } ?: 0,
                     tabFocus = dockFocus,
-                    message = state.message,
-                    onDismissMessage = viewModel::dismissMessage,
+                    message = message,
+                    onDismissMessage = dismissMessage,
                     onNewChat = {
                         closePages()
                         hubOpen = false
-                        onNewChat(state.project)
+                        startChat(state.project)
                     },
                     modifier = footer,
                 )
@@ -1404,11 +1522,11 @@ fun SessionsSidebar(
                 BottomBar(
                     userLabel = user?.label,
                     connection = connection,
-                    message = state.message,
-                    onDismissMessage = viewModel::dismissMessage,
+                    message = message,
+                    onDismissMessage = dismissMessage,
                     onNewChat = {
                         if (searchOpen) closeSearch()
-                        onNewChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
+                        startChat(state.project.takeIf { state.filter == SessionListFilter.Recent })
                     },
                     onAccount = {
                         accountAnchor = accountRow[0]
@@ -1421,8 +1539,32 @@ fun SessionsSidebar(
         }
     }
 
+    // Hiding a profile is the bots' doing, whose notices show on their own tab: one about it is said in the sheet.
+    var hidHere by remember(filterOpen) { mutableStateOf(false) }
+    AllChatsSheet(
+        visible = filterOpen && allShown,
+        state = allState,
+        faces = profileFaces,
+        canHide = allState.profiles.all { profile -> botsState.all.any { it.name == profile.name } },
+        problem = botsState.notice?.takeIf { hidHere }?.text(),
+        onDismiss = {
+            if (hidHere) bots.dismissNotice()
+            filterOpen = false
+        },
+        onSort = all::setSort,
+        onRuns = all::setRuns,
+        onHide = { profile, hidden ->
+            hidHere = true
+            bots.dismissNotice()
+            botsState.all.firstOrNull { it.name == profile.name }?.let { bots.setHidden(it, hidden) }
+        },
+        onReset = {
+            all.resetFilters()
+            filterOpen = false
+        },
+    )
     ChatFiltersSheet(
-        visible = filterOpen,
+        visible = filterOpen && !allShown,
         sessions = activeSessions,
         sort = state.sort,
         attentionFilter = attentionFilter,
@@ -1552,10 +1694,13 @@ fun SessionsSidebar(
         userLabel = user?.label,
         profileLabel = activeProfile?.label ?: profile,
         connection = connection,
-        refreshing = state.refreshing,
+        refreshing = state.refreshing || allState.refreshing,
         onDismiss = { accountOpen = false },
         onOpenProfiles = { profilesOpen = true },
-        onRefresh = viewModel::refresh,
+        onRefresh = {
+            viewModel.refresh()
+            all.refresh()
+        },
         onRetry = viewModel::retryConnection,
         onSignOut = onSignOut,
         onOpenGateways = onOpenGateways,
@@ -1568,10 +1713,39 @@ fun SessionsSidebar(
         onDismiss = { profilesOpen = false },
         onSelect = { picked ->
             profilesOpen = false
-            onSwitchProfile(profileToStore(picked, roster))
+            pickProfile(picked)
         },
     )
 }
+
+/** The list whose archived chat the Undo toast offers to put back; it stays the same while the toast fades out. */
+@Composable
+internal fun rememberUndoList(sessions: SessionsViewModel, all: AllChatsViewModel): SessionsViewModel {
+    val undoing by all.undoing.collectAsStateWithLifecycle()
+    val own = sessions.state.collectAsStateWithLifecycle().value.undo
+    var list by remember { mutableStateOf(sessions) }
+    if (own != null) list = sessions else undoing?.let { list = it }
+    return list
+}
+
+/** The list the open chat's menu changes [target] in (see [listOf]). [sessions] is the sidebar's list of [profile]. */
+@Composable
+internal fun rememberMenuList(sessions: SessionsViewModel, all: AllChatsViewModel, target: ChatTarget, profile: String?): SessionsViewModel? {
+    LaunchedEffect(all, target, profile) { all.setOpen(target, profile) }
+    val listed by sessions.binding.collectAsStateWithLifecycle()
+    return all.chatLists.collectAsStateWithLifecycle().value.listOf(target, sessions, listed)
+}
+
+/**
+ * The list to change [chat] in: its own profile's if it is among these, which then shows it at once, or else [one], the
+ * list of one profile. That one only does when it is of the chat's profile, which [listed] says: another may have a chat
+ * with the same id. Null otherwise, until the chat's own is there ([AllChatsViewModel.setOpen]).
+ */
+internal fun Map<String, SessionsViewModel>.listOf(chat: ChatTarget, one: SessionsViewModel, listed: ListBinding?): SessionsViewModel? =
+    chat.profile?.let(::get) ?: one.takeIf {
+        // A bot's permanent chat isn't changed from its menu.
+        chat.bot != null || listed?.gateway?.url == chat.gateway.url && listed.profile == chat.profile
+    }
 
 /** The launch profile is stored as "none picked", so calls stay exactly as before profiles. */
 internal fun profileToStore(picked: Profile, roster: ProfileRoster?): String? = picked.name.takeIf { it != roster?.launch }
@@ -1608,6 +1782,8 @@ internal fun SessionsSidebarSample(
     initialSelection: Set<String>? = null,
     /** Reference clock for chronological date grouping in previews and tests. */
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    /** Draws the list of all profiles in place of [sessions]. */
+    all: AllChatsUiState? = null,
 ) {
     // Folds and switches for real in the gallery, kept only while the preview shows.
     var pinnedCollapsed by remember { mutableStateOf(false) }
@@ -1648,6 +1824,7 @@ internal fun SessionsSidebarSample(
                     onSearch = ({}).takeIf { activeTab == MobileSidebarTab.Chats },
                     profiles = profiles,
                     activeProfile = profiles.firstOrNull()?.name,
+                    allProfiles = (all != null).takeIf { profiles.size > 1 },
                     menuInitiallyOpen = profileMenuOpen,
                 )
                 if (activeTab == MobileSidebarTab.Chats) {
@@ -1657,6 +1834,8 @@ internal fun SessionsSidebarSample(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (activeTab == MobileSidebarTab.Hub) {
                     MobileHubView(sampleHub)
+                } else if (all != null) {
+                    AllChatsSample(all, nowMillis, isSelected = { it.session.id == selectedId })
                 } else {
                     SessionList(
                         visibleOthers,
@@ -1817,6 +1996,9 @@ internal fun MainHeader(
     /** The active profile's name, the launch profile's included. */
     activeProfile: String? = null,
     onProfile: (Profile) -> Unit = {},
+    /** The sidebar lists the chats of all profiles; null when it can't. */
+    allProfiles: Boolean? = null,
+    onAllProfiles: () -> Unit = {},
     onOpenGateways: () -> Unit = {},
     /** The profile menu is opening. */
     onOpenMenu: () -> Unit = {},
@@ -1826,7 +2008,8 @@ internal fun MainHeader(
     val accountLabel = stringResource(Res.string.sessions_account_and_gateways)
     val connectionText = stringResource(connectionWord(connection))
     val switching = profiles.size > 1
-    val active = profiles.firstOrNull { it.name == activeProfile }
+    val allWord = stringResource(Res.string.sessions_all_profiles)
+    val activeLabel = if (allProfiles == true) allWord else profiles.firstOrNull { it.name == activeProfile }?.label
     var menuOpen by remember { mutableStateOf(menuInitiallyOpen) }
     Column {
         Row(
@@ -1846,8 +2029,11 @@ internal fun MainHeader(
                     alignment = AnchorAlignment.Start,
                     maxHeight = PROJECT_MENU_MAX_HEIGHT,
                     items = {
+                        if (allProfiles != null) {
+                            MenuChoice(allWord, Lucide.Users, selected = allProfiles, onClick = { if (!allProfiles) onAllProfiles() })
+                        }
                         profiles.forEach { profile ->
-                            val picked = profile.name == activeProfile
+                            val picked = allProfiles != true && profile.name == activeProfile
                             // A bot, as the account sheet's Profile row: the account row below is the person.
                             MenuChoice(profile.label, Lucide.Bot, selected = picked, onClick = { if (!picked) onProfile(profile) })
                         }
@@ -1896,7 +2082,8 @@ internal fun MainHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     BoxWithConstraints {
-                        val profileMax = (maxWidth - 84.dp).coerceIn(36.dp, PROFILE_NAME_MAX_WIDTH)
+                        // "All profiles" is the app's own words, and short: it shows whole, before the gateway's label does.
+                        val profileMax = if (allProfiles == true) (maxWidth - 40.dp).coerceAtLeast(36.dp) else (maxWidth - 84.dp).coerceIn(36.dp, PROFILE_NAME_MAX_WIDTH)
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(6.dp).background(connectionDot(connection), CircleShape))
                             Text(
@@ -1909,9 +2096,9 @@ internal fun MainHeader(
                             )
                             // The profile takes what it needs up to a cap that still leaves room for the gateway
                             // label on narrow 304dp/360dp sidebars, and the chevron always shows.
-                            if (switching && active != null) {
+                            if (switching && activeLabel != null) {
                                 Text(
-                                    "· ${active.label}",
+                                    "· $activeLabel",
                                     style = Theme[typography][caption].copy(fontSize = 12.sp),
                                     color = Theme[colors][textSecondary],
                                     maxLines = 1,
@@ -2157,7 +2344,7 @@ internal fun SubpageHeader(title: String, onBack: () -> Unit, subtitle: String? 
 }
 
 @Composable
-private fun SearchHeader(viewModel: SessionsViewModel, focusAsks: Int, list: ListFocus, onClose: () -> Unit, onSubmit: () -> Unit) {
+private fun SearchHeader(query: TextFieldState, focusAsks: Int, list: ListFocus, onClose: () -> Unit, onSubmit: () -> Unit) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     // Each time it's asked for again (the search key, with the search already open) the field takes the focus back.
@@ -2168,7 +2355,7 @@ private fun SearchHeader(viewModel: SessionsViewModel, focusAsks: Int, list: Lis
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextField(
-            state = viewModel.query,
+            state = query,
             placeholder = stringResource(Res.string.sessions_search_chats),
             leadingIcon = Lucide.Search,
             clearable = true,
@@ -3209,11 +3396,21 @@ private fun ListLabel(text: String, color: Color = Theme[colors][textTertiary]) 
 }
 
 /**
- * A section's "[title] · n" label as a toggle: a chevron points down while the section is open and right
- * while it is folded. [show] and [hide] are the click labels, naming what it holds ("Show pinned chats").
+ * A section's "[title] · n" label (just the title without a [count]) as a toggle: a chevron points down while the
+ * section is open and right while it is folded. [show] and [hide] are the click labels, naming what it holds ("Show
+ * pinned chats").
  */
 @Composable
-private fun SectionToggle(title: String, count: Int, collapsed: Boolean, show: String, hide: String, onToggle: () -> Unit) {
+internal fun SectionToggle(
+    title: String,
+    count: Int?,
+    collapsed: Boolean,
+    show: String,
+    hide: String,
+    onToggle: () -> Unit,
+    /** Drawn before the title, such as a face. */
+    leading: (@Composable () -> Unit)? = null,
+) {
     val state = stringResource(if (collapsed) Res.string.sessions_collapsed else Res.string.sessions_expanded)
     Row(
         Modifier
@@ -3230,8 +3427,9 @@ private fun SectionToggle(title: String, count: Int, collapsed: Boolean, show: S
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke()
         Text(
-            "${title.uppercase()} · $count",
+            listOfNotNull(title.uppercase(), count?.toString()).joinToString(" · "),
             style = Theme[typography][eyebrow],
             color = Theme[colors][textTertiary],
             maxLines = 1,
@@ -3357,13 +3555,24 @@ internal fun SessionRow(
     menu: (() -> List<RowMenuItem>)? = null,
     /** Goes on the row's clickable node, as [SwipeRow]'s screen-reader actions must. */
     modifier: Modifier = Modifier,
+    /** Whose chat it is, as a face drawn in place of the status disc; the words under the title still say the status. */
+    face: (@Composable () -> Unit)? = null,
+    /** Where the chat is, said under the title after what it is doing. */
+    place: String? = null,
 ) {
-    if (menu == null) return SessionRowContent(session, selected, showSnippet, status, draft, projectLabel, thread, selectionMode, checked, onDiscClick, onClick, onActions, modifier)
+    if (menu == null) {
+        return SessionRowContent(
+            session, selected, showSnippet, status, draft, projectLabel, thread, selectionMode, checked, onDiscClick, onClick, onActions,
+            modifier, face = face, place = place,
+        )
+    }
     var menuOpen by remember { mutableStateOf(false) }
     SessionRowContent(
         session, selected, showSnippet, status, draft, projectLabel, thread, selectionMode, checked, onDiscClick, onClick, onActions,
         modifier.onSecondaryPress { menuOpen = true }.menuKeys(menu),
         menuOpen = menuOpen,
+        face = face,
+        place = place,
     )
     RowContextMenu(menuOpen, onDismiss = { menuOpen = false }, items = menu)
 }
@@ -3440,6 +3649,8 @@ private fun SessionRowContent(
     modifier: Modifier,
     /** Its right-click menu is open: it stays lit as under the pointer, so it's clear which chat the menu is for. */
     menuOpen: Boolean = false,
+    face: (@Composable () -> Unit)? = null,
+    place: String? = null,
 ) {
     // A desktop row is cut to a mouse's scale, as desktop sidebars list their items; a phone's to a thumb's.
     val shape = RoundedCornerShape(Theme[radii][if (isDesktop) radiusSmall else radiusMedium])
@@ -3498,7 +3709,7 @@ private fun SessionRowContent(
         val marked = thread || session.pinned
         val mark = if (thread) Lucide.Hash else Lucide.Pin
         val markLabel = stringResource(if (thread) Res.string.sessions_thread else Res.string.sessions_section_pinned)
-        val pinOnly = marked && tone == RowTone.Idle
+        val pinOnly = marked && tone == RowTone.Idle && face == null
         val selectLabel = stringResource(Res.string.sessions_select)
         val selectChatLabel = stringResource(Res.string.sessions_select_chat, session.displayTitle)
         val discModifier = if (hasDiscTap) {
@@ -3513,6 +3724,7 @@ private fun SessionRowContent(
         Box(discModifier, contentAlignment = Alignment.Center) {
             when {
                 selectionMode -> SelectionCheck(checked)
+                face != null -> face()
                 pinOnly -> Box(Modifier.size(if (isDesktop) DESKTOP_DISC else 28.dp), contentAlignment = Alignment.Center) {
                     UnstyledIcon(mark, contentDescription = if (hasDiscTap) null else markLabel, tint = Theme[colors][textMuted], modifier = Modifier.size(14.dp))
                 }
@@ -3539,8 +3751,19 @@ private fun SessionRowContent(
                 }
             }
             // Said in words as well as by the disc.
-            line?.let {
-                Text(it, style = Theme[typography][caption].copy(fontSize = 12.sp), color = toneColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (line != null || place != null) {
+                val placeColor = Theme[colors][textTertiary]
+                Text(
+                    buildAnnotatedString {
+                        line?.let(::append)
+                        if (line != null && place != null) append(" · ")
+                        place?.let { withStyle(SpanStyle(color = placeColor)) { append(it) } }
+                    },
+                    style = Theme[typography][caption].copy(fontSize = 12.sp),
+                    color = toneColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (showSnippet) {
                 val detail = session.snippet?.replace('\n', ' ')?.takeIf { it.isNotBlank() } ?: shortAge(session.activityAt)
@@ -3556,7 +3779,7 @@ private fun SessionRowContent(
                 color = Theme[colors][textMuted],
                 maxLines = 1,
                 // Level with the title when a status line follows it.
-                modifier = if (line != null) Modifier.align(Alignment.Top).padding(top = 2.dp) else Modifier,
+                modifier = if (line != null || place != null) Modifier.align(Alignment.Top).padding(top = 2.dp) else Modifier,
             )
         }
     }
@@ -3969,7 +4192,7 @@ internal fun ChatFiltersSheet(
 /** A heading and the chips of one choice, wrapped over lines so they fit a phone's width. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilterGroup(title: String, options: @Composable () -> Unit) {
+internal fun FilterGroup(title: String, options: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Text(
             title,
@@ -3986,7 +4209,7 @@ private fun FilterGroup(title: String, options: @Composable () -> Unit) {
 
 /** One switch and its label, a full row that toggles it when tapped. */
 @Composable
-private fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit, leading: (@Composable () -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         Modifier
@@ -4005,6 +4228,7 @@ private fun FilterSwitch(label: String, checked: Boolean, onChange: (Boolean) ->
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        leading?.invoke()
         Text(
             label,
             style = Theme[typography][body],

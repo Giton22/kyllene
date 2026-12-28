@@ -567,4 +567,26 @@
     <string name="sessions_filter_pins_first">Pins first</string>
     <string name="sessions_filter_hide_scheduled">Hide scheduled</string>
     <string name="sessions_filter_reset">Reset</string>
+
+    <!-- All profiles: the chats of every profile in one list -->
+    <string name="sessions_all_profiles">All profiles</string>
+    <string name="sessions_group_by">Group by</string>
+    <string name="sessions_group_by_status">Status</string>
+    <string name="sessions_group_by_profile">Profile</string>
+    <string name="sessions_group_by_project">Project</string>
+    <string name="sessions_group_by_date">Date</string>
+    <string name="sessions_group_nothing_new">Nothing new</string>
+    <string name="sessions_no_project">No project</string>
+    <string name="sessions_show_more_count">Show %1$d more</string>
+    <string name="sessions_show_group">Show these chats</string>
+    <string name="sessions_hide_group">Hide these chats</string>
+    <string name="sessions_older_by_date">Older chats are under Date</string>
+    <string name="sessions_profiles_unreadable">Couldn’t read %1$s</string>
+    <string name="sessions_also_show">Also show</string>
+    <string name="sessions_runs_scheduled">Scheduled runs</string>
+    <string name="sessions_runs_webhook">Webhook runs</string>
+    <string name="sessions_runs_kanban">Kanban workers</string>
+    <string name="sessions_runs_agent">Other agent runs</string>
+    <string name="sessions_profiles_in_list">Profiles in this list</string>
+    <string name="sessions_profiles_in_list_detail">A profile you turn off is hidden on the Bots tab and in Hermes Desktop too. Its chats stay.</string>
 </resources>

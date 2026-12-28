@@ -37,9 +37,15 @@ import dev.hermeskotlin.ui.chat.LAST_REPLY
 import dev.hermeskotlin.ui.chat.PendingComment
 import dev.hermeskotlin.ui.chat.SelectionAnchor
 import dev.hermeskotlin.ui.chat.newComment
+import dev.hermeskotlin.ui.sessions.AllChatsUiState
+import dev.hermeskotlin.ui.sessions.ChatOwner
+import dev.hermeskotlin.ui.sessions.OwnedChat
 import dev.hermeskotlin.ui.sessions.RowStatus
 import dev.hermeskotlin.ui.voice.VoiceChatState
 import dev.hermeskotlin.ui.voice.VoicePhase
+import dev.hermeskotlin.core.gateway.SavedGateway
+import dev.hermeskotlin.core.sessions.KnownProfile
+import dev.hermeskotlin.core.sessions.SessionListFilter
 import dev.hermeskotlin.core.sessions.SessionSummary
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Clock
@@ -463,6 +469,26 @@ internal object ChatSamples {
         "s3" to RowStatus(unread = true),
         "s4" to RowStatus(waiting = Waiting.Question),
     )
+
+    /** The list of all profiles: [sessions] and [profiles], each chat given to one of them. */
+    fun allProfiles(nowSeconds: Double = Clock.System.now().epochSeconds.toDouble()): AllChatsUiState {
+        val known = profiles.map { KnownProfile(it.name, it.label) }
+        val gateway = SavedGateway("https://homelab.example.ts.net").gatewayUrl
+        val site = projects.first { it.id == "p-site" }
+        val owners = listOf(0, 2, 0, 1, 1, 2, 0, 1, 1, 0, 2)
+        return AllChatsUiState(
+            on = true,
+            profiles = known,
+            chats = sessions(nowSeconds).zip(owners) { chat, owner ->
+                OwnedChat(
+                    ChatOwner(gateway, known[owner]), SessionListFilter.Chats, chat,
+                    status = sessionStatuses[chat.id], draft = chat.id in sessionDrafts, project = site.takeIf { chat.id in setOf("s2", "s8") },
+                )
+            }.sortedByDescending { it.placedAt },
+            olderByDate = true,
+            loading = false,
+        )
+    }
 
     /** Chats in [sessions] holding unsent text. */
     val sessionDrafts = setOf("s5")

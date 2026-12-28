@@ -83,6 +83,7 @@ import dev.hermeskotlin.ui.chat.replySpeaker
 import dev.hermeskotlin.ui.sessions.CapabilitiesPage
 import dev.hermeskotlin.ui.sessions.ConfigPage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.StoredChat
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -92,6 +93,7 @@ import dev.hermeskotlin.ui.backup.LocalBackupOffer
 import dev.hermeskotlin.ui.connect.ConnectScreen
 import dev.hermeskotlin.ui.gateways.FailoverToast
 import dev.hermeskotlin.ui.gateways.GatewaysSheet
+import dev.hermeskotlin.ui.sessions.AllChatsViewModel
 import dev.hermeskotlin.ui.sessions.ArchiveUndoToast
 import dev.hermeskotlin.ui.sessions.drawerOver
 import dev.hermeskotlin.ui.sessions.ChatMenu
@@ -134,6 +136,8 @@ import dev.hermeskotlin.ui.sessions.OtherChatRow
 import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsBadge
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
+import dev.hermeskotlin.ui.sessions.rememberMenuList
+import dev.hermeskotlin.ui.sessions.rememberUndoList
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -725,11 +729,12 @@ private fun Home(
     // the foreground; that keeps the gateway's live list polled then (every 10 s, as while the sidebar shows), and
     // never in the background.
     val sessions: SessionsViewModel = koinViewModel()
+    val all: AllChatsViewModel = koinViewModel()
     // The chats as the sidebar lists them: deleting the open chat, from there or its options, opens the one listed
     // in its place, and a new chat only when none is left.
     val shownChats = remember { ShownChats() }
     val leaveDeleted: (next: SessionSummary?) -> Unit = { next ->
-        if (next != null) app.openInPlace(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newChat()
+        if (next != null) app.openInPlace(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newInPlace()
     }
     val profileRoster by sessions.roster.collectAsStateWithLifecycle()
     // The bot answering in the open chat, named above its replies. Only a launch profile the gateway named counts:
@@ -906,10 +911,17 @@ private fun Home(
                 // Over the chat, the drawer shows the archive's Undo itself (ArchiveUndoToast waits): the window's
                 // would reach past its edge.
                 undoToast = drawerOver,
+                docked = sidebar.docked,
                 onOpenSession = { session, readUpTo ->
                     if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
                 },
+                onOpenOf = { target ->
+                    val open = target.storedSessionId?.let { it == openSessionId && target.profile == route.target.profile } ?: false
+                    if (!open) app.openOf(target)
+                    closeDrawerToChat()
+                },
+                openProfile = route.target.profile,
                 onNewChat = { project ->
                     // Home, or a project made without a folder, is a pick too: a chat with no project.
                     app.newChat(cwd = project?.path?.takeIf { !project.isNoProject }, picked = project != null)
@@ -1062,7 +1074,7 @@ private fun Home(
         }
     }
 
-    ArchiveUndoToast(sidebar)
+    ArchiveUndoToast(sidebar, rememberUndoList(sessions, all))
     val failedOver by app.failedOver.collectAsStateWithLifecycle()
     // Over the chat, as the archive's Undo is: not out across the drawer's scrim.
     if (!drawerOver) FailoverToast(failedOver, onDismiss = app::dismissFailover)
@@ -1145,26 +1157,31 @@ private fun Home(
         unreadIds = shareUnread,
     )
 
-    ChatMenu(
-        visible = menuOpen && openSessionId != null,
-        anchor = menuAnchor.takeIf { isDesktop },
-        sessionId = openSessionId,
-        title = route.target.bot?.label ?: chatState.title?.takeIf { it.isNotBlank() } ?: route.target.title ?: untitled,
-        messages = chatState.messages,
-        onDismiss = { menuOpen = false },
-        onRenamed = chat::showTitle,
-        onDeleted = leaveDeleted,
-        onFiles = { filesOpen.value = true },
-        onUsage = chat::openUsage,
-        onProcesses = chat::openProcesses,
-        onCheckpoints = chat::openCheckpoints,
-        // Only a chat carrying a goal, loop or heartbeat gets the row.
-        onControl = chat::openControl.takeIf { chatState.control != null },
-        botChat = route.target.bot != null,
-        onStartFresh = openBot?.let { bot -> { startOver = bot } },
-        onOpenChat = app::openSession,
-        shownChats = shownChats,
-    )
+    val menuList = rememberMenuList(sessions, all, route.target, chatsProfile)
+    LaunchedEffect(menuOpen) { if (menuOpen) all.readAgain(route.target.profile) }
+    if (menuList != null) {
+        ChatMenu(
+            visible = menuOpen && openSessionId != null,
+            anchor = menuAnchor.takeIf { isDesktop },
+            chat = openSessionId?.let { StoredChat(route.target.gateway.gatewayUrl, route.target.profile, it) },
+            title = route.target.bot?.label ?: chatState.title?.takeIf { it.isNotBlank() } ?: route.target.title ?: untitled,
+            messages = chatState.messages,
+            onDismiss = { menuOpen = false },
+            onRenamed = chat::showTitle,
+            onDeleted = leaveDeleted,
+            onFiles = { filesOpen.value = true },
+            onUsage = chat::openUsage,
+            onProcesses = chat::openProcesses,
+            onCheckpoints = chat::openCheckpoints,
+            // Only a chat carrying a goal, loop or heartbeat gets the row.
+            onControl = chat::openControl.takeIf { chatState.control != null },
+            botChat = route.target.bot != null,
+            onStartFresh = openBot?.let { bot -> { startOver = bot } },
+            onOpenChat = app::openInPlace,
+            shownChats = shownChats,
+            viewModel = menuList,
+        )
+    }
     StartOverDialog(startOver, onDismiss = { startOver = null }) { bot ->
         bots.startFresh(bot) { id -> app.openBotChat(bot, id) }
     }

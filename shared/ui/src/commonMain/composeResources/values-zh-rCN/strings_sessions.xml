@@ -532,4 +532,26 @@
     <string name="sessions_filter_pins_first">置顶优先</string>
     <string name="sessions_filter_hide_scheduled">隐藏定时任务</string>
     <string name="sessions_filter_reset">重置</string>
+
+    <!-- All profiles: the chats of every profile in one list -->
+    <string name="sessions_all_profiles">所有配置</string>
+    <string name="sessions_group_by">分组方式</string>
+    <string name="sessions_group_by_status">状态</string>
+    <string name="sessions_group_by_profile">配置</string>
+    <string name="sessions_group_by_project">项目</string>
+    <string name="sessions_group_by_date">日期</string>
+    <string name="sessions_group_nothing_new">没有新动态</string>
+    <string name="sessions_no_project">无项目</string>
+    <string name="sessions_show_more_count">再显示 %1$d 个</string>
+    <string name="sessions_show_group">显示这些对话</string>
+    <string name="sessions_hide_group">隐藏这些对话</string>
+    <string name="sessions_older_by_date">更早的对话在“日期”分组中</string>
+    <string name="sessions_profiles_unreadable">无法读取 %1$s</string>
+    <string name="sessions_also_show">同时显示</string>
+    <string name="sessions_runs_scheduled">定时运行</string>
+    <string name="sessions_runs_webhook">Webhook 运行</string>
+    <string name="sessions_runs_kanban">看板 Worker</string>
+    <string name="sessions_runs_agent">其他代理运行</string>
+    <string name="sessions_profiles_in_list">此列表中的配置</string>
+    <string name="sessions_profiles_in_list_detail">关闭的配置在“机器人”标签页和 Hermes Desktop 中也会隐藏，其对话会保留。</string>
 </resources>

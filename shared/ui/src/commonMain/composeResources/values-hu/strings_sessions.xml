@@ -552,4 +552,26 @@
     <string name="sessions_filter_pins_first">Kitűzöttek elöl</string>
     <string name="sessions_filter_hide_scheduled">Ütemezettek elrejtése</string>
     <string name="sessions_filter_reset">Visszaállítás</string>
+
+    <!-- All profiles: the chats of every profile in one list -->
+    <string name="sessions_all_profiles">Minden profil</string>
+    <string name="sessions_group_by">Csoportosítás</string>
+    <string name="sessions_group_by_status">Állapot</string>
+    <string name="sessions_group_by_profile">Profil</string>
+    <string name="sessions_group_by_project">Projekt</string>
+    <string name="sessions_group_by_date">Dátum</string>
+    <string name="sessions_group_nothing_new">Nincs újdonság</string>
+    <string name="sessions_no_project">Nincs projekt</string>
+    <string name="sessions_show_more_count">További %1$d megjelenítése</string>
+    <string name="sessions_show_group">Csevegések mutatása</string>
+    <string name="sessions_hide_group">Csevegések elrejtése</string>
+    <string name="sessions_older_by_date">A régebbi csevegések a Dátum alatt vannak</string>
+    <string name="sessions_profiles_unreadable">Nem olvasható: %1$s</string>
+    <string name="sessions_also_show">Ezek is látszanak</string>
+    <string name="sessions_runs_scheduled">Ütemezett futások</string>
+    <string name="sessions_runs_webhook">Webhook-futások</string>
+    <string name="sessions_runs_kanban">Kanban-workerek</string>
+    <string name="sessions_runs_agent">Egyéb ügynökfutások</string>
+    <string name="sessions_profiles_in_list">Profilok ebben a listában</string>
+    <string name="sessions_profiles_in_list_detail">A kikapcsolt profil a Botok lapon és a Hermes Desktopban is rejtve marad. A csevegései megmaradnak.</string>
 </resources>

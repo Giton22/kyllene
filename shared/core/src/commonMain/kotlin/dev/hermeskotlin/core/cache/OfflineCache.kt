@@ -186,6 +186,11 @@ class OfflineCache(
     /** Drops everything saved from [gateway], e.g. on signing out of it. */
     suspend fun forgetGateway(gateway: GatewayUrl) = updateFiles { dao.forgetGateway(gateway.value) }
 
+    /** Drops the [filters]' lists saved from [gateway], whichever profile they are of. */
+    suspend fun forgetLists(gateway: GatewayUrl, filters: Collection<SessionListFilter>) = quietly {
+        dao.clearLists(gateway.value, filters.mapTo(HashSet()) { it.name })
+    }
+
     /** Drops everything saved from [profile] on [gateway]: it was deleted (a bot, with its chats). */
     suspend fun forgetProfile(gateway: GatewayUrl, profile: String) = updateFiles { dao.forgetProfile(gateway.value, profile) }
 

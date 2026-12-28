@@ -23,6 +23,10 @@ import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
+import dev.hermeskotlin.core.sessions.AllProfilesGateway
+import dev.hermeskotlin.core.sessions.AllProfilesPrefs
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
+import dev.hermeskotlin.core.sessions.KnownProfile
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
@@ -99,6 +103,7 @@ class AppViewModelTest {
     private var profileGate: CompletableDeferred<Unit>? = null
     private var lastChatGate: CompletableDeferred<Unit>? = null
     private var pushSeenGate: CompletableDeferred<Unit>? = null
+    private var listPrefsGate: CompletableDeferred<Unit>? = null
     private var gatewaysGate: CompletableDeferred<Unit>? = null
     private var forgetGatewayGate: CompletableDeferred<Unit>? = null
     private val disk = InMemoryKeyValueStore()
@@ -106,6 +111,7 @@ class AppViewModelTest {
         override suspend fun get(key: String): String? {
             if (key.startsWith("chat.last.v1.")) lastChatGate?.await()
             if (key.startsWith("chat.seen.v1.")) pushSeenGate?.await()
+            if (key == "chats.list.prefs.v1") listPrefsGate?.await()
             return disk.get(key)
         }
         override suspend fun put(key: String, value: String) {
@@ -194,10 +200,11 @@ class AppViewModelTest {
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs, listPrefs = listPrefs)
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
+    private val listPrefs = ChatListPrefsStore(store)
 
     @Test
     fun cancelledProfilePersistenceKeepsTheAuthoritativeNotificationOwner() = runTest {
@@ -305,7 +312,13 @@ class AppViewModelTest {
         vm.openInPlace("b2", "Notes, continued", readUpTo = 5.0)
         assertEquals(Triple("b2", "sample_bot", "sample_bot"), open())
         assertEquals(5.0, vm.target().readUpTo)
+        // A new one as well, when it is deleted and none is listed to take its place.
+        vm.newInPlace()
+        assertEquals(Triple(null, "sample_bot", "sample_bot"), open())
         assertEquals("work", vm.chatsProfile.value)
+        vm.openOf(ours)
+        vm.newInPlace()
+        assertEquals(Triple(null, "default", null), open())
     }
 
     @Test
@@ -1053,6 +1066,76 @@ class AppViewModelTest {
     }
 
     @Test
+    fun signingOutForgetsWhichProfilesThatGatewayHad() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val other = SavedGateway("https://other.example.ts.net")
+        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
+        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.gatewayUrl.value to here, other.gatewayUrl.value to here))) }
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val session = lastConnection.session.value
+
+        vm.signOut()
+        vm.awaitSignIn(home)
+
+        assertEquals(mapOf(home.gatewayUrl.value to AllProfilesGateway(on = true), other.gatewayUrl.value to here), listPrefs.read().allProfiles.byGateway)
+        assertEquals(session + 1, lastConnection.session.value)
+    }
+
+    @Test
+    fun howTheChatsAreListedIsKnownBeforeTheFirstScreenShows() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val gate = CompletableDeferred<Unit>()
+        listPrefsGate = gate
+        val vm = viewModel()
+        assertEquals(Route.Loading, vm.route.value)
+
+        gate.complete(Unit)
+        vm.awaitChat(home)
+    }
+
+    @Test
+    fun whoeverSignsInAfterASignInRanOutGetsNothingOfTheListOfAllProfiles() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val other = SavedGateway("https://other.example.ts.net")
+        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
+        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.gatewayUrl.value to here, other.gatewayUrl.value to here))) }
+        val filters = listOf(SessionListFilter.Chats, SessionListFilter.ScheduledRuns)
+        for (gateway in listOf(home, other)) for (filter in filters) cache.saveList(gateway.gatewayUrl, "secret", filter, listOf(SessionSummary("theirs")))
+        val vm = viewModel()
+        vm.awaitChat(home)
+
+        vm.onSessionExpired()
+        vm.awaitSignIn(home)
+        vm.onSignedIn(home)
+        vm.awaitChat(home)
+
+        assertEquals(mapOf(home.gatewayUrl.value to AllProfilesGateway(on = true), other.gatewayUrl.value to here), listPrefs.read().allProfiles.byGateway)
+        for (filter in filters) {
+            assertNull(cache.savedList(home.gatewayUrl, "secret", filter))
+            assertNotNull(cache.savedList(other.gatewayUrl, "secret", filter))
+        }
+    }
+
+    @Test
+    fun signingInOverAnOpenGatewayStartsANewSession() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val session = lastConnection.session.value
+        // Added again by its address, by somebody else perhaps.
+        vm.addGateway()
+        vm.route.first { it is Route.Connect }
+        vm.onSignedIn(home)
+        vm.awaitChat(home)
+        assertEquals(session + 1, lastConnection.session.value)
+    }
+
+    @Test
     fun aCurrentPushLinkOpensOnlyItsNamedBotSession() = runTest {
         gateways.save(home)
         signedIn(home)
@@ -1721,11 +1804,15 @@ class AppViewModelTest {
         vm.awaitChat(tailnet)
         // A bot's other chat, opened from the list while it shows Work.
         vm.openBotSession(Bot(name = "sample_bot"), "b1", "Notes")
+        val all = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("work")))
+        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(tailnet.gatewayUrl.value to all))) }
 
         val moved = vm.awaitChat(wifi).target
 
         assertEquals("b1" to "sample_bot", moved.storedSessionId to moved.profile)
         assertEquals("work", vm.chatsProfile.value)
+        // On all profiles there if it was here.
+        assertEquals(all, listPrefs.read().allProfiles.byGateway[wifi.gatewayUrl.value])
     }
 
     @Test

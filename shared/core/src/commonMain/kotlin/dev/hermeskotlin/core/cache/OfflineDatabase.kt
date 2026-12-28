@@ -135,6 +135,9 @@ interface OfflineDao {
     @Query("DELETE FROM saved_list_row WHERE gateway = :gateway")
     suspend fun clearGatewayLists(gateway: String)
 
+    @Query("DELETE FROM saved_list_row WHERE gateway = :gateway AND filter IN (:filters)")
+    suspend fun clearLists(gateway: String, filters: Set<String>)
+
     @Query("DELETE FROM saved_transcript WHERE gateway = :gateway")
     suspend fun clearGatewayTranscripts(gateway: String)
 

@@ -211,6 +211,7 @@ enum class PreviewScene(val label: String) {
     SidebarHub("The sessions sidebar on the Hub tab"),
     SidebarMultiSelect("The sessions sidebar in multi-select mode"),
     SidebarProfiles("The sidebar's profile menu"),
+    SidebarAllProfiles("The sidebar listing all profiles"),
     SupportCard("The sidebar asking once for a star or a tip"),
     Bots("The bots and rooms"),
     BotSessions("Sessions with a bot"),
@@ -408,6 +409,9 @@ fun HeraldPreview(
                         profiles = ChatSamples.profiles,
                         profileMenuOpen = true,
                     )
+                }
+                PreviewScene.SidebarAllProfiles -> OpenSidebar {
+                    SessionsSidebarSample(emptyList(), selectedId = "s1", profiles = ChatSamples.profiles, all = remember { ChatSamples.allProfiles() })
                 }
                 PreviewScene.AppIcons -> AppIconScreen(onBack = {})
                 PreviewScene.Credits -> CreditsView(onBack = {})
@@ -1098,6 +1102,14 @@ private fun SidebarProfilesPreview() = HeraldPreview(PreviewScene.SidebarProfile
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
 private fun SidebarProfilesLightPreview() = HeraldPreview(PreviewScene.SidebarProfiles, dark = false)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarAllProfilesPreview() = HeraldPreview(PreviewScene.SidebarAllProfiles)
+
+@Preview(widthDp = 412, heightDp = 892)
+@Composable
+private fun SidebarAllProfilesLightPreview() = HeraldPreview(PreviewScene.SidebarAllProfiles, dark = false)
 
 @Preview(widthDp = 412, heightDp = 892)
 @Composable
