@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -59,7 +60,10 @@ class SessionsApiTest {
 
         val page = assertIs<ApiResult.Success<SessionPage>>(api.list(url)).value
 
-        assertEquals("limit=50&offset=0&archived=exclude&order=recent&exclude_sources=acp%2Ccron%2Ckanban%2Coneshot%2Csubagent%2Ctool", query)
+        assertEquals(
+            "limit=50&offset=0&min_messages=1&archived=exclude&order=recent&exclude_sources=${MACHINE_SOURCES.joinToString("%2C")}",
+            query,
+        )
         val row = page.sessions.single()
         assertEquals("fix the build", row.displayTitle)
         assertEquals(1700000100.0, row.activityAt)
@@ -304,8 +308,27 @@ class SessionsApiTest {
     }
 
     @Test
-    fun searchStripsSnippetMarkers() = runTest {
+    fun searchKeepsTheTypedMessageAndHidesTruncatedMainChatContext() = runTest {
+        val header = "[Kyllene Main Chat] Interpret this message in the main conversation. " +
+            "Do not assume it replies to a thread. Previous main-chat exchange (quoted context only): "
+        val full = JsonPrimitive(header + "[]\n\n>>>ok<<<")
+        val cut = JsonPrimitive(header + "[\"User: >>>ok<<<...")
         val api = api {
+            respond(
+                """{"results":[{"id":"a","title":"Bot Chat","snippet":$full},{"id":"b","title":"Bot Chat","snippet":$cut}]}""",
+                HttpStatusCode.OK, json,
+            )
+        }
+
+        val hits = assertIs<ApiResult.Success<List<SessionSummary>>>(api.search(url, "ok")).value
+        assertEquals(listOf("ok", null), hits.map { it.snippet })
+    }
+
+    @Test
+    fun searchStripsSnippetMarkers() = runTest {
+        var query: String? = null
+        val api = api { request ->
+            query = request.url.encodedQuery
             respond(
                 """{"results":[{"session_id":"s2","id":"s2","title":"Deploy","snippet":"run >>>deploy<<< now",
                    "role":"user","last_active":null,"session_started":1.0,"message_count":2}]}""",
@@ -314,6 +337,7 @@ class SessionsApiTest {
         }
 
         val hit = assertIs<ApiResult.Success<List<SessionSummary>>>(api.search(url, "depl")).value.single()
+        assertEquals("q=depl&limit=30", query)
         assertEquals("run deploy now", hit.snippet)
         assertEquals("Deploy", hit.displayTitle)
     }
@@ -398,6 +422,20 @@ class SessionsApiTest {
         assertEquals(0, rows.getValue("s2").messageCount)
         assertNull(rows.getValue("s3").messageCount)
         assertNull(rows.getValue("s4").messageCount)
+    }
+
+    @Test
+    fun emptyUntitledDetectsOnlyUnpinnedZeroMessagePlaceholders() {
+        assertTrue(SessionSummary("orphan", messageCount = 0).isEmptyUntitled)
+        assertTrue(SessionSummary("blank", title = "  ", preview = "\n", messageCount = 0).isEmptyUntitled)
+        assertTrue(SessionSummary("single-lineage", messageCount = 0, lineageIds = listOf("single-lineage")).isEmptyUntitled)
+
+        assertFalse(SessionSummary("non-empty", messageCount = 1).isEmptyUntitled)
+        assertFalse(SessionSummary("missing-count", messageCount = null).isEmptyUntitled)
+        assertFalse(SessionSummary("titled", title = "Plan", messageCount = 0).isEmptyUntitled)
+        assertFalse(SessionSummary("previewed", preview = "Hi", messageCount = 0).isEmptyUntitled)
+        assertFalse(SessionSummary("pinned", pinned = true, messageCount = 0).isEmptyUntitled)
+        assertFalse(SessionSummary("compressed", messageCount = 0, lineageIds = listOf("root", "compressed")).isEmptyUntitled)
     }
 
     @Test

@@ -121,4 +121,9 @@
     <string name="wear_history_page_too_large">Esta página de la conversación es demasiado grande para el reloj.</string>
     <string name="wear_history_transcript_changed">La conversación cambió. Actualízala para volver a leerla.</string>
     <string name="wear_history_rate_limited">Demasiados intentos. Espera un minuto e inténtalo de nuevo.</string>
+    <string name="wear_reply_thread">Hilo</string>
+    <string name="wear_reply_in_thread">Responder en el hilo</string>
+    <string name="wear_view_reply_thread">Ver hilo (%1$d)</string>
+    <string name="wear_reply_send">Enviar</string>
+    <string name="wear_thread_back">Volver al chat</string>
 </resources>

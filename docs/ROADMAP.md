@@ -25,6 +25,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Flatpak release bundles: a tag attaches the stable `app.kyllene.Kyllene` as `kyllene-desktop-<version>_x86_64.flatpak` (it fetches its runtime from Flathub) for a manual install, smoke-tested in its sandbox first; the next release's bundle installs over it
 - [x] Our own signed Flatpak repository on flatpak.kyllene.app: `flatpak install --user https://kyllene.app/kyllene.flatpakref` once, then `flatpak update` and software centres deliver each published release (a Flatpak doesn't update itself); a release bundle installed by hand updates from it too
 - [x] Desktop: a text selection shows over an inline code span in a reply; the span's background is a faint wash of the text color instead of an opaque fill, which hid the selection behind it (#409). Fenced code blocks, and the highlighter that marks what a review comment is about, are unchanged
+- [x] Desktop: a click on a button in the title bar's row (Sessions, Settings, New chat, a page's Back) acts at once; it used to wait until the pointer moved, because the hover before it told Windows the spot was title bar and the press started a window drag (#781)
 - [x] Linux desktop supports Notifications anywhere. Encrypted bot replies, scheduled job runs and test notifications reach the Flatpak while it is running, including while it is in the tray.
 - [x] Flatpak can start in the tray at login when enabled from the tray menu and approved by the desktop background portal.
 - [x] Desktop: each window paints its own background in the app's theme color, so where the picture lags the window (moved to another screen, dragged larger) the gap matches the app instead of showing the system's light grey (#404). In the Flatpak, Skia draws with its software renderer unless `SKIKO_RENDER_API` says otherwise, which stops the tearing on enlarging under XWayland (#405)
@@ -95,6 +96,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Connect to `/api/ws` with subprotocols `hermes-gateway-v1` and `hermes-gateway-ticket.<t>`
 - [x] Newline-delimited JSON-RPC 2.0: requests, responses, notifications
 - [x] Wait for `gateway.ready`, then send `client.capabilities {server_requests: true}`
+- [x] Name the app to the gateway: `client.capabilities` and `session.create` carry `client {name, version?, kind?}` (`kyllene`, `mobile` on Android / `desktop` on the JVM app), so compatible gateways and plugins can identify the connection and the app that created a chat. Older gateways that reject the label get the request again without it
 - [x] Handle server→client requests (`srq-<n>`) and answer them with the matching id (approval, clarify, sudo, secret, `vault.unlock_prompt`, `vault.code`, `vault.save_login`)
 - [x] Methods the app can't show (`preview.*`, `terminal.read`, `window.read`, `tour`) get the `4404` decline when the gateway counts declines (`client.capabilities` → `declines_not_shown`), so Desktop can still answer them and the agent stops waiting once every client declined; never `-32601`, which would settle them for Desktop too
 - [x] `gateway.ping` keepalive every 15 s, 45 s inbound deadline
@@ -211,6 +213,7 @@ uses. The protocol itself is described in [hermes-protocol-research.md](hermes-p
 - [x] Attachments up to 100 MB: a file past 12 MB streams up over `POST /api/files/upload-stream` and is attached by its path (`file.attach`), with how far it has gone under the bubble; the upload is removed once attached, or after a week when the chat uses it in place. A failed upload says what the gateway said
 - [x] Images in history: stored `@image:` refs fetched through `GET /api/media`, `@file:` refs as file cards, the attached-context block hidden
 - [x] Pictures and files the agent delivers (`MEDIA:` paths, Markdown images, `::preview` widget files) shown inline or as cards, fetched through `GET /api/files/download`. On Android an animated GIF plays inline and in the viewer (#475), keeping the file's own loop count on Android 9+
+- [x] Browse the agent’s delivered images and files in a regular chat or Bot Chat under chat options → Files, with earlier messages available on demand. See [chat files](chat-files.md).
 - [x] Links to files on the gateway (`[name](/path)`, `file://`, `/src/App.kt:42`) open full screen: Markdown rendered, JSON indented, CSV/TSV as a table, code with line numbers at the linked line; Save and Share fetch the whole file (`GET /api/fs/read-text`, `GET /api/fs/download`)
 - [x] Full-screen image viewer with pinch-zoom, Save (Pictures / Download `Kyllene`) and Share for pictures and files. Multiple pictures in one reply share an inline preview and a thumbnail strip that also works in the full-screen viewer. On Android, swipe the large picture to switch images in chat or full screen.
 - [x] Chats open as the `desktop` surface (`source` on `session.create` / `session.resume`), so the agent knows Markdown and files render
@@ -378,7 +381,7 @@ Agent tools that run on the phone: a gateway plugin registers them, Kyllene answ
 - [x] App lock (Settings → Privacy): fingerprint, face or screen lock on launch and after a minute away; content hidden in Recents
 - [ ] Tablet and foldable adaptive layout (list and detail side by side)
 - [ ] Home-screen widget and Quick Settings tile
-- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy"; signing out of a gateway forgets its chats
+- [x] Offline cache of sessions and messages: the chat list and the newest rows of the last 50 chats read are kept on the device (Room, rows encrypted with a Keystore-held key) and shown while the gateway can't be reached, marked "Saved copy", and at once on opening a chat until the gateway answers; signing out of a gateway forgets its chats
 - [ ] Send prompts typed offline once the gateway is back (an outbox)
 - [ ] iOS app
 - [ ] Desktop (JVM) app

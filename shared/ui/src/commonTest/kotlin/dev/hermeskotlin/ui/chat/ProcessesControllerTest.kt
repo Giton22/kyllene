@@ -70,4 +70,22 @@ class ProcessesControllerTest {
         controller.kill(chats, process)
         assertTrue(controller.state.value.stopping.isEmpty())
     }
+
+    @Test
+    fun pollingPausesWhileIdleAndResumesOnReturn() = runTest(StandardTestDispatcher()) {
+        val idle = MutableStateFlow(true)
+        val chats = MutableStateFlow<ChatSession?>(chat("a"))
+        val controller = ProcessesController(backgroundScope, idle)
+        controller.start(chats)
+        testScheduler.advanceTimeBy(10_000)
+        runCurrent()
+        // Never polled while idle, so lists stay at initial loading state rather than unavailable.
+        assertFalse(controller.state.value.unavailable)
+        assertFalse(controller.state.value.subagentsUnavailable)
+
+        // Leaving idle triggers an immediate poll.
+        idle.value = false
+        runCurrent()
+        assertTrue(controller.state.value.unavailable && controller.state.value.subagentsUnavailable)
+    }
 }

@@ -562,6 +562,7 @@ private fun CodeBlock(code: String, language: String?, style: TextStyle) {
             )
             CopyPill(code)
         } }
+        if (canPreview(language, shown, LocalStreaming.current)) DiagramPreview(shown, palette == SyntaxColors.Dark)
         val scroll = rememberScrollState()
         Box {
             val sideways = if (wrap) Modifier else Modifier.horizontalScroll(scroll)

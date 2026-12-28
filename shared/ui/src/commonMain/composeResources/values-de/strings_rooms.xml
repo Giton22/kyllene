@@ -103,6 +103,14 @@
     <string name="bots_pin">Oben anheften</string>
     <string name="bots_unhide">Einblenden</string>
     <string name="bots_hide">Ausblenden</string>
+    <string name="bots_browse">Sitzungen durchsuchen</string>
+    <string name="bots_background">Hintergrund</string>
+    <string name="bots_canonical">Bot-Chat</string>
+    <string name="bots_more">Mehr laden</string>
+    <string name="bots_no_sessions">Keine weiteren Sitzungen in dieser Ansicht.</string>
+    <string name="bots_subagent">Unteragent</string>
+    <string name="bots_tool">Werkzeug</string>
+    <string name="bots_oneshot">Einmallauf</string>
     <string name="bots_open_recent">Letzte Sitzung öffnen</string>
     <string name="bots_new_chat_with">Neuer Chat mit %1$s</string>
     <string name="bots_routines">Routinen</string>
