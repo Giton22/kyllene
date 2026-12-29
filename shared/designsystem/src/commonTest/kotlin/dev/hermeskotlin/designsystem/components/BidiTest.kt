@@ -182,14 +182,30 @@ class BidiTest {
 
     @Test
     fun aNumberStaysOneRunAcrossItsThousandsSeparators() {
-        assertEquals("دفعت ${lri}4,000$pdi جنيه", Bidi.isolateLtrRuns("دفعت 4,000 جنيه"))
+        val single = Bidi.isolateLtrRuns("دفعت 4,000 جنيه")
+        assertEquals("دفعت ${lri}4,000$pdi جنيه", single)
+        assertEquals(single, Bidi.isolateLtrRuns(single))
         assertEquals("دفعت ${lri}1,250,000$pdi جنيه", Bidi.isolateLtrRuns("دفعت 1,250,000 جنيه"))
+        assertEquals("دفعت ${lri}1,234.56$pdi جنيه", Bidi.isolateLtrRuns("دفعت 1,234.56 جنيه"))
+    }
+
+    @Test
+    fun aNumberAtTheStartOfALineStaysOneRun() {
+        val start = Bidi.isolateLtrRuns("4,000 جنيه")
+        assertEquals("${lri}4,000$pdi جنيه", start)
+        assertEquals(start, Bidi.isolateLtrRuns(start))
+        assertEquals("${lri}1,250,000$pdi جنيه", Bidi.isolateLtrRuns("1,250,000 جنيه"))
+        assertEquals("  ${lri}4,000$pdi جنيه", Bidi.isolateLtrRuns("  4,000 جنيه"))
+        assertEquals("السعر:\n${lri}4,000$pdi جنيه", Bidi.isolateLtrRuns("السعر:\n4,000 جنيه"))
+        assertEquals("${lri}409 MB$pdi مكتوبة صراحةً", Bidi.isolateLtrRuns("409 MB مكتوبة صراحةً"))
     }
 
     @Test
     fun aCommaAfterANumberIsStillPunctuation() {
         val input = "دفعت 4,000, ثم 5"
         assertEquals("دفعت ${lri}4,000$pdi, ثم ${lri}5$pdi", Bidi.isolateLtrRuns(input))
+        assertEquals("دفعت ${lri}4,000$pdi,", Bidi.isolateLtrRuns("دفعت 4,000,"))
+        assertEquals("دفعت ${lri}4$pdi,,${lri}000$pdi جنيه", Bidi.isolateLtrRuns("دفعت 4,,000 جنيه"))
     }
 
     @Test

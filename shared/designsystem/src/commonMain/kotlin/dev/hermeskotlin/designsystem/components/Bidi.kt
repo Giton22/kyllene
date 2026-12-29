@@ -152,15 +152,10 @@ internal object Bidi {
             when {
                 // A list marker starts the line: `1.`, `1)` or `12.`. CommonMark only reads an ordered
                 // list when the digits are the first thing on the line, so this must be copied untouched.
-                (c in '0'..'9' || c == '-' || c == '*' || c == '+') && startOfLine(line, i) -> {
+                (c in '0'..'9' || c == '-' || c == '*' || c == '+') && startOfLine(line, i) && listMarkerEnd(line, i) > i -> {
                     val markerEnd = listMarkerEnd(line, i)
-                    if (markerEnd > i) {
-                        out.append(line, i, markerEnd)
-                        i = markerEnd
-                    } else {
-                        out.append(c)
-                        i++
-                    }
+                    out.append(line, i, markerEnd)
+                    i = markerEnd
                 }
                 // A code span: isolateInlineCode has already wrapped its content; copy it as it is.
                 c == '`' -> i = copyCodeSpan(line, i, out)
