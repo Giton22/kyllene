@@ -93,6 +93,8 @@ class SessionsViewModelTest {
         listFails: () -> Boolean = { false },
         /** The profiles can't be read while this says so. */
         profilesFail: () -> Boolean = { false },
+        /** The profile the gateway runs as. */
+        launch: () -> String = { "default" },
         /** Whether [socket] connects at once; when not, the test starts it through [onConnection]. */
         connectNow: Boolean = true,
         onConnection: (GatewayConnection) -> Unit = {},
@@ -153,7 +155,7 @@ class SessionsViewModelTest {
                 request.url.encodedPath == "/api/auth/ws-ticket" -> respond("""{"ticket":"T","ttl_seconds":30}""", HttpStatusCode.OK, json)
                 request.url.encodedPath.startsWith("/api/profiles") ->
                     if (profilesFail()) respond("", HttpStatusCode.ServiceUnavailable)
-                    else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"default"}""", HttpStatusCode.OK, json)
+                    else respond("""{"profiles":[{"name":"default","is_default":true}],"current":"${launch()}"}""", HttpStatusCode.OK, json)
                 // A gateway without snapshots, so writes go without an identity (SessionsApiTest covers that).
                 request.url.encodedPath.endsWith("/mutation-snapshot") -> respond("""{"detail":"Not Found"}""", HttpStatusCode.NotFound, json)
                 request.url.encodedPath == "/api/files" -> {
@@ -381,6 +383,21 @@ class SessionsViewModelTest {
         connection!!.start(gateway.gatewayUrl)
 
         assertEquals("default", vm.roster.first { it != null }?.launch)
+    }
+
+    @Test
+    fun whoTheGatewayRunsAsIsAskedAgainOnceItConnects() = runTest(dispatcher) {
+        var runsAs = "default"
+        var connection: GatewayConnection? = null
+        val vm = viewModel(socket = LiveGateway(emptyMap()), launch = { runsAs }, connectNow = false, onConnection = { connection = it })
+        vm.bind(gateway)
+        assertEquals("default", vm.roster.first { it != null }?.launch)
+
+        // Out of reach because it was started again, as another profile.
+        runsAs = "research"
+        connection!!.start(gateway.gatewayUrl)
+
+        assertEquals("research", vm.roster.first { it?.launch != "default" }?.launch)
     }
 
     @Test
@@ -1639,6 +1656,19 @@ class SessionsViewModelTest {
         assertEquals(null, RowStatus(unread = true, running = true).readMark(open = false))
         assertEquals(null, null.readMark(open = true))
         assertEquals(false, RowStatus(unread = true).readMark(open = true))
+    }
+
+    @Test
+    fun theOpenChatIsNoneOfAnotherProfilesListWhateverItsId() {
+        assertEquals("same", openIdIn(profile = "research", openId = "same", openProfile = "research", launch = "default"))
+        assertNull(openIdIn(profile = "research", openId = "same", openProfile = "work", launch = "default"))
+        // The launch profile goes by its name or by none.
+        assertEquals("same", openIdIn(profile = null, openId = "same", openProfile = "default", launch = "default"))
+        assertNull(openIdIn(profile = null, openId = "same", openProfile = "work", launch = "default"))
+        assertNull(openIdIn(profile = "research", openId = "same", openProfile = null, launch = "default"))
+        // A gateway that doesn't say which that is.
+        assertEquals("same", openIdIn(profile = null, openId = "same", openProfile = null, launch = null))
+        assertNull(openIdIn(profile = null, openId = "same", openProfile = "work", launch = null))
     }
 
     @Test

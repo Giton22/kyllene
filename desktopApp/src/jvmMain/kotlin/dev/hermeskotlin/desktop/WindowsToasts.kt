@@ -4,6 +4,7 @@ import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.ApprovalChoice
+import dev.hermeskotlin.core.chat.ChatOrigin
 import dev.hermeskotlin.core.chat.InputRequest
 import java.awt.Image
 import java.awt.image.BufferedImage
@@ -13,15 +14,21 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 
-/** An approval a notification's button answers: [request] in the chat [sessionId]. */
-internal data class NoticeAnswer(val sessionId: String?, val request: InputRequest.Approval, val choice: ApprovalChoice)
+/** An approval a notification's button answers: [request] in the chat [sessionId], [origin] saying whose that is. */
+internal data class NoticeAnswer(
+    val sessionId: String?,
+    val request: InputRequest.Approval,
+    val choice: ApprovalChoice,
+    val origin: ChatOrigin? = null,
+)
 
 /**
  * Windows' own notifications for an installed Herald: they stay in the Action Center, name Herald with its icon, and
  * carry buttons, which the tray's balloons can't. A click opens a `herald://` link, which Windows hands to Herald
  * (registered here for the user, as the installer can't), and a running Herald takes over from the launch it starts.
  *
- * - The notification itself opens its chat: `herald://session/<id>`.
+ * - The notification itself opens its chat: `herald://session/<id>?notice=<token>`. The token stands for whose chat that
+ *   is, for as long as this Herald runs; without one it opens in the profile in use, as any other link does.
  * - An approval's Approve and Deny buttons answer it: `herald://answer/<token>`. The token is random and known only
  *   to this run of Herald, so no web page can approve a command by guessing a link.
  */
@@ -32,6 +39,7 @@ internal object WindowsToasts {
     val available: Boolean = launcher != null && System.getProperty("os.name").orEmpty().startsWith("Windows")
 
     private val answers = ConcurrentHashMap<String, NoticeAnswer>()
+    private val origins = ConcurrentHashMap<String, ChatOrigin>()
     private val random = SecureRandom()
 
     /**
@@ -64,14 +72,14 @@ internal object WindowsToasts {
      */
     fun show(notice: DesktopNotice, approveLabel: String, denyLabel: String): Boolean {
         if (!available) return false
-        val open = notice.sessionId?.let { "${AppLink.DESKTOP_SCHEME}://session/${encode(it)}" } ?: "${AppLink.DESKTOP_SCHEME}://show"
+        val open = openLink(notice.sessionId, notice.chat)
         val approval = notice.request as? InputRequest.Approval
         val buttons = if (approval == null) {
             ""
         } else {
             "<actions>" +
-                button(approveLabel, answerLink(NoticeAnswer(notice.sessionId, approval, ApprovalChoice.Once))) +
-                button(denyLabel, answerLink(NoticeAnswer(notice.sessionId, approval, ApprovalChoice.Deny))) +
+                button(approveLabel, answerLink(NoticeAnswer(notice.sessionId, approval, ApprovalChoice.Once, notice.chat))) +
+                button(denyLabel, answerLink(NoticeAnswer(notice.sessionId, approval, ApprovalChoice.Deny, notice.chat))) +
                 "</actions>"
         }
         val xml = "<toast activationType=\"protocol\" launch=\"${attr(open)}\">" +
@@ -104,11 +112,21 @@ internal object WindowsToasts {
         }
     }
 
-    private fun answerLink(answer: NoticeAnswer): String {
-        val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
-        answers[token] = answer
-        return "${AppLink.DESKTOP_SCHEME}://answer/$token"
+    private fun answerLink(answer: NoticeAnswer): String =
+        "${AppLink.DESKTOP_SCHEME}://answer/${token().also { answers[it] = answer }}"
+
+    /** What a click on a notification opens: the chat [sessionId], [origin] saying whose that is, or just Herald. */
+    internal fun openLink(sessionId: String?, origin: ChatOrigin?): String {
+        if (sessionId == null) return "${AppLink.DESKTOP_SCHEME}://show"
+        // The notifications of one chat share a token, so there are no more of these than chats.
+        val token = origin?.let { origins.entries.firstOrNull { (_, of) -> of == it }?.key ?: token().also { new -> origins[new] = it } }
+        return "${AppLink.DESKTOP_SCHEME}://session/${encode(sessionId)}" + token?.let { "?notice=$it" }.orEmpty()
     }
+
+    /** Whose chat a notification's [link] opens; null when this run of Herald didn't post it, or didn't know. */
+    fun origin(link: String): ChatOrigin? = origins[link.substringAfter("?notice=", "")]
+
+    private fun token() = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
     private fun button(label: String, link: String) =
         "<action content=\"${attr(label)}\" activationType=\"protocol\" arguments=\"${attr(link)}\"/>"

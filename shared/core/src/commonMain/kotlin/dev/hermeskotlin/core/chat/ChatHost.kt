@@ -30,6 +30,13 @@ data class StoredChat(val gateway: GatewayUrl, val profile: String?, val id: Str
         gateway == other.gateway && id == other.id && (profile ?: launch) == (other.profile ?: launch)
 }
 
+/**
+ * Whose chat something outside the app's screens is about. [chat] has its profile by name, the launch profile too once
+ * that is known: the gateway may run as another one by the time it's opened. With [launch] it is the launch profile's,
+ * what this device keeps of it goes by no name ([ChatSession.keptIn]).
+ */
+data class ChatOrigin(val chat: StoredChat, val launch: Boolean = false)
+
 /** [chat] was given a new [title] from the list; [launch] is the gateway's launch profile, when known. */
 data class Retitled(val chat: StoredChat, val title: String?, val launch: String?)
 

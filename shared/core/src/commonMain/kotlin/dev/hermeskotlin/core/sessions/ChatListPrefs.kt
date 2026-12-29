@@ -46,7 +46,10 @@ data class AllProfilesPrefs(
  * It stays that one, or a gateway started again as another profile would hand that one the drafts of this.
  */
 @Serializable
-data class AllProfilesGateway(val on: Boolean = false, val profiles: List<KnownProfile> = emptyList(), val launch: String? = null)
+data class AllProfilesGateway(val on: Boolean = false, val profiles: List<KnownProfile> = emptyList(), val launch: String? = null) {
+    /** With one profile there is nothing to put together, nor a menu to switch it off in. */
+    val showing: Boolean get() = on && profiles.size > 1
+}
 
 /** A profile as last read. [hidden]: the user keeps it out of sight, on the Bots tab and in Desktop too. */
 @Serializable

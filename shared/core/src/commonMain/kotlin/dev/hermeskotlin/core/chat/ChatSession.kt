@@ -121,6 +121,18 @@ class ChatSession(
      */
     val keptIn: String? = profile,
 ) {
+    /** The profile the gateway said the chat is of, the launch profile by its name too, as it was last opened there. */
+    @kotlin.concurrent.Volatile private var saidProfile: String? = null
+
+    /**
+     * Whose chat it is, stored as [id], for what tells about it outside the chat. One opened without naming a [profile] has
+     * the name that the gateway said. On a new connection that waits for the gateway to say it again: it may run as another.
+     */
+    fun originOf(id: String): ChatOrigin {
+        val said = saidProfile.takeIf { connectedClient().let { it == null || it === attachedClient } }
+        return ChatOrigin(StoredChat(gateway, profile ?: said, id), launch = keptIn == null)
+    }
+
     /** Consumed once an idle resume or any turn lifecycle event supersedes the stashed start time. */
     @kotlin.concurrent.Volatile private var stashedTurnStartedAtMillis: Long? = initialTurnStartedAtMillis
 
@@ -4657,6 +4669,7 @@ class ChatSession(
             else client.request("session.resume", params)
         val result = response as? JsonObject ?: error("Empty session.resume reply")
         val runtimeId = result.string("session_id") ?: error("session.resume returned no session_id")
+        saidProfile = result.profileName()
         val running = result.boolean("running") == true
         val inflight = result["inflight"] as? JsonObject
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
@@ -4991,6 +5004,7 @@ class ChatSession(
             },
         ) as? JsonObject ?: error("Empty session.create reply")
         val runtimeId = result.string("session_id") ?: error("session.create returned no session_id")
+        saidProfile = result.profileName()
         executionGeneration = result.long("execution_generation")
         revision = result.long("revision")
         // The session authority stores every new chat's row on create, so a send after a lost link resumes it.

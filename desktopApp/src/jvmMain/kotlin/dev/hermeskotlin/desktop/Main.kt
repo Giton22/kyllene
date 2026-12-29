@@ -353,12 +353,12 @@ fun main(args: Array<String>) {
                     return
                 }
                 show()
-                answer.sessionId?.let { links.open(it, title = null) }
+                answer.sessionId?.let { links.open(it, title = null, answer.origin) }
                 return
             }
             if (handleQuickEntryLink(link) { quickOpen = true; quickRaise++ }) return
             show()
-            AppLink.parse(link)?.let(links::follow)
+            AppLink.parse(link)?.let { links.follow(it, WindowsToasts.origin(link)) }
         }
 
         LaunchedEffect(Unit) {
@@ -458,7 +458,7 @@ fun main(args: Array<String>) {
                 // main window mustn't then come forward over.
                 val linuxOwner = lastLinuxOwner?.takeIf { linuxNotices != null && it.current() }
                 if (linuxOwner != null) linuxOwner.open() else show()
-                if (linuxNotices == null) lastNotice?.sessionId?.let { links.open(it, lastNotice?.chatTitle) }
+                if (linuxNotices == null) lastNotice?.let { notice -> notice.sessionId?.let { links.open(it, notice.chatTitle, notice.chat) } }
                 lastNotice = null
                 lastLinuxOwner = null
             },

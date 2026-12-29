@@ -427,6 +427,10 @@ fun SessionsSidebar(
     val connection by viewModel.connectionState.collectAsStateWithLifecycle()
     val user by viewModel.user.collectAsStateWithLifecycle()
     val roster by viewModel.roster.collectAsStateWithLifecycle()
+    val launch = roster?.takeIf { it.launchKnown }?.launch ?: allState.launch
+    // The open chat as the list of one profile has it.
+    val listSelectedId = openIdIn(profile, selectedId, openProfile, launch)
+    val listOpenId = openIdIn(profile, openSessionId, openProfile, launch)
     LaunchedEffect(gateway, botsState.gateway, botsState.all) { all.setProfiles(botsState) }
     // A profile hidden in Desktop meanwhile leaves the list of all profiles, and one made there joins it. Reading the bots
     // also has the gateway say when their chats change, which it has to be asked for on each connection.
@@ -708,11 +712,10 @@ fun SessionsSidebar(
         // Opening a window preserves the unread boundary too.
         val readUpTo = viewModel.readUpTo(s)
         val popped = shortcutBus.fire(Shortcut.PopOut(ChatTarget(gateway, s.id, s.displayTitle, profile = profile, readUpTo = readUpTo)))
-        if (!popped) openHere(s) else if (s.id == selectedId) onNewChat(null)
+        if (!popped) openHere(s) else if (s.id == listSelectedId) onNewChat(null)
     }
     // A chat a window of its own shows comes forward there, so no chat runs in two windows at once.
     val windows by chatHost.windows.collectAsStateWithLifecycle()
-    val launch = roster?.takeIf { it.launchKnown }?.launch ?: allState.launch
     val inWindow: (String?, String) -> Boolean = { owner, id ->
         val chat = StoredChat(gateway.gatewayUrl, owner, id)
         windows.any { it.isSame(chat, launch) }
@@ -722,7 +725,7 @@ fun SessionsSidebar(
     val open: (SessionSummary) -> Unit = { s -> if (s.id in windowed) popOut(s) else openHere(s) }
     // A chat open here (even under a page) or in a window of its own is being read, so it can't be marked unread.
     val readMarkOf: (SessionSummary) -> Boolean? = { s ->
-        statuses[s.id].readMark(open = s.id in chatsBeingRead(openSessionId, windowed))
+        statuses[s.id].readMark(open = s.id in chatsBeingRead(listOpenId, windowed))
     }
     val click: (SessionSummary) -> Unit = click@{ s ->
         if (!isDesktop) return@click open(s)
@@ -794,7 +797,7 @@ fun SessionsSidebar(
         priority,
         effectiveThreadsCollapsed,
         effectivePinnedCollapsed,
-        selectedId,
+        listSelectedId,
         statuses,
         drafts,
         recentPinned,
@@ -807,8 +810,8 @@ fun SessionsSidebar(
             sortChats(shownThreads.map { it.session.copy(title = it.thread.name) } + recentChats, state.sort, state.pinsFirst)
         } else {
             priority +
-                visibleThreads(shownThreads, effectiveThreadsCollapsed, selectedId, statuses, drafts).map { it.session } +
-                visiblePinned(recentPinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) +
+                visibleThreads(shownThreads, effectiveThreadsCollapsed, listSelectedId, statuses, drafts).map { it.session } +
+                visiblePinned(recentPinned, effectivePinnedCollapsed, listSelectedId, statuses, drafts, selection.ids) +
                 groupByDateBucket(recentUnpinned, recentNow).flatMap { it.second }
         }
     }
@@ -875,7 +878,7 @@ fun SessionsSidebar(
                 }
             } else {
                 listed.isNotEmpty().also {
-                    if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == openSessionId }, listed.size, forward = shortcut == Shortcut.NextChat)])
+                    if (it) openShortcutChat(listed[stepChat(listed.indexOfFirst { s -> s.id == listOpenId }, listed.size, forward = shortcut == Shortcut.NextChat)])
                 }
             }
             is Shortcut.OpenChatAt -> modals.any || if (allShown) {
@@ -974,7 +977,7 @@ fun SessionsSidebar(
             visibleRecent.filterNot { it.id in threadBySessionId }
         } else {
             val (pinned, rest) = recentChats.partition { it.pinned }
-            visiblePinned(pinned, effectivePinnedCollapsed, selectedId, statuses, drafts, selection.ids) + rest
+            visiblePinned(pinned, effectivePinnedCollapsed, listSelectedId, statuses, drafts, selection.ids) + rest
         }
         else -> archivedShown
     }
@@ -1309,7 +1312,7 @@ fun SessionsSidebar(
                     // the keyboard as often as not) never shows a blank list. A phone keeps the field alone.
                     searchOpen && searchResults == null && !isDesktop -> Unit
                     searchOpen && searchResults == null -> SessionList(
-                        sections.others, selectedId, click, rowActions,
+                        sections.others, listSelectedId, click, rowActions,
                         menu = rowMenu,
                         swipeRight = pinSwipe,
                         swipeLeft = archiveSwipe,
@@ -1328,7 +1331,7 @@ fun SessionsSidebar(
                             stringResource(Res.string.sessions_no_matches_detail),
                         )
                         else -> SessionList(
-                            searchResults, selectedId, click, rowActions,
+                            searchResults, listSelectedId, click, rowActions,
                             menu = rowMenu,
                             swipeRight = pinSwipe,
                             swipeLeft = archiveSwipe,
@@ -1344,7 +1347,7 @@ fun SessionsSidebar(
                     }
                     state.filter == SessionListFilter.Recent -> SessionList(
                         sessions = if (ordered) visibleRecent else recentChats,
-                        selectedId = selectedId,
+                        selectedId = listSelectedId,
                         onOpen = click,
                         onActions = rowActions,
                         menu = rowMenu,
@@ -1449,7 +1452,7 @@ fun SessionsSidebar(
                     )
                     else -> SessionList(
                         sessions = archivedShown,
-                        selectedId = selectedId,
+                        selectedId = listSelectedId,
                         onOpen = open,
                         onActions = rowActions,
                         menu = rowMenu,
@@ -1670,7 +1673,7 @@ fun SessionsSidebar(
             // Before the delete, which takes the row out of the list at once.
             val next = shownChats.after(it)
             viewModel.delete(it)
-            onDeleted(it, next)
+            if (it.id == listOpenId) onDeleted(it, next)
         },
     )
     DeleteManyDialog(
@@ -1678,8 +1681,8 @@ fun SessionsSidebar(
         onDismiss = { deleteManyTarget = emptyList() },
         onDelete = { targets ->
             val ids = targets.mapTo(HashSet()) { it.id }
-            val openDeleted = selectedId?.let { id -> targets.firstOrNull { it.isChat(id) } }
-            val next = openDeleted?.let { shownChats.afterAll(ids, selectedId) }
+            val openDeleted = listSelectedId?.let { id -> targets.firstOrNull { it.isChat(id) } }
+            val next = openDeleted?.let { shownChats.afterAll(ids, listSelectedId) }
             viewModel.deleteMany(targets)
             selection = selection.clear()
             if (openDeleted != null) onDeleted(openDeleted, next)
@@ -2373,6 +2376,14 @@ private fun SearchHeader(query: TextFieldState, focusAsks: Int, list: ListFocus,
         IconButton(Lucide.X, contentDescription = stringResource(Res.string.sessions_close_search), onClick = onClose, tint = Theme[colors][text])
     }
 }
+
+/**
+ * [openId], the open chat's, as the list of [profile]'s chats has it. A bot or a tapped notification opens a chat of
+ * another profile ([openProfile]) and leaves the list alone, which can have another chat of that id: then it's null.
+ * A profile that is null is the gateway's launch profile, [launch] when that is known.
+ */
+internal fun openIdIn(profile: String?, openId: String?, openProfile: String?, launch: String?): String? =
+    openId.takeIf { (openProfile ?: launch) == (profile ?: launch) }
 
 /**
  * The chats as the sidebar lists them, top to bottom, for the chat options menu: deleting the open chat there

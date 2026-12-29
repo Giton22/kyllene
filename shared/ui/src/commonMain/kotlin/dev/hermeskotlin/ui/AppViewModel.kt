@@ -15,6 +15,7 @@ import dev.hermeskotlin.ui.chat.BotIdentity
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatLinks
+import dev.hermeskotlin.core.chat.ChatOrigin
 import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.LastChat
@@ -293,7 +294,7 @@ class AppViewModel(
                         openDefaultCall()
                         return@collect
                     }
-                    val open = (_route.value as? Route.Chat)?.target?.storedSessionId
+                    val open = openTarget()
                     val bot = link.bot
                     val stored = link.storedSessionId
                     when {
@@ -302,15 +303,44 @@ class AppViewModel(
                             if (link.current()) openBotLink(bot, link.title, stored, link.draft, readUpTo)
                         }
                         stored == null -> if (link.chooseTarget) _sharePicker.value = link.draft else newChat(link.draft)
-                        open != stored -> openSession(stored, link.title ?: getString(Res.string.app_chat_fallback_title), lastLook(stored, currentProfile()))
-                        // Usually the notification is for the chat left open: the reply came in while away.
-                        // It stays open, with the line placed from the last look.
-                        else -> (_route.value as? Route.Chat)?.let { route ->
-                            val readUpTo = lastLook(stored, route.target.keptIn)
-                            _route.value = Route.Chat(route.target.copy(readUpTo = readUpTo))
-                        }
+                        open != null -> openNamed(stored, link.title, link.origin, open)
                     }
                 }
+        }
+    }
+
+    /**
+     * Opens the chat [id] that a notification or a link names, [open] being the one on screen: in the profile it is of when
+     * [origin] says that, else in the one in use. The sidebar goes on listing what it lists.
+     */
+    private suspend fun openNamed(id: String, title: String?, origin: ChatOrigin?, open: ChatTarget) {
+        val gateway = open.gateway
+        // Another gateway's chat may have the id of one here. The same machine's other address has the same chats.
+        if (origin != null && origin.chat.gateway != gateway.gatewayUrl &&
+            gateways.all().sameMachine(gateway.url).none { it.gatewayUrl == origin.chat.gateway }
+        ) return
+        val profile = if (origin != null) origin.chat.profile else currentProfile()
+        // The one on screen may go by no name, the launch profile's. Then the gateway said whose it is as it opened, which
+        // holds while it's connected: it may come back as another one.
+        val shown = host.session.value?.takeIf {
+            connection.state.value is ConnectionState.Connected && it.profile == open.profile && it.state.value.storedSessionId == id
+        }?.originOf(id)?.chat?.profile ?: open.profile
+        if (id == open.storedSessionId && (origin == null || profile == open.profile || profile == shown)) {
+            // Usually the notification is for the chat left open: the reply came in while away.
+            // It stays open, with the line placed from the last look.
+            val readUpTo = lastLook(id, open.keptIn)
+            _route.update { now -> if (now == Route.Chat(open)) Route.Chat(open.copy(readUpTo = readUpTo)) else now }
+            return
+        }
+        val list = listPrefs?.read()?.allProfiles?.byGateway?.get(gateway.gatewayUrl.value)
+        val launch = profile != null && origin != null && (list?.launch?.let { it == profile } ?: origin.launch)
+        val chat = ChatTarget(gateway, id, title ?: getString(Res.string.app_chat_fallback_title), profile = profile, launchByName = launch)
+        val target = chat.copy(readUpTo = lastLook(id, chat.keptIn))
+        when {
+            // As when it's opened in the list of all profiles: the next new chat is in its profile too.
+            origin != null && list?.showing == true -> openOf(target)
+            // The list of one profile stays at that one, as it does when a bot's chat is opened.
+            signedInGateway()?.url == gateway.url -> _route.value = Route.Chat(target)
         }
     }
 

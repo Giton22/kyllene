@@ -138,6 +138,7 @@ import dev.hermeskotlin.ui.sessions.SessionsBadge
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
 import dev.hermeskotlin.ui.sessions.rememberMenuList
 import dev.hermeskotlin.ui.sessions.rememberUndoList
+import dev.hermeskotlin.ui.sessions.openIdIn
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -742,6 +743,7 @@ private fun Home(
     // redraw the chat.
     val launchProfile = profileRoster?.takeIf { it.launchKnown }?.launch
     val speaker = replySpeaker(faces, route.target.bot?.name, route.target.profile, launchProfile)
+    val listedOpenId = openIdIn(chatsProfile, openSessionId, route.target.profile, launchProfile)
     // Chats in windows of their own name their bots from this roster too.
     val speakerSource = koinInject<ReplySpeakerSource>()
     SideEffect {
@@ -913,7 +915,7 @@ private fun Home(
                 undoToast = drawerOver,
                 docked = sidebar.docked,
                 onOpenSession = { session, readUpTo ->
-                    if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
+                    if (session.id != listedOpenId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
                 },
                 onOpenOf = { target ->
@@ -1098,7 +1100,7 @@ private fun Home(
                 openChat = { session ->
                     // The sidebar opens it as a click does (marked read, or brought forward in its own window);
                     // with no sidebar to take it, it opens here.
-                    if (session.id != openSessionId && !shortcutBus.fire(Shortcut.OpenListed(session.id))) {
+                    if (session.id != listedOpenId && !shortcutBus.fire(Shortcut.OpenListed(session.id))) {
                         app.openSession(session.id, session.displayTitle)
                     }
                     closeDrawerToChat()

@@ -70,6 +70,10 @@ class BotNotifier(
     private val pictures = mutableMapOf<String, ByteArray>()
     private var pictureGateway: GatewayUrl? = null
     private var roster: List<Bot> = emptyList()
+    private val _profiles = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The names of the gateway's profiles, as the last roster read knew them. */
+    internal val profiles = _profiles.asStateFlow()
     private var liveUpdateAppearance = emptyMap<String, LiveUpdateAppearance>()
     private val _liveUpdateAppearanceRevision = MutableStateFlow(0L)
     internal val liveUpdateAppearanceRevision = _liveUpdateAppearanceRevision.asStateFlow()
@@ -95,6 +99,7 @@ class BotNotifier(
 
     private fun updateRoster(bots: List<Bot>) {
         roster = bots
+        _profiles.value = bots.mapTo(HashSet()) { it.name }
         // Roster order and message activity can change without changing any Live Update portrait.
         val appearance = buildMap {
             for (bot in bots) {

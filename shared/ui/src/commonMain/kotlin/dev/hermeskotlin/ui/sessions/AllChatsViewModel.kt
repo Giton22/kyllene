@@ -144,8 +144,9 @@ class AllChatsViewModel(
         /** What was saved of these has been read. */
         val restored: Boolean = false,
     ) {
-        /** With one profile there is nothing to put together, nor a menu to switch it off in. */
-        val showing: Boolean get() = on && profiles.size > 1
+        /** What is saved of the gateway. */
+        val here: AllProfilesGateway get() = AllProfilesGateway(on, profiles, launch)
+        val showing: Boolean get() = here.showing
     }
 
     private data class PartKey(val gateway: SavedGateway, val profile: KnownProfile, val filter: SessionListFilter)
@@ -422,7 +423,7 @@ class AllChatsViewModel(
                         sort = now.sort.name,
                         runs = now.runs.mapTo(LinkedHashSet()) { it.name },
                         byGateway = saved.allProfiles.byGateway +
-                            (gateway.gatewayUrl.value to AllProfilesGateway(on = now.on, profiles = now.profiles, launch = now.launch)),
+                            (gateway.gatewayUrl.value to now.here),
                     ),
                 )
             }

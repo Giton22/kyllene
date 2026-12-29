@@ -1615,7 +1615,8 @@ class SessionsViewModel(
                 if (part != null) return@collect
                 if (gateway != null) launch { threadsRepo.refresh(force = true) }
                 // Profiles asked for while the gateway was out of reach never came: the chat's bot is named from them.
-                if (gateway != null && _roster.value == null) refreshProfiles()
+                // It may have been started again since, and run as another one than before.
+                if (gateway != null) refreshProfiles()
             }
         }
         viewModelScope.launch {

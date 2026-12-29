@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.concurrent.Volatile
 
 /**
  * A chat this phone watches without having it open: what it's called, and the requests it waits on.
@@ -52,6 +53,8 @@ data class WatchedChat(
     val launchScope: Boolean = false,
     /** What started the chat, as the active list says ([LiveSession.source]). */
     val source: String? = null,
+    /** The name of the profile it is of, the launch profile's too, as the gateway says it for this chat. Null until it did. */
+    internal val owner: String? = null,
 ) {
     /**
      * A scheduled job's run. Its result goes where the job delivers it (the Inbox, a chat), so its turn ending
@@ -91,11 +94,16 @@ class SessionWatcher(
     scope: CoroutineScope,
     private val maxWatched: Int = MAX_WATCHED,
     private val clock: () -> Long = { getTimeMillis() },
+    /** The profile a gateway runs as, by its name; null when it doesn't say. */
+    private val launchProfile: suspend (GatewayUrl) -> String? = { null },
 ) {
     private val _chats = MutableStateFlow<Map<String, WatchedChat>>(emptyMap())
 
     /** The watched chats by stored session id. */
     val chats: StateFlow<Map<String, WatchedChat>> = _chats.asStateFlow()
+
+    /** The profile an older gateway last said it runs as: its list of what runs doesn't tell that one's chats from the others'. */
+    @Volatile private var launchedAs: Pair<GatewayUrl, String>? = null
 
     private val _turnEnds = MutableSharedFlow<WatchedTurnEnd>(extraBufferCapacity = 16)
     val turnEnds: SharedFlow<WatchedTurnEnd> = _turnEnds.asSharedFlow()
@@ -148,6 +156,22 @@ class SessionWatcher(
                 shown = now
             }
         }
+    }
+
+    /**
+     * Whose chat [id] is: the open one, a watched one, or the one that [row] lists as live, attached or not. Null when that
+     * isn't known.
+     */
+    fun origin(id: String, row: LiveSession? = null): ChatOrigin? {
+        host.session.value?.takeIf { it.state.value.storedSessionId == id }?.let { return it.originOf(id) }
+        // Another profile's chat of this id may be the watched one.
+        val chat = _chats.value[id]?.takeIf { row == null || it.profile == row.profile && (it.launchScope || it.runtimeId == row.runtimeId) }
+        val socket = connection.state.value as? ConnectionState.Connected
+        val gateway = chat?.gateway ?: socket?.gateway?.takeIf { row != null } ?: return null
+        val name = chat?.profile ?: chat?.owner ?: row?.profile ?: row?.owner
+        val launch = chat?.launchScope ?: (name == null && socket?.client?.sessionAuthority == true)
+        if (name == null && !launch) return null
+        return ChatOrigin(StoredChat(gateway, name, id), launch = launch || launchedAs == gateway to name)
     }
 
     /** The watched chat waiting on [requestId], with the request. */
@@ -215,6 +239,9 @@ class SessionWatcher(
         val (client, _, gateway) = socket
         launch { client.serverRequests.collect(::onRequest) }
         launch { client.events.collect(::onEvent) }
+        if (!client.sessionAuthority) launch { launchProfile(gateway)?.let { launchedAs = gateway to it } }
+        // The session authority's runtime ids outlast it, so by one of before the launch profile may have been another.
+        else _chats.update { all -> all.mapValues { (_, chat) -> chat.copy(owner = null) } }
         // Stored ids attached (or being attached) on this socket. Only this collector touches it.
         val attached = mutableSetOf<String>()
         combine(active.live, following) { live, on -> live to on }.collect { (live, on) ->
@@ -265,7 +292,8 @@ class SessionWatcher(
         // earlier socket keeps its requests until the reply says which still wait.
         _chats.update { all ->
             val previous = all[storedId]?.takeIf { it.gateway == gateway }
-            val profile = row.profile ?: previous?.takeIf { it.runtimeId == row.runtimeId }?.profile
+            val same = previous?.takeIf { it.runtimeId == row.runtimeId }
+            val profile = row.profile ?: same?.profile
             val chat = (previous ?: WatchedChat(storedId, row.runtimeId, row.title)).copy(
                 runtimeId = row.runtimeId,
                 title = row.title.ifBlank { previous?.title.orEmpty() },
@@ -274,6 +302,7 @@ class SessionWatcher(
                 source = row.source ?: previous?.source,
                 // The legacy active list includes every profile and does not identify each row's owner.
                 launchScope = client.sessionAuthority && profile == null,
+                owner = same?.owner ?: row.owner,
             )
             all + (storedId to chat)
         }
@@ -313,7 +342,10 @@ class SessionWatcher(
             // new; one from an earlier socket that the reply leaves out was answered while that socket was down.
             val heard = chat.requests.filter { request -> (chat.arrivals[request.id] ?: 0) >= since && open.none { it.id == request.id } }
             val requests = open + heard
-            all + (storedId to chat.copy(runtimeId = runtimeId, requests = requests, arrivals = requests.associate { it.id to (chat.arrivals[it.id] ?: now) }))
+            all + (storedId to chat.copy(
+                runtimeId = runtimeId, requests = requests, arrivals = requests.associate { it.id to (chat.arrivals[it.id] ?: now) },
+                owner = result.profileName() ?: chat.owner,
+            ))
         }
         val running = result.boolean("running") == true
         attention.watched(runtimeId, storedId, running, open, profile = row.profile, profileKnown = client.sessionAuthority || row.profile != null)

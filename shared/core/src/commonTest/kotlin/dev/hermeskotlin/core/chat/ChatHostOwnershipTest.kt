@@ -121,6 +121,52 @@ class ChatHostOwnershipTest {
         gateway.client.close()
     }
 
+    @Test
+    fun aChatOpenedWithoutNamingItsProfileIsToldByTheNameTheGatewayGivesIt() = runTest {
+        val gateway = FakeGateway(backgroundScope)
+        var runsAs = "default"
+        var held: FakeGateway.Call? = null
+        fun opened() = """{"session_id":"rt-$runsAs","stored_session_id":"same","running":false,"info":{"profile_name":"$runsAs"}}"""
+        gateway.http = { json("""{"session_id":"same","messages":[]}""") }
+        gateway.answer = { call ->
+            when (call.method) {
+                "session.create" -> opened()
+                "session.resume" -> if (runsAs == "default") opened() else null.also { held = call }
+                else -> "{}"
+            }
+        }
+        gateway.ready = { FakeGateway.QUIET_READY }
+        val host = ChatHost(gateway.connection, SessionsApi(gateway.client), backgroundScope)
+        gateway.start()
+        fun told(profile: String?) = ChatOrigin(StoredChat(FakeGateway.URL, profile, "same"), launch = true)
+        val chat = host.open(FakeGateway.URL, "same", "Ours")
+        assertEquals(told(null), chat.originOf("same"))
+        chat.state.first { it.runtimeSessionId == "rt-default" }
+        assertEquals(told("default"), chat.originOf("same"))
+
+        // Started again as another profile, which has a chat of this id. Until it's back, what is told is of the one before.
+        runsAs = "research"
+        gateway.socket.close(1000, "restarted")
+        gateway.connection.state.first { it !is ConnectionState.Connected }
+        assertEquals(told("default"), chat.originOf("same"))
+        gateway.connection.state.first { it is ConnectionState.Connected }
+        runCurrent()
+        assertEquals(told(null), chat.originOf("same"))
+        gateway.socket.push(assertNotNull(held).reply(opened()))
+        chat.state.first { it.runtimeSessionId == "rt-research" }
+        assertEquals(told("research"), chat.originOf("same"))
+
+        // A new chat's too. A home that is no profile's is called "custom", which nothing can be asked for by.
+        for ((name, known) in listOf("work" to "work", "custom" to null)) {
+            runsAs = name
+            val new = host.open(FakeGateway.URL, null, null)
+            assertTrue(new.send("Hello"))
+            assertEquals(told(known), new.originOf("same"))
+        }
+        host.close()
+        gateway.client.close()
+    }
+
     /**
      * The chats `same` of the profiles `research` and `default`, the launch profile, open at once in two windows on one
      * connection. On the session authority they go by their stored id, which only the epoch of their events tells apart.
