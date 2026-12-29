@@ -126,6 +126,10 @@ internal fun recoverableBoardId(file: GatewayFile, problem: FileProblem?): Strin
     if (problem != FileProblem.Missing && problem != FileProblem.WidgetTooBig &&
         problem != FileProblem.TooLargeToPreview
     ) return null
+    return phoneBoardId(file)
+}
+
+internal fun phoneBoardId(file: GatewayFile): String? {
     if (file.line != null || file.folder.substringAfterLast('/') != "genui-boards") return null
     return phonePageName.matchEntire(file.name)?.groupValues?.get(1)
 }
@@ -149,6 +153,15 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
     val boardId = recoverableBoardId(file, loadProblem)
     if (boardId != null && files.loadGenUi != null) {
         GenUiBoard(boardId, files.loadGenUi)
+        return
+    }
+    if (phoneBoardId(file) != null && failed == null && loadProblem == null) {
+        val page = preview
+        if (page == null) {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { Spinner() }
+        } else {
+            GenUiContent(page.text, files.cache, previewKey) { failed = it }
+        }
         return
     }
     val theme = currentWidgetTheme()

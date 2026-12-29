@@ -1,7 +1,5 @@
 package dev.hermeskotlin.ui.chat
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -20,7 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import com.composeunstyled.theme.Theme
@@ -29,10 +26,6 @@ import dev.hermeskotlin.designsystem.bodySmall
 import dev.hermeskotlin.designsystem.colors
 import dev.hermeskotlin.designsystem.components.Spinner
 import dev.hermeskotlin.designsystem.components.handCursor
-import dev.hermeskotlin.designsystem.radii
-import dev.hermeskotlin.designsystem.radiusMedium
-import dev.hermeskotlin.designsystem.stroke
-import dev.hermeskotlin.designsystem.surface
 import dev.hermeskotlin.designsystem.textTertiary
 import dev.hermeskotlin.designsystem.typography
 import dev.hermeskotlin.ui.isDesktop
@@ -44,12 +37,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
     var attempt by remember { mutableIntStateOf(0) }
     val theme = currentWidgetTheme()
-    val shape = RoundedCornerShape(Theme[radii][radiusMedium])
-    BoxWithConstraints(
-        Modifier.widthIn(max = READING_WIDTH).fillMaxWidth()
-            .clip(shape).border(1.dp, Theme[colors][stroke], shape).background(Theme[colors][surface]),
-    ) {
-        val width = maxWidth
+    Box(Modifier.widthIn(max = READING_WIDTH).fillMaxWidth()) {
         key(attempt) {
             val page by produceState<GenUiPage?>(null) {
                 value = withTimeoutOrNull(20_000) { load(boardId) } ?: GenUiPage.TimedOut
@@ -70,18 +58,40 @@ internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
                     color = Theme[colors][textTertiary],
                     modifier = Modifier.fillMaxWidth().handCursor().clickable { attempt++ }.padding(12.dp),
                 )
-                document is GenUiPage.Ready -> {
-                    val sizing = remember(document, theme, width) { WidgetHeightTracker() }
-                    var height by remember(sizing) { mutableStateOf((width * 0.625f).coerceIn(280.dp, 640.dp)) }
-                    WidgetWebView(
-                        document.html, theme, "Hermes GenUI",
-                        Modifier.fillMaxWidth().height(height),
-                        onReport = { sizing.measuredHeight(it)?.let { measured -> height = measured.dp.coerceIn(160.dp, 640.dp) } },
-                        onFailure = { browserFailure = it },
-                    )
-                }
+                document is GenUiPage.Ready -> GenUiContent(document.html, onFailure = { browserFailure = it })
                 else -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { Spinner() }
             }
         }
+    }
+}
+// Keep a safety ceiling for hostile or viewport-dependent documents, not the file preview's 640 dp.
+internal fun WidgetHeightTracker.boardHeight(report: WidgetReport): Dp? =
+    measuredHeight(report)?.coerceIn(1, 8192)?.dp
+
+@Composable
+internal fun GenUiContent(
+    html: String,
+    cache: WidgetPreviewCache? = null,
+    previewKey: WidgetPreviewKey? = null,
+    onFailure: (String) -> Unit,
+) {
+    val theme = currentWidgetTheme()
+    BoxWithConstraints(Modifier.widthIn(max = READING_WIDTH).fillMaxWidth()) {
+        val width = maxWidth
+        val sizing = remember(html, theme, width) { WidgetHeightTracker() }
+        var height by remember(sizing) {
+            // A cached height is only a starting point: controls can change the layout after reopening.
+            mutableStateOf(previewKey?.let { cache?.height(it, width, theme) } ?: 280.dp)
+        }
+        WidgetWebView(
+            html, theme, "Hermes GenUI", Modifier.fillMaxWidth().height(height),
+            onReport = { report ->
+                sizing.boardHeight(report)?.let { measured ->
+                    height = measured
+                    if (previewKey != null) cache?.rememberHeight(previewKey, width, theme, measured)
+                }
+            },
+            onFailure = onFailure,
+        )
     }
 }

@@ -227,6 +227,21 @@ class InlineWidgetTest {
     }
 
     @Test
+    fun boardsFitTheTranscriptAndKeepControlsInteractive() {
+        assertEquals("7f3a09bc", phoneBoardId(GatewayFile("/work/genui-boards/7f3a09bc.html")))
+        assertNull(phoneBoardId(GatewayFile("/work/7f3a09bc.html")))
+        val sizing = WidgetHeightTracker()
+        assertEquals(940.dp, sizing.boardHeight(WidgetReport(contentHeight = 940, viewportHeight = 280)))
+        val fitted = WidgetReport(keeps = listOf(WidgetArea(10f, 20f, 200f, 30f)), contentHeight = 940, viewportHeight = 940)
+        assertNull(sizing.boardHeight(fitted))
+        assertFalse(widgetKeepsDrag(fitted, 100f, 80f, 0f, -40f))
+        assertFalse(widgetKeepsDrag(fitted, 100f, 80f, 0f, 40f))
+        assertTrue(widgetKeepsDrag(fitted, 100f, 30f, 40f, 0f))
+        assertEquals(1350.dp, sizing.boardHeight(fitted.copy(contentHeight = 1350)))
+        assertEquals(8192.dp, WidgetHeightTracker().boardHeight(fitted.copy(contentHeight = 99999)))
+    }
+
+    @Test
     fun onlyExpiredOrOversizePhonePagesCanRecoverFromTheBoardApi() {
         val file = GatewayFile("/work/genui-boards/7f3a09bc.html")
         assertEquals("7f3a09bc", recoverableBoardId(file, FileProblem.Missing))
