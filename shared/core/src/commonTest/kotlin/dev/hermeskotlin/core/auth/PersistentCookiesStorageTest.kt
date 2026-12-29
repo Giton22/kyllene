@@ -1,5 +1,7 @@
 package dev.hermeskotlin.core.auth
 
+import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import io.ktor.http.Cookie
 import io.ktor.http.CookieEncoding
@@ -96,6 +98,74 @@ class PersistentCookiesStorageTest {
         val sent = PersistentCookiesStorage(legacy) { now }.get(https).single()
         assertEquals(CookieEncoding.RAW, sent.encoding)
         assertEquals("hermes_session_at=tok==", renderCookieHeader(sent))
+    }
+
+    private val one = Url("http://hermes.example.ts.net:9119/api/status")
+    private val other = Url("http://hermes.example.ts.net:9120/api/status")
+    private val sessionNames = listOf(SESSION_AT, SESSION_RT, SESSION_PROVIDER)
+
+    /** A sign-in as stored before a cookie's port was kept. */
+    private suspend fun signedInWithoutPorts() = InMemoryKeyValueStore().apply {
+        put(
+            "cookies.v1",
+            sessionNames.joinToString(",", "[", "]") {
+                """{"name":"$it","value":"old","domain":"hermes.example.ts.net",""" +
+                    """"hostOnly":true,"path":"/","secure":false,"httpOnly":true,"expiresAt":null}"""
+            },
+        )
+    }
+
+    @Test
+    fun aHostOnlyCookieGoesBackToItsOwnPortOnly() = runTest {
+        storage.addCookie(one, Cookie("hermes_session_at", "one", maxAge = 100, path = "/"))
+        assertFalse(storage.hasCookies(other))
+
+        storage.addCookie(other, Cookie("hermes_session_at", "other", maxAge = 100, path = "/"))
+        assertEquals("one", storage.get(one).single().value)
+        assertEquals("other", storage.get(other).single().value)
+        assertEquals(listOf("hermes_session_at=one; Path=/"), storage.webCookies("http://hermes.example.ts.net:9119/kanban").values)
+
+        // The port of a scheme's own is the same one, written or not, for calls and for the socket.
+        storage.addCookie(https, Cookie("hermes_session_at", "tls", maxAge = 100, path = "/", secure = true))
+        assertEquals("tls", storage.get(Url("https://hermes.example.ts.net:443/")).single().value)
+        assertEquals("tls", storage.get(Url("wss://hermes.example.ts.net/api/ws")).single().value)
+
+        // A cookie with a Domain is for every port.
+        storage.addCookie(one, Cookie("scoped", "v", maxAge = 100, domain = "example.ts.net", path = "/"))
+        assertEquals(listOf("hermes_session_at", "scoped"), storage.get(other).map { it.name })
+    }
+
+    @Test
+    fun aCookieStoredWithoutItsPortStaysWithTheOneGatewaySavedThere() = runTest {
+        val store = signedInWithoutPorts()
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway("http://hermes.example.ts.net:9119"))
+        val jar = PersistentCookiesStorage(store, gateways) { now }
+        assertFalse(jar.hasCookies(other))
+
+        // The first thing after the update is a sign-in to a second gateway there, then the app starts again.
+        for (name in sessionNames) jar.addCookie(other, Cookie(name, "other", maxAge = 100, path = "/"))
+        gateways.save(SavedGateway("http://hermes.example.ts.net:9120"))
+        val restarted = PersistentCookiesStorage(store, gateways) { now }
+        assertEquals(List(3) { "old" }, restarted.get(one).map { it.value })
+        assertEquals(List(3) { "other" }, restarted.get(other).map { it.value })
+
+        restarted.clear(other)
+        assertEquals(List(3) { "old" }, restarted.get(one).map { it.value })
+    }
+
+    @Test
+    fun aCookieStoredWithoutItsPortGoesToEveryPortSavedThereUntilOneSetsIt() = runTest {
+        val store = signedInWithoutPorts()
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway("http://hermes.example.ts.net:9119"))
+        gateways.save(SavedGateway("http://hermes.example.ts.net:9120"))
+        val jar = PersistentCookiesStorage(store, gateways) { now }
+        for (gateway in listOf(one, other)) assertEquals(List(3) { "old" }, jar.get(gateway).map { it.value })
+
+        for (name in sessionNames) jar.addCookie(one, Cookie(name, "new", maxAge = 100, path = "/"))
+        assertEquals(List(3) { "new" }, jar.get(one).map { it.value })
+        assertFalse(jar.hasCookies(other))
     }
 
     @Test
