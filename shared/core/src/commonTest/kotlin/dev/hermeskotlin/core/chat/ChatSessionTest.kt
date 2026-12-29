@@ -2505,10 +2505,12 @@ class ChatSessionTest {
             ),
         )
         val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        var olderReadAttempted = false
         gateway.http = { request ->
             val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
             val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
             if (offset > 0) {
+                olderReadAttempted = true
                 json("{}", HttpStatusCode.InternalServerError)
             } else {
                 val end = (total - offset).coerceIn(0, total)
@@ -2525,6 +2527,8 @@ class ChatSessionTest {
         total = 900
         transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
         runCurrent()
+        assertTrue(olderReadAttempted)
+        assertTrue(chat.state.value.olderMessages)
         assertTrue(chat.state.value.historyLoaded)
         assertNull(chat.state.value.historyError)
         assertNull(chat.state.value.error)
@@ -2633,7 +2637,7 @@ class ChatSessionTest {
         var total = 900
         fun row(id: Int): String = when (id) {
             1 -> """{"id":1,"role":"user","content":"hello"}"""
-            450 -> """{"id":450,"role":"user","content":"earlier"}"""
+            835 -> """{"id":835,"role":"user","content":"earlier"}"""
             850 -> """{"id":850,"role":"user","content":"mid"}"""
             920 -> """{"id":920,"role":"user","content":"newer"}"""
             else -> """{"id":$id,"role":"assistant","content":""}"""
@@ -2652,13 +2656,151 @@ class ChatSessionTest {
         }
         chat.start()
         chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
-        // Transcript grows by 100 rows before loading the older page: offset=51.. returns 441..940 including 920.
+        // Transcript grows by 100 rows before loading the older page: offset=51, limit=60 returns 890..949 including 920.
         total = 1000
         chat.loadOlder()
         runCurrent()
-        val userRowIds = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
-        assertEquals(userRowIds.sorted(), userRowIds)
-        assertFalse(920L in userRowIds)
+        val afterFirst = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
+        assertEquals(listOf(850L), afterFirst)
+        assertFalse(920L in afterFirst)
+        // olderSkew advanced past all 60 rows >= oldestId (850), so the next page reaches earlier prompt 835.
+        chat.loadOlder()
+        runCurrent()
+        val afterSecond = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
+        assertEquals(listOf(835L, 850L), afterSecond)
+        assertFalse(920L in afterSecond)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aSettledQueuedPromptDoesNotBlockReadingPastSilentWakes() = runTest {
+        var resumeRunning = false
+        var submitCount = 0
+        val (connection, transports) = reconnectingSetup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"stored-1","running":false,"revision":4,"execution_generation":2}""",
+                "message.react" to """{"row_id":2,"reactions":[{"author":"user","emoji":"🔍"}]}""",
+            ),
+            ready = AUTHORITY_READY,
+        )
+        val canned = gateway.answer
+        gateway.answer = { call ->
+            when {
+                call.method == "prompt.submit" -> {
+                    submitCount++
+                    val admission = if (submitCount == 1) "a2" else "a3"
+                    """{"admission_id":"$admission","status":"queued"}"""
+                }
+                call.method == "session.resume" && resumeRunning ->
+                    """{"session_id":"stored-1","running":true,"revision":5,"execution_generation":2,"pending":[{"admission_id":"a3","status":"started"}]}"""
+                else -> canned(call)
+            }
+        }
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "stored-1" && it.historyLoaded }
+        val firstTransport = transports.last()
+        firstTransport.push(authorityEvent("message.start", "a1"))
+        runCurrent()
+        assertTrue(chat.send("next", queue = true))
+        val id = firstTransport.sent.value.single { it.isCall("prompt.submit") }.param("submission_id")
+        val release = CompletableDeferred<Unit>()
+        gateway.http = { release.await(); json(history) }
+        firstTransport.push(authorityEvent("message.complete", "a1", """{"text":"Hi!"}"""))
+        runCurrent()
+        firstTransport.push(authorityEvent("message.start", "a2"))
+        // Queue a hidden reaction follow-up so reconnect releases it with running=true before loadHistory().
+        chat.react("row-2", ReplyReaction.Verify) { true }
+        runCurrent()
+        firstTransport.push(
+            authorityEvent(
+                "message.complete",
+                "a2",
+                """{"text":"Ok","persisted_turn":{"submission_id":"$id","user_row_id":3}}""",
+            ),
+        )
+        runCurrent()
+        release.complete(Unit)
+        runCurrent()
+        assertTrue(chat.state.value.messages.any { it is ChatMessage.User && it.rowId == 3L && it.queuedAfter != null })
+        assertTrue(chat.state.value.messages.any { it is ChatMessage.User && it.hidden && it.queued && it.admissionId == "a3" })
+
+        val stored = listOf(
+            """{"id":1,"role":"user","content":"hello"}""",
+            """{"id":2,"role":"assistant","content":"Hi!"}""",
+            """{"id":3,"role":"user","content":"next"}""",
+            """{"id":4,"role":"assistant","content":"Ok"}""",
+        ) + (5..124).map { rowId ->
+            if (rowId % 2 == 1) """{"id":$rowId,"role":"user","display_kind":"internal_notification","content":"Wake"}"""
+            else """{"id":$rowId,"role":"assistant","content":"[SILENT]"}"""
+        }
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val end = (stored.size - offset).coerceIn(0, stored.size)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${stored.subList(start, end).joinToString(",")}]}""")
+        }
+        resumeRunning = true
+        firstTransport.serverClose(1006)
+        chat.state.first { it.running && transports.last() !== firstTransport }
+        runCurrent()
+        val storedKeys = chat.state.value.messages.map { it.key }.filter { it.startsWith("row-") }
+        assertEquals(listOf("row-1", "row-2", "row-3", "row-4"), storedKeys)
+        assertFalse(chat.state.value.olderMessages)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun combinedMultilineSteersSplitAcrossPagesBothMatch() = runTest {
+        var total = 600
+        var failOlder = false
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            600 -> """{"id":600,"role":"user","content":"turn 1"}"""
+            601 -> """{"id":601,"role":"user","display_kind":"steer","content":"foo\nbar"}"""
+            845 -> """{"id":845,"role":"user","content":"turn 2"}"""
+            850 -> """{"id":850,"role":"user","display_kind":"steer","content":"foo\nbar"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":true}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            if (failOlder && offset > 0) {
+                json("{}", HttpStatusCode.InternalServerError)
+            } else {
+                val end = (total - offset).coerceIn(0, total)
+                val start = (end - limit).coerceAtLeast(0)
+                json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+            }
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        assertEquals(SendOutcome.Sent, chat.steer("foo"))
+        assertEquals(SendOutcome.Sent, chat.steer("bar"))
+        // Advance rows to 845 while older-page read fails once so foo/bar stay pending with steerAfter=600.
+        failOlder = true
+        total = 845
+        transport.push(event("message.start", "rt1"))
+        runCurrent()
+        // Queue a single multiline steer after prompt 845.
+        assertEquals(SendOutcome.Sent, chat.steer("foo\nbar"))
+        failOlder = false
+        total = 900
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        val steers = chat.state.value.messages.filterIsInstance<ChatMessage.User>().filter { it.text == "foo\nbar" }
+        assertEquals(listOf(601L, 850L), steers.map { it.rowId })
+        assertTrue(chat.state.value.messages.filterIsInstance<ChatMessage.User>().none { it.steerAfter != null })
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

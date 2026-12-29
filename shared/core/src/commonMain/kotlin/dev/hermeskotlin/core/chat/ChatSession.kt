@@ -4382,61 +4382,15 @@ class ChatSession(
         return older
     }
 
-    private fun hasVisibleMessages(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean {
-        if (historyToMessages(rows, rowsSessionId, turnStart()).any { it !is ChatMessage.User || !it.hidden }) return true
-        val corrected = state.messages.indexOfFirst { it.key == state.correctedReplyKey }
-        fun kept(message: ChatMessage): Boolean {
-            if (message.isLocalOnly) return true
-            if (message !is ChatMessage.User || message.queuedAfter == null || message.hidden) return false
-            val before = shownBeforeRead.firstOrNull { it.key == message.key } as? ChatMessage.User
-            return state.running || before == null || before.pending || before.queued
-        }
-        val live = if (corrected >= 0) {
-            state.messages.take(corrected).filter(::kept) + state.messages.drop(corrected)
-        } else {
-            state.messages.filter(::kept)
-        }
-        return live.any { it !is ChatMessage.User || !it.hidden }
-    }
-
-    private fun hasPendingSteerOlderThanLoaded(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean {
-        val lastPlainPrompt = rows.lastPlainPromptId()
-        val pending = state.messages.mapNotNull { message ->
-            if (message !is ChatMessage.User || message.steerAfter == null) return@mapNotNull null
-            if (message.steerAfter == BEFORE_HISTORY || shownBeforeRead.none { it.key == message.key }) {
-                message.copy(steerAfter = maxOf(message.steerAfter, lastPlainPrompt))
-            } else message
-        }
-        if (pending.isEmpty()) return false
-        val unmatched = pending.withoutStoredSteers(rows)
-            .filterIsInstance<ChatMessage.User>()
-            .filter { it.steerAfter != null }
-        if (unmatched.isEmpty()) return false
-        val oldestId = rows.mapNotNull { it.id }.minOrNull() ?: return true
-        val unmatchedKeys = unmatched.mapTo(HashSet()) { it.key }
-        val unmatchedTexts = unmatched.mapTo(HashSet()) { it.text }
-        // withoutStoredSteers requires row.id > steerAfter, so older pages cannot match once oldestId <= steerAfter.
-        return pending.any { steer ->
-            (steer.steerAfter ?: 0L) < oldestId &&
-                (steer.key in unmatchedKeys || steer.text in unmatchedTexts)
-        }
-    }
+    private fun hasVisibleMessages(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean =
+        historyToMessages(rows, rowsSessionId, turnStart()).any { it !is ChatMessage.User || !it.hidden } ||
+            keptLiveMessages(state, shownBeforeRead).any { it !is ChatMessage.User || !it.hidden }
 
     /**
-     * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
-     * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
+     * Messages from [state] that [showRows] keeps alongside the stored transcript: streaming or local-only rows,
+     * a live correction and everything after it, and queued prompts that the read has not settled yet.
      */
-    private fun showRows(
-        flagged: Map<String, ToolRisk>,
-        older: Boolean,
-        savedCopyAt: Long? = null,
-        relaid: Boolean = false,
-        cachedTimings: Map<String, ToolTiming> = emptyMap(),
-        freshRows: Set<Long> = emptySet(),
-        shownBeforeRead: List<ChatMessage>? = null,
-    ) = _state.update { state ->
-        // Read again on each try of the update, so the one that lands says what the rows were laid out with.
-        val startedAt = turnStart().also { rowsLaidOutFor = it }
+    private fun keptLiveMessages(state: ChatState, shownBeforeRead: List<ChatMessage>?): List<ChatMessage> {
         // Keep a reply that is streaming right now; the stored rows don't have it yet. Nor do they
         // have a correction mid-turn, or the part of the reply shown before it.
         val corrected = state.messages.indexOfFirst { it.key == state.correctedReplyKey }
@@ -4469,11 +4423,54 @@ class ChatSession(
                     files.refs() == message.attachments.refs()
             }
         }
-        val live = if (corrected >= 0) {
+        return if (corrected >= 0) {
             state.messages.take(corrected).filter(::keep) + state.messages.drop(corrected)
         } else {
             state.messages.filter(::keep)
         }
+    }
+
+    private fun hasPendingSteerOlderThanLoaded(state: ChatState, shownBeforeRead: List<ChatMessage>): Boolean {
+        val lastPlainPrompt = rows.lastPlainPromptId()
+        val pending = state.messages.mapNotNull { message ->
+            if (message !is ChatMessage.User || message.steerAfter == null) return@mapNotNull null
+            if (message.steerAfter == BEFORE_HISTORY || shownBeforeRead.none { it.key == message.key }) {
+                message.copy(steerAfter = maxOf(message.steerAfter, lastPlainPrompt))
+            } else message
+        }
+        if (pending.isEmpty()) return false
+        val unmatched = pending.withoutStoredSteers(rows)
+            .filterIsInstance<ChatMessage.User>()
+            .filter { it.steerAfter != null }
+        if (unmatched.isEmpty()) return false
+        val oldestId = rows.mapNotNull { it.id }.minOrNull() ?: return true
+        val newestId = rows.mapNotNull { it.id }.maxOrNull() ?: return true
+        val unmatchedKeys = unmatched.mapTo(HashSet()) { it.key }
+        // A steer matched on a loaded page could belong to an older row and free that loaded row for an
+        // unmatched steer whose original steerAfter precedes the newest loaded row (including combined rows).
+        val canDisplace = pending.any { it.key in unmatchedKeys && (it.steerAfter ?: 0L) < newestId }
+        // withoutStoredSteers requires row.id > steerAfter, so older pages cannot match once oldestId <= steerAfter.
+        return pending.any { steer ->
+            (steer.steerAfter ?: 0L) < oldestId && (steer.key in unmatchedKeys || canDisplace)
+        }
+    }
+
+    /**
+     * Shows the loaded [rows] in place of the stored messages, keeping what they can't hold yet. [savedCopyAt]: they're
+     * the copy saved on this device then, not the gateway's. [relaid]: the same rows again, now that the turn's start is known.
+     */
+    private fun showRows(
+        flagged: Map<String, ToolRisk>,
+        older: Boolean,
+        savedCopyAt: Long? = null,
+        relaid: Boolean = false,
+        cachedTimings: Map<String, ToolTiming> = emptyMap(),
+        freshRows: Set<Long> = emptySet(),
+        shownBeforeRead: List<ChatMessage>? = null,
+    ) = _state.update { state ->
+        // Read again on each try of the update, so the one that lands says what the rows were laid out with.
+        val startedAt = turnStart().also { rowsLaidOutFor = it }
+        val live = keptLiveMessages(state, shownBeforeRead)
         // The running turn's saved steps apart from the reply before them, to fold into its live reply below.
         val stored = historyToMessages(rows, rowsSessionId, startedAt).withRisks(flagged)
             .withToolTimings(cachedTimings + state.messages.observedToolTimings())
