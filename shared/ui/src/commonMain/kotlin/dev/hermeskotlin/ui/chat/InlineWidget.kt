@@ -119,6 +119,17 @@ internal fun InlineWidget(item: ReplyMedia, file: GatewayFile, files: WidgetFile
     key(files.identity, files.cache, previewKey) { WidgetFrame(item, file, files, previewKey) }
 }
 
+// GenUI prunes old phone pages and may suffix their names to avoid overwriting a user's file.
+private val phonePageName = Regex("""([0-9a-f]{8})(?:-(?:[2-9]|1[0-9]|20))?\.html""")
+
+internal fun recoverableBoardId(file: GatewayFile, problem: FileProblem?): String? {
+    if (problem != FileProblem.Missing && problem != FileProblem.WidgetTooBig &&
+        problem != FileProblem.TooLargeToPreview
+    ) return null
+    if (file.line != null || file.folder.substringAfterLast('/') != "genui-boards") return null
+    return phonePageName.matchEntire(file.name)?.groupValues?.get(1)
+}
+
 @Composable
 private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles, previewKey: WidgetPreviewKey) {
     var attempt by remember { mutableIntStateOf(0) }
@@ -134,6 +145,11 @@ private fun WidgetFrame(item: ReplyMedia, file: GatewayFile, files: WidgetFiles,
                 }
             }
         }
+    }
+    val boardId = recoverableBoardId(file, loadProblem)
+    if (boardId != null && files.loadGenUi != null) {
+        GenUiBoard(boardId, files.loadGenUi)
+        return
     }
     val theme = currentWidgetTheme()
     InlineFilePreviewFrame(item, maxWidth = READING_WIDTH, download = { downloadWidget(files, file) }) {

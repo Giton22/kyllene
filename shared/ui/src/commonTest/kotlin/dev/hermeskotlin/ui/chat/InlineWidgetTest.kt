@@ -227,6 +227,23 @@ class InlineWidgetTest {
     }
 
     @Test
+    fun onlyExpiredOrOversizePhonePagesCanRecoverFromTheBoardApi() {
+        val file = GatewayFile("/work/genui-boards/7f3a09bc.html")
+        assertEquals("7f3a09bc", recoverableBoardId(file, FileProblem.Missing))
+        for (suffix in listOf(2, 10, 20)) {
+            val collision = GatewayFile("~/genui-boards/7f3a09bc-$suffix.html")
+            assertEquals("7f3a09bc", recoverableBoardId(collision, FileProblem.WidgetTooBig))
+        }
+        assertEquals("7f3a09bc", recoverableBoardId(file, FileProblem.TooLargeToPreview))
+        for (problem in listOf(null, FileProblem.Private, FileProblem.SignInAgain, FileProblem.WidgetNotHtml)) {
+            assertNull(recoverableBoardId(file, problem))
+        }
+        for (path in listOf("/other/7f3a09bc.html", "/genui-boards/7f3a09bc-21.html", "/genui-boards/chart.html")) {
+            assertNull(recoverableBoardId(GatewayFile(path), FileProblem.Missing))
+        }
+    }
+
+    @Test
     fun loaderPreservesTheFileAndGatewayFailure() = runTest {
         val file = GatewayFile("/tmp/chart.html")
         val expected = FileLoad.Ready(FileText("<p>profile B</p>", 16, false, false))
