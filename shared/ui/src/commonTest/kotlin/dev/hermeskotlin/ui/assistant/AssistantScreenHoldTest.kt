@@ -2,7 +2,11 @@ package dev.hermeskotlin.ui.assistant
 
 import dev.hermeskotlin.core.chat.ApprovalChoice
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.InstallAttempt
+import dev.hermeskotlin.core.chat.InstallState
+import dev.hermeskotlin.core.chat.McpInstall
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.rpc.JsonRpcClient
@@ -18,10 +22,17 @@ import kotlin.test.assertTrue
 /** When the panel keeps the screen on over the lock screen. */
 class AssistantScreenHoldTest {
 
+    private val home = GatewayUrl.parse("http://100.64.0.1:9119")
+    private val work = GatewayUrl.parse("https://hermes.work.example")
     private val connected = ConnectionState.Connected(
         JsonRpcClient(SilentTransport()),
         JsonObject(emptyMap()),
-        GatewayUrl.parse("http://100.64.0.1:9119"),
+        home,
+    )
+    private val connectedOther = ConnectionState.Connected(
+        JsonRpcClient(SilentTransport()),
+        JsonObject(emptyMap()),
+        work,
     )
     private val lost = ConnectionState.Reconnecting(attempt = 1, retryAtMillis = 0, reason = "test")
     private val approval = InputRequest.Approval(
@@ -34,38 +45,102 @@ class AssistantScreenHoldTest {
 
     @Test
     fun listeningHoldsTheScreen() {
-        assertTrue(holdsScreen(listening = true, sending = false, ChatState(), lost))
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = true, sending = false, ChatState(), home, lost))
     }
 
     @Test
     fun aRunningTurnHoldsTheScreen() {
-        assertTrue(holdsScreen(listening = false, sending = false, ChatState(running = true), connected))
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true), home, connected))
     }
 
     @Test
     fun aTurnWaitingOnThePersonLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, sending = false, ChatState(running = true, inputRequests = listOf(approval)), connected))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, inputRequests = listOf(approval)), home, connected))
+    }
+
+    @Test
+    fun aTurnWaitingOnAConnectionRequestLetsTheScreenTimeOut() {
+        val pending = ConnectionRequest(
+            id = "op-1",
+            seq = 1,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", launch = "npx server", state = InstallState.Pending)),
+        )
+        val failed = ConnectionRequest(
+            id = "op-2",
+            seq = 1,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", launch = "npx server", state = InstallState.Failed)),
+        )
+        val desktopOnly = ConnectionRequest(
+            id = "op-3",
+            seq = 1,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", state = InstallState.Pending)),
+        )
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = pending), home, connected))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = failed), home, connected))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = desktopOnly), home, connected))
+    }
+
+    @Test
+    fun anActiveInstallOrSendingConnectionAnswerStillHoldsTheScreen() {
+        val installing = ConnectionRequest(
+            id = "op-2",
+            seq = 1,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", launch = "npx server", state = InstallState.Installing)),
+        )
+        val answering = ConnectionRequest(
+            id = "op-3",
+            seq = 1,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", launch = "npx server", state = InstallState.Pending)),
+            sending = InstallAttempt("github"),
+        )
+        val settled = ConnectionRequest(
+            id = "op-4",
+            seq = 2,
+            deadlineMillis = 60_000,
+            installs = listOf(McpInstall(name = "github", state = InstallState.Connected)),
+        )
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = installing), home, connected))
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = answering), home, connected))
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true, connectionRequest = settled), home, connected))
     }
 
     /** Dictation is over and the turn hasn't started: the question waits on its picture or on the gateway. */
     @Test
     fun aQuestionOnItsWayHoldsTheScreen() {
-        assertTrue(holdsScreen(listening = false, sending = true, ChatState(), connected))
+        assertTrue(holdsScreen(AssistantPhase.Ready, listening = false, sending = true, ChatState(), home, connected))
     }
 
     @Test
     fun aQuestionOnItsWayOverALostConnectionLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, sending = true, ChatState(), lost))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = true, ChatState(), home, lost))
     }
 
     @Test
     fun aLostConnectionLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, sending = false, ChatState(running = true), lost))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true), home, lost))
+    }
+
+    @Test
+    fun aConnectionToAnotherGatewayLetsTheScreenTimeOut() {
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true), home, connectedOther))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = true, ChatState(), home, connectedOther))
+    }
+
+    @Test
+    fun aStaleSessionWhileLoadingOrSignedOutLetsTheScreenTimeOut() {
+        assertFalse(holdsScreen(AssistantPhase.Loading, listening = false, sending = false, ChatState(running = true), home, connected))
+        assertFalse(holdsScreen(AssistantPhase.SignedOut, listening = false, sending = false, ChatState(running = true), home, connected))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(running = true), sessionGateway = null, connected))
     }
 
     @Test
     fun anIdlePanelLetsTheScreenTimeOut() {
-        assertFalse(holdsScreen(listening = false, sending = false, ChatState(), connected))
+        assertFalse(holdsScreen(AssistantPhase.Ready, listening = false, sending = false, ChatState(), home, connected))
     }
 
     private class SilentTransport : RpcTransport {
