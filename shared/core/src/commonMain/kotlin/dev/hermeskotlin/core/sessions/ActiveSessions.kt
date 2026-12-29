@@ -76,7 +76,8 @@ enum class LiveStatus {
 /**
  * One live session: its runtime id on the gateway, what it's doing, its title (blank before it has one),
  * the profile it lives in (null for the launch profile), and when that profile was last asked (epoch ms;
- * 0 uses the enclosing [LiveSessions.askedAtMillis]).
+ * 0 uses the enclosing [LiveSessions.askedAtMillis]). [source] is what started it (`cron` for a scheduled
+ * job's run); null where the gateway doesn't say, as the legacy active list doesn't.
  */
 data class LiveSession(
     val runtimeId: String,
@@ -84,6 +85,7 @@ data class LiveSession(
     val title: String = "",
     val profile: String? = null,
     val askedAtMillis: Long = 0,
+    val source: String? = null,
 )
 
 /**
@@ -131,6 +133,7 @@ class ActiveSessions(
     private val clock: () -> Long = { getTimeMillis() },
     private val backgroundPollMs: Long = 30_000,
     private val profiles: ProfileStore? = null,
+    private val idlePollMs: Long = 120_000,
 ) {
     /** Herald is out of sight: nobody reads the list, only notifications need the statuses, so ask less often. */
     @Volatile
@@ -169,13 +172,19 @@ class ActiveSessions(
 
     private data class ProfileSnapshot(val rows: Map<String, LiveSession>, val askedAtMillis: Long)
 
+    private enum class PollWake { Nudged, Wake, IdleChanged }
+
     // No empty answer first: collecting again (the sidebar opening) would blank every live mark until the
     // gateway answers. A link dropped while collected clears them on the way (no client); otherwise the last
     // answer stands for that moment, and its time lets newer turn events beat it.
     private fun poll(client: JsonRpcClient, gateway: GatewayUrl): Flow<LiveSessions> = channelFlow {
         val nudges = Channel<Unit>(Channel.CONFLATED)
+        val idleChanged = Channel<Unit>(Channel.CONFLATED)
         launch(start = CoroutineStart.UNDISPATCHED) {
             client.events.collect { if (it.type in CHANGES) nudges.trySend(Unit) }
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            connection.idle.drop(1).collect { idleChanged.trySend(Unit) }
         }
         if (client.sessionAuthority) {
             profiles?.let { store ->
@@ -192,19 +201,40 @@ class ActiveSessions(
             }
         }
         val lastByProfile = mutableMapOf<String?, ProfileSnapshot>()
+        var fetch = true
         while (true) {
-            // Drain any stale wake buffered before this poll starts so we don't fire a redundant back-to-back ask.
-            wakes.tryReceive()
-            val askedAt = clock()
-            val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
-            if (snapshot != null) send(snapshot)
-            val nudged = withTimeoutOrNull(if (inBackground) backgroundPollMs else pollMs) {
-                select { nudges.onReceive { true }; wakes.onReceive { false } }
+            if (fetch) {
+                // Drain any stale wake buffered before this poll starts so we don't fire a redundant back-to-back ask.
+                wakes.tryReceive()
+                idleChanged.tryReceive()
+                val askedAt = clock()
+                val snapshot = fetchAll(client, gateway, askedAt, lastByProfile)
+                if (snapshot != null) send(snapshot)
             }
-            if (nudged == true) {
-                // Events come in bursts (a turn's start, its end, the list changing): ask once they settle.
-                delay(settleMs)
-                nudges.tryReceive()
+            fetch = true
+            val interval = when {
+                connection.idle.value -> idlePollMs
+                inBackground -> backgroundPollMs
+                else -> pollMs
+            }
+            val outcome = withTimeoutOrNull(interval) {
+                select {
+                    nudges.onReceive { PollWake.Nudged }
+                    wakes.onReceive { PollWake.Wake }
+                    idleChanged.onReceive { PollWake.IdleChanged }
+                }
+            }
+            when (outcome) {
+                PollWake.Nudged -> {
+                    // Events come in bursts (a turn's start, its end, the list changing): ask once they settle.
+                    delay(settleMs)
+                    nudges.tryReceive()
+                }
+                PollWake.IdleChanged -> {
+                    // Going idle needs no ask: start the longer idle wait instead. Coming back asks at once.
+                    if (connection.idle.value) fetch = false
+                }
+                else -> Unit
             }
         }
     }
@@ -297,6 +327,7 @@ class ActiveSessions(
                 title = obj.string("title").orEmpty(),
                 profile = profile,
                 askedAtMillis = askedAtMillis,
+                source = obj.string("source")?.takeIf { it.isNotBlank() },
             )
         }.toMap()
 

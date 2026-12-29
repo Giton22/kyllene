@@ -13,6 +13,7 @@ internal fun transcriptMarkdown(title: String, messages: List<ChatMessage>): Str
     messages.forEach { message ->
         when (message) {
             is ChatMessage.User -> {
+                if (message.hidden) return@forEach
                 appendLine()
                 appendLine("## You")
                 appendLine()

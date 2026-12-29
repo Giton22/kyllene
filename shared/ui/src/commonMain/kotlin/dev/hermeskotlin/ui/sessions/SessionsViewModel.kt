@@ -28,6 +28,9 @@ import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
+import dev.hermeskotlin.core.sessions.CRON_SOURCE
+import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.threads.ChatThread
@@ -42,6 +45,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +104,16 @@ data class SessionsUiState(
     val project: Project? = null,
     /** [project]'s chats; null while they load (or with no project picked). */
     val projectSessions: List<SessionSummary>? = null,
+    /** How the chats are ordered. */
+    val sort: ChatSort = ChatSort.Recent,
+    /** The chats narrowed to one source, or to any when null. */
+    val source: String? = null,
+    /** The chats narrowed to one model, or to any when null. */
+    val model: String? = null,
+    /** Leaves out the scheduled jobs' runs. */
+    val hideScheduled: Boolean = false,
+    /** The pinned chats sit first; off, they stay where the order puts them. */
+    val pinsFirst: Boolean = true,
 ) {
     /** The recent list as it shows: [project]'s chats, or every loaded chat. */
     val listed: List<SessionSummary> get() = if (project != null) projectSessions.orEmpty() else sessions
@@ -144,6 +158,9 @@ enum class AttentionFilter(val label: StringResource) {
     All(Res.string.sessions_filter_all),
     Running(Res.string.sessions_status_running),
     NeedsAttention(Res.string.sessions_filter_needs_you),
+    Unread(Res.string.sessions_filter_unread),
+    Pinned(Res.string.sessions_filter_pinned),
+    Drafts(Res.string.sessions_filter_drafts),
 }
 
 /**
@@ -211,6 +228,8 @@ class SessionsViewModel(
     private val cache: OfflineCache? = null,
     /** Makes a new project's folder on the gateway's machine. */
     private val files: MediaApi? = null,
+    /** Saves the filters and order for the next launch, and reads them back. */
+    private val listPrefs: ChatListPrefsStore? = null,
 ) : ViewModel() {
 
     /** Stamps an archive's undo offer, so it runs out on time even if the screen goes and comes back. */
@@ -242,7 +261,70 @@ class SessionsViewModel(
     private val requestsByChat = attention.requestsByChat
 
     fun setAttentionFilter(filter: AttentionFilter) {
+        editedFilter = true
         _attentionFilter.value = filter
+        saveListPrefs(saveFilter = true)
+    }
+
+    fun setSort(sort: ChatSort) {
+        editedSort = true
+        _state.update { it.copy(sort = sort) }
+        saveListPrefs(saveSort = true)
+    }
+
+    fun setSource(source: String?) {
+        editedSource = true
+        val pickingCron = source == CRON_SOURCE
+        if (pickingCron) editedHideScheduled = true
+        _state.update {
+            it.copy(source = source, hideScheduled = if (pickingCron) false else it.hideScheduled)
+        }
+        saveListPrefs(saveHideScheduled = pickingCron, saveSource = true)
+    }
+
+    fun setModel(model: String?) {
+        editedModel = true
+        _state.update { it.copy(model = model) }
+        saveListPrefs(saveModel = true)
+    }
+
+    /** Leaves out the scheduled jobs' runs; a source filter on cron goes with it, so the list can't end up empty. */
+    fun setHideScheduled(hide: Boolean) {
+        editedHideScheduled = true
+        var clearedSource = false
+        _state.update {
+            val clearSource = hide && it.source == CRON_SOURCE
+            clearedSource = clearSource
+            it.copy(hideScheduled = hide, source = if (clearSource) null else it.source)
+        }
+        if (clearedSource) editedSource = true
+        saveListPrefs(saveHideScheduled = true, saveSource = clearedSource)
+    }
+
+    fun setPinsFirst(pins: Boolean) {
+        editedPinsFirst = true
+        _state.update { it.copy(pinsFirst = pins) }
+        saveListPrefs(savePinsFirst = true)
+    }
+
+    /** Back to the gateway's own order and every chat, as a fresh list shows. */
+    fun resetListFilters() {
+        editedSort = true
+        editedFilter = true
+        editedHideScheduled = true
+        editedPinsFirst = true
+        editedSource = true
+        editedModel = true
+        _attentionFilter.value = AttentionFilter.All
+        _state.update { it.copy(sort = ChatSort.Recent, source = null, model = null, hideScheduled = false, pinsFirst = true) }
+        saveListPrefs(
+            saveSort = true,
+            saveFilter = true,
+            saveHideScheduled = true,
+            savePinsFirst = true,
+            saveSource = true,
+            saveModel = true,
+        )
     }
 
     private val _user = MutableStateFlow<AuthUser?>(null)
@@ -258,6 +340,9 @@ class SessionsViewModel(
     private val _state = MutableStateFlow(SessionsUiState())
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
 
+    private val unreadChats = UnreadChats(api)
+    internal fun checkedChats(rows: Flow<List<SessionSummary>>) = unreadChats.watch(rows, seen, bound, listReads)
+
     /** Whether the list is on screen ([setVisible]): the sidebar stays composed while closed. */
     private val visible = MutableStateFlow(false)
 
@@ -268,9 +353,10 @@ class SessionsViewModel(
      */
     val statuses: StateFlow<Map<String, RowStatus>> = visible.flatMapLatest { shown ->
         if (!shown) return@flatMapLatest emptyFlow()
-        combine(_state, waiting, seen, running) { state, waiting, seen, running ->
-            (state.sessions + state.searchResults.orEmpty() + state.projectSessions.orEmpty()).mapNotNull { session ->
-                RowStatus(waiting[session.id], seen?.isUnread(session) == true, running[session.id] == true)
+        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() })
+        combine(chats, waiting, running) { checked, waiting, running ->
+            checked.rows.mapNotNull { session ->
+                RowStatus(waiting[session.id], session.id in checked.unread, running[session.id] == true)
                     .takeIf { it.needsAttention || it.running }?.let { session.id to it }
             }.toMap()
         }
@@ -321,6 +407,102 @@ class SessionsViewModel(
         observeServerChanges()
         observeSearch()
         markCaughtUpSeen()
+        restoreListPrefs()
+    }
+
+    /** Per-field guards so an edit before async prefs restore never gets clobbered or wipes unrelated saved prefs. */
+    private var editedSort = false
+    private var editedFilter = false
+    private var editedHideScheduled = false
+    private var editedPinsFirst = false
+    private var editedSource = false
+    private var editedModel = false
+    private var restoreGatewayJob: Job? = null
+
+    private fun listScopeKey(url: GatewayUrl, profile: String?): String =
+        url.value + (profile?.let { "#$it" } ?: "")
+
+    /** Puts back the filters and order saved from the last launch, skipping any field already edited here. */
+    private fun restoreListPrefs() {
+        val store = listPrefs ?: return
+        viewModelScope.launch {
+            val saved = store.read()
+            val savedSort = saved.sort?.let { name -> ChatSort.entries.find { it.name == name } } ?: ChatSort.Recent
+            val savedFilter = saved.filter?.let { name -> AttentionFilter.entries.find { it.name == name } } ?: AttentionFilter.All
+            val savedHideScheduled = saved.hideScheduled ?: false
+            val savedPinsFirst = saved.pinsFirst ?: true
+            _state.update { current ->
+                val hideScheduled = if (editedHideScheduled || (editedSource && current.source == CRON_SOURCE)) {
+                    current.hideScheduled
+                } else {
+                    savedHideScheduled
+                }
+                val source = if (hideScheduled && current.source == CRON_SOURCE) null else current.source
+                current.copy(
+                    sort = if (editedSort) current.sort else savedSort,
+                    hideScheduled = hideScheduled,
+                    source = source,
+                    pinsFirst = if (editedPinsFirst) current.pinsFirst else savedPinsFirst,
+                )
+            }
+            if (!editedFilter) _attentionFilter.value = savedFilter
+        }
+    }
+
+    /** Puts back the source and model saved for [scope], unless edited here since it was bound. */
+    private fun restoreGatewayFilter(scope: Pair<GatewayUrl, String?>) {
+        val store = listPrefs ?: return
+        editedSource = false
+        editedModel = false
+        restoreGatewayJob?.cancel()
+        restoreGatewayJob = viewModelScope.launch {
+            val saved = store.read().byGateway[listScopeKey(scope.first, scope.second)] ?: return@launch
+            if (bound.value != scope) return@launch
+            _state.update { current ->
+                val nextSource = if (editedSource) current.source else saved.source?.takeUnless { current.hideScheduled && it == CRON_SOURCE }
+                val nextModel = if (editedModel) current.model else saved.model
+                current.copy(source = nextSource, model = nextModel)
+            }
+        }
+    }
+
+    /**
+     * Saves only the fields modified by the caller, so an early edit before async restore finishes never overwrites
+     * other saved preferences or another gateway/profile's source and model.
+     */
+    private fun saveListPrefs(
+        saveSort: Boolean = false,
+        saveFilter: Boolean = false,
+        saveHideScheduled: Boolean = false,
+        savePinsFirst: Boolean = false,
+        saveSource: Boolean = false,
+        saveModel: Boolean = false,
+    ) {
+        val store = listPrefs ?: return
+        val state = _state.value
+        val filter = _attentionFilter.value
+        val scopeKey = bound.value?.let { (url, profile) -> listScopeKey(url, profile) }
+        viewModelScope.launch {
+            store.edit { saved ->
+                val byGateway = if ((!saveSource && !saveModel) || scopeKey == null) {
+                    saved.byGateway
+                } else {
+                    val existing = saved.byGateway[scopeKey] ?: ChatListGatewayFilter()
+                    val updated = existing.copy(
+                        source = if (saveSource) state.source else existing.source,
+                        model = if (saveModel) state.model else existing.model,
+                    )
+                    saved.byGateway + (scopeKey to updated)
+                }
+                saved.copy(
+                    sort = if (saveSort) state.sort.name else saved.sort,
+                    filter = if (saveFilter) filter.name else saved.filter,
+                    hideScheduled = if (saveHideScheduled) state.hideScheduled else saved.hideScheduled,
+                    pinsFirst = if (savePinsFirst) state.pinsFirst else saved.pinsFirst,
+                    byGateway = byGateway,
+                )
+            }
+        }
     }
 
     /**
@@ -349,7 +531,13 @@ class SessionsViewModel(
         this.profile = profile
         bound.value = gateway.gatewayUrl to profile
         threadsRepo.bind(gateway.gatewayUrl, profile)
-        _state.value = SessionsUiState()
+        // The order and switches picked stay across a gateway or profile; the source and model filters were of the
+        // old list and come back from the ones saved for this gateway.
+        _state.value = SessionsUiState(
+            sort = _state.value.sort,
+            hideScheduled = _state.value.hideScheduled,
+            pinsFirst = _state.value.pinsFirst,
+        )
         savedShownAt = null
         // The last list's projects mean nothing here; ask afresh.
         projectsJob?.cancel()
@@ -363,10 +551,12 @@ class SessionsViewModel(
             _user.value = null
             _roster.value = null
             viewModelScope.launch {
-                (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.let { _user.value = it.value }
+                val user = (auth.me(gateway.gatewayUrl) as? ApiResult.Success)?.value ?: return@launch
+                if (this@SessionsViewModel.gateway == gateway) _user.value = user
             }
             refreshProfiles()
         }
+        restoreGatewayFilter(gateway.gatewayUrl to profile)
     }
 
     /** Refetches the profile list, e.g. when the account sheet opens (one may have been added on the host). */
@@ -406,6 +596,11 @@ class SessionsViewModel(
                 canMakeProjects = it.canMakeProjects,
                 project = it.project,
                 projectSessions = it.projectSessions,
+                sort = it.sort,
+                source = it.source,
+                model = it.model,
+                hideScheduled = it.hideScheduled,
+                pinsFirst = it.pinsFirst,
             )
         }
         load(refresh = false)
@@ -619,6 +814,7 @@ class SessionsViewModel(
                 loadProjectSessions()
             }
             if (projectsAgain) {
+                projectsJob = null
                 projectsAgain = false
                 loadProjects(force = true)
             }
@@ -839,7 +1035,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -891,7 +1087,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -947,7 +1143,7 @@ class SessionsViewModel(
                     }
                 }
                 if (bound.value != scope) {
-                    if (expired) _state.update { it.copy(sessionExpired = true) }
+                    if (expired && gateway?.gatewayUrl == url) _state.update { it.copy(sessionExpired = true) }
                     return@launch
                 }
                 val sameFilter = _state.value.filter == before.filter
@@ -1073,7 +1269,7 @@ class SessionsViewModel(
                             sessionExpired = expired,
                         )
                     }
-                } else if (expired) {
+                } else if (expired && gateway?.gatewayUrl == url) {
                     _state.update { it.copy(sessionExpired = true) }
                 }
             } finally {
@@ -1202,8 +1398,8 @@ class SessionsViewModel(
         applyProject: (List<SessionSummary>) -> List<SessionSummary> = apply,
         onSuccess: () -> Unit = {},
     ) {
-        val url = gateway?.gatewayUrl ?: return
-        val profile = profile
+        val scope = bound.value ?: return
+        val (url, profile) = scope
         val before = _state.value
         _state.update {
             it.withSessions(apply(it.sessions)).copy(
@@ -1213,14 +1409,16 @@ class SessionsViewModel(
         }
         viewModelScope.launch {
             val result = call(url, profile)
+            if (bound.value != scope) return@launch
             if (result is ApiResult.Success) {
                 onSuccess()
             } else {
                 _state.update {
+                    val sameFilter = it.filter == before.filter
                     it.copy(
-                        sessions = before.sessions,
-                        nextOffset = before.nextOffset,
-                        searchResults = before.searchResults,
+                        sessions = if (sameFilter) before.sessions else it.sessions,
+                        nextOffset = if (sameFilter) before.nextOffset else it.nextOffset,
+                        searchResults = if (sameFilter && it.searchedFor == before.searchedFor) before.searchResults else it.searchResults,
                         projectSessions = before.projectSessions.takeIf { _ -> it.project?.id == before.project?.id } ?: it.projectSessions,
                         message = result.errorMessage.verbatim(),
                         sessionExpired = result.isExpired,
@@ -1243,14 +1441,16 @@ class SessionsViewModel(
             // Nothing showing yet: the list as last read, while the gateway is asked.
             val saved = if (_state.value.sessions.isEmpty()) cache?.savedList(url, profile, filter) else null
             if (saved != null) {
-                _state.update { state ->
-                    if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
-                        state
-                    } else {
-                        savedShownAt = saved.savedAt
-                        // A list saved before the pins were left out may still hold them.
-                        val rows = saved.sessions.filter(filter::shows)
-                        state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                // A list saved before pins or empty untitled rows were left out may still hold them.
+                val rows = saved.sessions.filter(filter::shows)
+                if (rows.isNotEmpty()) {
+                    _state.update { state ->
+                        if (state.filter != filter || state.sessions.isNotEmpty() || bound.value != url to profile) {
+                            state
+                        } else {
+                            savedShownAt = saved.savedAt
+                            state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                        }
                     }
                 }
             }
@@ -1375,9 +1575,15 @@ private val ApiResult<*>.isExpired: Boolean get() = this == ApiResult.SessionExp
 
 /**
  * Whether [row] belongs in this list. The gateway appends every pinned chat a page missed to each page, archived or
- * not, so that a pin stays in reach from Recent; on Archived, the ones that aren't archived don't belong.
+ * not, so that a pin stays in reach from Recent; on Archived, the ones that aren't archived don't belong. On Recent,
+ * empty untitled placeholders (such as rows from an offline cache saved before `min_messages=1` was sent) are left
+ * out too.
  */
-private fun SessionListFilter.shows(row: SessionSummary): Boolean = this != SessionListFilter.Archived || row.archived
+private fun SessionListFilter.shows(row: SessionSummary): Boolean = when (this) {
+    SessionListFilter.Recent -> !row.isEmptyUntitled
+    SessionListFilter.Archived -> row.archived
+    SessionListFilter.BotSessions -> true
+}
 
 /** Whether [row] is one the gateway pages through for this list, and not only one of the pins it appends. */
 private fun SessionListFilter.pages(row: SessionSummary): Boolean = row.archived == (this == SessionListFilter.Archived)

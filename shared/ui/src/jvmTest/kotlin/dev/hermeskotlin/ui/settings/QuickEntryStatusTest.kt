@@ -17,6 +17,17 @@ import kotlin.test.Test
 
 @OptIn(ExperimentalTestApi::class)
 class QuickEntryStatusTest {
+    @Test fun unsupportedShortcutIsHiddenWithoutRemovingZoom() = runComposeUiTest {
+        setContent {
+            HermesTheme(ColorScheme.Light) {
+                SettingsView(AppSettings(), GatewayInfo(), "https://fixture.example", {}, {}, {}, {}, quickEntryAvailable = false)
+            }
+        }
+        onNodeWithText("Zoom").performScrollTo().assertExists()
+        onNodeWithText("Quick entry").assertDoesNotExist()
+    }
+
+
     @Test fun portalStatesUpdateTheExistingRowWithCatalogueFallback() = runComposeUiTest {
         val previous = QuickEntryHotkey.status
         val locale = Locale.getDefault()
@@ -26,7 +37,7 @@ class QuickEntryStatusTest {
                 ProvideAppLanguage("de") {
                     HermesTheme(ColorScheme.Light) {
                         CompositionLocalProvider(LocalDesktopLayout provides true) {
-                            SettingsView(AppSettings(), GatewayInfo(), "https://fixture.example", {}, {}, {}, {})
+                            SettingsView(AppSettings(), GatewayInfo(), "https://fixture.example", {}, {}, {}, {}, quickEntryAvailable = true)
                         }
                     }
                 }

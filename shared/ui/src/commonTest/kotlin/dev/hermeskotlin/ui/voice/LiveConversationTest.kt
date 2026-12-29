@@ -35,6 +35,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
@@ -890,6 +891,21 @@ class LiveConversationTest {
         assertTrue(call.closed)
         assertEquals("session.close", call.sent.value.last()["type"]!!.jsonPrimitive.content)
         assertTrue(session.state.value.messages.isEmpty())
+    }
+
+    @Test
+    @JvmOnly
+    fun incomingCallEndsEvenIfTheVoiceNeverStarted() = runTest {
+        val client = http("gpt-live", mutableListOf())
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> Socket() }, backgroundScope)
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        val call = FakeCall()
+        val conversation = LiveConversation(call, session, MutableStateFlow(VoiceChatState()), opener = "Build failed")
+        call.receive("""{"type":"session.closed","reason":"failed"}""")
+
+        val reason = withTimeoutOrNull(5_000) { conversation.run {} }
+        assertTrue("failed" in reason.orEmpty(), "The incoming call did not finish with the close reason")
+        assertTrue(call.said("session.commentary.append").isEmpty())
     }
 
     @Test

@@ -107,7 +107,7 @@ class ReplyReactionTest {
     fun excerptDoesNotStartWithHalfAnEmoji() {
         val reply = "prefix 😀" + "a".repeat(599)
         val prompt = checkNotNull(ReplyReaction.Explain.prompt(reply))
-        val excerpt = HermesJson.decodeFromString<String>(prompt.substringAfter("The reply ends: "))
+        val excerpt = HermesJson.decodeFromString<String>(prompt.substringAfter("The reply ends: ").removeSuffix("\u2063\u2063"))
 
         assertEquals("a".repeat(599), excerpt)
     }
@@ -123,9 +123,8 @@ class ReplyReactionTest {
     @Test
     fun reactionPromptsQuoteTheReplyWithoutItsRowId() {
         for (reaction in ReplyReaction.entries) {
-            // The user sees this as their prompt; a stored row's id means nothing to them or the agent.
             val prompt = reaction.prompt("Done") ?: continue
-            assertTrue(prompt.endsWith("The reply ends: \"Done\""), prompt)
+            assertTrue(prompt.endsWith("The reply ends: \"Done\"\u2063\u2063"), prompt)
             assertFalse(prompt.contains("#"), prompt)
         }
     }

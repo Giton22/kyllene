@@ -29,7 +29,7 @@ fun ChatState.discardedAfter(key: String): Int {
     val index = messages.indexOfFirst { it.key == key }
     if (index < 0) return 0
     val nextPrompt = (index + 1 until messages.size).firstOrNull { messages[it] is ChatMessage.User } ?: return 0
-    return messages.subList(nextPrompt, messages.size).count { it is ChatMessage.User || it is ChatMessage.Assistant }
+    return messages.subList(nextPrompt, messages.size).count { (it is ChatMessage.User && !it.hidden) || it is ChatMessage.Assistant }
 }
 
 /**
@@ -44,4 +44,4 @@ fun ChatState.promptNow(key: String, rowId: Long?): String? {
 
 /** It has a stored row the gateway can cut at, and it settled: not on its way, queued, or in doubt. */
 private val ChatMessage.User.rewindable: Boolean
-    get() = rowId != null && !pending && !queued && check == null
+    get() = rowId != null && !hidden && !pending && !queued && check == null

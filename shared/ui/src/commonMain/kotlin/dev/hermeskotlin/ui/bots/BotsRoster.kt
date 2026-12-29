@@ -61,6 +61,7 @@ import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MessageSquarePlus
+import com.composables.icons.lucide.MessagesSquare
 import com.composables.icons.lucide.Pencil
 import com.composables.icons.lucide.Pin
 import com.composables.icons.lucide.PinOff
@@ -69,6 +70,7 @@ import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.TriangleAlert
+import com.composables.icons.lucide.X
 import com.composeunstyled.Text
 import com.composeunstyled.UnstyledIcon
 import com.composeunstyled.theme.Theme
@@ -144,6 +146,7 @@ interface BotActions {
 
     /** The bot's newest conversation that isn't its Bot Chat (a routine run, a side thread). */
     fun openRecent(bot: Bot)
+    fun browse(bot: Bot)
 
     /** A throwaway chat with the bot, apart from its permanent one. */
     fun newChat(bot: Bot)
@@ -181,6 +184,7 @@ fun BotsRoster(
     actions: BotActions,
     onRetry: () -> Unit,
     onDismissNotice: () -> Unit,
+    onDismissRoutine: ((NeedsYou.Routine) -> Unit)? = null,
     /** Drawn above everything else in the list, scrolling with it: the sidebar's page buttons when it has no switch. */
     top: (@Composable () -> Unit)? = null,
     /** Bots that can't work until something is fixed, by profile. */
@@ -261,6 +265,9 @@ fun BotsRoster(
                     picture = avatars[item.bot.name]?.takeIf { showsPicture(item.bot, it) },
                     // A failing routine is mended on its page; anything else in the bot's chat.
                     onClick = { if (item is NeedsYou.Routine) actions.routines(item.bot) else actions.open(item.bot) },
+                    onDismiss = if (item is NeedsYou.Routine && item.job.routineFailureOccurrence != null) {
+                        onDismissRoutine?.let { dismiss -> { dismiss(item) } }
+                    } else null,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
             }
@@ -449,6 +456,7 @@ private fun BotCard(
     val pinLabel = stringResource(if (pinned) Res.string.bots_unpin else Res.string.bots_pin)
     val hideLabel = stringResource(if (hidden) Res.string.bots_unhide else Res.string.bots_hide)
     val openRecent = stringResource(Res.string.bots_open_recent)
+    val browse = stringResource(Res.string.bots_browse)
     val newChat = stringResource(Res.string.bots_new_chat_with, bot.label)
     val routines = stringResource(Res.string.bots_routines)
     val startFresh = stringResource(Res.string.bots_start_fresh)
@@ -461,6 +469,7 @@ private fun BotCard(
             RowMenuItem(pinLabel, if (pinned) Lucide.PinOff else Lucide.Pin) { actions.setPinned(bot, !pinned) },
             RowMenuItem(hideLabel, if (hidden) Lucide.Eye else Lucide.EyeOff) { actions.setHidden(bot, !hidden) },
             RowMenuItem(openRecent, Lucide.History) { actions.openRecent(bot) }.takeIf { recent != null },
+            RowMenuItem(browse, Lucide.MessagesSquare) { actions.browse(bot) },
             RowMenuItem(newChat, Lucide.MessageSquarePlus) { actions.newChat(bot) },
             RowMenuItem(routines, Lucide.CalendarClock) { actions.routines(bot) },
             RowMenuItem(startFresh, Lucide.RotateCcw, run = onStartOver).takeIf { bot.canonicalSession != null },
@@ -579,7 +588,13 @@ private fun BotStatus(tone: BotTone, unread: Boolean) {
 
 /** A shortcut to the bot's chat or to the routine that needs attention. */
 @Composable
-private fun NeedsYouCard(item: NeedsYou, picture: ByteArray?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun NeedsYouCard(
+    item: NeedsYou,
+    picture: ByteArray?,
+    onClick: () -> Unit,
+    onDismiss: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     val shape = RoundedCornerShape(Theme[radii][radiusMedium])
     Row(
         modifier
@@ -618,6 +633,9 @@ private fun NeedsYouCard(item: NeedsYou, picture: ByteArray?, onClick: () -> Uni
             Text(item.reason.text(), style = Theme[typography][bodySmall].copy(fontSize = 12.5.sp), color = Theme[colors][textSecondary], maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         UnstyledIcon(Lucide.ChevronRight, contentDescription = null, tint = Theme[colors][textTertiary], modifier = Modifier.size(16.dp))
+        if (onDismiss != null) {
+            IconButton(Lucide.X, contentDescription = stringResource(Res.string.bots_dismiss_routine_failure), onClick = onDismiss)
+        }
     }
 }
 

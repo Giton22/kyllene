@@ -19,6 +19,7 @@ internal object PdfWorkerFixture {
         output.flush()
         repeat(3) { input.readInt() }
         System.err.close()
+        if (args[0] == "exit-on-render") return
         if (args[0] == "draw") {
             output.writeInt(100)
             output.writeInt(200)

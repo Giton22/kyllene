@@ -146,7 +146,11 @@ fun keepLineBreaks(markdown: String): String {
         val trimmed = line.trimStart()
         val opensFence = trimmed.startsWith("```") || trimmed.startsWith("~~~")
         val inFence = fence != null
-        if (opensFence) fence = if (inFence && trimmed.startsWith(fence!!)) null else fence ?: trimmed.take(3)
+        if (opensFence) {
+            val marker = trimmed.takeWhile { it == trimmed.first() }
+            if (fence == null) fence = marker
+            else if (marker.startsWith(fence!!) && trimmed.drop(marker.length).isBlank()) fence = null
+        }
         out.append(line)
         if (i < lines.lastIndex) {
             val next = lines[i + 1]

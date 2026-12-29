@@ -3,9 +3,12 @@ package dev.hermeskotlin.ui.bots
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.bots.BotChatBackend
+import dev.hermeskotlin.core.bots.BotChatUnavailableException
 import dev.hermeskotlin.core.bots.BotChats
 import dev.hermeskotlin.core.bots.BotDraft
 import dev.hermeskotlin.core.bots.BotHealth
+import dev.hermeskotlin.core.bots.BotSession
 import dev.hermeskotlin.core.bots.BotsApi
 import dev.hermeskotlin.core.bots.RuntimeCheck
 import dev.hermeskotlin.core.bots.SidebarModeStore
@@ -55,6 +58,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -96,6 +100,7 @@ class BotsViewModelTakenTest {
 
         /** While set, a roster read fails. */
         var rosterFails = false
+        var editFails = false
 
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
             val payload = if (authority) """{"session_authority":true}""" else "{}"
@@ -130,7 +135,7 @@ class BotsViewModelTakenTest {
         private fun answer(method: String, params: JsonObject): Any = when (method) {
             "profiles.create" -> { made = true; "{}" }
             "profiles.list" -> if (rosterFails) Refused(5000, "Session store is busy") else fixedRoster ?: roster()
-            "profiles.configure" -> """{"applied":{"ui_meta":true}}"""
+            "profiles.configure" -> if (editFails) Refused(5000, "Profile busy") else """{"applied":{"ui_meta":true}}"""
             "setup.runtime_check" -> """{"ok":true}"""
             "session.create" -> if (createFails) Refused(5000, "Session store is busy") else {
                 // The other client's titled create lands first.
@@ -157,21 +162,30 @@ class BotsViewModelTakenTest {
             inbound.close()
         }
 
+        fun emit(type: String, payload: String = "{}") {
+            inbound.trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"$type","payload":$payload}}""")
+        }
+
         fun sent(method: String): List<JsonObject> = requests.filter { it.first == method }.map { it.second }
     }
 
     private suspend fun viewModel(
         socket: RaceGateway,
+        chats: BotChats? = null,
+        onConnection: (GatewayConnection) -> Unit = {},
+        cronJobs: () -> String = { """{"jobs":[]}""" },
         history: suspend (String?, Int) -> Pair<HttpStatusCode, String> = { _, _ -> error("Unexpected history request") },
     ): BotsViewModel {
         val config = MockEngineConfig()
         config.dispatcher = dispatcher
         config.addHandler { request ->
             val (status, body) = when {
+                request.url.encodedPath.endsWith("/mutation-snapshot") ->
+                    HttpStatusCode.OK to """{"exists":true,"runtime_generation":1}"""
                 request.url.encodedPath.endsWith("/messages") -> history(
                     request.url.parameters["profile"], request.url.parameters["offset"]?.toInt() ?: 0,
                 )
-                request.url.encodedPath.endsWith("api/cron/jobs") -> HttpStatusCode.OK to """{"jobs":[]}"""
+                request.url.encodedPath.endsWith("api/cron/jobs") -> HttpStatusCode.OK to cronJobs()
                 else -> HttpStatusCode.OK to """{"ticket":"T","ttl_seconds":30}"""
             }
             respond(body, status, json)
@@ -182,11 +196,12 @@ class BotsViewModelTakenTest {
         val connection = GatewayConnection(AuthApi(client, cookies), { _, _ -> socket }, scope)
         connection.start(gateway.gatewayUrl)
         (connection.state.first { it is ConnectionState.Connected } as ConnectionState.Connected).client.ready.await()
+        onConnection(connection)
         val api = BotsApi(connection)
         val host = ChatHost(connection, SessionsApi(client), scope)
         return BotsViewModel(
             api = api,
-            chats = BotChats(api),
+            chats = chats ?: BotChats(api),
             connection = connection,
             seenStore = SeenStore(InMemoryKeyValueStore()) { 1000.0 },
             modes = SidebarModeStore(InMemoryKeyValueStore()),
@@ -198,6 +213,55 @@ class BotsViewModelTakenTest {
             host = host,
             attention = AttentionTracker(connection, host, ActiveSessions(connection, scope), scope),
         )
+    }
+
+    @Test
+    fun aLateRosterCannotMarkBotsOnAnotherGateway() = runTest(dispatcher) {
+        val first = gateway.gatewayUrl
+        val backend = object : BotChatBackend {
+            override var gateway = first
+            override suspend fun botChat(profile: String): BotSession? = null
+            override suspend fun startBotChat(profile: String) = "fresh"
+        }
+        val chats = BotChats(backend)
+        val roster = """{"profiles":[{"name":"work","canonical_session":{"id":"old"}}],"bot_mode_protocol":true}"""
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = roster)
+        socket.holdRosterMs = 1000
+        val vm = viewModel(socket, chats)
+        vm.bind(first)
+        runCurrent()
+        assertEquals(1, socket.sent("profiles.list").size)
+        backend.gateway = SavedGateway("https://second.example").gatewayUrl
+        delay(1500)
+        assertEquals("fresh", chats.open(Bot("work")))
+    }
+
+    @Test
+    fun startingFreshRetiresOnlyTheOriginalGatewaysChat() = runTest(dispatcher) {
+        val first = gateway.gatewayUrl
+        val second = SavedGateway("https://second.example").gatewayUrl
+        val backend = object : BotChatBackend {
+            override var gateway = first
+            override suspend fun botChat(profile: String): BotSession? = null
+            override suspend fun startBotChat(profile: String) = "fresh"
+        }
+        val chats = BotChats(backend)
+        val bot = Bot("work", canonicalSession = BotSession(id = "old"))
+        val vm = viewModel(RaceGateway(CoroutineScope(dispatcher), authority = false), chats)
+        vm.bind(first)
+        runCurrent()
+        chats.note(listOf(bot))
+        var opened: String? = null
+        vm.startFresh(bot) { opened = it }
+        backend.gateway = second
+        vm.bind(second)
+        chats.note(listOf(bot))
+        runCurrent()
+
+        assertNull(opened)
+        assertFailsWith<BotChatUnavailableException> { chats.open(Bot("work")) }
+        backend.gateway = first
+        assertEquals("fresh", chats.open(Bot("work")))
     }
 
     private fun aNewBotsChatTakenElsewhereOpensIt(authority: Boolean) = runTest(dispatcher) {
@@ -270,6 +334,31 @@ class BotsViewModelTakenTest {
         assertNull(opened)
         assertTrue(vm.state.value.notice != null, "no notice")
         assertEquals(1, done)
+    }
+
+    @Test
+    fun rejectedEditKeepsTheEditorOpenUntilRetrySucceeds() = runTest(dispatcher) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = true)
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        runCurrent()
+        var closed = 0
+        val errors = mutableListOf<Words>()
+        fun save() = vm.save(Bot(name = "work"), "Updated", null, emptyMap(), onError = { errors.add(it) }) { closed++ }
+
+        socket.editFails = true
+        save()
+        runCurrent()
+        assertEquals(0, closed)
+        assertEquals(1, errors.size)
+        assertNull(vm.busy.value)
+
+        socket.editFails = false
+        save()
+        runCurrent()
+        assertEquals(1, closed)
+        assertEquals(1, errors.size)
+        assertEquals(2, socket.sent("profiles.configure").size)
     }
 
     @Test
@@ -561,4 +650,77 @@ class BotsViewModelTakenTest {
 
     @Test
     fun onAnOlderGatewayANewBotsChatTakenElsewhereOpensIt() = aNewBotsChatTakenElsewhereOpensIt(authority = false)
+
+    @Test
+    fun switchingGatewayClearsTheBotModelPicker() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        val vm = viewModel(socket)
+        vm.bind(gateway.gatewayUrl)
+        vm.loadModels(Bot(name = "work"))
+        vm.modelPicker.first { !it.loading && (it.catalog != null || it.error != null) }
+
+        vm.bind(SavedGateway("https://other.example.ts.net").gatewayUrl)
+        assertEquals(dev.hermeskotlin.ui.chat.ModelPickerState(), vm.modelPicker.value)
+    }
+
+    @Test
+    fun rosterPollPausesWhileIdleAndRefreshesOnReturn() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        val vm = viewModel(socket, onConnection = { connection = it })
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        runCurrent()
+        vm.setVisible(true)
+        vm.setMode(dev.hermeskotlin.core.bots.SidebarMode.Bots, remember = false)
+        runCurrent()
+
+        connection.setIdle(true)
+        runCurrent()
+        val idleStart = socket.sent("profiles.list").size
+
+        delay(120_000)
+        runCurrent()
+        assertEquals(idleStart, socket.sent("profiles.list").size)
+
+        // Leaving idle refreshes immediately once and resumes the 30 s poll.
+        connection.setIdle(false)
+        runCurrent()
+        assertEquals(idleStart + 1, socket.sent("profiles.list").size)
+        delay(31_000)
+        runCurrent()
+        assertEquals(idleStart + 2, socket.sent("profiles.list").size)
+        vm.setVisible(false)
+    }
+
+    @Test
+    fun cronChangedWhileIdleRefreshesRoutinesOnReturnOutsideBotsTab() = runTest(dispatcher, timeout = 10.seconds) {
+        val socket = RaceGateway(CoroutineScope(dispatcher), authority = false, fixedRoster = """{"profiles":[{"name":"work"}],"bot_mode_protocol":true}""")
+        lateinit var connection: GatewayConnection
+        var cronReads = 0
+        val vm = viewModel(
+            socket,
+            onConnection = { connection = it },
+            cronJobs = { cronReads++; """{"jobs":[]}""" },
+        )
+        vm.bind(gateway.gatewayUrl)
+        vm.state.first { it.all.size == 1 }
+        while (cronReads < 1) delay(10)
+        runCurrent()
+        val beforeIdle = cronReads
+
+        // Stay on Chats tab (sidebar hidden, not watching Bots roster), go idle, and receive cron.changed.
+        connection.setIdle(true)
+        runCurrent()
+        socket.emit("cron.changed")
+        delay(1_000)
+        runCurrent()
+        assertEquals(beforeIdle, cronReads)
+
+        // Leaving idle refreshes routines promptly even though the Bots tab is not open.
+        connection.setIdle(false)
+        delay(10)
+        runCurrent()
+        assertEquals(beforeIdle + 1, cronReads)
+    }
 }

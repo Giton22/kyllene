@@ -43,10 +43,15 @@ fun CronJob.isRoutineOf(bot: String): Boolean {
 }
 
 /** Why a job isn't doing what it's set to do, in a line; null while it's fine. */
-val CronJob.problem: String? get() = if (missedLastFire) {
-    listOfNotNull("Missed its last scheduled run", lastFireError?.firstLine()).joinToString(": ")
-} else {
-    runProblem
+val CronJob.problem: String? get() {
+    val previousRunProblem = runProblem
+    // A pause can stop an already failing routine without recording another run.
+    if (paused && (previousRunProblem != null || missedFire) && !pausedReason.isNullOrBlank()) return pausedReason.firstLine()
+    return if (missedLastFire) {
+        listOfNotNull("Missed its last scheduled run", lastFireError?.firstLine()).joinToString(": ")
+    } else {
+        previousRunProblem
+    }
 }
 
 /**

@@ -35,6 +35,7 @@ internal actual fun DialogStatusBarAppearance(lightBackground: Boolean) {
 internal actual val enterSends: Boolean = false
 
 internal actual val macKeys: Boolean = false
+internal actual val systemTraySupported: Boolean = false
 
 @Composable
 internal actual fun PlatformTextContextMenu(content: @Composable () -> Unit) = content()

@@ -30,6 +30,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
 import dev.hermeskotlin.core.gateway.ClientCertAliases
+import dev.hermeskotlin.core.gateway.PangolinAccessToken
 import dev.hermeskotlin.core.gateway.clientCertAliasFor
 import dev.hermeskotlin.core.gateway.GatewayFailover
 import dev.hermeskotlin.core.gateway.GatewayRepository
@@ -412,16 +413,90 @@ class AppViewModelTest {
         assertEquals(DraftStart.Dictation, dictation.start)
     }
 
-    private class BotTransport : dev.hermeskotlin.core.rpc.RpcTransport {
+    private class BotTransport(val gate: CompletableDeferred<Unit>? = null) : dev.hermeskotlin.core.rpc.RpcTransport {
         private val frames = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         override val incoming = kotlinx.coroutines.flow.flow { for (frame in frames) emit(frame) }
+        var lookups = 0
         suspend fun ready() = frames.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":true}}}""")
         override suspend fun send(text: String) {
             val request = dev.hermeskotlin.core.network.HermesJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
             check(request["method"].toString() == "\"profiles.list\"")
+            lookups++
+            gate?.await()
             frames.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":{"profiles":[{"name":"sample_bot","display_name":"Sample bot","ui_meta":{"hermes-bots":{"title":"Personal assistant"}},"canonical_session":{"id":"old","resolved_id":"s1"}}]}}""")
         }
         override suspend fun close(code: Short, reason: String) = Unit
+    }
+
+    @Test
+    fun restoringTheLastProjectDoesNotCancelABotShortcut() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        store.put("settings.v1", """{"lastProjects":{"${home.gatewayUrl.value}":"/srv/site"}}""")
+        val loaded = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel(slowSettings(loaded))
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals(1, transport.lookups)
+        loaded.complete(Unit)
+        runCurrent()
+        assertEquals("/srv/site", vm.target().cwd)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s1", vm.target().storedSessionId)
+    }
+
+    @Test
+    fun followingARestoredBotDoesNotDropAPendingShare() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("old", bot = "sample_bot"))
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel()
+        runCurrent()
+        assertEquals("old", vm.target().storedSessionId)
+        val draft = ComposeDraft(text = "Please check this")
+        links.shareToBot("sample_bot", draft)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("s1", vm.target().storedSessionId)
+        assertSame(draft, vm.target().draft)
+    }
+
+    @Test
+    fun aSlowBotShortcutCannotReplaceANewerChat() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        gateways.save(home)
+        signedIn(home)
+        val gate = CompletableDeferred<Unit>()
+        val transport = BotTransport(gate)
+        botTransport = transport
+        transport.ready()
+        val vm = viewModel()
+        runCurrent()
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals(1, transport.lookups)
+        vm.newChat()
+        runCurrent()
+        val chosen = vm.route.value
+        gate.complete(Unit)
+        runCurrent()
+        assertSame(chosen, vm.route.value)
+
+        links.follow(AppLink.Bot("sample_bot"))
+        runCurrent()
+        assertEquals("s1", assertIs<Route.Chat>(vm.route.value).target.storedSessionId)
     }
 
     @Test
@@ -817,15 +892,20 @@ class AppViewModelTest {
     @Test
     fun launchForgetsAccessTokensOfAddressesNeverSignedInTo() = runTest {
         val token = AccessToken("id.access", "secret")
+        val pangolin = PangolinAccessToken("p-id", "p-secret")
         gateways.save(work)
         signedIn(work)
         access.set(work.gatewayUrl.host, token)
         access.set("typo.example.com", token)
+        access.setPangolin(work.gatewayUrl.host, pangolin)
+        access.setPangolin("typo.example.com", pangolin)
 
         viewModel().awaitChat(work)
 
         assertEquals(token, access.get(work.gatewayUrl.host))
         assertNull(access.get("typo.example.com"))
+        assertEquals(pangolin, access.getPangolin(work.gatewayUrl.host))
+        assertNull(access.getPangolin("typo.example.com"))
     }
 
     @Test
@@ -1695,5 +1775,30 @@ class AppViewModelTest {
         val moved = vm.awaitChat(wifi).target
         assertEquals("s2", moved.storedSessionId)
         assertEquals("Second", moved.title)
+    }
+
+    @Test
+    fun openingPreferenceDoesNotSplitBotChatIdentityOrSkipDesktopRestore() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s1", "Scribe", bot = "scribe", botLabel = "Scribe"))
+        val vm = viewModel()
+        val restored = vm.awaitChat(home).target
+        assertEquals(isDesktop, restored.preferLocalRead)
+
+        val call = restored.copy(
+            draft = ComposeDraft(start = DraftStart.VoiceChat),
+            preferLocalRead = true,
+        )
+        assertTrue(vm.consumeCallNavigation(call))
+        assertFalse(vm.consumeCallNavigation(call.copy(preferLocalRead = false)))
+        val canonical = BotSession(id = "s1", resolvedId = "s1")
+        assertFalse(vm.shouldFollowBotChat(call, canonical))
+        assertFalse(vm.shouldFollowBotChat(call.copy(preferLocalRead = false), canonical))
+
+        vm.openBotChat(Bot(name = "scribe", displayName = "Scribe"), "s1", readUpTo = 1200.0, preferLocalRead = true)
+        val opened = assertIs<Route.Chat>(vm.route.value).target
+        assertTrue(opened.preferLocalRead)
+        assertEquals(1200.0, opened.readUpTo)
     }
 }

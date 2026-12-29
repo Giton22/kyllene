@@ -1,5 +1,6 @@
 package dev.hermeskotlin.ui.chat
 
+import dev.hermeskotlin.core.chat.ChatFilesHistory
 import dev.hermeskotlin.core.chat.ReplyReaction
 import dev.hermeskotlin.core.voice.ReadAloudVoices
 import dev.hermeskotlin.core.voice.InMemoryReadAloudVoices
@@ -15,6 +16,7 @@ import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.SubagentTranscriptRead
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.runningReplyThread
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
 import dev.hermeskotlin.core.bots.BotsApi
@@ -23,7 +25,10 @@ import dev.hermeskotlin.core.chat.ComposeDraft
 import dev.hermeskotlin.core.chat.ControlAction
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.DraftStore
+import dev.hermeskotlin.core.chat.ConnectionRequest
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.SessionControl
+import dev.hermeskotlin.core.chat.TodoList
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -160,6 +165,8 @@ sealed interface ChatRequest {
  * chat opened from outside (share sheet, shortcut) brings its [draft]. A new chat started in a project
  * runs in that project's folder, [cwd]. [readUpTo] is how far the user had read the chat when they opened
  * it (epoch seconds), so the messages since can be marked as new; null when there was nothing new.
+ * [preferLocalRead] lets ordinary desktop bot openings use an unconfirmed local gateway-clock read when
+ * the shared positive watermark lags behind it, without changing chat identity.
  */
 data class ChatTarget(
     val gateway: SavedGateway,
@@ -171,7 +178,11 @@ data class ChatTarget(
     val draft: ComposeDraft? = null,
     val cwd: String? = null,
     val readUpTo: Double? = null,
+    val preferLocalRead: Boolean = false,
 ) {
+    /** The chat itself, ignoring how this opening wants to place the "New messages" line. */
+    internal fun sameChatIdentity(): ChatTarget = copy(readUpTo = null, preferLocalRead = false)
+
     /**
      * The profile whose last chat this is, which the next launch reads: a bot's chat counts where the Chats
      * list was, the launch profile (null) included, not under the bot's own profile.
@@ -193,7 +204,8 @@ internal data class ChatTranscript(
     val session: ChatSession? = null,
 )
 
-internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?)
+/** [visit] goes up when the open chat is opened again at another position; the first answer for a chat is visit 0. */
+internal data class ChatReadPosition(val target: ChatTarget, val readUpTo: Double?, val visit: Int = 0)
 
 /**
  * Where the reader was in the open chat's list when it last left the screen: the screen rebuilt (on waking the phone
@@ -214,6 +226,8 @@ internal data class TranscriptViewport(
     val positioned: Boolean,
     val unreadFrom: String?,
     val unreadPagesLoaded: Int,
+    val previews: MutableMap<String, ReplyPreviews> = mutableMapOf(),
+    val visit: Any? = readUpTo,
 )
 
 /**
@@ -239,7 +253,7 @@ class ChatViewModel(
     audioApi: AudioApi,
     recorder: VoiceRecorder,
     player: SpeechPlayer,
-    appScope: CoroutineScope,
+    private val appScope: CoroutineScope,
     private val bots: BotsApi,
     liveCalls: LiveCalls,
     voiceKeepAlive: VoiceKeepAlive,
@@ -280,7 +294,7 @@ class ChatViewModel(
     val usage = UsageController(sessions, viewModelScope)
 
     /** Background processes the agent started in the open chat. */
-    val processes = ProcessesController(viewModelScope)
+    val processes = ProcessesController(viewModelScope, connection.idle)
 
     /** The folder snapshots Hermes took before the agent changed files in the open chat. */
     val checkpoints = CheckpointsController(viewModelScope)
@@ -293,6 +307,7 @@ class ChatViewModel(
 
     override val composer = TextFieldState()
     val connectionState: StateFlow<ConnectionState> = connection.state
+    val connectionIdle: StateFlow<Boolean> = connection.idle
 
     override val runningSend: StateFlow<RunningSend> = settings.settings
         .map { it?.runningSend ?: RunningSend.Steer }
@@ -320,7 +335,7 @@ class ChatViewModel(
     private var readPositionJob: Job? = null
     private var readTail: Triple<String, String, Double>? = null
 
-    /** The open chat's gateway may keep a read watermark for it (`last_read_at` set, zero included), so reading it is sent there. */
+    /** Whether reaching the latest message should also mark the chat read on the gateway. */
     private var readTracked = false
 
     /** The open chat's position has been read for this opening, so [readTracked] is known. */
@@ -329,7 +344,7 @@ class ChatViewModel(
     private fun resolveReadPosition(owner: ChatTarget) {
         readPositionJob?.cancel()
         // The same chat reopened (a notification for it) keeps its transcript on screen while the new position is read.
-        if (_readPosition.value?.target?.copy(readUpTo = null) != owner.copy(readUpTo = null)) _readPosition.value = null
+        if (_readPosition.value?.target?.sameChatIdentity() != owner.sameChatIdentity()) _readPosition.value = null
         readTail = null
         readTracked = false
         // The kept position may be for this very target (reopened after signing in again); reads wait for the new one.
@@ -345,23 +360,38 @@ class ChatViewModel(
                 withTimeoutOrNull(READ_POSITION_WAIT_MS) { sessions.totals(owner.gateway.gatewayUrl, id, owner.profile) as? ApiResult.Success }
             } else null
             val shared = answer?.value?.lastReadAt?.takeIf { it.isFinite() && it >= 0 }
+            // On a desktop bot opening, a positive watermark can lag a read this client already recorded when the
+            // shared write failed or was interrupted. Zero is an explicit mark-unread. Only use an unconfirmed
+            // gateway-clock read for this exact stored chat (never carry read state across session IDs).
+            val position = if (owner.preferLocalRead && id != null && shared != null && shared > 0) {
+                val local = seen?.seen(owner.gateway.gatewayUrl, owner.profile)?.first()
+                val unconfirmed = local?.unconfirmedRead?.get(id)?.takeUnless { id in local.markedUnread }
+                if (unconfirmed != null && shared >= unconfirmed) {
+                    seen.confirmRead(owner.gateway.gatewayUrl, id, upTo = shared, profile = owner.profile)
+                }
+                maxOf(shared, unconfirmed ?: shared)
+            } else shared?.takeIf { it > 0 } ?: fallback
             if (target != owner) return@launch
-            // Only a clear answer without one (an untracked chat) is left alone; an unknown one is sent.
-            readTracked = answer == null || shared != null
+            // Keep the best-effort write when the lookup failed. External chats only use existing tracking.
+            readTracked = answer == null || shared != null || answer.value.canStartReadTracking
             readResolved = true
-            _readPosition.value = ChatReadPosition(owner, shared?.takeIf { it > 0 } ?: fallback)
+            val before = _readPosition.value
+            val visit = if (before == null) 0 else if (before.readUpTo == position) before.visit else before.visit + 1
+            _readPosition.value = ChatReadPosition(owner, position, visit)
         }
     }
 
     /** Called only once the initial placement has finished and the latest messages are visible. */
     fun readLatest(owner: ChatTarget, rendered: ChatState) {
-        if (target != owner || !shown.value || connectionState.value !is ConnectionState.Connected) return
+        val connected = connectionState.value
+        if (target != owner || !shown.value || connected !is ConnectionState.Connected) return
         if (!readResolved || _readPosition.value?.target != owner) return
         val state = session.value?.state?.value ?: return
         val id = rendered.storedSessionId?.takeIf { it == state.storedSessionId } ?: return
         if (rendered.messages != state.messages) return
         if (!state.historyLoaded || !state.historyRead || state.running) return
         val tail = endOf(state) ?: return
+        val storedReadAt = storedEndOf(state)
         val caughtUp = CaughtUp(owner.gateway.gatewayUrl, owner.profile, id)
         // Back on a chat already read to this end (the screen shown again): still caught up, nothing to send.
         if (readTail == tail) return holdCaughtUp(caughtUp)
@@ -369,11 +399,31 @@ class ChatViewModel(
         val tracked = readTracked
         viewModelScope.launch {
             seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
-            val stillAtIt = session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail
-            if (target == owner && readTail == tail && shown.value && stillAtIt) holdCaughtUp(caughtUp)
-            // The protocol only supports read-now, not an arbitrary timestamp or partial-read cursor. A gateway that
-            // keeps no watermark for the chat has nothing to clear.
-            if (tracked && target == owner && shown.value) sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile)
+            if (tracked && storedReadAt != null) {
+                seen?.recordUnconfirmedRead(owner.gateway.gatewayUrl, id, storedReadAt, owner.profile)
+            }
+            var aborted = false
+            // Read-now would clear a newer turn too. Check again after local storage and the gateway snapshot.
+            fun stillAtEnd(): Boolean {
+                // A share joins the same opening. Reopening the chat replaces this marker.
+                if (readTail !== tail) {
+                    aborted = true
+                    return false
+                }
+                if (shown.value && connectionState.value === connected &&
+                    session.value?.state?.value?.takeIf { !it.running }?.let(::endOf) == tail) return true
+                readTail = null
+                aborted = true
+                return false
+            }
+            if (!stillAtEnd()) return@launch
+            holdCaughtUp(caughtUp)
+            if (tracked) {
+                val result = sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
+                if (result is ApiResult.Success && !aborted && storedReadAt != null) {
+                    seen?.confirmRead(owner.gateway.gatewayUrl, id, upTo = storedReadAt, profile = owner.profile)
+                }
+            }
         }
     }
 
@@ -383,6 +433,15 @@ class ChatViewModel(
         val newest = state.messages.mapNotNull { it.sentAt ?: (it as? ChatMessage.Event)?.timestamp }.maxOrNull() ?: return null
         return Triple(id, state.messages.last().key, newest)
     }
+
+    /** Newest gateway-clock timestamp from stored transcript rows (excludes local-clock live messages). */
+    private fun storedEndOf(state: ChatState): Double? = state.messages
+        .filter { it.hasGatewayTimestamp() }
+        .mapNotNull { it.sentAt ?: (it as? ChatMessage.Event)?.timestamp }
+        .maxOrNull()
+
+    private fun ChatMessage.hasGatewayTimestamp(): Boolean =
+        key.startsWith("row-") || (key.startsWith("h") && key.getOrNull(1)?.isDigit() == true)
 
     /** What this view model last told the [SeenStore] is caught up; another window's chat is left alone. */
     private var heldCaughtUp: CaughtUp? = null
@@ -401,6 +460,12 @@ class ChatViewModel(
     /** A chat window closed is no longer being read. */
     override fun onCleared() {
         releaseCaughtUp()
+        // Closing a chat window cancels the debounced save along with the view model.
+        draftOf?.let { open ->
+            val chat = draftChat(open)
+            val text = if (_editing.value != null) typedBeforeEdit else composer.text.toString()
+            appScope.launch { saveDraft(open, chat, text) }
+        }
         super.onCleared()
     }
 
@@ -433,6 +498,7 @@ class ChatViewModel(
     }
 
     internal val gatewayScreenOwner = host.session
+    internal val chatOwnerVersion = host.ownerVersion
 
     internal val transcript: StateFlow<ChatTranscript> = widgetSession
         .flatMapLatest { bound ->
@@ -597,8 +663,10 @@ class ChatViewModel(
     /** The chat a draft belongs to: its stored session, which a new chat gets with its first reply. */
     private fun draftChat(target: ChatTarget): String? = state.value.storedSessionId ?: target.storedSessionId
 
-    private fun trayKey(target: ChatTarget, chat: String?) =
-        "${target.gateway.gatewayUrl}#${target.profile.orEmpty()}#${chat ?: DraftStore.NEW_CHAT}"
+    private fun trayKey(target: ChatTarget, chat: String?) = trayKey(target.gateway.gatewayUrl, target.profile, chat)
+
+    private fun trayKey(gateway: GatewayUrl, profile: String?, chat: String?) =
+        "$gateway#${profile.orEmpty()}#${chat ?: DraftStore.NEW_CHAT}"
 
     /**
      * Saves [text] as the draft of [target]'s chat. Once a new chat has its stored session, the draft
@@ -658,8 +726,7 @@ class ChatViewModel(
         val state = session.value?.state?.value ?: return
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
-            val at = seen?.lastLook(target.gateway.gatewayUrl, id, target.profile) ?: return@launch
-            seen.markLooked(target.gateway.gatewayUrl, id, at, target.profile, running = state.running, read = false)
+            seen?.markLeftRunning(target.gateway.gatewayUrl, id, running = state.running, profile = target.profile)
         }
     }
 
@@ -672,7 +739,7 @@ class ChatViewModel(
         val open = this.target ?: return false
         val chat = session.value ?: return false
         if (open.storedSessionId != null || target.storedSessionId != null) return false
-        if (open.copy(cwd = target.cwd, draft = target.draft, readUpTo = target.readUpTo) != target) return false
+        if (open.copy(cwd = target.cwd, draft = target.draft, readUpTo = target.readUpTo, preferLocalRead = target.preferLocalRead) != target) return false
         if (chat !== host.session.value || !chat.startIn(target.cwd)) return false
         this.target = target
         if (draftOf == open) draftOf = target
@@ -692,7 +759,7 @@ class ChatViewModel(
         val draft = target.draft ?: return false
         // A shortcut's draft that starts something (a call, a send) opens as before, which starts it.
         if (target.storedSessionId == null || draft === open.draft || draft.start != null) return false
-        if (open.copy(draft = null, readUpTo = null) != target.copy(draft = null, readUpTo = null)) return false
+        if (open.sameChatIdentity().copy(draft = null) != target.sameChatIdentity().copy(draft = null)) return false
         val chat = session.value ?: return false
         if (chat !== host.session.value) return false
         // The screen shows the transcript once its owner and read position name the target it was given; one still
@@ -718,13 +785,16 @@ class ChatViewModel(
      */
     private fun ChatTarget.sameChatAs(other: ChatTarget): Boolean =
         if (storedSessionId == null && other.storedSessionId == null) {
-            copy(cwd = null, draft = null, readUpTo = null) == other.copy(cwd = null, draft = null, readUpTo = null)
-        } else copy(readUpTo = null) == other.copy(readUpTo = null)
+            sameChatIdentity().copy(cwd = null, draft = null) == other.sameChatIdentity().copy(cwd = null, draft = null)
+        } else sameChatIdentity() == other.sameChatIdentity()
 
     /** Opens [target]'s chat in the host, with the transcript's file callbacks bound to that target. */
     private fun bind(target: ChatTarget) {
         discardImagePastes()
         val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
+        // Drop gateway/remote media bytes when binding a fresh session so files rewritten while away load fresh;
+        // inline data: URLs are immutable and stay keyed by gateway and profile.
+        if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
         session.value = chat
         widgetSession.value = chat?.let { it to target }
     }
@@ -732,7 +802,7 @@ class ChatViewModel(
     fun open(target: ChatTarget) {
         // The same chat, perhaps with a new read position (reopened from a notification): the screen places the
         // "New messages" line from the target; the chat itself, its draft and any voice chat stay as they are.
-        if (this.target?.copy(readUpTo = null) == target.copy(readUpTo = null)) {
+        if (this.target?.sameChatIdentity() == target.sameChatIdentity()) {
             val changed = this.target != target || session.value !== host.session.value
             if (reopensAtNewPosition(target)) viewport = null
             this.target = target
@@ -751,7 +821,9 @@ class ChatViewModel(
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()
-        val sameChat = draftOf?.let(::draftChat)?.takeIf { it == target.storedSessionId } != null
+        val sameChat = target.storedSessionId != null && draftOf?.let {
+            it.gateway.gatewayUrl == target.gateway.gatewayUrl && it.profile == target.profile && draftChat(it) == target.storedSessionId
+        } == true
         val typed = composer.text.toString().takeIf { sameChat }
         stashDraft()
         this.target = target
@@ -950,6 +1022,7 @@ class ChatViewModel(
         target?.bot?.let { bot -> return setBotModel(chat, bot, model, confirmed) }
         viewModelScope.launch {
             val result = chat.setModel(model.id, model.provider, confirmed)
+            if (session.value !== chat) return@launch
             if (result is ModelSwitch.NeedsConfirmation) _picker.update { it.copy(confirm = PendingSwitch(model, result.message)) }
         }
     }
@@ -958,10 +1031,11 @@ class ChatViewModel(
         viewModelScope.launch {
             try {
                 val warning = bots.setModel(bot.name, model.id, model.provider, confirmed)
+                if (warning == null) chat.showModel(model.id, model.provider)
+                if (session.value !== chat) return@launch
                 if (warning != null) {
                     _picker.update { it.copy(confirm = PendingSwitch(model, warning)) }
                 } else {
-                    chat.showModel(model.id, model.provider)
                     _picker.update { it.copy(catalog = it.catalog?.copy(currentModel = model.id, currentProvider = model.provider)) }
                 }
             } catch (e: CancellationException) {
@@ -984,29 +1058,101 @@ class ChatViewModel(
         viewModelScope.launch { chat.setFast(on) }
     }
 
-    private val mediaCache = mutableMapOf<String, ByteArray>()
+    /** Files has its own history cursor so it never pages the open transcript. */
+    internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
+        val gateway = owner.gateway.gatewayUrl
+        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+            (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
+                as? ApiResult.Success)?.value?.messages
+        }
+    }
+
+    private data class MediaCacheKey(
+        val gateway: GatewayUrl?,
+        val profile: String?,
+        val scope: String?,
+        val source: String,
+    )
+
+    private val mediaCache = mutableMapOf<MediaCacheKey, ByteArray>()
+
+    private fun mediaKey(source: String, scope: String?) =
+        MediaCacheKey(target?.gateway?.gatewayUrl, target?.profile, effectiveMediaScope(source, scope), source)
+
+    override fun cachedMedia(source: String, scope: String?): ByteArray? {
+        val key = mediaKey(source, scope)
+        return mediaCache.remove(key)?.also { mediaCache[key] = it }
+    }
 
     override suspend fun loadLinkPreview(url: String): LinkPreview? = linkPreviews?.load(url)
 
-    /**
-     * The bytes behind a picture or file the chat shows: a gateway path (`@image:` in a stored prompt,
-     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per source; null when it can't be had.
-     */
     @OptIn(ExperimentalEncodingApi::class)
-    override suspend fun loadMedia(source: String): ByteArray? {
-        mediaCache[source]?.let { return it }
-        val result = when {
-            source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
-            source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
-            else -> {
-                val gateway = target?.gateway?.gatewayUrl ?: return null
-                (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+    internal suspend fun fetchMediaBytes(source: String, owner: ChatTarget? = target): ByteArray? = when {
+        source.startsWith("data:") -> runCatching { Base64.decode(source.substringAfter("base64,")) }.getOrNull()
+        source.startsWith("http://") || source.startsWith("https://") -> (media.remote(source) as? ApiResult.Success)?.value
+        else -> {
+            val gateway = owner?.gateway?.gatewayUrl ?: return null
+            (media.file(gateway, source.removePrefix("file://")) as? ApiResult.Success)?.value
+        }
+    }
+
+    /**
+     * The bytes behind a picture in the chat: a gateway path (`@image:` in a stored prompt,
+     * `MEDIA:` in a reply), a web URL or a `data:` URL. Cached per gateway, profile, message scope
+     * and source so overwritten same-path files in new messages or revisions load fresh; null when
+     * it can't be had.
+     */
+    override suspend fun loadMedia(source: String, scope: String?): ByteArray? {
+        val activeSession = session.value
+        val key = mediaKey(source, scope)
+        mediaCache.remove(key)?.let {
+            mediaCache[key] = it
+            return it
+        }
+        val result = fetchMediaBytes(source) ?: return null
+        if (session.value === activeSession && mediaKey(source, scope) == key) {
+            val supersededByNewer = key.scope?.let { nextScope ->
+                val baseScope = nextScope.substringBefore('#')
+                val nextRevision = mediaRevisionOf(nextScope)
+                val hasNewer = mediaCache.keys.any { existing ->
+                    existing != key &&
+                        existing.gateway == key.gateway &&
+                        existing.profile == key.profile &&
+                        existing.source == key.source &&
+                        existing.scope != null &&
+                        existing.scope.substringBefore('#') == baseScope &&
+                        mediaRevisionOf(existing.scope) > nextRevision
+                }
+                if (!hasNewer) {
+                    mediaCache.keys.removeAll { existing ->
+                        existing != key &&
+                            existing.gateway == key.gateway &&
+                            existing.profile == key.profile &&
+                            existing.source == key.source &&
+                            existing.scope != null &&
+                            existing.scope.substringBefore('#') == baseScope &&
+                            mediaRevisionOf(existing.scope) < nextRevision
+                    }
+                }
+                hasNewer
+            } ?: false
+            if (!supersededByNewer) {
+                mediaCache.remove(key)
+                mediaCache[key] = result
+                if (mediaCache.size > MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
             }
-        } ?: return null
-        if (mediaCache.size >= MAX_CACHED_MEDIA) mediaCache.remove(mediaCache.keys.first())
-        mediaCache[source] = result
+        }
         return result
     }
+
+    private fun mediaRevisionOf(scope: String): Int =
+        scope.substringAfter('#', "").toIntOrNull() ?: 0
+
+    /**
+     * A delivered file fetched fresh without reading or writing [mediaCache], so Save and Share on
+     * a rewritten file always get its current bytes (like [downloadFile]).
+     */
+    override suspend fun downloadMedia(source: String): ByteArray? = fetchMediaBytes(source)
 
     /**
      * The start of a gateway file a reply linked to, for its viewer; the reason in plain words
@@ -1101,7 +1247,7 @@ class ChatViewModel(
             val comment = newComment(++lastCommentId, source, anchor, note = EXPLAIN_NOTE)
             viewModelScope.launch {
                 if (chat.submit(formatReview(listOf(comment), ""), emptyList(), queue = false) == SendOutcome.NotSent) {
-                    _comments.update { listOf(comment) + it }
+                    returnDraft(chat, "", comments = listOf(comment))
                 }
             }
         } else {
@@ -1109,7 +1255,10 @@ class ChatViewModel(
         }
     }
 
+    override fun canAskAside() = composer.text.isEmpty() && _editing.value == null && _attachments.value.isEmpty()
+
     override fun askAside(source: CommentSource, anchor: SelectionAnchor) {
+        if (!canAskAside()) return
         // The selection comes off the rendered text, so it carries the bidi isolates; the composer must not.
         val quote = stripBidiIsolates(anchor.text).replace(Regex("""\s+"""), " ").trim().let { if (it.length > ASIDE_QUOTE_MAX) it.take(ASIDE_QUOTE_MAX).trimEnd() + "…" else it }
         composer.setTextAndPlaceCursorAtEnd("/btw About “$quote” in ${source.label}: ")
@@ -1206,7 +1355,7 @@ class ChatViewModel(
         viewModelScope.launch {
             val arg = command.arg
             suspend fun onGateway() = chat.runCommand(command)?.let { text ->
-                if (composer.text.isEmpty()) composer.setTextAndPlaceCursorAtEnd(text)
+                restorePrompts(chat, listOf(text))
             }
             when (val route = SlashRoute.of(command.name, catalog())) {
                 // A bot keeps one chat forever, so a fresh start there is a fresh context, as on Desktop.
@@ -1228,7 +1377,7 @@ class ChatViewModel(
                 SlashRoute.Steer -> if (arg.isEmpty()) {
                     chat.showCommandOutput("/steer", getString(Res.string.chat_cmd_steer_usage))
                 } else if (chat.steer(arg) == SendOutcome.NotSent) {
-                    giveBack("/steer $arg")
+                    returnDraft(chat, "/steer $arg")
                 }
                 SlashRoute.Reasoning -> when (chat.reasoning(arg)) {
                     // The gateway's display words drive this app's own Thinking toggle too.
@@ -1368,7 +1517,7 @@ class ChatViewModel(
      * setting when none was picked: steered into the running turn, queued for the next, or sent once the
      * turn is stopped. A steer can't carry files, so with attachments it queues instead.
      */
-    override fun send(mode: RunningSend?) {
+    override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) {
         val chat = session.value ?: return
         val text = withoutEmptyListItem(composer.text)
         val attachments = _attachments.value
@@ -1390,7 +1539,9 @@ class ChatViewModel(
         _attachments.value = emptyList()
         _comments.value = emptyList()
         val outgoing = if (comments.isEmpty()) text else formatReview(comments, text)
-        val running = sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, mode, settings.settings.value?.runningSend, attachments.isNotEmpty())
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(outgoing, attachments)
@@ -1398,25 +1549,85 @@ class ChatViewModel(
                 RunningSend.Queue -> chat.submit(outgoing, attachments, queue = true)
                 RunningSend.StopAndSend -> {
                     val result = chat.stopAndSubmit(outgoing, attachments)
-                    // The stop drops what was queued behind the task; hand it back rather than lose it.
-                    result.dropped.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { giveBack(it.joinToString("\n\n")) }
+                    restorePrompts(chat, result.dropped)
                     result.outcome
                 }
             }
             // Give everything back if it never reached the gateway, so nothing typed or picked is lost. One
             // that may have arrived keeps its bubble to resend from instead, so it isn't in two places.
-            if (outcome == SendOutcome.NotSent) {
-                giveBack(text)
-                _attachments.update { attachments + it }
-                _comments.update { comments + it }
+            if (outcome == SendOutcome.NotSent) returnDraft(chat, text, attachments, comments)
+            // A new draft can have files or comments without any text when the acknowledgement arrives.
+            if (outcome == SendOutcome.Sent && chat === session.value &&
+                _attachments.value.isEmpty() && _comments.value.isEmpty() &&
+                settings.settings.value?.hideKeyboardAfterSend == true
+            ) {
+                hideKeyboard()
             }
         }
+    }
+
+    internal suspend fun refreshReplyThreads(owner: ChatTarget, retry: Boolean = false) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.refreshReplyThreads(retry)
+    }
+
+    internal suspend fun loadThreadRoot(owner: ChatTarget, root: Long) {
+        if (target?.sameChatAs(owner) == true && owner.bot != null) session.value?.loadAllHistory(untilThread = root)
+    }
+
+    internal fun markThreadRead(owner: ChatTarget, root: Long, answer: Long) {
+        val chat = session.value ?: return
+        if (target?.sameChatAs(owner) == true && owner.bot != null) {
+            viewModelScope.launch { chat.markThreadRead(root, answer) }
+        }
+    }
+
+    internal fun sendReplyInThread(owner: ChatTarget, root: Long, text: String, steerKey: String?, onResult: (SendOutcome) -> Unit) {
+        val chat = session.value
+        if (chat == null || target?.sameChatAs(owner) != true || owner.bot == null || chat.state.value.replyThreads == null) {
+            onResult(SendOutcome.NotSent)
+            return
+        }
+        viewModelScope.launch {
+            val current = chat.state.value
+            val outcome = if (steerKey != null && current.runningReplyThread() == (steerKey to root)) {
+                chat.steer(text, replyThreadRoot = root)
+            } else {
+                chat.submit(text, queue = current.running, replyThreadRoot = root)
+            }
+            onResult(outcome)
+        }
+    }
+
+    /** A refusal can arrive after another chat has taken the composer. */
+    private suspend fun returnDraft(
+        chat: ChatSession,
+        text: String,
+        files: List<OutgoingAttachment> = emptyList(),
+        comments: List<PendingComment> = emptyList(),
+    ) {
+        val id = chat.state.value.storedSessionId
+        val current = session.value
+        // Two unstored chats share one new-chat draft on the same gateway and profile.
+        if (chat === current || (current?.gateway == chat.gateway &&
+                current.profile == chat.profile && current.state.value.storedSessionId == id)) {
+            giveBack(text)
+            _attachments.update { files + it }
+            _comments.update { comments + it }
+            return
+        }
+        val key = trayKey(chat.gateway, chat.profile, id)
+        if (files.isNotEmpty()) trays[key] = files + trays[key].orEmpty()
+        val (back, typed) = unsend(listOf(text)) { ++lastCommentId }
+        if (comments.isNotEmpty() || back.isNotEmpty()) commentTrays[key] = comments + back + commentTrays[key].orEmpty()
+        if (typed.isNotBlank()) drafts.prepend(chat.gateway, id, typed, chat.profile)
     }
 
     override fun sendPrompt(text: String) {
         val chat = session.value ?: return
         if (text.isBlank()) return
-        val running = sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        val running = if (state.value.running && chat.replyThreadRunning) RunningSend.Queue else {
+            sendModeFor(state.value.running, null, settings.settings.value?.runningSend, withAttachments = false)
+        }
         viewModelScope.launch {
             val outcome = when (running) {
                 null -> chat.submit(text, emptyList())
@@ -1424,32 +1635,35 @@ class ChatViewModel(
                 // Stopping someone's run from a box in another app is too much; it waits its turn instead.
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
-            if (outcome == SendOutcome.NotSent) giveBack(text)
+            if (outcome == SendOutcome.NotSent) returnDraft(chat, text)
         }
     }
 
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {
         fun ownsChat() = chat === session.value && chat === host.session.value && chat.ownerVersion == host.ownerVersion.value
         val state = chat.state.value
-        if (!ownsChat() || state.cardAnswerBoundary() != from.cardAnswerBoundary()) {
+        val boundary = state.cardAnswerBoundary()
+        if (!ownsChat() || boundary != from.cardAnswerBoundary()) {
             return onResult(SendOutcome.NotSent)
         }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Reported even when the chat changed meanwhile: a card still drawn must not stay "sending".
-            onResult(if (state.running) chat.steer(text, fallbackToPrompt = false) else chat.submitCardAnswer(text))
+            val outcome = if (state.running) chat.steer(text, fallbackToPrompt = false, replyThreadRoot = boundary.thread)
+                else chat.submitCardAnswer(text, replyThreadRoot = boundary.thread)
+            onResult(outcome)
         }
     }
 
     override fun interrupt() {
         val chat = session.value ?: return
-        viewModelScope.launch {
-            // Stop drops what was queued behind the task; hand it back rather than lose it.
-            val dropped = chat.interrupt().filter { it.isNotBlank() }
-            if (dropped.isEmpty()) return@launch
-            val typed = composer.text.toString()
-            composer.setTextAndPlaceCursorAtEnd(listOf(takeComments(dropped), typed).filter { it.isNotBlank() }.joinToString("\n\n"))
-        }
+        viewModelScope.launch { restorePrompts(chat, chat.interrupt()) }
+    }
+
+    private suspend fun restorePrompts(chat: ChatSession, prompts: List<String>) {
+        if (prompts.isEmpty()) return
+        val (comments, text) = unsend(prompts.filter { it.isNotBlank() }) { ++lastCommentId }
+        returnDraft(chat, text, comments = comments)
     }
 
     override fun editLastPrompt(key: String) {
@@ -1460,11 +1674,7 @@ class ChatViewModel(
         if (state.messages.lastOrNull { it is ChatMessage.User }?.key != key) return
         val undo = SlashCommand.parse("/undo") ?: return
         viewModelScope.launch {
-            val text = takeComments(listOf(chat.runCommand(undo) ?: return@launch))
-            // Whatever was being typed stays, after the prompt that comes back.
-            val typed = composer.text.toString()
-            if (text.isBlank()) return@launch
-            composer.setTextAndPlaceCursorAtEnd(if (typed.isBlank()) text else "$text\n\n$typed")
+            chat.runCommand(undo)?.let { restorePrompts(chat, listOf(it)) }
         }
     }
 
@@ -1549,8 +1759,8 @@ class ChatViewModel(
         cancelEdit()
         viewModelScope.launch {
             val outcome = chat.replaceQueued(key, outgoing)
-            // Answered once another chat is open: its composer, comments and edit aren't this one's to change.
-            if (outcome == QueuedEditOutcome.Replaced || session.value !== chat) return@launch
+            if (outcome == QueuedEditOutcome.Replaced) return@launch
+            if (session.value !== chat) return@launch returnDraft(chat, text, comments = comments)
             _comments.update { comments + it }
             if (outcome == QueuedEditOutcome.Failed && state.value.canEditQueued(key)) {
                 typedBeforeEdit = composer.text.toString()
@@ -1586,6 +1796,7 @@ class ChatViewModel(
         cancelEdit()
         viewModelScope.launch {
             if (chat.rewind(key, outgoing) != SendOutcome.NotSent) return@launch
+            if (session.value !== chat) return@launch returnDraft(chat, text, comments = comments)
             // The prompt is back where it was if the gateway turned the edit down; carry on editing it.
             _comments.update { comments + it }
             if (state.value.messages.any { it.key == key }) {
@@ -1604,7 +1815,7 @@ class ChatViewModel(
     internal suspend fun loadSubagentTranscript(owner: ChatTarget, id: String, cursor: String?): SubagentTranscriptRead? {
         val chat = session.value ?: return null
         fun stillOwnsChat() = session.value === chat && host.session.value === chat &&
-            target?.copy(readUpTo = null) == owner.copy(readUpTo = null)
+            target?.sameChatIdentity() == owner.sameChatIdentity()
         if (!stillOwnsChat()) return null
         return chat.subagentTranscript(id, cursor).takeIf { stillOwnsChat() }
     }
@@ -1612,6 +1823,11 @@ class ChatViewModel(
     override fun stopSubagent(subagentId: String) {
         val chat = session.value ?: return
         viewModelScope.launch { chat.stopSubagent(subagentId) }
+    }
+
+    override fun answerConnection(request: ConnectionRequest, name: String?, allow: Boolean, values: Map<String, String>) {
+        val chat = session.value ?: return
+        viewModelScope.launch { chat.answerConnection(request, name, allow, values) }
     }
 
     override fun answer(request: InputRequest, result: JsonObject) {
@@ -1628,12 +1844,20 @@ class ChatViewModel(
         val chat = session.value ?: return
         viewModelScope.launch {
             // Not sent again after all: the text waits in the composer like any failed send.
-            chat.resend(key)?.let(::giveBack)
+            chat.resend(key)?.let { returnDraft(chat, it) }
         }
+    }
+
+    override fun dismissReactionFollowUp(key: String) {
+        session.value?.dismissReactionFollowUp(key)
     }
 
     override fun editMessage(key: String) {
         session.value?.takeBack(key)?.let(::giveBack)
+    }
+
+    override fun dismissUnconfirmedSend(key: String) {
+        session.value?.dismissUnconfirmedSend(key)
     }
 
     /**
@@ -1686,10 +1910,13 @@ class ChatViewModel(
         session.value?.dismissNotice(key)
     }
 
-    override fun dismissSideCard(card: ChatMessage.Command) {
-        val chat = session.value ?: return
-        if (chat === host.session.value && chat.ownerVersion == host.ownerVersion.value) chat.dismissSideCard(card)
-    }
+    private fun currentChat() = session.value?.takeIf { it === host.session.value && it.ownerVersion == host.ownerVersion.value }
+
+    override fun dismissControl(control: SessionControl) { currentChat()?.dismissControl(control) }
+
+    override fun dismissPlan(plan: TodoList) { currentChat()?.dismissPlan(plan) }
+
+    override fun dismissSideCard(card: ChatMessage.Command) { currentChat()?.dismissSideCard(card) }
 
     override fun skipSpeech() = voice.skipSpeech()
 

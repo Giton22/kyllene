@@ -1,0 +1,8 @@
+- Simpler tool and subagent activity with in-place transcripts
+- Two-step model and effort picker
+- Inline file previews and collapsible long transcript details
+- Subscription usage and reset times in the Hub
+- Compact Bots roster and swipeable, centered image galleries
+- Show gateway plugin updates after a tool finishes
+- 62 cross-platform bug fixes plus steadier chat scrolling
+- Fixed reasoning selection, queued prompts and keyboard Enter

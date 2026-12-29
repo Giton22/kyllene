@@ -50,6 +50,14 @@ class SidebarSelectionTest {
     }
 
     @Test
+    fun anArchivedChatCanBeUnpinnedButNotPinned() {
+        assertTrue(canTogglePinned(SessionSummary("a", title = "A")))
+        assertTrue(canTogglePinned(SessionSummary("b", title = "B", pinned = true)))
+        assertTrue(canTogglePinned(SessionSummary("c", title = "C", pinned = true, archived = true)))
+        assertFalse(canTogglePinned(SessionSummary("d", title = "D", archived = true)))
+    }
+
+    @Test
     fun shownChatsAfterAllPicksNextSurvivingNeighbour() {
         val list = listOf(
             SessionSummary("a", title = "A"),

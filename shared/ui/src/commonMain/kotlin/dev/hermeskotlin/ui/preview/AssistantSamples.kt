@@ -47,10 +47,11 @@ internal object AssistantSamples {
 /** Actions that do nothing, for the previews. */
 internal object PreviewAssistantActions : AssistantActions {
     override val composer = TextFieldState()
-    override fun send() = Unit
+    override fun send(hideKeyboard: () -> Unit) = Unit
     override fun stop() = Unit
     override fun answer(request: InputRequest, result: JsonObject) = Unit
-    override fun toggleDictation() = Unit
+    override fun claimListening(show: Int) = false
+    override fun toggleDictation(hideKeyboard: () -> Unit) = Unit
     override fun setIncludeScreen(include: Boolean) = Unit
     override fun startCircling() = Unit
     override fun dropCircled() = Unit

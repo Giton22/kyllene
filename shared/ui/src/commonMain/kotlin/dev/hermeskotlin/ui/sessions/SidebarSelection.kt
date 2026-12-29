@@ -44,6 +44,12 @@ internal data class SelectionState(
 internal fun bulkPinTarget(selected: List<SessionSummary>): Boolean =
     selected.any { !it.pinned }
 
+/**
+ * Whether a chat's Pin / Unpin action is offered: an archived chat can't be newly pinned, but one that is
+ * still pinned can be unpinned without unarchiving it first.
+ */
+internal fun canTogglePinned(session: SessionSummary): Boolean = !session.archived || session.pinned
+
 /** Chronological section for unpinned recent chats on the phone sidebar. */
 internal enum class SessionDateBucket(val label: StringResource) {
     Today(Res.string.sessions_group_today),

@@ -20,6 +20,7 @@ static Chat s_chats[MAX_CHATS];
 static int s_count;
 // Until the phone's list has all come: shown as one row saying so.
 static bool s_loading;
+static const char REQUEST_FAILED[] = "Couldn't ask your phone. Try again.";
 static char s_error[128];
 // The gateway and profile the listed chats are in: PebbleLink.MAX_SCOPE_BYTES.
 static char s_scope[208];
@@ -73,6 +74,10 @@ static void prv_select(MenuLayer *menu, MenuIndex *index, void *data) {
   window_stack_remove(s_window, true);
 }
 
+void chats_on_send_failed(int type) {
+  if (type == LINK_CHATS_REQ && s_loading) chats_on_item(&(LinkChatItem){ .error = REQUEST_FAILED });
+}
+
 void chats_on_item(const LinkChatItem *item) {
   if (!s_window) return;
   if (item->count == 0) {
@@ -123,7 +128,7 @@ void chats_open(const char *current, GColor fill, GColor on_fill, ChatPicked pic
   memset(s_chats, 0, sizeof(s_chats));
   s_error[0] = '\0';
   s_loading = link_chats_request();
-  if (!s_loading) prv_copy(s_error, sizeof(s_error), "Couldn't ask your phone. Try again.");
+  if (!s_loading) prv_copy(s_error, sizeof(s_error), REQUEST_FAILED);
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers) { .load = prv_load, .unload = prv_unload });
   window_stack_push(s_window, true);

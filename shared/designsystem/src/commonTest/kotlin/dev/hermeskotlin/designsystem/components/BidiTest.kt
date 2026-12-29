@@ -48,6 +48,15 @@ class BidiTest {
     }
 
     @Test
+    fun literalFenceExamplesStayUnchangedInARightToLeftReply() {
+        for (inner in listOf("```", "~~~", "````txt")) {
+            val block = "````text\n$inner\nHello World\n`````  "
+            val input = "مثال\n$block\nثم run"
+            assertEquals("مثال\n$block\nثم ${lri}run$pdi", Bidi.isolateLtrRuns(input))
+        }
+    }
+
+    @Test
     fun indentedCodeLinesAreLeftAlone() {
         val input = "    hermes sessions prune\nسطر `y`"
         val out = Bidi.isolateInlineCode(input)

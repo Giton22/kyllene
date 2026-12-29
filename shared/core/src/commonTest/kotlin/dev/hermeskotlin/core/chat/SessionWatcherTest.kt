@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -34,8 +36,14 @@ import kotlin.test.assertTrue
 
 class SessionWatcherTest {
 
-    /** A live row: stored id, status, title. Runtime ids are `rt-<stored id>` unless given. */
-    private data class Row(val key: String, val status: String, val title: String = "Chat $key", val runtime: String = "rt-$key")
+    /** A live row: stored id, status, title, and what started it. Runtime ids are `rt-<stored id>` unless given. */
+    private data class Row(
+        val key: String,
+        val status: String,
+        val title: String = "Chat $key",
+        val runtime: String = "rt-$key",
+        val source: String? = null,
+    )
 
     /** What the fake gateway lists as live, and what `session.activate` hands back as open requests. */
     private val live = MutableStateFlow(listOf<Row>())
@@ -66,7 +74,8 @@ class SessionWatcherTest {
                 val attach = if (authority) "session.resume" else "session.activate"
                 when {
                     call.method == "session.active_list" -> live.value.joinToString(",", """{"sessions":[""", "]}") {
-                        """{"id":"${it.runtime}","session_key":"${it.key}","status":"${it.status}","title":"${it.title}"}"""
+                        val source = it.source?.let { s -> ""","source":"$s"""" }.orEmpty()
+                        """{"id":"${it.runtime}","session_key":"${it.key}","status":"${it.status}","title":"${it.title}"$source}"""
                     }
                     authority && call.method == "session.activate" -> call.error(
                         -32601, "unknown method: session.activate — not available on this Hermes backend", reason = "unknown_method",
@@ -190,7 +199,40 @@ class SessionWatcherTest {
         assertTrue(watcher.answer("srq-1", buildJsonObject { put("choice", "once") }))
         val response = sockets.last().awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-1" && "result" in it }
         assertEquals("once", (response["result"] as JsonObject)["choice"]?.jsonPrimitive?.contentOrNull)
+        assertFalse("include" in (response["result"] as JsonObject))
         assertNull(watcher.find("srq-1"))
+    }
+
+    @Test
+    fun batchedScheduleApprovalFromNotificationSendsIncludeInBothModes() = runTest {
+        live.value = listOf(Row("a", "working"))
+        val watcher = setup(authority = true).watcher
+        watcher.chats.first { "a" in it }
+
+        // Session-authority pending control
+        sockets.last().push(
+            event(
+                "approval.request",
+                "rt-a",
+                """{"kind":"approval","prompt_id":"prm-batch","execution_generation":3,"command":"<cronjob_manage>","approval_kind":"schedule","jobs":[{"index":1,"name":"A","summary":"Daily"},{"index":2,"name":"B","summary":"Weekly"}],"choices":["once","deny"]}""",
+            ),
+        )
+        watcher.chats.first { it["a"]?.requests?.any { r -> r.id == "prm-batch" } == true }
+        assertTrue(watcher.answer("prm-batch", InputAnswers.approval(ApprovalChoice.Once)))
+        val authParams = sentMethods("approval.respond").single()["params"]!!.jsonObject
+        assertEquals("once", authParams["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), authParams["include"]?.jsonArray?.map { it.jsonPrimitive.int })
+
+        // Legacy server request with jobs
+        sockets.last().push(
+            """{"jsonrpc":"2.0","id":"srq-batch","method":"approval","params":{"session_id":"rt-a","kind":"schedule","command":"<cronjob_manage>","jobs":[{"index":1,"name":"A","summary":"Daily"},{"index":2,"name":"B","summary":"Weekly"}],"choices":["once","deny"]}}""",
+        )
+        watcher.chats.first { it["a"]?.requests?.any { r -> r.id == "srq-batch" } == true }
+        assertTrue(watcher.answer("srq-batch", InputAnswers.approval(ApprovalChoice.Once)))
+        val legacyResp = sockets.last().awaitSent { it["id"]?.jsonPrimitive?.contentOrNull == "srq-batch" && "result" in it }
+        val legacyResult = legacyResp["result"] as JsonObject
+        assertEquals("once", legacyResult["choice"]?.jsonPrimitive?.contentOrNull)
+        assertEquals(listOf(1, 2), legacyResult["include"]?.jsonArray?.map { it.jsonPrimitive.int })
     }
 
     /**
@@ -427,6 +469,45 @@ class SessionWatcherTest {
         live.value = listOf(Row("a", "working"))
         val watcher = setup().watcher
         assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null), watcher.turnEnds.first())
+    }
+
+    @Test
+    fun aScheduledRunsTurnEndIsNotToldButItsRequestsAre() = runTest {
+        live.value = listOf(Row("run", "working", title = "Morning job", source = "cron"), Row("a", "working"))
+        val watcher = setup(authority = true).watcher
+        val chats = watcher.chats.first { it.keys == setOf("run", "a") }
+        assertTrue(chats.getValue("run").scheduled)
+        assertFalse(chats.getValue("a").scheduled)
+
+        // An approval the run waits on still reaches the user.
+        sockets.last().push(approval("srq-run", "rt-run"))
+        watcher.chats.first { all -> all["run"]?.requests?.any { it.id == "srq-run" } == true }
+
+        val ends = mutableListOf<WatchedTurnEnd>()
+        val collecting = launch { watcher.turnEnds.collect { ends += it } }
+        runCurrent()
+        sockets.last().push(event("message.complete", "rt-run", """{"text":"Here is the report.","status":"complete"}"""))
+        sockets.last().push(event("message.complete", "rt-a", """{"text":"All done.","status":"complete"}"""))
+        runCurrent()
+        collecting.cancel()
+        assertEquals(listOf(WatchedTurnEnd("a", "Chat a", "All done.", TurnOutcome.Complete, null)), ends)
+        // The run's turn is over all the same: nothing waits on the user any more.
+        assertTrue(watcher.chats.value.getValue("run").requests.isEmpty())
+    }
+
+    @Test
+    fun aScheduledRunThatEndedBeforeTheAttachIsNotToldEither() = runTest {
+        activateRunning = false
+        live.value = listOf(Row("run", "working", source = "cron"), Row("a", "working"))
+        val watcher = setup().watcher
+        assertEquals(WatchedTurnEnd("a", "Chat a", null, TurnOutcome.Complete, null), watcher.turnEnds.first())
+        watcher.chats.first { "run" in it && "a" in it }
+        val more = mutableListOf<WatchedTurnEnd>()
+        val collecting = launch { watcher.turnEnds.collect { more += it } }
+        advanceTimeBy(10_001)
+        runCurrent()
+        collecting.cancel()
+        assertTrue(more.isEmpty())
     }
 
     // --- A gateway whose /api/ws runs on its session authority ---

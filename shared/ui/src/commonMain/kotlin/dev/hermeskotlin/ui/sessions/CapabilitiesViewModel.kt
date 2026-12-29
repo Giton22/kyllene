@@ -3,6 +3,9 @@ package dev.hermeskotlin.ui.sessions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.hermeskotlin.core.auth.McpSignInResult
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.capabilities.CapabilitiesApi
 import dev.hermeskotlin.core.capabilities.McpServer
 import dev.hermeskotlin.core.capabilities.McpTestResult
@@ -14,6 +17,9 @@ import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +44,7 @@ data class CapabilitiesUiState(
     val servers: Loadable<McpServer> = Loadable(),
     /** Connection tests by server name; a null value is a test in flight. */
     val tests: Map<String, McpTestResult?> = emptyMap(),
+    val signingIn: String? = null,
     val message: Said? = null,
     val sessionExpired: Boolean = false,
 )
@@ -102,6 +109,49 @@ class CapabilitiesViewModel(private val api: CapabilitiesApi) : ViewModel(), Cap
         enabled = enabled,
         label = server.name,
     ) { url -> api.setMcpServerEnabled(url, profile, server.name, enabled) }
+
+    private var login: Job? = null
+
+    fun signIn(
+        server: McpServer,
+        connection: StateFlow<ConnectionState>,
+        start: suspend (JsonRpcClient, String?) -> McpSignInResult,
+    ) {
+        if (_state.value.servers.items.orEmpty().none { it === server }) return
+        if (_state.value.signingIn != null) {
+            if (_state.value.signingIn == server.name) login?.cancel()
+            return
+        }
+        val socket = connection.value as? ConnectionState.Connected
+        if (socket == null || socket.gateway != gateway?.gatewayUrl) {
+            _state.update { it.copy(message = said(Res.string.inbox_not_connected)) }
+            return
+        }
+        val owner = binding
+        _state.update { it.copy(signingIn = server.name, message = null) }
+        login = viewModelScope.launch(owner) {
+            val job = coroutineContext.job
+            val monitor = launch {
+                connection.first { it !== socket }
+                job.cancel()
+            }
+            try {
+                val result = start(socket.client, profile)
+                ensureActive()
+                val message = when (result) {
+                    McpSignInResult.Restricted -> Res.string.signin_battery_restricted
+                    McpSignInResult.Approved -> Res.string.sessions_mcp_signed_in
+                    McpSignInResult.Desktop -> Res.string.chat_mcp_desktop
+                    McpSignInResult.Failed -> Res.string.sessions_mcp_sign_in_failed
+                    McpSignInResult.TimedOut -> Res.string.sessions_mcp_sign_in_timeout
+                }
+                _state.update { it.copy(message = said(message)) }
+            } finally {
+                monitor.cancel()
+                if (owner === binding) _state.update { it.copy(signingIn = null) }
+            }
+        }
+    }
 
     override fun testServer(server: McpServer) {
         val url = gateway?.gatewayUrl ?: return

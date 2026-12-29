@@ -3,6 +3,8 @@ package dev.hermeskotlin.ui.bots
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.bots.BOT_SWATCHES
 import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.bots.BotDetails
 import dev.hermeskotlin.core.bots.BotMeta
 import dev.hermeskotlin.core.bots.cssHex
 import dev.hermeskotlin.designsystem.HermesTheme
@@ -22,6 +25,7 @@ import dev.hermeskotlin.designsystem.LocalDesktopLayout
 import dev.hermeskotlin.ui.LocalShortcuts
 import dev.hermeskotlin.ui.Shortcut
 import dev.hermeskotlin.ui.ShortcutBus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -52,6 +56,31 @@ class BotEditorTest {
             ),
         ),
     )
+
+    @Test
+    fun existingDetailsCannotBeEditedUntilLoaded() = runDesktopComposeUiTest(width = 900, height = 900) {
+        val details = CompletableDeferred<BotDetails>()
+        setContent {
+            HermesTheme(ColorScheme.Dark) {
+                BotEditor(
+                    bot = scribe,
+                    taken = setOf("scribe"),
+                    busy = null,
+                    loadDetails = { details.await() },
+                    onBack = {},
+                    onCreate = {},
+                    onSave = { _, _, _, _ -> },
+                )
+            }
+        }
+        onNodeWithContentDescription("Title").assertIsEnabled()
+        onNodeWithContentDescription("Description").assertIsNotEnabled()
+        onNodeWithContentDescription("Persona (SOUL.md)").assertIsNotEnabled()
+        details.complete(BotDetails(soul = "Persona text", description = "Description text"))
+        onNodeWithText("Description text").assertIsEnabled().performTextInput(" edited")
+        onNodeWithText("Description text edited").assertExists()
+        onNodeWithText("Persona text").assertIsEnabled()
+    }
 
     @Test
     fun botPreviewTitleCoversNewAndEditedBots() {
