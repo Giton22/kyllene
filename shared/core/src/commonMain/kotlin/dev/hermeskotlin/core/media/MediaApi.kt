@@ -1,11 +1,15 @@
 package dev.hermeskotlin.core.media
 
+import dev.hermeskotlin.core.chat.AttachmentUploads
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.apiCall
 import dev.hermeskotlin.core.network.map
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -55,7 +59,10 @@ class MediaApi(
      */
     suspend fun file(url: GatewayUrl, path: String): ApiResult<ByteArray> {
         val download = apiCall {
-            client.get(url.resolve("api/files/download")) { parameter("path", path) }
+            client.get(url.resolve("api/files/download")) {
+                parameter("path", path)
+                patient()
+            }
         }.map { it.body<ByteArray>() }
         if (download is ApiResult.Success) return download
         val isImage = path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
@@ -86,6 +93,7 @@ class MediaApi(
         client.prepareGet(url.resolve("api/fs/download")) {
             parameter("path", path)
             profile?.let { parameter("profile", it) }
+            patient()
         }.execute { response ->
             apiCall { response }.let { checked ->
                 if (checked !is ApiResult.Success) return@execute checked.map { ByteArray(0) }
@@ -100,6 +108,12 @@ class MediaApi(
                 if (bytes.size > maxDownloadBytes) ApiResult.Failed(413, TOO_LARGE) else ApiResult.Success(bytes)
             }
         }
+
+    /** A large file over a slow link takes as long as it takes; only a stall gives up. */
+    private fun HttpRequestBuilder.patient() = timeout {
+        requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+        socketTimeoutMillis = AttachmentUploads.STALL_TIMEOUT_MS
+    }
 
     /**
      * Makes the folder [path] on the gateway's machine, and any folders above it that are missing
