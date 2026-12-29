@@ -1,6 +1,7 @@
 package dev.hermeskotlin.core.auth
 
 import dev.hermeskotlin.core.gateway.GatewayRepository
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.HermesJson
 import dev.hermeskotlin.core.storage.KeyValueStore
 import io.ktor.client.plugins.cookies.CookiesStorage
@@ -63,8 +64,17 @@ class PersistentCookiesStorage(
         // so keeping it would only make the host look signed in to Hermes, and let a changed token go untested.
         if (cookie.name.equals(CF_AUTHORIZATION, ignoreCase = true)) return@withLock
         val stored = cookie.toStored(requestUrl, clock())
+        val isSecure = requestUrl.protocol == URLProtocol.HTTPS || requestUrl.protocol == URLProtocol.WSS
+        if (stored.secure && !isSecure) return@withLock
         val cookies = load()
-        cookies.removeAll { it.name == stored.name && it.domain == stored.domain && it.path == stored.path && it.isFor(requestUrl) }
+        cookies.removeAll {
+            it.name == stored.name &&
+                it.domain == stored.domain &&
+                it.path == stored.path &&
+                it.hostOnly == stored.hostOnly &&
+                it.isFor(requestUrl) &&
+                (!it.secure || isSecure)
+        }
         if (!stored.isExpired(clock())) cookies += stored
         save(cookies)
     }
@@ -72,8 +82,7 @@ class PersistentCookiesStorage(
     /** Drop every cookie for the gateway at [url] (sign out). */
     suspend fun clear(url: Url) = mutex.withLock {
         val cookies = load()
-        val host = url.host
-        if (cookies.removeAll { it.isFor(url) && (it.domain.equals(host, ignoreCase = true) || host.endsWith(".${it.domain}")) }) save(cookies)
+        if (cookies.removeAll { it.matches(url, anyPath = true) }) save(cookies)
     }
 
     suspend fun hasCookies(url: Url): Boolean = get(url).isNotEmpty()
@@ -118,20 +127,31 @@ class PersistentCookiesStorage(
         val raw = store.get(KEY)
         val decoded = raw?.let {
             runCatching { HermesJson.decodeFromString(ListSerializer(StoredCookie.serializer()), it) }.getOrNull()
+        }.orEmpty()
+        val cookies = if (decoded.any { it.hostOnly && it.port == null }) {
+            val saved = gateways?.all()?.gateways.orEmpty().mapNotNull {
+                GatewayUrl.parseOrNull(it.url)?.let { g -> runCatching { Url(g.value) }.getOrNull() }
+            }
+            decoded.map { it.withItsPort(saved) }
+        } else {
+            decoded
         }
-        val cookies = decoded.orEmpty().map { it.withItsPort() }
-        if (cookies != decoded.orEmpty()) save(cookies)
+        if (cookies != decoded) save(cookies)
         cookies.toMutableList().also { cache = it }
     }
 
     /**
-     * A cookie stored before the port was kept is of the gateway saved on its host, so a sign-in to another port
-     * there leaves it alone. With several ports saved there it can't be told, and it stays without one.
+     * A cookie stored before the port was kept is of the gateway saved on its host (for a `Secure` cookie, an
+     * `https` one), so a sign-in to another port there leaves it alone. With several matching ports saved there it
+     * can't be told, and it stays without one.
      */
-    private suspend fun StoredCookie.withItsPort(): StoredCookie {
+    private fun StoredCookie.withItsPort(saved: List<Url>): StoredCookie {
         if (!hostOnly || port != null) return this
-        val saved = gateways?.all()?.gateways.orEmpty().map { Url(it.gatewayUrl.value) }
-        return copy(port = saved.filter { it.host.equals(domain, ignoreCase = true) }.map { it.port }.distinct().singleOrNull())
+        val matching = saved
+            .filter { it.host.equals(domain, ignoreCase = true) && (!secure || it.protocol == URLProtocol.HTTPS) }
+            .map { it.port }
+            .distinct()
+        return copy(port = matching.singleOrNull())
     }
 
     /** Session cookies (no expiry) are persisted too: the app is the "browser" and must survive restarts. */

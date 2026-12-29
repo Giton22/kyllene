@@ -169,6 +169,66 @@ class PersistentCookiesStorageTest {
     }
 
     @Test
+    fun aLegacySecureCookieStaysWithTheHttpsGatewayWhenPlainHttpSharesTheHost() = runTest {
+        val store = InMemoryKeyValueStore().apply {
+            put(
+                "cookies.v1",
+                """[{"name":"__Host-hermes_session_at","value":"tls-old","domain":"hermes.example.ts.net",""" +
+                    """"hostOnly":true,"path":"/","secure":true,"httpOnly":true,"expiresAt":null}]""",
+            )
+        }
+        val gateways = GatewayRepository(store)
+        gateways.save(SavedGateway("https://hermes.example.ts.net"))
+        gateways.save(SavedGateway("http://hermes.example.ts.net:9119"))
+        val jar = PersistentCookiesStorage(store, gateways) { now }
+
+        // A 401 from the plain-HTTP gateway clears all cookie variants (including __Host-...; Secure),
+        // and signing out of the plain-HTTP gateway clears its cookies: neither may touch the HTTPS session.
+        jar.addCookie(one, Cookie("__Host-hermes_session_at", "", maxAge = 0, path = "/", secure = true, httpOnly = true))
+        jar.clear(one)
+        assertEquals(listOf("tls-old"), jar.get(https).map { it.value })
+
+        // And the migrated cookie carries the HTTPS port, so another HTTPS port on the same host does not get it.
+        assertFalse(jar.hasCookies(Url("https://hermes.example.ts.net:8443/api/status")))
+    }
+
+    @Test
+    fun plainHttpCannotClearUnmigratedSecureCookiesAndUppercaseHostClearsParentDomain() = runTest {
+        val store = InMemoryKeyValueStore().apply {
+            put(
+                "cookies.v1",
+                """[{"name":"__Host-hermes_session_at","value":"tls-old","domain":"hermes.example.ts.net",""" +
+                    """"hostOnly":true,"path":"/","secure":true,"httpOnly":true,"expiresAt":null}]""",
+            )
+            // Also verify a malformed saved gateway entry never breaks loading cookies.
+            put(
+                "gateways.v1",
+                """{"gateways":[{"url":"not://a-valid-gateway"},{"url":"https://hermes.example.ts.net"},{"url":"https://hermes.example.ts.net:8443"},{"url":"http://hermes.example.ts.net:9119"}]}""",
+            )
+        }
+        val jar = PersistentCookiesStorage(store, GatewayRepository(store)) { now }
+
+        // Two HTTPS ports exist so port stays null, yet plain HTTP still cannot delete the Secure cookie.
+        jar.addCookie(one, Cookie("__Host-hermes_session_at", "", maxAge = 0, path = "/", secure = true, httpOnly = true))
+        jar.clear(one)
+        assertEquals(listOf("tls-old"), jar.get(https).map { it.value })
+
+        // Uppercase host in URL still clears a parent-domain cookie on sign-out.
+        val upperSub = Url("https://Sub.Example.TS.NET/api/status")
+        jar.addCookie(upperSub, Cookie("scoped", "v", maxAge = 100, domain = "example.ts.net", path = "/", secure = true))
+        assertTrue(jar.hasCookies(upperSub))
+        jar.clear(upperSub)
+        assertFalse(jar.hasCookies(upperSub))
+    }
+
+    @Test
+    fun hostOnlyCookieClearOnOnePortLeavesDomainCookieAlone() = runTest {
+        storage.addCookie(other, Cookie("shared", "domain-val", maxAge = 100, domain = "hermes.example.ts.net", path = "/"))
+        storage.addCookie(one, Cookie("shared", "", maxAge = 0, path = "/"))
+        assertEquals(listOf("domain-val"), storage.get(other).map { it.value })
+    }
+
+    @Test
     fun pathScoping() = runTest {
         storage.addCookie(https, Cookie("p", "1", maxAge = 100, path = "/prefix"))
         assertTrue(storage.get(Url("https://hermes.example.ts.net/prefix/api/ws")).isNotEmpty())
