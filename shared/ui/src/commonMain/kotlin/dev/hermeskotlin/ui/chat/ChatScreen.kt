@@ -3183,12 +3183,15 @@ internal fun List<ChatMessage>.replyArrivedWithPage(previous: List<ChatMessage>,
 }
 
 /**
- * True when this list differs from [previous] only because one or more finished command cards were dismissed,
- * with no new prompt, reply or command text arriving in the same update.
+ * True when this list differs from [previous] only because one or more finished command cards or failed local sends
+ * were dismissed, with no new prompt, reply or command text arriving in the same update.
  */
 internal fun List<ChatMessage>.onlyDismissedSideCardsFrom(previous: List<ChatMessage>): Boolean {
     val keptKeys = mapTo(HashSet()) { it.key }
-    val withoutDismissed = previous.filterNot { it is ChatMessage.Command && it.canDismiss && it.key !in keptKeys }
+    val withoutDismissed = previous.filterNot {
+        ((it is ChatMessage.Command && it.canDismiss) || (it is ChatMessage.User && it.canDismissFailedSend)) &&
+            it.key !in keptKeys
+    }
     return withoutDismissed.size < previous.size &&
         withoutDismissed.size == size &&
         withoutDismissed.zip(this).all { (before, after) -> before.key == after.key } &&

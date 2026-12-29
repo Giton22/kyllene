@@ -1857,7 +1857,7 @@ class ChatViewModel(
     }
 
     override fun dismissFailedSend(message: ChatMessage.User) {
-        session.value?.dismissFailedSend(message)
+        currentChat()?.dismissFailedSend(message)
     }
 
     override fun dismissUnconfirmedSend(key: String) {
