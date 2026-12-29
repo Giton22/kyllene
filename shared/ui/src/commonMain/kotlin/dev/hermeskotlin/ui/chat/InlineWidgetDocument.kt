@@ -33,6 +33,7 @@ internal data class WidgetTheme(
     val card: String,
     val dark: Boolean,
     val fontSize: Float,
+    val boardBackground: Int? = null,
 )
 
 /** A CSS `#rrggbbaa` color for [argb]: Herald's lines and muted text are translucent, and lose that as `#rrggbb`. */
@@ -156,8 +157,18 @@ internal fun widgetKeepsDrag(report: WidgetReport, x: Float, y: Float, dx: Float
     else -> !report.atBottom
 }
 
+// Perspective can change scrollHeight during a turn and leave WebView showing neither face.
+// Keep both faces in the same grid cell so the longer side still determines the card height.
+private const val ANDROID_BOARD_STYLE = """
+.hb-flip-card{perspective:none!important}
+.hb-flip-inner,.hb-flip-face{transform:none!important;transform-style:flat!important;transition:none!important}
+.hb-flip-face{backface-visibility:visible!important;opacity:1!important}
+.hb-flip-inner:not(.hb-flip-turned) .hb-flip-back,.hb-flip-turned .hb-flip-front{visibility:hidden!important}
+"""
+
 /** A separate, opaque-origin document: HTML cannot escape srcdoc into the app-owned wrapper. */
 internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): String {
+    val boardStyle = if (theme.boardBackground != null) ANDROID_BOARD_STYLE else ""
     val prelude = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'\">" +
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" + REPORT_SCRIPT +
         "<style>@font-face{font-family:Herald;src:url(data:font/ttf;base64,$font)}" +
@@ -165,7 +176,7 @@ internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): Str
         "--muted-foreground:${theme.muted};--accent:${theme.accent};--border:${theme.border};--card:${theme.card}}" +
         "html,body{margin:0;padding:0;background:transparent;color:var(--foreground);" +
         "font-family:Herald,sans-serif;font-size:${theme.fontSize}px}" +
-        "canvas{max-width:100%;height:auto}</style>"
+        "canvas{max-width:100%;height:auto}$boardStyle</style>"
     val content = ("<!doctype html>" + prelude + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; " +

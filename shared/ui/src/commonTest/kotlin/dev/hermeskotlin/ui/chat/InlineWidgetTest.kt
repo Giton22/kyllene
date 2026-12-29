@@ -57,6 +57,14 @@ class InlineWidgetTest {
     }
 
     @Test
+    fun flatFlashCardsAreScopedToAndroidBoards() {
+        val board = widgetDocument("<p>card</p>", theme.copy(boardBackground = 0xffeeeeee.toInt()), "")
+        assertTrue(board.contains(".hb-flip-card{perspective:none"))
+        assertTrue(board.contains(".hb-flip-turned .hb-flip-front{visibility:hidden"))
+        assertFalse(widgetDocument("<p>widget</p>", theme, "").contains(".hb-flip-card"))
+    }
+
+    @Test
     fun wrapperDeclaresUtf8BeforeTheWidgetContent() {
         val result = widgetDocument("<p>70°F – →</p>", theme, "")
         assertTrue(result.startsWith("<!doctype html><html><head><meta charset=\"utf-8\">"))

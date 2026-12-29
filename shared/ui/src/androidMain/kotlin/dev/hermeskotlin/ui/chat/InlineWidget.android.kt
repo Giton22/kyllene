@@ -44,15 +44,17 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     }
     val failed = rememberUpdatedState(stringResource(Res.string.android_widget_failed))
     val font = remember { widgetFont(context) }
-    val document = remember(html, theme, font) { widgetDocument(html, theme, font) }
+    // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
+    val document = remember(html, theme, font) { lazy { widgetDocument(html, theme, font) } }
     val currentDocument = rememberUpdatedState(document)
-    val view = remember { createWidgetWebView(context, name, { currentDocument.value }, { report.value(it) }) { failure.value(failed.value) } }
+    val view = remember { createWidgetWebView(context, name, { currentDocument.value.value }, { report.value(it) }) { failure.value(failed.value) } }
     DisposableEffect(view) {
         onDispose { view.stopLoading(); view.destroy() }
     }
     AndroidView(factory = { view }, modifier = modifier, update = {
         // By identity: the document is remembered, and comparing its text would read it all on each update.
         if (it.tag !== document) {
+            it.setBackgroundColor(theme.boardBackground ?: Color.TRANSPARENT)
             it.tag = document
             it.loadUrl(WIDGET_URL)
         }
