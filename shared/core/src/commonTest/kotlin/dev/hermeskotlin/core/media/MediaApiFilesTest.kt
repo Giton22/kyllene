@@ -13,6 +13,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -124,6 +125,14 @@ class MediaApiFilesTest {
             assertEquals(HttpTimeoutConfig.INFINITE_TIMEOUT_MS, timeout?.requestTimeoutMillis, path)
             assertEquals(AttachmentUploads.STALL_TIMEOUT_MS, timeout?.socketTimeoutMillis, path)
         }
+    }
+
+    @Test
+    fun aFileThatCantBeFetchedIsAFailureAndNoException() = runTest {
+        val api = MediaApi(createHttpClient(MockEngine { throw IOException("Connection refused") }))
+
+        assertIs<ApiResult.Unavailable>(api.file(url, "/app.apk"))
+        assertIs<ApiResult.Unavailable>(api.download(url, "/app.apk"))
     }
 
     @Test
