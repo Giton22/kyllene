@@ -78,7 +78,13 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "var v=(m?(m.scrollTop<=0?'t':'')+(m.scrollTop+m.clientHeight>=m.scrollHeight-1?'b':''):'tb')+'|'+r.join(';')+'|'+id+'|'+height()+','+innerHeight;" +
     "if(v!==last){last=v;parent.postMessage({heraldReport:v},'*')}}" +
     // Scrolling only moves the areas; a full scan (styles of every element) runs at most every 250 ms.
-    "function run(){queued=false;if(dirty){var wait=scanned+250-Date.now();" +
+    // Only the standalone renderer's idle placeholder. Leave edited-board warnings and action feedback intact.
+    "function hidePlaceholder(){var note=document.querySelector('html.hb-standalone-page #hb-standalone-root " +
+    ".hb-standalone-action-status[data-status=idle] > p[role=note]');" +
+    "if(!note)return;var placeholder=note.textContent.trim()==='No chat here.';" +
+    "if(placeholder&&!note.hidden){note.hidden=true;note.dataset.kyPlaceholder='1'}" +
+    "else if(!placeholder&&note.dataset.kyPlaceholder){note.hidden=false;delete note.dataset.kyPlaceholder}}" +
+    "function run(){queued=false;if(dirty){hidePlaceholder();var wait=scanned+250-Date.now();" +
     "if(wait<=0){dirty=false;scanned=Date.now();scan()}else if(!timer)timer=setTimeout(function(){timer=0;soon()},wait)}report()}" +
     "function soon(){if(!queued){queued=true;requestAnimationFrame(run)}}" +
     "function changed(){dirty=true;soon()}" +

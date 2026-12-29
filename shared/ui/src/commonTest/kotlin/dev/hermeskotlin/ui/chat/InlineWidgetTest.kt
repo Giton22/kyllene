@@ -57,6 +57,14 @@ class InlineWidgetTest {
     }
 
     @Test
+    fun standalonePlaceholderFilterKeepsOtherStatusMessages() {
+        val board = widgetDocument("<p>card</p>", theme, "")
+        assertTrue(board.contains(".hb-standalone-action-status[data-status=idle]"))
+        assertTrue(board.contains("note.textContent.trim()==='No chat here.'"))
+        assertTrue(board.contains("note.hidden=false"))
+    }
+
+    @Test
     fun genUiMeasuresLayoutWithoutOverridingTheRenderer() {
         val html = "<style>.hb-flip-inner{transform-style:preserve-3d}</style>"
         val board = widgetDocument(html, theme.copy(boardBackground = 0xffeeeeee.toInt()), "")
