@@ -116,6 +116,38 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun boardSendsOnlyToItsChatAndPreservesTypedText() = runTest(dispatcher) {
+        val (vm, _) = viewModel {
+            when (it) {
+                "session.resume" -> """{"session_id":"rt1","running":false}"""
+                "prompt.submit" -> """{"status":"queued"}"""
+                else -> null
+            }
+        }
+        connection.start(gateway.gatewayUrl)
+        connection.state.first { it is ConnectionState.Connected }
+        val target = ChatTarget(gateway, "s1", "Chat")
+        vm.open(target)
+        val files = vm.transcript.first { it.state.runtimeSessionId == "rt1" }.widgetFiles
+        val action = assertNotNull(files?.boardAction)
+        suspend fun request(message: String): String {
+            val result = CompletableDeferred<String>()
+            action(assertNotNull(BoardPrompt.parse(message)), result::complete)
+            return result.await()
+        }
+        assertEquals("drafted", request("draft\nMy draft"))
+        assertEquals("failed", request("draft\nAnother"))
+        assertEquals("sent", request("send\nExplore in detail"))
+        assertEquals("My draft", vm.composer.text.toString())
+        vm.open(target.copy(storedSessionId = "s2"))
+        assertEquals("closed", request("send\nWrong chat"))
+        assertEquals("closed", request("draft\nWrong chat"))
+        val submissions = sent.filter { "prompt.submit" in it }
+        assertTrue("Explore in detail" in submissions.single())
+        assertTrue("My draft" !in submissions.single())
+    }
+
+    @Test
     fun aCardAnswerSteersWithOtherComposerModesSelected() = runTest(dispatcher) {
         listOf(RunningSend.Queue, RunningSend.StopAndSend).forEach { mode ->
             sent.clear()

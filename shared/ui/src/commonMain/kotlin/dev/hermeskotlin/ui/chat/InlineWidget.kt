@@ -53,6 +53,7 @@ internal data class WidgetFiles(
     val download: suspend (GatewayFile) -> FileDownload,
     val cache: WidgetPreviewCache = WidgetPreviewCache(),
     val loadGenUi: (suspend (String) -> GenUiPage)? = null,
+    val boardAction: BoardAction? = null,
 )
 
 internal data class WidgetPreviewKey(val messageKey: String, val file: GatewayFile)

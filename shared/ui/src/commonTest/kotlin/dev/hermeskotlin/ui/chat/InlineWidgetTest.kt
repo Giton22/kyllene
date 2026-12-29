@@ -20,6 +20,34 @@ class InlineWidgetTest {
     private val theme = WidgetTheme("#111111", "#222222", "#333333", "#444444", "#555555", false, 16f)
 
     @Test
+    fun boardActionsRequireBothAnAndroidBoardAndAnExplicitHost() {
+        val board = theme.copy(boardBackground = 0xff133751.toInt())
+        val connected = widgetDocument("board", board, "", actions = true)
+        assertTrue("--background:#133751ff" in connected)
+        assertTrue("iframe{color-scheme:light;" in connected)
+        assertTrue("iframe{color-scheme:dark;" in widgetDocument("board", board.copy(dark = true), ""))
+        assertFalse("iframe{color-scheme:" in widgetDocument("preview", theme, ""))
+        assertTrue("Object.defineProperty(window,'hermes'" in connected)
+        assertTrue("sandbox=\"allow-scripts\"" in connected)
+        assertFalse("ky-board" in widgetDocument("board", board, ""))
+        assertFalse("ky-board" in widgetDocument("preview", theme, "", actions = true))
+    }
+
+    @Test
+    fun boardPromptCannotChangeDestinationOrRunCommands() {
+        listOf("send", "send\n   ", "draft\n\u0000", "other\nHi", "send\n" + "x".repeat(16_385)).forEach {
+            assertNull(BoardPrompt.parse(it))
+        }
+        val text = "¿Más?\nSí, por favor"
+        assertFalse(assertNotNull(BoardPrompt.parse("send\n$text")).draft)
+        assertEquals(text, BoardPrompt.parse("send\n$text")?.text)
+        assertTrue(assertNotNull(BoardPrompt.parse("draft\n$text")).draft)
+        listOf(" /stop", "!run", "@file:a", "see @diff", "x".repeat(501)).forEach {
+            assertTrue(assertNotNull(BoardPrompt.parse("send\n$it")).draft)
+        }
+    }
+
+    @Test
     fun olderOrUnknownWebViewsCannotRunWidgetsWithoutNetworkIsolation() {
         assertTrue(supportsWidgetIsolation("152.0.7977.0"))
         assertTrue(supportsWidgetIsolation("155.0.8059.43"))

@@ -517,6 +517,7 @@ class ChatViewModel(
                     { previewFile(it, owner) },
                     { downloadFile(it, owner) },
                     cache,
+                    boardAction = { prompt, result -> answerBoard(chat, owner, prompt, result) },
                     loadGenUi = genUiApi?.let { api ->
                         { boardId -> api.page(owner.gateway.gatewayUrl, owner.profile, boardId) }
                     },
@@ -1646,6 +1647,25 @@ class ChatViewModel(
                 RunningSend.Queue, RunningSend.StopAndSend -> chat.submit(text, emptyList(), queue = true)
             }
             if (outcome == SendOutcome.NotSent) returnDraft(chat, text)
+        }
+    }
+
+    private fun answerBoard(chat: ChatSession, owner: ChatTarget, prompt: BoardPrompt, result: (String) -> Unit) {
+        // Recheck the binding after the native confirmation. A board never supplies its destination.
+        if (chat !== session.value || chat !== host.session.value || chat.ownerVersion != host.ownerVersion.value ||
+            widgetSession.value?.second != owner || editing.value != null
+        ) return result("closed")
+        if (prompt.draft) {
+            if (composer.text.isNotEmpty()) return result("failed")
+            composer.setTextAndPlaceCursorAtEnd(prompt.text)
+            return result("drafted")
+        }
+        sendCardAnswer(chat, chat.state.value, prompt.text) { outcome ->
+            result(when (outcome) {
+                SendOutcome.Sent -> "sent"
+                SendOutcome.NotSent -> "failed"
+                SendOutcome.Unsettled -> "unknown"
+            })
         }
     }
 

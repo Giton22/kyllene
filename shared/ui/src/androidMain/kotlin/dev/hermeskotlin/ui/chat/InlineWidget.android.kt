@@ -31,7 +31,7 @@ import kotlin.math.hypot
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-/** Untrusted widget HTML gets no gateway origin, cookies, storage, native bridge or network. */
+/** Widgets have no gateway origin, cookies, storage or network. Only boards can request a native confirmation. */
 @Composable
 internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String, modifier: Modifier, onReport: (WidgetReport) -> Unit, onFailure: (String) -> Unit) {
     val context = LocalContext.current
@@ -46,16 +46,29 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     val failed = rememberUpdatedState(stringResource(Res.string.android_widget_failed))
     val font = remember { widgetFont(context) }
     // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
-    val document = remember(html, theme, font) { lazy { widgetDocument(html, theme, font) } }
+    val action = if (theme.boardBackground != null && LocalBoardCapture.current != null) LocalWidgetFiles.current?.boardAction else null
+    val sendLabel = stringResource(Res.string.chat_send)
+    val editLabel = stringResource(Res.string.chat_edit)
+    val bridge = remember(action, html, theme, sendLabel, editLabel) {
+        action?.let { BoardPort(it, sendLabel, editLabel) }
+    }
+    val document = remember(html, theme, font, bridge) { lazy { widgetDocument(html, theme, font, bridge != null) } }
     val currentDocument = rememberUpdatedState(document)
-    val view = remember { createWidgetWebView(context, name, { currentDocument.value.value }, { report.value(it) }) { failure.value(failed.value) } }
+    val activePort = rememberUpdatedState(bridge)
+    val view = remember {
+        createWidgetWebView(context, name, { currentDocument.value.value }, { report.value(it) }, { activePort.value }) {
+            failure.value(failed.value)
+        }
+    }
+    DisposableEffect(bridge) { onDispose { bridge?.close() } }
     DisposableEffect(view) {
         onDispose { view.tag = null; view.stopLoading(); view.destroy() }
     }
     AndroidView(factory = { view }, modifier = modifier, update = {
         // By identity: the document is remembered, and comparing its text would read it all on each update.
         if (it.tag !== document) {
-            it.setBackgroundColor(theme.boardBackground ?: Color.TRANSPARENT)
+            // The chat colour or wallpaper stays underneath; cards own their individual surfaces.
+            it.setBackgroundColor(Color.TRANSPARENT)
             it.visibility = if (theme.boardBackground != null) View.INVISIBLE else View.VISIBLE
             it.tag = document
             it.loadUrl(WIDGET_URL)
@@ -73,7 +86,7 @@ private fun widgetFont(context: Context): String = cachedFont
 
 /** The same restricted host for each widget; its document always arrives as app-supplied text. */
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-internal fun createWidgetWebView(context: Context, name: String, document: () -> String, onReport: (WidgetReport) -> Unit, onFailure: () -> Unit): WebView =
+internal fun createWidgetWebView(context: Context, name: String, document: () -> String, onReport: (WidgetReport) -> Unit, board: () -> BoardPort?, onFailure: () -> Unit): WebView =
     WebView(context).apply {
         // A wrap-content WebView gives percentage-height frames a zero-height document.
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -97,6 +110,7 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
                     decided = widgetKeepsTouch(report, downX / density, downY / density)
                     if (decided) view.parent?.requestDisallowInterceptTouchEvent(true)
                 }
+                MotionEvent.ACTION_UP -> board()?.tap(event.eventTime)
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     decided = true
                     view.parent?.requestDisallowInterceptTouchEvent(true)
@@ -143,7 +157,10 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
                 val pending = view.tag ?: return
                 view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
                     override fun onComplete(requestId: Long) {
-                        if (view.tag === pending) view.visibility = View.VISIBLE
+                        if (view.tag === pending) {
+                            view.visibility = View.VISIBLE
+                            board()?.attach(view, WIDGET_URL)
+                        }
                     }
                 })
             }

@@ -51,7 +51,7 @@ internal fun cssColor(argb: Int): String {
  */
 internal const val WIDGET_REPORT = "widget:"
 
-/** No native bridge: the wrapper only turns a well-formed report from its own frame into its title. */
+/** Sizing is independent of board actions. Only well-formed reports from the wrapper’s own frame reach the title. */
 private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=false,dirty=true,scanned=0,timer=0,picks=[]," +
     // Per document: a reloaded widget's first report differs from the last one's, so the title changes.
     "id=Math.random().toString(36).slice(2,8);" +
@@ -169,22 +169,29 @@ internal fun widgetKeepsDrag(report: WidgetReport, x: Float, y: Float, dx: Float
 }
 
 /** A separate, opaque-origin document: HTML cannot escape srcdoc into the app-owned wrapper. */
-internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): String {
+internal fun widgetDocument(html: String, theme: WidgetTheme, font: String, actions: Boolean = false): String {
+    val board = theme.boardBackground
+    val active = actions && board != null
+    val relay = if (active) BOARD_RELAY else ""
+    val adapter = if (active) BOARD_ACTIONS else ""
+    val background = board?.let { "--background:${cssColor(it)};" }.orEmpty()
+    // Chromium paints a solid canvas if the iframe and its document disagree on the colour scheme.
+    val frameScheme = if (board == null) "" else if (theme.dark) "color-scheme:dark;" else "color-scheme:light;"
     val prelude = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'\">" +
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" + REPORT_SCRIPT +
         "<style>@font-face{font-family:Herald;src:url(data:font/ttf;base64,$font)}" +
-        ":root{color-scheme:${if (theme.dark) "dark" else "light"};--foreground:${theme.foreground};" +
+        ":root{color-scheme:${if (theme.dark) "dark" else "light"};${background}--foreground:${theme.foreground};" +
         "--muted-foreground:${theme.muted};--accent:${theme.accent};--border:${theme.border};--card:${theme.card}}" +
         "html,body{margin:0;padding:0;background:transparent;color:var(--foreground);" +
         "font-family:Herald,sans-serif;font-size:${theme.fontSize}px}" +
         "canvas{max-width:100%;height:auto}</style>"
-    val content = ("<!doctype html>" + prelude + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    val content = ("<!doctype html>" + prelude + adapter + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; " +
         "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; " +
         "frame-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'\">" +
-        "<style>html,body{margin:0;height:100%;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style>" +
+        "<style>html,body{margin:0;height:100%;background:transparent}iframe{${frameScheme}display:block;width:100%;height:100%;border:0}</style>" +
         "<script>addEventListener('message',function(e){var f=document.querySelector('iframe'),v=e.data&&e.data.heraldReport;" +
         "if(f&&e.source===f.contentWindow&&typeof v==='string'&&/^t?b?\\|[0-9,;-]{0,500}\\|[0-9a-z]{1,8}\\|[0-9]{1,5},[0-9]{1,5}$/.test(v))document.title='$WIDGET_REPORT'+v})</script>" +
-        "</head><body><iframe title=\"HTML widget\" sandbox=\"allow-scripts\" srcdoc=\"$content\"></iframe></body></html>"
+        "$relay</head><body><iframe title=\"HTML widget\" sandbox=\"allow-scripts\" srcdoc=\"$content\"></iframe></body></html>"
 }
