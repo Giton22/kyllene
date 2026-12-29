@@ -25,10 +25,42 @@ addEventListener('message',function(e){
 internal const val BOARD_ACTIONS = """<script>
 (function(){
   let port, pending;
+  // Standalone intentionally draws inert source captions. Match only a unique host-approved caption,
+  // including citations mounted later when a section expands. No href, popup or WebView navigation.
+  function sources(hosts){
+    const root=document.getElementById('hb-standalone-root');
+    if(!root)return;
+    const suffix=' (link unavailable)';
+    const selector='.hb-source:not(.hb-source-list), .hb-source-row > span:nth-child(2)';
+    function bind(node){
+      const text=node.textContent;
+      if(!text.endsWith(suffix))return;
+      const label=text.slice(0,-suffix.length);
+      if(!Object.hasOwn(hosts,label))return;
+      const button=document.createElement('button');
+      button.type='button';
+      button.setAttribute('role','link');
+      button.style.cssText='background:none;border:0;padding:0;font:inherit;color:var(--accent);text-align:start;cursor:pointer';
+      button.textContent=label+' ↗ '+hosts[label];
+      button.onclick=function(event){
+        if(event.isTrusted && !pending && navigator.userActivation.isActive)port.postMessage('source\n'+label);
+      };
+      node.replaceChildren(button);
+    }
+    function scan(node){
+      if(node.nodeType!==1)return;
+      if(node.matches(selector))bind(node);
+      node.querySelectorAll(selector).forEach(bind);
+    }
+    scan(root);
+    new MutationObserver(changes=>changes.forEach(c=>c.addedNodes.forEach(scan)))
+      .observe(root,{childList:true,subtree:true});
+  }
   addEventListener('message',function(e){
     if(port || e.source!==parent || e.data!=='ky-board' || e.ports.length!==1)return;
     port=e.ports[0];
     port.onmessage=function(reply){
+      if(reply.data.startsWith('sources\n')){sources(JSON.parse(reply.data.slice(8)));return;}
       const finish=pending; pending=null;
       if(finish)finish(reply.data);
     };

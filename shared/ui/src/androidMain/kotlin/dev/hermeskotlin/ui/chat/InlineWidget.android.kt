@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.hermeskotlin.designsystem.R
 import java.io.ByteArrayInputStream
@@ -46,9 +47,17 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     val failed = rememberUpdatedState(stringResource(Res.string.android_widget_failed))
     val font = remember { widgetFont(context) }
     val action = if (theme.boardBackground != null && LocalBoardCapture.current != null) LocalWidgetFiles.current?.boardAction else null
-    val bridge = remember(action, html, theme) { action?.let(::BoardPort) }
+    val browser = rememberUpdatedState(LocalUriHandler.current)
+    val bridge = remember(action, html, theme) {
+        action?.let { BoardPort(open = { url -> browser.value.openUri(url) }, dispatch = it) }
+    }
     // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
-    val document = remember(html, theme, font, bridge) { lazy { widgetDocument(html, theme, font, bridge != null) } }
+    val document = remember(html, theme, font, bridge) {
+        lazy {
+            bridge?.prepareSources(html)
+            widgetDocument(html, theme, font, bridge != null)
+        }
+    }
     val currentDocument = rememberUpdatedState(document)
     val activePort = rememberUpdatedState(bridge)
     val view = remember {

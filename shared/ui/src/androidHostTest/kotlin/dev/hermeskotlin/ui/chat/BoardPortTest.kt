@@ -15,6 +15,40 @@ import org.robolectric.shadows.ShadowAlertDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class BoardPortTest {
+    @Test fun sourceOpensOnceAfterTapAndOnlyFromTheBoundDocument() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        val view = View(activity.get())
+        activity.get().setContentView(view)
+        activity.windowFocusChanged(true)
+        val opened = mutableListOf<String>()
+        val bridge = BoardPort(open = { opened.add(it) }) { error("Not a draft") }
+        val link = "https://github.com/newtonsart/kyllene/commit/5db7cad9"
+        val doc = """<script id="hb-standalone-data" type="application/json">{"blocks":[
+            {"type":"section","collapsed":true,"children":[{"type":"source","text":"Cambios","url":"$link"}]},
+            {"type":"source","items":[{"label":"Docs","url":"https://example.com/doc"},
+            {"label":"Duplicate","url":"https://one.example"},{"label":"Duplicate","url":"https://two.example"},
+            {"label":"Local","url":"https://127.0.0.1"},{"label":"APK","url":"https://example.com/a.apk"},
+            {"label":"User","url":"https://example.com@evil.example/"},{"label":"Intent","url":"intent://other"}]}
+        ]}</script>"""
+        assertEquals(setOf("Cambios", "Docs"), boardSources(doc).keys)
+        assertEquals(emptyMap(), boardSources(doc.replace("hb-standalone-data", "other")))
+        bridge.prepareSources(doc)
+        fun request(label: String, expect: String) {
+            var actual: String? = null
+            bridge.receive(view, "source\n$label") { actual = it }
+            assertEquals(expect, actual)
+        }
+        request("Cambios", "failed")
+        bridge.tap(SystemClock.uptimeMillis())
+        request("https://other.example", "failed")
+        bridge.tap(SystemClock.uptimeMillis())
+        request("Cambios", "opened")
+        request("Cambios", "failed")
+        assertEquals(listOf(link), opened)
+        bridge.close()
+        activity.pause().stop().destroy()
+    }
+
     @Test fun oneVisibleTapDraftsOnceWithoutADialog() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val view = View(activity.get())
