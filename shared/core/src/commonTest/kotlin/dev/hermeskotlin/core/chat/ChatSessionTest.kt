@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.cache.InMemoryOfflineDao
 import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.cache.PlainSealer
 import dev.hermeskotlin.core.cache.SavedTranscript
+import dev.hermeskotlin.core.cache.Sealer
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import dev.hermeskotlin.core.connection.ConnectionState
@@ -33,6 +34,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -2438,6 +2440,225 @@ class ChatSessionTest {
         runCurrent()
         val users = chat.state.value.messages.filterIsInstance<ChatMessage.User>()
         assertEquals(601L, users.single { it.text == "use tabs" }.rowId)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPendingSteerNewerThanLoadedRowsDoesNotFetchOlderPages() = runTest {
+        var total = 5000
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            5000 -> """{"id":5000,"role":"assistant","content":"Working"}"""
+            5100 -> """{"id":5100,"role":"assistant","content":"Done"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":true}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        val offsets = mutableListOf<Int>()
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            offsets += offset
+            val end = (total - offset).coerceIn(0, total)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        // Steer queued at row 5000 while rows 4941..5000 are already loaded: older pages cannot hold id > 5000.
+        assertEquals(SendOutcome.Sent, chat.steer("still queued"))
+        offsets.clear()
+        transport.push(event("message.start", "rt1"))
+        runCurrent()
+        assertEquals(listOf(0), offsets)
+
+        // If the turn grows past 5000 without ever persisting the steer, paging back stops once oldestId <= 5000.
+        total = 5100
+        offsets.clear()
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        assertEquals(listOf(0, HISTORY_PAGE), offsets)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun aFailedOlderPageReadForAPendingSteerDoesNotSetAnErrorBanner() = runTest {
+        var total = 600
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            600 -> """{"id":600,"role":"assistant","content":"Ready"}"""
+            601 -> """{"id":601,"role":"user","display_kind":"steer","content":"use tabs"}"""
+            900 -> """{"id":900,"role":"assistant","content":"Done"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":false}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            if (offset > 0) {
+                json("{}", HttpStatusCode.InternalServerError)
+            } else {
+                val end = (total - offset).coerceIn(0, total)
+                val start = (end - limit).coerceAtLeast(0)
+                json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+            }
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"Working"}"""))
+        chat.state.first { s -> s.messages.any { it is ChatMessage.Assistant && it.text == "Working" } }
+        assertEquals(SendOutcome.Sent, chat.steer("use tabs"))
+        total = 900
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        assertTrue(chat.state.value.historyLoaded)
+        assertNull(chat.state.value.historyError)
+        assertNull(chat.state.value.error)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun repeatedSteersSplitAcrossNewestAndOlderPagesBothMatch() = runTest {
+        var total = 600
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            2 -> """{"id":2,"role":"assistant","content":"Hi!"}"""
+            601 -> """{"id":601,"role":"user","display_kind":"steer","content":"again"}"""
+            850 -> """{"id":850,"role":"user","display_kind":"steer","content":"again"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val cache = OfflineCache(InMemoryOfflineDao(), PlainSealer, EmptyCoroutineContext) { 5_000L }
+        val (connection, transport) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":false}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val end = (total - offset).coerceIn(0, total)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        transport.push(event("message.start", "rt1"))
+        transport.push(event("message.delta", "rt1", """{"text":"Working"}"""))
+        chat.state.first { s -> s.messages.any { it is ChatMessage.Assistant && it.text == "Working" } }
+        repeat(2) { assertEquals(SendOutcome.Sent, chat.steer("again")) }
+        total = 900
+        transport.push(event("message.complete", "rt1", """{"text":"Done"}"""))
+        runCurrent()
+        val againRows = chat.state.value.messages.filterIsInstance<ChatMessage.User>().filter { it.text == "again" }
+        assertEquals(listOf(601L, 850L), againRows.map { it.rowId })
+        assertTrue(againRows.all { it.steerAfter == null })
+        assertTrue(cache.savedTranscript(url, null, "stored-1")?.steers.orEmpty().isEmpty())
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun matchingASteerOnAnOlderPageUpdatesOfflineCacheTimestampAndClearsSavedSteers() = runTest {
+        var total = 600
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            2 -> """{"id":2,"role":"assistant","content":"Hi!"}"""
+            601 -> """{"id":601,"role":"user","display_kind":"steer","content":"use tabs"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        var now = 5_000L
+        val yieldingSealer = object : Sealer {
+            override suspend fun seal(plain: String): ByteArray {
+                yield()
+                return plain.encodeToByteArray()
+            }
+
+            override suspend fun open(sealed: ByteArray): String = sealed.decodeToString()
+        }
+        val cache = OfflineCache(InMemoryOfflineDao(), yieldingSealer, EmptyCoroutineContext) { now }
+        val (connection, _) = setup(
+            backgroundScope,
+            mapOf(
+                "session.resume" to """{"session_id":"rt1","running":true}""",
+                "session.steer" to """{"status":"queued"}""",
+            ),
+        )
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val end = (total - offset).coerceIn(0, total)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+        }
+        val first = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        first.start()
+        first.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        assertEquals(SendOutcome.Sent, first.steer("use tabs"))
+        runCurrent()
+        assertEquals(5_000L, cache.savedTranscript(url, null, "stored-1")?.savedAt)
+        assertEquals(1, cache.savedTranscript(url, null, "stored-1")?.steers?.size)
+        first.stop()
+
+        now = 10_000L
+        total = 900
+        val reopened = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope, cache = cache)
+        reopened.start()
+        reopened.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded && it.savedCopyAt == null }
+        runCurrent()
+        val saved = cache.savedTranscript(url, null, "stored-1")
+        assertNotNull(saved)
+        assertTrue(saved.steers.isEmpty())
+        assertEquals(10_000L, saved.savedAt)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun loadOlderDuringLiveGrowthKeepsRowsInOrderWithoutPrependingNewerRows() = runTest {
+        var total = 900
+        fun row(id: Int): String = when (id) {
+            1 -> """{"id":1,"role":"user","content":"hello"}"""
+            450 -> """{"id":450,"role":"user","content":"earlier"}"""
+            850 -> """{"id":850,"role":"user","content":"mid"}"""
+            920 -> """{"id":920,"role":"user","content":"newer"}"""
+            else -> """{"id":$id,"role":"assistant","content":""}"""
+        }
+        val (connection, _) = setup(
+            backgroundScope,
+            mapOf("session.resume" to """{"session_id":"rt1","running":true}"""),
+        )
+        val chat = ChatSession(url, "stored-1", "Greeting", connection, SessionsApi(client()), backgroundScope)
+        gateway.http = { request ->
+            val limit = request.url.parameters["limit"]?.toIntOrNull() ?: HISTORY_PAGE
+            val offset = request.url.parameters["offset"]?.toIntOrNull() ?: 0
+            val end = (total - offset).coerceIn(0, total)
+            val start = (end - limit).coerceAtLeast(0)
+            json("""{"session_id":"stored-1","messages":[${(start + 1..end).joinToString(",") { row(it) }}]}""")
+        }
+        chat.start()
+        chat.state.first { it.runtimeSessionId == "rt1" && it.historyLoaded }
+        // Transcript grows by 100 rows before loading the older page: offset=51.. returns 441..940 including 920.
+        total = 1000
+        chat.loadOlder()
+        runCurrent()
+        val userRowIds = chat.state.value.messages.filterIsInstance<ChatMessage.User>().mapNotNull { it.rowId }
+        assertEquals(userRowIds.sorted(), userRowIds)
+        assertFalse(920L in userRowIds)
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
