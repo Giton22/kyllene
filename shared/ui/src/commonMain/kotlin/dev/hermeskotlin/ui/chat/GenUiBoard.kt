@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,6 +36,23 @@ import dev.hermeskotlin.ui.isDesktop
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+
+// Haze replays its source into the dock and floating controls. An accelerated Android
+// WebView must only be drawn once; keep the two blur sources on the wallpaper instead.
+internal class BoardCaptureScope {
+    private var mounted by mutableIntStateOf(0)
+    val backdropOnly: Boolean get() = mounted > 0
+
+    @Composable
+    fun TrackBoard() {
+        DisposableEffect(this) {
+            mounted++
+            onDispose { mounted-- }
+        }
+    }
+}
+
+internal val LocalBoardCapture = staticCompositionLocalOf<BoardCaptureScope?> { null }
 
 @Composable
 internal fun GenUiBoard(boardId: String, load: suspend (String) -> GenUiPage) {
@@ -84,6 +103,7 @@ internal fun GenUiContent(
     onHeight: (Dp) -> Unit = {},
     onFailure: (String) -> Unit,
 ) {
+    if (!isDesktop) LocalBoardCapture.current?.TrackBoard()
     val theme = currentWidgetTheme().copy(boardBackground = if (isDesktop) null else Theme[colors][background].toArgb())
     BoxWithConstraints(Modifier.widthIn(max = READING_WIDTH).fillMaxWidth()) {
         val width = maxWidth

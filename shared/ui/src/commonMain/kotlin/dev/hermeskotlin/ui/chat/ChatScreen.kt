@@ -1466,6 +1466,8 @@ internal fun ChatView(
             val listInset = with(LocalDensity.current) { openDockHeight.toDp() }
             val hazeState = rememberHazeState()
             val controlHaze = if (isDesktop) null else rememberHazeState()
+            val boards = remember { BoardCaptureScope() }
+            val backdropOnly = boards.backdropOnly
             // Comments wait in the composer, so the selection menus offer them only while it shows.
             // Type on the voice screen ends the call; the composer takes the keyboard once it's back.
             // Once the call is over the wish is spent either way: a question waiting in the composer's place
@@ -1559,18 +1561,22 @@ internal fun ChatView(
                 // Sample both in the same layout pass, including when returning with the keyboard open.
                 galleryPaneHeight = it.height + keyboard.getBottom(density)
             }) {
-                Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
-                    if (wallpaper != null) {
-                        // Under the transcript in the blur around the jump button and the reconnect banner too.
-                        ChatWallpaper(
-                            wallpaper,
-                            LocalAppSettings.current.wallpaperStrength,
-                            Modifier.fillMaxSize().then(if (controlHaze != null) Modifier.hazeSource(controlHaze, zIndex = -1f) else Modifier),
-                        )
+                val full = Modifier.fillMaxSize()
+                Box(if (backdropOnly) full else full.hazeSource(hazeState)) {
+                    if (wallpaper != null || backdropOnly) {
+                        // Keep the blur, but never record a live board in either source layer.
+                        val backing = if (backdropOnly) full.hazeSource(hazeState) else full
+                        val source = if (controlHaze != null) backing.hazeSource(controlHaze, zIndex = -1f) else backing
+                        if (wallpaper != null) {
+                            ChatWallpaper(wallpaper, LocalAppSettings.current.wallpaperStrength, source)
+                        } else {
+                            Box(source.background(Theme[colors][background]))
+                        }
                     }
                     if (state.historyLoaded && state.messages.isNotEmpty()) {
                         val viewport = with(density) { galleryPaneHeight.toDp() } - listInset
                         CompositionLocalProvider(
+                            LocalBoardCapture provides boards,
                             LocalGalleryViewport provides viewport,
                             LocalMediaCache provides mediaCache,
                             LocalMediaLoader provides mediaLoader,
@@ -2829,7 +2835,9 @@ internal fun Messages(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().nestedScroll(readBack)
-                .then(if (controlHaze != null) Modifier.hazeSource(controlHaze) else Modifier),
+                .then(if (controlHaze != null && LocalBoardCapture.current?.backdropOnly != true) {
+                    Modifier.hazeSource(controlHaze)
+                } else Modifier),
             contentPadding = PaddingValues(start = side, end = side, top = 12.dp, bottom = 12.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(if (reveals.isEmpty()) gap else 0.dp, Alignment.Bottom),
         ) {
