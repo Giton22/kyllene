@@ -353,13 +353,13 @@ fun main(args: Array<String>) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     val shown = linuxNotices?.post(notice, owner) {
-                        notice.replyPreview == null || api.registrations.value == registration
+                        liveNoticeEligible(notice, origin.unfocused) { api.registrations.value == registration }
                     }
                     if (shown == true) askForAttention()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (valid()) koin.get<PushSetup>().reportReceiver(getString(Res.string.push_notice_failed))
+                    if (valid() && pushInbox != null) koin.get<PushSetup>().reportReceiver(getString(Res.string.push_notice_failed))
                 }
             }
         }

@@ -34,7 +34,11 @@ data class DesktopNotice(
 )
 
 /** The actual source lifetime, including for a chat window's separate host. */
-class DesktopNoticeOrigin(val session: ChatSession, val current: () -> Boolean)
+class DesktopNoticeOrigin(
+    val session: ChatSession,
+    val current: () -> Boolean,
+    val unfocused: () -> Boolean = { true },
+)
 
 /** A notification's own words, in the system's language: read once, before the chat is followed. */
 internal data class NoticeWords(
@@ -141,7 +145,11 @@ class DesktopNotifier(
         val notified = mutableSetOf<String>()
         var previous: ChatState? = null
         var turnStart: ChatState? = null
-        val origin = DesktopNoticeOrigin(session) { host.session.value === session && host.ownerVersion.value == session.ownerVersion }
+        val origin = DesktopNoticeOrigin(
+            session = session,
+            current = { host.session.value === session && host.ownerVersion.value == session.ownerVersion },
+            unfocused = { !focused.value },
+        )
         val words = NoticeWords.load()
         combine(session.state, focused, settings.settings) { state, focused, prefs -> Triple(state, focused, prefs ?: AppSettings()) }
             .collect { (state, focused, prefs) ->

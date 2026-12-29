@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.push.NtfyEvent
 import dev.hermeskotlin.core.push.PushGateway
 import dev.hermeskotlin.core.push.PushInbox
+import dev.hermeskotlin.core.push.PushInboxException
 import dev.hermeskotlin.core.push.PushMessage
 import dev.hermeskotlin.core.push.PushSubscription
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
@@ -16,6 +17,7 @@ import dev.hermeskotlin.core.settings.AppSettings
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -151,6 +153,120 @@ class LinuxNotificationsTest {
         assertEquals(0, delivery.added)
         notices.post(numbered, owner.copy(current = { true }), true, inbox.pin)
         assertEquals(1, delivery.added)
+    }
+
+    @Test
+    fun mixedNumberedAndUnnumberedSourcesDeduplicateWithoutBlockingLaterReplies() = runTest {
+        for (numberedIsPush in listOf(false, true)) {
+            var nanos = 0L
+            val sink = Delivery()
+            val notices = LinuxNotifications(sink, { labels }, nowNanos = { nanos }) { prefs }
+            val numbered = reply.copy(body = "First", replyPreview = "First", replyRowId = 103)
+            val sameUnnumbered = reply.copy(body = "First", replyPreview = "First", replyRowId = null)
+            val laterUnnumbered = reply.copy(body = "Second", replyPreview = "Second", replyRowId = null)
+            notices.post(numbered, owner, fromPush = numberedIsPush)
+            assertEquals(1, sink.added)
+            // The same reply from the legacy unnumbered opposite source deduplicates within 15s.
+            nanos += 3_000_000_000L
+            notices.post(sameUnnumbered, owner, fromPush = !numberedIsPush)
+            assertEquals(1, sink.added)
+            // A brand-new reply from that legacy unnumbered opposite source still notifies instead of blacking out.
+            nanos += 60_000_000_000L
+            notices.post(laterUnnumbered, owner, fromPush = !numberedIsPush)
+            assertEquals(2, sink.added)
+            assertEquals("Second", sink.shown.values.single().body)
+            // An unnumbered reply from the ALREADY-numbered source is still dropped while its row is protected.
+            notices.post(laterUnnumbered.copy(body = "Downgraded", replyPreview = "Downgraded"), owner, fromPush = numberedIsPush)
+            assertEquals(2, sink.added)
+        }
+    }
+
+    @Test
+    fun unnumberedFirstFollowedByNumberedOppositeSourceDoesNotDuplicate() = runTest {
+        for (unnumberedIsPush in listOf(true, false)) {
+            var nanos = 0L
+            val sink = Delivery()
+            val notices = LinuxNotifications(sink, { labels }, nowNanos = { nanos }) { prefs }
+            val unnumbered = reply.copy(body = "Ready", replyPreview = "Ready", replyRowId = null)
+            val numbered = reply.copy(body = "Ready", replyPreview = "Ready", replyRowId = 103)
+            notices.post(unnumbered, owner, fromPush = unnumberedIsPush)
+            assertEquals(1, sink.added)
+            nanos += 2_000_000_000L
+            notices.post(numbered, owner, fromPush = !unnumberedIsPush)
+            assertEquals(1, sink.added)
+            // Row 103 was still recorded, so a late older numbered reply is dropped while a newer identical reply posts.
+            notices.post(numbered.copy(body = "Old", replyRowId = 101), owner, fromPush = !unnumberedIsPush)
+            assertEquals(1, sink.added)
+            notices.post(numbered.copy(replyRowId = 105), owner, fromPush = !unnumberedIsPush)
+            assertEquals(2, sink.added)
+        }
+    }
+
+    @Test
+    fun farFutureMarksArePrunedAfterABackwardClockJump() = runTest {
+        val store = InMemoryKeyValueStore()
+        val inbox = Inbox()
+        var now = 200_000L
+        val notices = LinuxNotifications(delivery, { labels }, order = LinuxReplyOrder(inbox, store) { now }) { prefs }
+        val numbered = reply.copy(replyPreview = "Ready", replyRowId = 103)
+        notices.post(numbered, owner, true, inbox.pin)
+        assertEquals(1, delivery.added)
+        // Clock jumps backward further than HORIZON (87600s); the far-future mark must not stay pinned.
+        now = 10_000L
+        notices.post(numbered.copy(replyRowId = 101), owner, true, inbox.pin)
+        assertEquals(2, delivery.added)
+    }
+
+    @Test
+    fun focusChangeDuringCommitDropsAndRollsBackMark() = runTest {
+        val inbox = Inbox()
+        val data = InMemoryKeyValueStore()
+        var unfocused = true
+        val store = object : KeyValueStore by data {
+            override suspend fun put(key: String, value: String) {
+                data.put(key, value)
+                unfocused = false
+            }
+        }
+        val notices = LinuxNotifications(delivery, { labels }, order = LinuxReplyOrder(inbox, store)) { prefs }
+        val numbered = reply.copy(replyPreview = "Ready", replyRowId = 103)
+        val posted = notices.post(numbered, owner) { unfocused }
+        assertEquals(false, posted)
+        assertEquals(0, delivery.added)
+        // Because the commit was rolled back, an eligible delivery of row 103 can still notify.
+        assertTrue(notices.post(numbered, owner, true, inbox.pin))
+        assertEquals(1, delivery.added)
+    }
+
+    @Test
+    fun liveReplyOrderingUsesPinWithoutReadingCorruptReplayState() = runTest {
+        val base = Inbox()
+        val corruptReplayInbox = object : PushInbox by base {
+            override fun subscription(gatewayUrl: String): PushSubscription = throw PushInboxException()
+            override fun pin(gatewayUrl: String): PushSubscription? = base.subscription(gatewayUrl)?.copy(sinceSeconds = null)
+        }
+        val store = InMemoryKeyValueStore()
+        val notices = LinuxNotifications(delivery, { labels }, order = LinuxReplyOrder(corruptReplayInbox, store)) { prefs }
+        assertTrue(notices.post(reply.copy(replyPreview = "Ready", replyRowId = 103), owner))
+        assertEquals(1, delivery.added)
+        assertFalse(notices.post(reply.copy(replyPreview = "Old", replyRowId = 101), owner))
+        assertEquals(1, delivery.added)
+    }
+
+    @Test
+    fun liveNoticeEligibilityChecksWindowFocusAndRegistrationForNumberedRepliesWithoutPreview() {
+        var unfocused = true
+        var sameRegistration = true
+        val numberedNoPreview = reply.copy(replyPreview = null, replyRowId = 103)
+        val nonReply = reply.copy(replyPreview = null, replyRowId = null)
+        assertTrue(liveNoticeEligible(numberedNoPreview, { unfocused }) { sameRegistration })
+        sameRegistration = false
+        assertFalse(liveNoticeEligible(numberedNoPreview, { unfocused }) { sameRegistration })
+        assertTrue(liveNoticeEligible(nonReply, { unfocused }) { sameRegistration })
+        sameRegistration = true
+        unfocused = false
+        assertFalse(liveNoticeEligible(numberedNoPreview, { unfocused }) { sameRegistration })
+        assertFalse(liveNoticeEligible(nonReply, { unfocused }) { sameRegistration })
     }
 
     @Test

@@ -131,6 +131,9 @@ class LinuxPushInboxTest {
             val failure = assertFailsWith<IllegalStateException> { inbox.receive(subscription, f.event()) }
             assertFalse(failure.message.orEmpty().contains("private-corrupt-replay"))
             assertEquals(corrupt, f.store.values[cache])
+            assertFailsWith<PushInboxException> { inbox.subscription(URL) }
+            val pinned = assertNotNull(inbox.pin(URL))
+            assertEquals(subscription.copy(sinceSeconds = null), pinned)
         }
         f.store.values[cache] = original
         assertNull(inbox.receive(subscription, f.event()))

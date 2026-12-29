@@ -45,7 +45,7 @@ internal class LinuxNotifications(
     private data class Entry(val notice: DesktopNotice, val owner: LinuxNoticeOwner, val actions: Map<String, ApprovalChoice?>)
     private data class Reply(val route: String, val preview: String)
     private val admission = Mutex()
-    private data class RecentReply(val reply: Reply, val fromPush: Boolean, val at: Long)
+    private data class RecentReply(val reply: Reply, val fromPush: Boolean, val numbered: Boolean, val at: Long)
     private val entries = linkedMapOf<String, Entry>()
     private val recentReplies = mutableListOf<RecentReply>()
     private var closed = false
@@ -62,8 +62,8 @@ internal class LinuxNotifications(
         val id = noticeDigest(owner.gateway, profile, notice.sessionId, notice.request?.id)
         if (reply) return admission.withLock {
             if (!current()) return false
-            val route = order.admit(owner.gateway, id, notice.replyRowId, source, ::current) ?: return false
-            if (notice.replyRowId == null && matchesOtherReplySource(notice, route, fromPush)) return false
+            val route = order.admit(owner.gateway, id, notice.replyRowId, fromPush, source, ::current) ?: return false
+            if (matchesOtherReplySource(notice, route, fromPush, notice.replyRowId != null)) return false
             show(id, notice, owner)
             true
         }
@@ -119,17 +119,22 @@ internal class LinuxNotifications(
 
     fun unavailable() = entries.keys.toList().forEach(::fallback)
 
-    // Only wholly unnumbered replies use the legacy short-window preview pairing.
-    private fun matchesOtherReplySource(notice: DesktopNotice, route: String, fromPush: Boolean): Boolean {
+    // Pair unnumbered replies across opposite sources in a short window, including mixed numbered/unnumbered
+    // deliveries of the same reply, without letting two distinct numbered replies suppress each other.
+    private fun matchesOtherReplySource(
+        notice: DesktopNotice, route: String, fromPush: Boolean, numbered: Boolean,
+    ): Boolean {
         val reply = Reply(route, notice.replyPreview ?: return false)
         val now = nowNanos()
         recentReplies.removeAll { now - it.at >= 15_000_000_000L }
-        val match = recentReplies.indexOfFirst { it.fromPush != fromPush && it.reply == reply }
+        val match = recentReplies.indexOfFirst {
+            it.fromPush != fromPush && it.reply == reply && (!numbered || !it.numbered)
+        }
         if (match >= 0) {
             recentReplies.removeAt(match)
             return true
         }
-        recentReplies += RecentReply(reply, fromPush, now)
+        recentReplies += RecentReply(reply, fromPush, numbered, now)
         if (recentReplies.size > 32) recentReplies.removeAt(0)
         return false
     }
@@ -150,6 +155,12 @@ internal class LinuxNotifications(
         if (entries.remove(id) != null) delivery.remove(id)
     }
 }
+
+internal fun liveNoticeEligible(
+    notice: DesktopNotice,
+    unfocused: () -> Boolean,
+    registrationMatches: () -> Boolean,
+): Boolean = unfocused() && ((notice.replyPreview == null && notice.replyRowId == null) || registrationMatches())
 
 internal fun noticeDigest(vararg parts: String?): String {
     val digest = MessageDigest.getInstance("SHA-256")
