@@ -57,11 +57,14 @@ class InlineWidgetTest {
     }
 
     @Test
-    fun flatFlashCardsAreScopedToAndroidBoards() {
-        val board = widgetDocument("<p>card</p>", theme.copy(boardBackground = 0xffeeeeee.toInt()), "")
-        assertTrue(board.contains(".hb-flip-card{perspective:none"))
-        assertTrue(board.contains(".hb-flip-turned .hb-flip-front{visibility:hidden"))
-        assertFalse(widgetDocument("<p>widget</p>", theme, "").contains(".hb-flip-card"))
+    fun genUiMeasuresLayoutWithoutOverridingTheRenderer() {
+        val html = "<style>.hb-flip-inner{transform-style:preserve-3d}</style>"
+        val board = widgetDocument(html, theme.copy(boardBackground = 0xffeeeeee.toInt()), "")
+        assertTrue(board.contains("html.hb-standalone-page #hb-standalone-root"))
+        assertTrue(board.contains("Math.ceil(n.getBoundingClientRect().height)"))
+        assertTrue(board.contains(".hb-flip-inner{transform-style:preserve-3d}"))
+        assertFalse(board.contains("perspective:none"))
+        assertFalse(board.contains("transition:none"))
     }
 
     @Test

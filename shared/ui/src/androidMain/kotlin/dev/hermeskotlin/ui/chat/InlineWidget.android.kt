@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.PermissionRequest
@@ -49,12 +50,13 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     val currentDocument = rememberUpdatedState(document)
     val view = remember { createWidgetWebView(context, name, { currentDocument.value.value }, { report.value(it) }) { failure.value(failed.value) } }
     DisposableEffect(view) {
-        onDispose { view.stopLoading(); view.destroy() }
+        onDispose { view.tag = null; view.stopLoading(); view.destroy() }
     }
     AndroidView(factory = { view }, modifier = modifier, update = {
         // By identity: the document is remembered, and comparing its text would read it all on each update.
         if (it.tag !== document) {
             it.setBackgroundColor(theme.boardBackground ?: Color.TRANSPARENT)
+            it.visibility = if (theme.boardBackground != null) View.INVISIBLE else View.VISIBLE
             it.tag = document
             it.loadUrl(WIDGET_URL)
         }
@@ -133,6 +135,17 @@ internal fun createWidgetWebView(context: Context, name: String, document: () ->
             // A reloaded document (a theme change) reports for itself; the last one's areas are gone.
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 report = WidgetReport()
+            }
+
+            // A finished load can still be waiting for its first composited frame.
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (url != WIDGET_URL || view.visibility != View.INVISIBLE) return
+                val pending = view.tag ?: return
+                view.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        if (view.tag === pending) view.visibility = View.VISIBLE
+                    }
+                })
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true

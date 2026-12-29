@@ -58,7 +58,11 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "function over(n){return n.scrollHeight-n.clientHeight>1}" +
     "function oy(n){return getComputedStyle(n).overflowY}" +
     // The page scroller: the viewport (unless hidden, also through body's overflow), else a scrolling body.
-    "function main(){var d=document.documentElement,s=document.scrollingElement||d,b=document.body;" +
+    // Match GenUI's observeNaturalHeight: a 3D turn changes scroll overflow, not layout.
+    "function board(){var n=document.querySelector('html.hb-standalone-page #hb-standalone-root');" +
+    "return n?Math.ceil(n.getBoundingClientRect().height):0}" +
+    "function main(){var d=document.documentElement,s=document.scrollingElement||d,b=document.body,h=board();" +
+    "if(h&&h<=innerHeight+1)return null;" +
     "if(over(s)&&oy(d)!=='hidden'&&!(b&&oy(d)==='visible'&&oy(b)==='hidden'))return s;" +
     "return b&&over(b)&&/auto|scroll/.test(oy(b))?b:null}" +
     "function keeps(n){if(n.tagName==='INPUT'&&n.type==='range')return true;var s=getComputedStyle(n),t=s.touchAction;" +
@@ -66,7 +70,7 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "function scan(){picks=[];var m=main(),all=document.querySelectorAll('body *');" +
     "for(var i=0;i<all.length&&picks.length<20;i++)if(all[i]!==m&&keeps(all[i]))picks.push(all[i])}" +
     "function height(){var b=document.body,d=document.documentElement;if(!b)return innerHeight;" +
-    "return Math.min(99999,Math.max(b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0)||innerHeight)}" +
+    "return Math.min(99999,board()||Math.max(b.offsetHeight,b.scrollHeight,d.scrollHeight>innerHeight?d.scrollHeight:0)||innerHeight)}" +
     "function report(){var m=main(),r=[];for(var i=0;i<picks.length;i++){var b=picks[i].getBoundingClientRect();" +
     "if(b.width>0&&b.height>0&&b.bottom>0&&b.top<innerHeight&&b.right>0&&b.left<innerWidth)" +
     "r.push([b.left,b.top,b.width,b.height].map(Math.round).join(','))}" +
@@ -82,7 +86,8 @@ private const val REPORT_SCRIPT = "<script>(function(){var last=null,queued=fals
     "new MutationObserver(changed).observe(document.documentElement," +
     "{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','hidden']});" +
     "if(window.ResizeObserver){var ro=new ResizeObserver(changed);ro.observe(document.documentElement);" +
-    "addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body)})}})()</script>"
+    "addEventListener('DOMContentLoaded',function(){if(document.body)ro.observe(document.body);" +
+    "var n=document.getElementById('hb-standalone-root');if(n)ro.observe(n)})}})()</script>"
 
 /** An area of a widget that keeps drags, in CSS px from the widget's top left. */
 internal data class WidgetArea(val x: Float, val y: Float, val width: Float, val height: Float) {
@@ -157,18 +162,8 @@ internal fun widgetKeepsDrag(report: WidgetReport, x: Float, y: Float, dx: Float
     else -> !report.atBottom
 }
 
-// Perspective can change scrollHeight during a turn and leave WebView showing neither face.
-// Keep both faces in the same grid cell so the longer side still determines the card height.
-private const val ANDROID_BOARD_STYLE = """
-.hb-flip-card{perspective:none!important}
-.hb-flip-inner,.hb-flip-face{transform:none!important;transform-style:flat!important;transition:none!important}
-.hb-flip-face{backface-visibility:visible!important;opacity:1!important}
-.hb-flip-inner:not(.hb-flip-turned) .hb-flip-back,.hb-flip-turned .hb-flip-front{visibility:hidden!important}
-"""
-
 /** A separate, opaque-origin document: HTML cannot escape srcdoc into the app-owned wrapper. */
 internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): String {
-    val boardStyle = if (theme.boardBackground != null) ANDROID_BOARD_STYLE else ""
     val prelude = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'\">" +
         "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" + REPORT_SCRIPT +
         "<style>@font-face{font-family:Herald;src:url(data:font/ttf;base64,$font)}" +
@@ -176,7 +171,7 @@ internal fun widgetDocument(html: String, theme: WidgetTheme, font: String): Str
         "--muted-foreground:${theme.muted};--accent:${theme.accent};--border:${theme.border};--card:${theme.card}}" +
         "html,body{margin:0;padding:0;background:transparent;color:var(--foreground);" +
         "font-family:Herald,sans-serif;font-size:${theme.fontSize}px}" +
-        "canvas{max-width:100%;height:auto}$boardStyle</style>"
+        "canvas{max-width:100%;height:auto}</style>"
     val content = ("<!doctype html>" + prelude + html).replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; " +
