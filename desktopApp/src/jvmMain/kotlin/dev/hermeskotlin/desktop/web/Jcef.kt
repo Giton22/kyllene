@@ -23,8 +23,11 @@ import java.util.concurrent.TimeUnit
  * give widgets a proxy of their own). A plugin page on a gateway saved later opens in the system's browser instead.
  */
 internal object Jcef {
-    /** Whether the runtime has it: a JCEF build of JetBrains Runtime (the installer's), not any other JDK. */
-    val available: Boolean = ModuleLayer.boot().findModule("jcef").isPresent
+    /**
+     * Whether the runtime can start Chromium: a JCEF build of JetBrains Runtime (the installer's), and on macOS the
+     * sibling Chromium Embedded Framework bundle that JCEF loads asynchronously in `CefApp.startup`.
+     */
+    val available: Boolean = isJcefAvailable()
 
     @Volatile private var started: CompletableFuture<CefApp?>? = null
 
@@ -127,6 +130,43 @@ internal fun hostPort(url: String): String? {
  */
 internal fun parseUrl(url: String): URI? =
     runCatching { URI(url) }.getOrNull() ?: runCatching { URI(url.substringBefore('#').substringBefore('?')) }.getOrNull()
+
+/** Relative path from a macOS JBR `Contents/` directory to the Chromium Embedded Framework bundle. */
+internal const val MACOS_CEF_FRAMEWORK_RELATIVE_PATH =
+    "Frameworks/cef_server.app/Contents/Frameworks/Chromium Embedded Framework.framework"
+
+/** Shared library name inside `Chromium Embedded Framework.framework` that `N_Startup` loads via `dlopen`. */
+internal const val MACOS_CEF_FRAMEWORK_BINARY = "Chromium Embedded Framework"
+
+/**
+ * Checks whether the current runtime can initialize JCEF. On macOS, `CefApp.startup` loads the framework
+ * asynchronously and returns `true` even when `Contents/Frameworks` is missing, which later crashes `N_Initialize`
+ * with a null dereference; verify the framework bundle and library exist on disk first.
+ */
+internal fun isJcefAvailable(
+    hasJcefModule: Boolean = ModuleLayer.boot().findModule("jcef").isPresent,
+    osName: String = System.getProperty("os.name").orEmpty(),
+    macFrameworkPath: () -> String? = ::resolveMacFrameworkPath,
+): Boolean {
+    if (!hasJcefModule) return false
+    if (!osName.startsWith("Mac", ignoreCase = true)) return true
+    val path = macFrameworkPath()?.takeIf { it.isNotBlank() } ?: return false
+    val frameworkDir = File(path)
+    return frameworkDir.isDirectory && File(frameworkDir, MACOS_CEF_FRAMEWORK_BINARY).isFile
+}
+
+/**
+ * Resolves the macOS `Chromium Embedded Framework.framework` path using JCEF's own lookup when available, falling back
+ * to the standard JBR layout relative to `java.home`.
+ */
+internal fun resolveMacFrameworkPath(
+    jbrFrameworkPath: () -> String? = { runCatching { JCefAppConfig.getJbrFrameworkPathOSX() }.getOrNull() },
+    javaHome: String? = System.getProperty("java.home"),
+): String? {
+    jbrFrameworkPath()?.takeIf { it.isNotBlank() }?.let { return it }
+    val home = javaHome?.takeIf { it.isNotBlank() } ?: return null
+    return File(home).resolve("..").resolve(MACOS_CEF_FRAMEWORK_RELATIVE_PATH).toPath().normalize().toString()
+}
 
 /** A port nothing listens on: Chromium's proxy, so what isn't a gateway goes nowhere. */
 private const val NOWHERE = "127.0.0.1:9"

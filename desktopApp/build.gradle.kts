@@ -1,5 +1,12 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
+import java.io.RandomAccessFile
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -180,6 +187,187 @@ afterEvaluate {
             val helper = runtime.get().asFile.resolve("lib/jcef_helper")
             if (helper.isFile) {
                 check(helper.setExecutable(true, false) && helper.canExecute()) { "Couldn't make $helper executable" }
+            }
+        }
+    }
+}
+
+// On macOS, JBR keeps Chromium Embedded Framework and the JCEF helper apps beside Home in Contents/Frameworks, outside
+// jcef.jmod. jlink only produces Home and jpackage copies only that into Contents/runtime/Contents/Home, so the
+// frameworks must be copied into the app image with symlinks intact and signed inside-out before jpackage wraps the
+// app into a DMG.
+if (System.getProperty("os.name").startsWith("Mac")) {
+    afterEvaluate {
+        val jdk = File(compose.desktop.application.javaHome)
+        val macOs = compose.desktop.application.nativeDistributions.macOS
+        val macSigning = macOs.signing
+        val signEnabled = macSigning.sign
+        val signIdentity = macSigning.identity
+        val signKeychain = macSigning.keychain
+        val signPrefix = macSigning.prefix
+        val bundleId = macOs.bundleID
+        val isAppStore = macOs.appStore
+        val projectDirFile = projectDir
+        val rootDirFile = rootDir
+
+        tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
+            if (targetFormat != TargetFormat.AppImage) return@configureEach
+            val appDestDir = destinationDir
+            val appPackageName = packageName
+            val appEntitlements = macEntitlementsFile
+            val runtimeEntitlements = macRuntimeEntitlementsFile
+
+            doLast {
+                fun runChecked(vararg command: String) {
+                    val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+                    val output = process.inputStream.bufferedReader().readText()
+                    check(process.waitFor() == 0) {
+                        "Command failed (${command.joinToString(" ")}):\n$output"
+                    }
+                }
+
+                // Returns 1 for a Mach-O executable (needs entitlements), 0 for a Mach-O library/bundle, or null.
+                fun machOKind(file: File): Int? {
+                    val length = file.length()
+                    if (length < 16L) return null
+                    return RandomAccessFile(file, "r").use { raf ->
+                        fun readHeader(offset: Long): Int? {
+                            if (offset < 0L || offset + 16L > length) return null
+                            raf.seek(offset)
+                            val littleEndian = when (raf.readInt()) {
+                                0xCEFAEDFE.toInt(), 0xCFFAEDFE.toInt() -> true
+                                0xFEEDFACE.toInt(), 0xFEEDFACF.toInt() -> false
+                                else -> return null
+                            }
+                            raf.seek(offset + 12L)
+                            val rawType = raf.readInt()
+                            val fileType = if (littleEndian) Integer.reverseBytes(rawType) else rawType
+                            return if (fileType == 2) 1 else 0 // MH_EXECUTE == 2
+                        }
+                        if (raf.readInt() == 0xCAFEBABE.toInt()) {
+                            // Distinguish Mach-O universal binaries from Java .class files (major version >= 45).
+                            val archCount = raf.readInt()
+                            if (archCount !in 1..20 || length < 8L + archCount.toLong() * 20L) return@use null
+                            raf.seek(16L)
+                            readHeader(Integer.toUnsignedLong(raf.readInt()))
+                        } else {
+                            readHeader(0L)
+                        }
+                    }
+                }
+
+                val sourceFrameworks = jdk.canonicalFile.parentFile?.resolve("Frameworks")
+                check(sourceFrameworks != null && sourceFrameworks.isDirectory) {
+                    "Expected macOS JBR Frameworks directory beside $jdk at $sourceFrameworks"
+                }
+
+                val appDir = appDestDir.get().asFile.resolve("${appPackageName.get()}.app")
+                val runtimeDir = appDir.resolve("Contents/runtime")
+                check(runtimeDir.isDirectory) { "Expected bundled runtime at $runtimeDir" }
+                val destFrameworks = runtimeDir.resolve("Contents/Frameworks")
+
+                if (Files.exists(destFrameworks.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    runChecked("/bin/rm", "-rf", destFrameworks.path)
+                }
+                // Preserve .framework symlinks (such as Versions/Current) and helper bundle structure.
+                runChecked("/bin/cp", "-RpP", sourceFrameworks.path, destFrameworks.path)
+                // Strip Finder/quarantine extended attributes that make codesign reject bundles.
+                ProcessBuilder("/usr/bin/xattr", "-cr", destFrameworks.path).redirectErrorStream(true).start().waitFor()
+
+                val cefFramework = destFrameworks.resolve(
+                    "cef_server.app/Contents/Frameworks/Chromium Embedded Framework.framework",
+                )
+                check(cefFramework.isDirectory && cefFramework.resolve("Chromium Embedded Framework").isFile) {
+                    "Missing macOS Chromium Embedded Framework bundle at $cefFramework"
+                }
+
+                val useCert = signEnabled.getOrElse(false)
+                val useAdHoc = !useCert && System.getProperty("os.arch") == "aarch64"
+                if (useCert || useAdHoc) {
+                    val resolvedIdentity = if (useCert) {
+                        val raw = signIdentity.orNull?.takeIf { it.isNotBlank() }
+                            ?: error("compose.desktop.mac.sign is true but signing identity is not set")
+                        when {
+                            raw.startsWith("Developer ID Application:") ||
+                                raw.startsWith("3rd Party Mac Developer Application:") -> raw
+                            isAppStore -> "3rd Party Mac Developer Application: $raw"
+                            else -> "Developer ID Application: $raw"
+                        }
+                    } else {
+                        "-"
+                    }
+                    val resolvedKeychain = if (useCert) {
+                        signKeychain.orNull?.takeIf { it.isNotBlank() }?.let { path ->
+                            listOf(File(path), projectDirFile.resolve(path), rootDirFile.resolve(path))
+                                .firstOrNull { it.exists() }
+                                ?: error("Signing keychain not found: $path")
+                        }
+                    } else {
+                        null
+                    }
+                    val resolvedPrefix = if (useCert) {
+                        signPrefix.orNull?.takeIf { it.isNotBlank() }
+                            ?: bundleId?.takeIf { '.' in it }?.substringBeforeLast('.')?.plus(".")
+                    } else {
+                        null
+                    }
+                    val runtimeEntFile = runtimeEntitlements.orNull?.asFile
+                    val appEntFile = appEntitlements.orNull?.asFile
+
+                    fun codesign(target: File, entitlements: File?) {
+                        val command = mutableListOf("/usr/bin/codesign", "--force", "--options", "runtime")
+                        if (useCert) {
+                            command += "--timestamp"
+                            if (resolvedPrefix != null) command += listOf("--prefix", resolvedPrefix)
+                        }
+                        command += listOf("--sign", resolvedIdentity)
+                        if (resolvedKeychain != null) command += listOf("--keychain", resolvedKeychain.absolutePath)
+                        if (entitlements != null) command += listOf("--entitlements", entitlements.absolutePath)
+                        command += target.absolutePath
+                        runChecked(*command.toTypedArray())
+                    }
+
+                    val machOFiles = mutableListOf<Pair<File, Int>>()
+                    val nestedBundles = mutableListOf<File>()
+                    Files.walkFileTree(
+                        destFrameworks.toPath(),
+                        object : SimpleFileVisitor<Path>() {
+                            override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink) return FileVisitResult.SKIP_SUBTREE
+                                val file = dir.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                val name = file.name
+                                if (dir != destFrameworks.toPath() &&
+                                    (name.endsWith(".framework") || name.endsWith(".app") || name.endsWith(".xpc"))
+                                ) {
+                                    nestedBundles += file
+                                }
+                                return FileVisitResult.CONTINUE
+                            }
+
+                            override fun visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult {
+                                if (attrs.isSymbolicLink || !attrs.isRegularFile) return FileVisitResult.CONTINUE
+                                val file = path.toFile()
+                                if (!file.canWrite()) file.setWritable(true, true)
+                                machOKind(file)?.let { kind -> machOFiles += file to kind }
+                                return FileVisitResult.CONTINUE
+                            }
+                        },
+                    )
+
+                    // Sign leaf Mach-O files first, then nested bundles deepest-first, then runtime and app.
+                    machOFiles
+                        .sortedWith(compareByDescending<Pair<File, Int>> { it.first.toPath().nameCount }.thenBy { it.first.path })
+                        .forEach { (file, kind) -> codesign(file, if (kind == 1) runtimeEntFile else null) }
+                    nestedBundles
+                        .sortedWith(compareByDescending<File> { it.toPath().nameCount }.thenBy { it.path })
+                        .forEach { bundle ->
+                            codesign(bundle, if (bundle.name.endsWith(".framework")) null else runtimeEntFile)
+                        }
+                    codesign(runtimeDir, runtimeEntFile)
+                    codesign(appDir, appEntFile)
+                    runChecked("/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", appDir.absolutePath)
+                }
             }
         }
     }
