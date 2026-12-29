@@ -517,7 +517,7 @@ class ChatViewModel(
                     { previewFile(it, owner) },
                     { downloadFile(it, owner) },
                     cache,
-                    boardAction = { prompt, result -> answerBoard(chat, owner, prompt, result) },
+                    boardAction = { prompt -> draftBoardPrompt(chat, owner, prompt) },
                     loadGenUi = genUiApi?.let { api ->
                         { boardId -> api.page(owner.gateway.gatewayUrl, owner.profile, boardId) }
                     },
@@ -1650,23 +1650,14 @@ class ChatViewModel(
         }
     }
 
-    private fun answerBoard(chat: ChatSession, owner: ChatTarget, prompt: BoardPrompt, result: (String) -> Unit) {
-        // Recheck the binding after the native confirmation. A board never supplies its destination.
+    private fun draftBoardPrompt(chat: ChatSession, owner: ChatTarget, prompt: BoardPrompt): String {
         if (chat !== session.value || chat !== host.session.value || chat.ownerVersion != host.ownerVersion.value ||
             widgetSession.value?.second != owner || editing.value != null
-        ) return result("closed")
-        if (prompt.draft) {
-            if (composer.text.isNotEmpty()) return result("failed")
-            composer.setTextAndPlaceCursorAtEnd(prompt.text)
-            return result("drafted")
-        }
-        sendCardAnswer(chat, chat.state.value, prompt.text) { outcome ->
-            result(when (outcome) {
-                SendOutcome.Sent -> "sent"
-                SendOutcome.NotSent -> "failed"
-                SendOutcome.Unsettled -> "unknown"
-            })
-        }
+        ) return "closed"
+        // Match native suggestions: never overwrite the user's own draft or submit on their behalf.
+        if (composer.text.isNotEmpty()) return "failed"
+        composer.setTextAndPlaceCursorAtEnd(prompt.text)
+        return "drafted"
     }
 
     internal fun sendCardAnswer(chat: ChatSession, from: ChatState, text: String, onResult: (SendOutcome) -> Unit) {

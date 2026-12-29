@@ -174,7 +174,7 @@ internal fun widgetDocument(html: String, theme: WidgetTheme, font: String, acti
     val active = actions && board != null
     val relay = if (active) BOARD_RELAY else ""
     val adapter = if (active) BOARD_ACTIONS else ""
-    val background = board?.let { "--background:${cssColor(it)};" }.orEmpty()
+    val background = board?.let { "--background:${cssColor(it)};-webkit-tap-highlight-color:transparent;" }.orEmpty()
     // Chromium paints a solid canvas if the iframe and its document disagree on the colour scheme.
     val frameScheme = if (board == null) "" else if (theme.dark) "color-scheme:dark;" else "color-scheme:light;"
     val prelude = "<meta http-equiv=\"Content-Security-Policy\" content=\"frame-src 'none'\">" +

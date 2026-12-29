@@ -24,6 +24,9 @@ class InlineWidgetTest {
         val board = theme.copy(boardBackground = 0xff133751.toInt())
         val connected = widgetDocument("board", board, "", actions = true)
         assertTrue("--background:#133751ff" in connected)
+        assertTrue("-webkit-tap-highlight-color:transparent" in connected)
+        assertFalse("tap-highlight-color" in widgetDocument("preview", theme, ""))
+        assertTrue("send:draft" in connected)
         assertTrue("iframe{color-scheme:light;" in connected)
         assertTrue("iframe{color-scheme:dark;" in widgetDocument("board", board.copy(dark = true), ""))
         assertFalse("iframe{color-scheme:" in widgetDocument("preview", theme, ""))
@@ -34,17 +37,13 @@ class InlineWidgetTest {
     }
 
     @Test
-    fun boardPromptCannotChangeDestinationOrRunCommands() {
-        listOf("send", "send\n   ", "draft\n\u0000", "other\nHi", "send\n" + "x".repeat(16_385)).forEach {
+    fun boardPortAcceptsOnlyNonemptyBoundedDrafts() {
+        listOf("send\nHi", "draft", "draft\n   ", "draft\n\u0000", "other\nHi", "draft\n" + "x".repeat(16_385)).forEach {
             assertNull(BoardPrompt.parse(it))
         }
         val text = "¿Más?\nSí, por favor"
-        assertFalse(assertNotNull(BoardPrompt.parse("send\n$text")).draft)
-        assertEquals(text, BoardPrompt.parse("send\n$text")?.text)
-        assertTrue(assertNotNull(BoardPrompt.parse("draft\n$text")).draft)
-        listOf(" /stop", "!run", "@file:a", "see @diff", "x".repeat(501)).forEach {
-            assertTrue(assertNotNull(BoardPrompt.parse("send\n$it")).draft)
-        }
+        assertEquals(text, BoardPrompt.parse("draft\n$text")?.text)
+        assertEquals(16_384, BoardPrompt.parse("draft\n" + "x".repeat(16_384))?.text?.length)
     }
 
     @Test

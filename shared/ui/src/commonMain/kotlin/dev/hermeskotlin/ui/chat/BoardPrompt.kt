@@ -1,21 +1,15 @@
 package dev.hermeskotlin.ui.chat
 
-internal typealias BoardAction = (BoardPrompt, (String) -> Unit) -> Unit
+internal typealias BoardAction = (BoardPrompt) -> String
 
-/** Treat the document as untrusted even when it came from the board API. */
-internal class BoardPrompt private constructor(val text: String, val draft: Boolean) {
+/** The port accepts drafts only, even from a document that bypasses our JS adapter. */
+internal class BoardPrompt private constructor(val text: String) {
     companion object {
-        private val reference = Regex("""@\w[\w-]*:|@(?:diff|staged)\b""", RegexOption.IGNORE_CASE)
-
         fun parse(message: String): BoardPrompt? {
-            if (message.length > 16_390) return null
-            val op = message.substringBefore('\n')
-            val text = message.substringAfter('\n', "")
-            if ((op != "send" && op != "draft") || text.isBlank() || text.length > 16_384 || '\u0000' in text) return null
-            val guarded = text.length > 500 || text.trimStart().firstOrNull() in listOf('/', '!', '@') ||
-                text.any { it.category == CharCategory.FORMAT || (it.isISOControl() && it != '\n' && it != '\t') } ||
-                reference.containsMatchIn(text)
-            return BoardPrompt(text, op == "draft" || guarded)
+            if (!message.startsWith("draft\n") || message.length > 16_390) return null
+            val text = message.removePrefix("draft\n")
+            if (text.isBlank() || '\u0000' in text) return null
+            return BoardPrompt(text)
         }
     }
 }
@@ -39,14 +33,14 @@ internal const val BOARD_ACTIONS = """<script>
       if(finish)finish(reply.data);
     };
   });
-  function ask(op,text){
+  function draft(text){
     if(!port || pending || !navigator.userActivation.isActive || typeof text!=='string' || text.length>16384)
       return Promise.resolve('failed');
-    return new Promise(function(done){pending=done;port.postMessage(op+'\n'+text)});
+    return new Promise(function(done){pending=done;port.postMessage('draft\n'+text)});
   }
   // The packed phone loader normally wraps an old {ok} host and drops draft().
   // Already speaking the standalone contract, keep both methods until this document goes away.
-  const host=Object.freeze({send:text=>ask('send',text),draft:text=>ask('draft',text)});
+  const host=Object.freeze({send:draft,draft});
   Object.defineProperty(window,'hermes',{get:()=>host,set:()=>{}});
 })();
 </script>"""

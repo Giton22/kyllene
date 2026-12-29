@@ -31,7 +31,7 @@ import kotlin.math.hypot
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-/** Widgets have no gateway origin, cookies, storage or network. Only boards can request a native confirmation. */
+/** Widgets have no gateway origin, cookies, storage or network. Only boards can suggest composer text. */
 @Composable
 internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String, modifier: Modifier, onReport: (WidgetReport) -> Unit, onFailure: (String) -> Unit) {
     val context = LocalContext.current
@@ -45,13 +45,9 @@ internal actual fun WidgetWebView(html: String, theme: WidgetTheme, name: String
     }
     val failed = rememberUpdatedState(stringResource(Res.string.android_widget_failed))
     val font = remember { widgetFont(context) }
-    // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
     val action = if (theme.boardBackground != null && LocalBoardCapture.current != null) LocalWidgetFiles.current?.boardAction else null
-    val sendLabel = stringResource(Res.string.chat_send)
-    val editLabel = stringResource(Res.string.chat_edit)
-    val bridge = remember(action, html, theme, sendLabel, editLabel) {
-        action?.let { BoardPort(it, sendLabel, editLabel) }
-    }
+    val bridge = remember(action, html, theme) { action?.let(::BoardPort) }
+    // Escape the large srcdoc on WebView's request thread, not during a transcript scroll.
     val document = remember(html, theme, font, bridge) { lazy { widgetDocument(html, theme, font, bridge != null) } }
     val currentDocument = rememberUpdatedState(document)
     val activePort = rememberUpdatedState(bridge)
