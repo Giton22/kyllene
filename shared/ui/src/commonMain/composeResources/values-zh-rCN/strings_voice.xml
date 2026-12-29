@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="voice_photo_confirm">将照片发送到原聊天？</string>
+    <string name="voice_photo_limit">Hermes 会收到照片。GPT-Live 可以在本次通话中读出回答。</string>
+    <string name="voice_photo_sent">照片已发送到聊天中</string>
     <string name="voice_chat">语音对话</string>
     <string name="voice_connecting">正在连接…</string>
     <string name="voice_muted">已静音</string>

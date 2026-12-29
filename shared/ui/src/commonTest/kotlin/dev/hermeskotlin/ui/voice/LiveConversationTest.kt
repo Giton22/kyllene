@@ -4,6 +4,7 @@ import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.PersistentCookiesStorage
 import dev.hermeskotlin.core.chat.ChatMessage
 import dev.hermeskotlin.core.chat.ChatSession
+import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.connection.ConnectionState
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
@@ -73,6 +74,7 @@ class LiveConversationTest {
         private val inbound = Channel<String>(Channel.UNLIMITED).apply {
             trySend("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
         }
+        val images = mutableListOf<JsonObject>()
         val submits = MutableStateFlow<List<JsonObject>>(emptyList())
         override val incoming: Flow<String> = inbound.receiveAsFlow()
 
@@ -85,6 +87,11 @@ class LiveConversationTest {
             val id = message["id"] ?: return
             val result = when (message["method"]?.jsonPrimitive?.contentOrNull) {
                 "session.create" -> """{"session_id":"rt9","stored_session_id":"stored-9","message_count":0,"messages":[],"info":{}}"""
+                "session.resume" -> """{"session_id":"rt9","stored_session_id":"stored-9","running":true,"messages":[]}"""
+                "image.attach_bytes" -> {
+                    images += message["params"]!!.jsonObject
+                    """{"attached":true,"path":"photo.jpg"}"""
+                }
                 "prompt.submit" -> {
                     val queued = message["params"]?.jsonObject?.get("queued")?.jsonPrimitive?.contentOrNull == "true"
                     """{"status":"${if (queued) "queued" else "streaming"}"}""".also { submits.update { it + message } }
@@ -95,6 +102,8 @@ class LiveConversationTest {
         }
 
         override suspend fun close(code: Short, reason: String) = Unit
+
+        fun disconnect() = inbound.close()
 
         fun push(raw: String) {
             inbound.trySend(raw)
@@ -189,6 +198,109 @@ class LiveConversationTest {
         }),
         PersistentCookiesStorage(InMemoryKeyValueStore()),
     )
+
+    private suspend fun TestScope.photoCall(replacement: FakeCall = FakeCall(), resumed: Socket = Socket()): Queued {
+        val client = http("gpt-live", mutableListOf())
+        val socket = Socket()
+        val sockets = listOf(socket, resumed).iterator()
+        val connection = GatewayConnection(AuthApi(client, PersistentCookiesStorage(InMemoryKeyValueStore())), { _, _ -> sockets.next() }, backgroundScope)
+        connection.start(gateway)
+        connection.state.first { it is ConnectionState.Connected }
+        val session = ChatSession(gateway, null, null, connection, SessionsApi(client), backgroundScope)
+        session.start()
+        val call = FakeCall()
+        val calls = listOf(call, replacement).iterator()
+        val voice = VoiceController(AudioApi(client), NoRecorder, Silent, backgroundScope, backgroundScope, Keeper(true)) { calls.next() }
+        voice.startChat(session, gateway, null)
+        voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        return Queued(socket, session, call, voice)
+    }
+
+    @Test
+    fun callPhotoUsesOneOrdinaryChatPromptWhileTheCallStaysUp() = runTest {
+        val (socket, session, call, voice) = photoCall()
+        val photo = voice.chat.value.photo
+        if (dev.hermeskotlin.ui.isDesktop) {
+            assertNull(photo)
+        } else {
+            checkNotNull(photo)
+            call.receive("""{"type":"session.started"}""")
+            assertTrue(photo.begin())
+            voice.onBackground()
+            photo.picked(listOf(OutgoingAttachment("1", "photo.jpg", "image/jpeg", byteArrayOf(1, 2, 3))))
+            assertTrue(socket.images.isEmpty())
+            photo.confirm()
+            photo.confirm()
+            val prompt = socket.submits.first { it.isNotEmpty() }.single()["params"]!!.jsonObject
+            assertEquals("rt9", prompt["session_id"]!!.jsonPrimitive.content)
+            assertNull(prompt["surface"])
+            assertEquals("AQID", socket.images.single()["content_base64"]!!.jsonPrimitive.content)
+            assertEquals("rt9", socket.images.single()["session_id"]!!.jsonPrimitive.content)
+            socket.push("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"foreign","payload":{"text":"Not this chat"}}}""")
+            socket.event("message.start")
+            socket.event("message.delta", """{"text":"A **violet** kite."}""")
+            socket.event("message.complete", """{"text":"A **violet** kite.","status":"complete"}""")
+            session.state.first { !it.running && it.messages.lastOrNull() is ChatMessage.Assistant }
+            call.receive("""{"type":"session.started"}""")
+            testScheduler.runCurrent()
+            assertEquals(listOf("A violet kite."), call.said("session.commentary.append"))
+            val speech = call.sent.value.single { it["type"]?.jsonPrimitive?.content == "session.commentary.append" }
+            assertEquals(kotlinx.serialization.json.JsonNull, speech["delegation_id"])
+            assertEquals("A **violet** kite.", (session.state.value.messages.last() as ChatMessage.Assistant).text)
+            assertTrue(call.sent.value.none { "AQID" in it.toString() })
+            assertTrue(voice.chat.value.live && !call.closed)
+            voice.toggleMute()
+            assertTrue(voice.chat.value.muted)
+        }
+        voice.stopChat()
+        voice.chat.first { it.phase == VoicePhase.Off }
+        assertTrue(call.closed)
+        assertFalse(photo?.begin() == true)
+    }
+
+    @Test
+    fun callPhotoNeverSpeaksAFailedSupersededOrPreviousCallsReply() = runTest {
+        if (dev.hermeskotlin.ui.isDesktop) return@runTest
+        for (scenario in listOf("error", "interrupted", "another prompt", "new call", "reconnect")) {
+            val next = FakeCall()
+            val resumed = Socket()
+            val (socket, session, call, voice) = photoCall(next, resumed)
+            call.receive("""{"type":"session.started"}""")
+            val photo = checkNotNull(voice.chat.value.photo)
+            assertTrue(photo.begin())
+            photo.picked(listOf(OutgoingAttachment("1", "photo.jpg", "image/jpeg", byteArrayOf(1))))
+            photo.confirm()
+            session.state.first { it.running }
+            socket.event("message.start")
+            socket.event("message.delta", """{"text":"Private partial. "}""")
+            session.state.first { it.messages.lastOrNull() is ChatMessage.Assistant }
+            when (scenario) {
+                "reconnect" -> {
+                    socket.disconnect()
+                    session.state.first { it.runtimeSessionId == null }
+                    session.state.first { it.runtimeSessionId == "rt9" }
+                }
+                "another prompt" -> session.submit("A different request")
+                "new call" -> {
+                    voice.stopChat()
+                    voice.chat.first { it.phase == VoicePhase.Off }
+                    voice.startChat(session, gateway, null)
+                    voice.chat.first { it.phase == VoicePhase.Listening }
+                    next.receive("""{"type":"session.started"}""")
+                }
+            }
+            val status = if (scenario == "error" || scenario == "interrupted") scenario else "complete"
+            val active = if (scenario == "reconnect") resumed else socket
+            active.event("message.complete", """{"text":"Private result","status":"$status"}""")
+            val done = session.state.first { !it.running }
+            if (scenario == "new call") assertTrue((done.messages.last() as ChatMessage.Assistant).text.contains("Private result"))
+            testScheduler.runCurrent()
+            assertTrue(call.said("session.commentary.append").isEmpty(), scenario)
+            assertTrue(next.said("session.commentary.append").isEmpty(), scenario)
+            voice.stopChat()
+            voice.chat.first { it.phase == VoicePhase.Off }
+        }
+    }
 
     @Test
     fun gptLiveExposesCallOutputWithoutOpeningChainedAudio() = runTest {
@@ -1062,6 +1174,7 @@ class LiveConversationTest {
 
         voice.startChat(session, gateway, null)
         voice.chat.first { it.live && it.phase == VoicePhase.Listening }
+        assertFalse(voice.chat.value.photo?.begin() == true)
         voice.onBackground()
         voice.chat.first { it.phase == VoicePhase.Off }
         assertTrue(call.closed)

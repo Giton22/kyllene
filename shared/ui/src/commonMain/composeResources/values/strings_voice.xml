@@ -4,6 +4,9 @@
     errors it shows), call_ for a call that rings this phone.
 -->
 <resources>
+    <string name="voice_photo_confirm">Send photo to the original chat?</string>
+    <string name="voice_photo_limit">Hermes gets the photo. GPT-Live can say the answer aloud during this call.</string>
+    <string name="voice_photo_sent">Photo sent to chat</string>
     <string name="voice_chat">Voice chat</string>
     <string name="voice_connecting">Connecting…</string>
     <string name="voice_muted">Muted</string>

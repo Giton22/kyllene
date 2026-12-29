@@ -5,7 +5,9 @@ import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
 import dev.hermeskotlin.core.chat.InputAnswers
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.SendOutcome
+import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.VoiceLiveTurn
 import dev.hermeskotlin.core.voice.LiveCall
 import dev.hermeskotlin.core.voice.LiveCommands
@@ -57,6 +59,8 @@ internal class LiveConversation(
     /** The session has answered or failed; finishing transport setup alone is not a result. */
     private val onConnectionResult: suspend () -> Unit = {},
 ) {
+    private val started = CompletableDeferred<Unit>()
+    private var callScope: CoroutineScope? = null
     private val transcript = ArrayList<LiveFragment>()
     private var eventSeq = 0
     private var delegation: Job? = null
@@ -108,7 +112,6 @@ internal class LiveConversation(
      */
     suspend fun run(connect: suspend () -> Unit): String? = coroutineScope {
         val ended = CompletableDeferred<String?>()
-        val started = CompletableDeferred<Unit>()
         try {
             connect()
         } catch (e: CancellationException) {
@@ -118,6 +121,7 @@ internal class LiveConversation(
             call.close()
             return@coroutineScope e.message ?: getString(Res.string.voice_error_live_start)
         }
+        callScope = this
         state.update { it.copy(phase = VoicePhase.Listening) }
         val poll = launch {
             while (isActive) {
@@ -251,6 +255,7 @@ internal class LiveConversation(
         try {
             ended.await()
         } finally {
+            callScope = null
             started.cancel()
             asker.cancel()
             poll.cancel()
@@ -260,6 +265,34 @@ internal class LiveConversation(
             call.send(LiveCommands.close())
             call.close()
         }
+    }
+
+    /** The chat owns the send even after hangup. Only this call can speak its completed answer. */
+    suspend fun sendPhoto(photo: OutgoingAttachment): SendOutcome {
+        val scope = callScope ?: return SendOutcome.NotSent
+        val previous = delegation
+        if (previous?.isActive == true) return SendOutcome.NotSent
+        val sent = session.submit("", attachments = listOf(photo))
+        if (sent != SendOutcome.Sent || !scope.isActive || delegation !== previous) return sent
+        val origin = session.state.value
+        // A new chat attaches on submit. A reconnect or history replacement must never select a later reply.
+        val prompt = origin.messages.filterIsInstance<ChatMessage.User>().lastOrNull() ?: return sent
+        if (prompt.queued || prompt.attachments.singleOrNull()?.original !== photo.bytes) return sent
+        delegation = scope.launch {
+            started.await()
+            session.state.first { chat ->
+                if (chat.attachment !== origin.attachment || chat.storedSessionId != origin.storedSessionId) return@first true
+                val index = chat.messages.indexOfLast { it is ChatMessage.User }
+                if (chat.messages.getOrNull(index)?.key != prompt.key) return@first true
+                if (chat.running) return@first false
+                val reply = chat.messages.drop(index + 1).filterIsInstance<ChatMessage.Assistant>().singleOrNull()
+                if (reply?.outcome == TurnOutcome.Complete &&
+                    (prompt.admissionId == null || prompt.admissionId == chat.startedAdmissions.lastOrNull())
+                ) speak(null, reply.text)
+                true
+            }
+        }
+        return sent
     }
 
     fun setMuted(muted: Boolean) {

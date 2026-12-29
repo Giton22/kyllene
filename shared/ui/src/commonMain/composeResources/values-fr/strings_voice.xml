@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="voice_photo_confirm">Envoyer la photo dans la discussion d’origine ?</string>
+    <string name="voice_photo_limit">Hermes reçoit la photo. GPT-Live peut lire la réponse à voix haute pendant cet appel.</string>
+    <string name="voice_photo_sent">Photo envoyée dans la discussion</string>
     <string name="voice_chat">Chat vocal</string>
     <string name="voice_connecting">Connexion…</string>
     <string name="voice_muted">Muet</string>

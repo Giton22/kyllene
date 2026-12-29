@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="voice_photo_confirm">Foto an den ursprünglichen Chat senden?</string>
+    <string name="voice_photo_limit">Hermes erhält das Foto. GPT-Live kann die Antwort in diesem Anruf vorlesen.</string>
+    <string name="voice_photo_sent">Foto an den Chat gesendet</string>
     <string name="voice_chat">Sprachchat</string>
     <string name="voice_connecting">Verbinde…</string>
     <string name="voice_muted">Stumm</string>

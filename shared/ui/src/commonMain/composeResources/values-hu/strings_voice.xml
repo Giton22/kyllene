@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="voice_photo_confirm">Elküldöd a fotót az eredeti csevegésbe?</string>
+    <string name="voice_photo_limit">A fotót a Hermes kapja meg. A GPT-Live ebben a hívásban felolvashatja a választ.</string>
+    <string name="voice_photo_sent">Fotó elküldve a csevegésbe</string>
     <string name="voice_chat">Hangcsevegés</string>
     <string name="voice_connecting">Kapcsolódás…</string>
     <string name="voice_muted">Némítva</string>
