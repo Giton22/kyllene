@@ -1023,13 +1023,20 @@ class ChatNotifications(
     fun postFailure(tag: String?, id: Int, message: Int) = postFailure(tag, id, str(message))
 
     /**
-     * Takes down reply, bot and request notifications belonging to the chat on screen ([sessionIds], and [botName]
-     * when it is a bot chat). Notifications for other chats, hosted rooms, Inbox runs and ongoing services stay.
+     * Takes down reply, bot, request and ringing-question notifications belonging to the chat on screen
+     * ([sessionIds], and [botName] when it is a bot chat). Agent-placed calls, notifications for other chats,
+     * hosted rooms, Inbox runs and ongoing services stay.
      */
     fun cancelChat(sessionIds: Set<String>, botName: String? = null) {
         if (sessionIds.isEmpty() && botName == null) return
         sessionIds.forEach(::cancelReply)
         botName?.let(::cancelBot)
+        if (sessionIds.isNotEmpty()) {
+            _ringing.value.values
+                .filter { it.agent == null && it.storedSessionId in sessionIds }
+                .map { it.id }
+                .forEach(::stopRinging)
+        }
         val active = runCatching { manager.activeNotifications }.getOrDefault(emptyList())
         for (posted in active) {
             val session = posted.notification.extras.getString(EXTRA_OPEN_SESSION) ?: continue
@@ -1039,12 +1046,6 @@ class ChatNotifications(
                 BOT_ID -> posted.tag?.let(::cancelBot)
             }
         }
-    }
-
-    /** Herald is in front: every call ringing is answered by looking, and posts no notification later. */
-    fun hangUp() {
-        // A call from the agent isn't about a chat on screen: it rings on, to be answered or declined.
-        _ringing.value.filterValues { it.agent == null }.keys.forEach(::stopRinging)
     }
 
     /** Tapping it opens Herald on [storedSessionId]'s chat, when the notification is about one. */

@@ -23,6 +23,7 @@ import dev.hermeskotlin.core.gateway.GatewayRepository
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.network.createHttpClient
+import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.core.rooms.RoomsApi
 import dev.hermeskotlin.core.rpc.RpcTransport
 import dev.hermeskotlin.core.sessions.ActiveSessions
@@ -31,6 +32,7 @@ import dev.hermeskotlin.core.settings.CallTarget
 import dev.hermeskotlin.core.settings.SettingsStore
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import dev.hermeskotlin.ui.VisibleConversation
+import dev.hermeskotlin.wearlink.WatchScope
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -124,6 +127,7 @@ class NotificationClearingTest {
 
     private suspend fun TestScope.harness(
         connect: Boolean = false,
+        immediateNotifiers: Boolean = false,
         handler: (String, JsonObject?) -> String = { _, _ -> "{}" },
     ): Harness {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -160,8 +164,9 @@ class NotificationClearingTest {
         val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()), settings, notifications, NoOpWear)
         val rooms = RoomNotifier(RoomsApi(connection), connection, visibility, settings, notifications, bots, scope = backgroundScope)
         val liveUpdates = LiveUpdateNotifier(settings, connection, attention, visibility, notifications, bots)
-        val chatNotifier = ChatNotifier(ChatServiceKeeper(app), host, settings, visibility, notifications, connection, bots, liveUpdates, scope = backgroundScope)
-        val watchNotifier = WatchNotifier(watcher, host, active, settings, visibility, notifications, bots, rooms, scope = backgroundScope)
+        val notifierScope = if (immediateNotifiers) CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)) else backgroundScope
+        val chatNotifier = ChatNotifier(ChatServiceKeeper(app), host, settings, visibility, notifications, connection, bots, liveUpdates, scope = notifierScope)
+        val watchNotifier = WatchNotifier(watcher, host, active, settings, visibility, notifications, bots, rooms, scope = notifierScope)
         chatNotifier.start()
         watchNotifier.start()
         runCurrent()
@@ -502,5 +507,80 @@ class NotificationClearingTest {
         h.host.close()
         runCurrent()
         assertFalse("Sign-out should clear open chat's request notification", ("req-a" to ChatNotifications.REQUEST_ID) in activeKeys())
+    }
+
+    @Test
+    fun switchingFromChatAToChatBWithImmediateNotifierLeavesChatARequestIntactWhileSignOutClearsIt() = runWithMain {
+        val h = harness(connect = true, immediateNotifiers = true) { method, params ->
+            val sid = params?.get("session_id")?.jsonPrimitive?.content
+            when {
+                method in setOf("session.activate", "session.resume", "session.create") && sid == "chat-a" ->
+                    """{"session_id":"rt-a","stored_session_id":"chat-a","running":true,"open_requests":[{"id":"req-a","method":"approval","params":{"command":"ls","description":"List files","tool_name":"terminal","choices":["once","deny"]}}]}"""
+                method in setOf("session.activate", "session.resume", "session.create") && sid == "chat-b" ->
+                    """{"session_id":"rt-b","stored_session_id":"chat-b","running":false}"""
+                else -> "{}"
+            }
+        }
+        h.host.open(gatewayUrl, "chat-a", "Chat A")
+        runCurrent()
+        assertTrue(("req-a" to ChatNotifications.REQUEST_ID) in activeKeys())
+
+        // Mirrors Dispatchers.Main.immediate: switching chats must not emit a transient null session that cancels req-a.
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.host.open(gatewayUrl, "chat-b", "Chat B")
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("chat-b")))
+        runCurrent()
+
+        assertTrue("Chat A request must survive immediate-dispatcher switch to Chat B", ("req-a" to ChatNotifications.REQUEST_ID) in activeKeys())
+
+        // Sign-out (host.close()) must still clear the open chat's active request notification.
+        h.host.open(gatewayUrl, "chat-a", "Chat A")
+        controller.stop()
+        runCurrent()
+        h.host.close()
+        runCurrent()
+        assertFalse("Sign-out should clear open chat's request notification", ("req-a" to ChatNotifications.REQUEST_ID) in activeKeys())
+    }
+
+    @Test
+    fun ringingRequestForOtherChatAndAgentCallStayIntactOnUnlockWhileVisibleChatCallClears() = runWithMain {
+        val h = harness()
+        assertTrue(h.notifications.postRequest("chat-a", "Chat A", approval("req-a"), ring = true))
+        assertTrue(h.notifications.postRequest("chat-b", "Chat B", approval("req-b"), ring = true))
+        val agentCall = backgroundScope.launch {
+            h.notifications.ringForAgent("chat-a", "Chat A", CallReason("Checking in"), WatchScope(gatewayUrl.value, "default"))
+        }
+        runCurrent()
+        val agentId = h.notifications.ringing.value.values.single { it.agent != null }.id
+
+        // Foregrounding onto the chat list leaves all ringing calls untouched.
+        val controller = Robolectric.buildActivity(Activity::class.java).create().start()
+        h.visibility.setConversation(VisibleConversation.None)
+        runCurrent()
+        assertTrue(("req-a" to ChatNotifications.CALL_ID) in activeKeys())
+        assertTrue(("req-b" to ChatNotifications.CALL_ID) in activeKeys())
+        assertTrue((agentId to ChatNotifications.CALL_ID) in activeKeys())
+
+        // Showing Chat A stops only Chat A's ringing request (without posting a fallback REQUEST_ID),
+        // leaving Chat B's ringing request and the agent-placed call intact.
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("chat-a")))
+        runCurrent()
+        val afterA = activeKeys()
+        assertFalse("Chat A ringing request should stop when Chat A is on screen", ("req-a" to ChatNotifications.CALL_ID) in afterA)
+        assertFalse("Chat A should not post a fallback request notification", ("req-a" to ChatNotifications.REQUEST_ID) in afterA)
+        assertTrue("Chat B ringing request should stay while viewing Chat A", ("req-b" to ChatNotifications.CALL_ID) in afterA)
+        assertTrue("Agent call should remain unaffected", (agentId to ChatNotifications.CALL_ID) in afterA)
+
+        // Navigating to Chat B stops Chat B's ringing request.
+        h.visibility.setConversation(VisibleConversation.Chat(setOf("chat-b")))
+        runCurrent()
+        val afterB = activeKeys()
+        assertFalse("Chat B ringing request should stop when Chat B opens", ("req-b" to ChatNotifications.CALL_ID) in afterB)
+        assertFalse("Chat B should not post a fallback request notification", ("req-b" to ChatNotifications.REQUEST_ID) in afterB)
+        assertTrue("Agent call should still remain unaffected", (agentId to ChatNotifications.CALL_ID) in afterB)
+
+        agentCall.cancel()
+        controller.stop()
+        runCurrent()
     }
 }

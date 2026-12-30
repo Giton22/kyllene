@@ -236,8 +236,6 @@ class HeraldActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         resumed.value = true
-        // In front, so the user sees the chats: a call ringing for an answer is answered by looking.
-        notifications.hangUp()
         if (promptOnResume) {
             promptOnResume = false
             lockGate.ask()

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -124,6 +125,7 @@ import org.koin.compose.koinInject
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.DisposableEffect
@@ -155,6 +157,31 @@ sealed interface VisibleConversation {
 
     /** A hosted room is on screen. */
     data class Room(val roomId: String) : VisibleConversation
+}
+
+@Composable
+internal fun ReportVisibleConversation(
+    conversation: VisibleConversation,
+    onVisibleConversation: (VisibleConversation) -> Unit,
+) {
+    val report by rememberUpdatedState(onVisibleConversation)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var startEpoch by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> startEpoch++
+                Lifecycle.Event.ON_STOP -> report(VisibleConversation.None)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            report(VisibleConversation.None)
+        }
+    }
+    LaunchedEffect(conversation, startEpoch) { report(conversation) }
 }
 
 /** The current [AppSettings], for screens that change how they draw. */
@@ -817,9 +844,7 @@ private fun Home(
             VisibleConversation.Chat(visibleChatIds, botName)
         }
     }
-    val reportVisible by rememberUpdatedState(onVisibleConversation)
-    LaunchedEffect(visibleConversation) { reportVisible(visibleConversation) }
-    DisposableEffect(Unit) { onDispose { reportVisible(VisibleConversation.None) } }
+    ReportVisibleConversation(visibleConversation, onVisibleConversation)
     // Bot Chats are hidden sessions, so the chat list doesn't have them; the roster does, with what's unread.
     LaunchedEffect(roster.all, roster.unread) {
         others.setBotChats(
