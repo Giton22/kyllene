@@ -60,6 +60,7 @@
     <string name="settings_pure_black_detail">Fundos realmente pretos no modo escuro, melhor para telas OLED.</string>
     <string name="settings_glow">Brilho</string>
     <string name="settings_glow_detail">Uma luz colorida suave no topo de cada tela e sob suas mensagens e botões. Desativado, tudo fica plano.</string>
+    <string name="settings_font_family">Fonte</string>
     <string name="settings_text_size">Tamanho do texto</string>
     <string name="settings_text_size_detail">Além do tamanho de fonte do seu celular.</string>
     <string name="text_size_small">Pequeno</string>
@@ -127,6 +128,7 @@
     <string name="settings_suggestions_install_row">Instalar o Next Prompt no Gateway</string>
     <string name="settings_dictation">Ditado</string>
     <string name="settings_dictation_detail">Um microfone na caixa de texto para falar em vez de digitar. Desativado, o nome do modelo ganha espaço.</string>
+    <string name="settings_dictation_language">Idioma do ditado</string>
     <string name="settings_dictate_with">Ditar com</string>
     <string name="settings_dictate_device">O reconhecimento de voz do celular escreve enquanto você fala. Usa o Gateway em um celular que não tenha um.</string>
     <string name="settings_dictate_gateway">A transcrição de voz do perfil no Gateway, quando você para de falar.</string>
@@ -172,7 +174,9 @@
     <string name="settings_vault">Logins salvos</string>
     <string name="settings_vault_detail">Os logins com que o Hermes entra em sites, no cofre deste perfil no Gateway.</string>
     <string name="settings_app_lock">Bloqueio do app</string>
-    <string name="settings_app_lock_detail">Pede sua digital, seu rosto ou o bloqueio de tela quando o Kyllene abre e depois de um minuto fora. Esconde o Kyllene nos Recentes e bloqueia capturas de tela dele. As ações das notificações continuam funcionando.</string>
+    <string name="settings_app_lock_detail">Pede sua digital, seu rosto ou o bloqueio de tela quando o Kyllene abre e depois de um minuto fora. Esconde o Kyllene nos Recentes. As ações das notificações continuam funcionando.</string>
+    <string name="settings_allow_screenshots">Permitir capturas de tela</string>
+    <string name="settings_allow_screenshots_detail">Desative para bloquear capturas e gravações de tela mesmo com o bloqueio do aplicativo desativado.</string>
     <string name="settings_app_lock_needs_screen_lock">Primeiro defina um bloqueio de tela nas configurações do Android.</string>
     <string name="settings_switch_gateway">Trocar ou adicionar um Gateway</string>
     <string name="settings_sign_out">Sair</string>

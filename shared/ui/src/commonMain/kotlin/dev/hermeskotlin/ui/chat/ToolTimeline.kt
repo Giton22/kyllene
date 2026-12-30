@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -98,8 +99,9 @@ internal fun Tools(
     routine: TranscriptEvent.Routine? = null, reasoning: String? = null,
     /** The turn ran more than [tools]: its start isn't loaded ([ChatState.partialReplyKey]). */
     partial: Boolean = false,
+    expansion: MutableState<Boolean> = rememberSaveable(messageKey) { mutableStateOf(false) },
 ) {
-    var expanded by rememberSaveable(messageKey) { mutableStateOf(false) }
+    var expanded by expansion
     var selectedToolId by rememberSaveable(messageKey) { mutableStateOf<String?>(null) }
     val openToolDetails = LocalOpenToolDetails.current
     val icons = remember(tools) { tools.map { toolIcon(it.name) }.distinct().take(3) }

@@ -1,5 +1,13 @@
 package dev.hermeskotlin.ui.sessions
 
+import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.rpc.JsonRpcClient
+import dev.hermeskotlin.core.rpc.RpcTransport
+import dev.hermeskotlin.ui.resources.*
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.JsonObject
 import dev.hermeskotlin.core.capabilities.CapabilitiesApi
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.createHttpClient
@@ -24,6 +32,53 @@ import kotlin.test.assertEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CapabilitiesViewModelTest {
+    @Test
+    fun signInTracksTheActiveGatewayAndCancelsOnTapDisconnectOrProfileChange() = runTest(dispatcher) {
+        val config = MockEngineConfig().apply {
+            dispatcher = this@CapabilitiesViewModelTest.dispatcher
+            addHandler {
+                val body = if (it.url.encodedPath == "/api/mcp/servers") {
+                    """{"servers":[{"name":"docs","transport":"http","auth":"oauth"}]}"""
+                } else "[]"
+                respond(body, HttpStatusCode.OK, json)
+            }
+        }
+        val vm = CapabilitiesViewModel(CapabilitiesApi(createHttpClient(MockEngine(config))))
+        vm.bind(gateway, "old")
+        vm.selectTab(CapabilityTab.Mcp)
+        val server = vm.state.first { it.servers.items != null }.servers.items!!.single()
+        val client = JsonRpcClient(object : RpcTransport {
+            override val incoming = emptyFlow<String>()
+            override suspend fun send(text: String) = Unit
+            override suspend fun close(code: Short, reason: String) = Unit
+        })
+        val socket = ConnectionState.Connected(client, JsonObject(emptyMap()), gateway.gatewayUrl)
+        val connection = MutableStateFlow<ConnectionState>(ConnectionState.Idle)
+        var cancelled = 0
+        fun tap() = vm.signIn(server, connection) { _, profile ->
+            assertEquals("old", profile)
+            try { awaitCancellation() } finally { cancelled++ }
+        }
+        tap()
+        assertEquals(said(Res.string.inbox_not_connected), vm.state.value.message)
+        connection.value = socket.copy(gateway = SavedGateway("https://other.example.org").gatewayUrl)
+        tap()
+        assertEquals(null, vm.state.value.signingIn)
+        connection.value = socket
+        tap()
+        assertEquals("docs", vm.state.value.signingIn)
+        tap()
+        assertEquals(null, vm.state.value.signingIn)
+        tap()
+        connection.value = ConnectionState.Idle
+        assertEquals(null, vm.state.value.signingIn)
+        connection.value = socket
+        tap()
+        vm.bind(gateway, "new")
+        assertEquals(null, vm.state.value.signingIn)
+        assertEquals(3, cancelled)
+    }
+
 
     private val dispatcher = UnconfinedTestDispatcher()
     private val gateway = SavedGateway("https://hermes.example.ts.net")

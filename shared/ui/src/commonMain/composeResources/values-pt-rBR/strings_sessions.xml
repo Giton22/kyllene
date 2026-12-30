@@ -530,6 +530,10 @@
     <string name="sessions_hub_subscription_usage_detail">Cotas dos provedores e períodos de redefinição</string>
     <string name="sessions_subscription_empty">Nenhum período de cota disponível</string>
     <string name="sessions_subscription_empty_detail">Só aparecem provedores com períodos de cota válidos.</string>
+    <string name="sessions_mcp_signed_in">Login realizado.</string>
+    <string name="sessions_mcp_sign_in_failed">Falha no login. Tente novamente.</string>
+    <string name="sessions_mcp_sign_in_timeout">O tempo para fazer login acabou. Tente novamente.</string>
+    <string name="sessions_mcp_browser">Abrir %1$s no navegador</string>
     <string name="sessions_filter_sort">Filtrar e ordenar</string>
     <string name="sessions_sort_by">Ordenar por</string>
     <string name="sessions_sort_recent">Atividade mais recente</string>

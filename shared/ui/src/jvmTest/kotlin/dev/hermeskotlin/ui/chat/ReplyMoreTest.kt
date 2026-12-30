@@ -34,6 +34,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.composeunstyled.theme.ColorScheme
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.ToolActivity
 import dev.hermeskotlin.core.chat.TurnUsage
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.designsystem.HermesTheme
@@ -57,6 +58,39 @@ class ReplyMoreTest {
     fun restoreLocale() {
         applyAppLanguage(null)
         Locale.setDefault(defaultLocale)
+    }
+
+    @Test
+    fun emptyTurnOnlyOffersReplyWhileItsToolsAreOpen() = runComposeUiTest {
+        val empty = ChatMessage.Assistant("empty", text = "")
+        val message = mutableStateOf(empty)
+        val count = mutableStateOf(0)
+        var opened = 0
+        setContent {
+            ProvideAppLanguage(null) {
+                HermesTheme(ColorScheme.Light) {
+                    AssistantReply(
+                        message.value, onBranch = null, onRegenerate = null, last = true,
+                        onOpenReplyThread = { opened++ }, threadCount = count.value,
+                    )
+                }
+            }
+        }
+
+        val reply = onNodeWithContentDescription("Reply in thread")
+        reply.assertDoesNotExist()
+        runOnIdle {
+            message.value = empty.copy(key = "tools", text = " \r\n", tools = listOf(ToolActivity("call", "terminal")))
+        }
+        reply.assertDoesNotExist()
+        val tools = onNodeWithText("Ran 1 tool")
+        tools.performClick()
+        reply.assertIsDisplayed().performClick()
+        runOnIdle { assertEquals(1, opened) }
+        tools.performClick()
+        reply.assertDoesNotExist()
+        runOnIdle { count.value = 1 }
+        onNodeWithContentDescription("View thread (1)").assertIsDisplayed()
     }
 
     @Test

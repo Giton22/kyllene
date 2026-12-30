@@ -530,6 +530,10 @@
     <string name="sessions_hub_subscription_usage_detail">Quotas des fournisseurs et dates de réinitialisation</string>
     <string name="sessions_subscription_empty">Aucune période de quota disponible</string>
     <string name="sessions_subscription_empty_detail">Seuls les fournisseurs avec des périodes de quota valides sont affichés.</string>
+    <string name="sessions_mcp_signed_in">Connexion réussie.</string>
+    <string name="sessions_mcp_sign_in_failed">Échec de la connexion. Réessayez.</string>
+    <string name="sessions_mcp_sign_in_timeout">Délai de connexion dépassé. Réessayez.</string>
+    <string name="sessions_mcp_browser">Ouvrir %1$s dans le navigateur</string>
     <string name="sessions_filter_sort">Filtrer et trier</string>
     <string name="sessions_sort_by">Trier par</string>
     <string name="sessions_sort_recent">Activité récente</string>
