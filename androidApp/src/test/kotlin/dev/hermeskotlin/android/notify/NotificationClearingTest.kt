@@ -163,7 +163,7 @@ class NotificationClearingTest {
         val watcher = SessionWatcher(connection, host, active, attention, backgroundScope, clock = clock)
         val bots = BotNotifier(app, BotsApi(connection), connection, visibility, host, sessions, GatewayRepository(InMemoryKeyValueStore()), settings, notifications, NoOpWear)
         val rooms = RoomNotifier(RoomsApi(connection), connection, visibility, settings, notifications, bots, scope = backgroundScope)
-        val liveUpdates = LiveUpdateNotifier(settings, connection, attention, visibility, notifications, bots)
+        val liveUpdates = LiveUpdateNotifier(settings, connection, active, attention, watcher, visibility, notifications, bots)
         val notifierScope = if (immediateNotifiers) CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)) else backgroundScope
         val chatNotifier = ChatNotifier(ChatServiceKeeper(app), host, settings, visibility, notifications, connection, bots, liveUpdates, scope = notifierScope)
         val watchNotifier = WatchNotifier(watcher, host, active, settings, visibility, notifications, bots, rooms, scope = notifierScope)

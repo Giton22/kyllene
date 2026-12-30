@@ -47,6 +47,7 @@ import dev.hermeskotlin.core.chat.ModelSwitch
 import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.SendOutcome
 import dev.hermeskotlin.core.chat.QueuedEditOutcome
+import dev.hermeskotlin.core.chat.StoredChat
 import dev.hermeskotlin.core.chat.canEdit
 import dev.hermeskotlin.core.chat.canEditQueued
 import dev.hermeskotlin.core.chat.promptNow
@@ -111,6 +112,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -167,6 +169,8 @@ sealed interface ChatRequest {
  * it (epoch seconds), so the messages since can be marked as new; null when there was nothing new.
  * [preferLocalRead] lets ordinary desktop bot openings use an unconfirmed local gateway-clock read when
  * the shared positive watermark lags behind it, without changing chat identity.
+ * With [launchByName], [profile] is the launch profile's name. The list of all profiles names it as it does the others,
+ * so a chat stays its profile's when the gateway is started again as another one.
  */
 data class ChatTarget(
     val gateway: SavedGateway,
@@ -179,7 +183,14 @@ data class ChatTarget(
     val cwd: String? = null,
     val readUpTo: Double? = null,
     val preferLocalRead: Boolean = false,
+    val launchByName: Boolean = false,
 ) {
+    /** [profile] as this device's stores name it: null for the launch profile, whichever way the chat was opened. */
+    val keptIn: String? get() = profile.takeUnless { launchByName }
+
+    /** The stored chat this opens; null for a new one. */
+    val storedChat: StoredChat? get() = storedSessionId?.let { StoredChat(gateway.gatewayUrl, profile, it) }
+
     /** The chat itself, ignoring how this opening wants to place the "New messages" line. */
     internal fun sameChatIdentity(): ChatTarget = copy(readUpTo = null, preferLocalRead = false)
 
@@ -187,7 +198,15 @@ data class ChatTarget(
      * The profile whose last chat this is, which the next launch reads: a bot's chat counts where the Chats
      * list was, the launch profile (null) included, not under the bot's own profile.
      */
-    val rememberedIn: String? get() = if (bot != null) bot.chatsProfile else profile
+    val rememberedIn: String? get() = if (bot != null) bot.chatsProfile else keptIn
+
+    /** What to remember of the chat to reopen it, now that it is stored as [id] and called [title]. */
+    internal fun lastChat(id: String, title: String?): LastChat =
+        LastChat(id, title, bot = bot?.name, botLabel = bot?.label, launch = profile.takeIf { launchByName })
+
+    /** Another chat of the same profile, or with no [id] a new one there. */
+    fun beside(id: String?, title: String?, nonce: Long = 0): ChatTarget =
+        ChatTarget(gateway, id, title, nonce, profile, launchByName = launchByName)
 }
 
 /**
@@ -364,10 +383,10 @@ class ChatViewModel(
             // shared write failed or was interrupted. Zero is an explicit mark-unread. Only use an unconfirmed
             // gateway-clock read for this exact stored chat (never carry read state across session IDs).
             val position = if (owner.preferLocalRead && id != null && shared != null && shared > 0) {
-                val local = seen?.seen(owner.gateway.gatewayUrl, owner.profile)?.first()
+                val local = seen?.seen(owner.gateway.gatewayUrl, owner.keptIn)?.first()
                 val unconfirmed = local?.unconfirmedRead?.get(id)?.takeUnless { id in local.markedUnread }
                 if (unconfirmed != null && shared >= unconfirmed) {
-                    seen.confirmRead(owner.gateway.gatewayUrl, id, upTo = shared, profile = owner.profile)
+                    seen.confirmRead(owner.gateway.gatewayUrl, id, upTo = shared, profile = owner.keptIn)
                 }
                 maxOf(shared, unconfirmed ?: shared)
             } else shared?.takeIf { it > 0 } ?: fallback
@@ -392,15 +411,15 @@ class ChatViewModel(
         if (!state.historyLoaded || !state.historyRead || state.running) return
         val tail = endOf(state) ?: return
         val storedReadAt = storedEndOf(state)
-        val caughtUp = CaughtUp(owner.gateway.gatewayUrl, owner.profile, id)
+        val caughtUp = CaughtUp(owner.gateway.gatewayUrl, owner.keptIn, id)
         // Back on a chat already read to this end (the screen shown again): still caught up, nothing to send.
         if (readTail == tail) return holdCaughtUp(caughtUp)
         readTail = tail
         val tracked = readTracked
         viewModelScope.launch {
-            seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.profile)
+            seen?.markLooked(owner.gateway.gatewayUrl, id, tail.third, owner.keptIn)
             if (tracked && storedReadAt != null) {
-                seen?.recordUnconfirmedRead(owner.gateway.gatewayUrl, id, storedReadAt, owner.profile)
+                seen?.recordUnconfirmedRead(owner.gateway.gatewayUrl, id, storedReadAt, owner.keptIn)
             }
             var aborted = false
             // Read-now would clear a newer turn too. Check again after local storage and the gateway snapshot.
@@ -421,7 +440,7 @@ class ChatViewModel(
             if (tracked) {
                 val result = sessions.setUnread(owner.gateway.gatewayUrl, id, unread = false, profile = owner.profile, stillCurrent = ::stillAtEnd)
                 if (result is ApiResult.Success && !aborted && storedReadAt != null) {
-                    seen?.confirmRead(owner.gateway.gatewayUrl, id, upTo = storedReadAt, profile = owner.profile)
+                    seen?.confirmRead(owner.gateway.gatewayUrl, id, upTo = storedReadAt, profile = owner.keptIn)
                 }
             }
         }
@@ -461,11 +480,7 @@ class ChatViewModel(
     override fun onCleared() {
         releaseCaughtUp()
         // Closing a chat window cancels the debounced save along with the view model.
-        draftOf?.let { open ->
-            val chat = draftChat(open)
-            val text = if (_editing.value != null) typedBeforeEdit else composer.text.toString()
-            appScope.launch { saveDraft(open, chat, text) }
-        }
+        leaveDraft(if (_editing.value != null) typedBeforeEdit else composer.text.toString())
         super.onCleared()
     }
 
@@ -546,6 +561,15 @@ class ChatViewModel(
     /** The chat whose draft the composer holds; null while it's being restored, so nothing is saved over it. */
     private var draftOf: ChatTarget? = null
 
+    /**
+     * The [parts] of the draft [at] its place that the composer last read or saved. The same new chat can be open in another
+     * window, so there may be more there, which is not for this one to change. [typedHere]: not only read.
+     */
+    private class OwnDraft(val at: DraftStore.Place, val parts: List<DraftStore.Part>, val typedHere: Boolean)
+
+    /** Known while [draftOf] is. */
+    private var ownDraft: OwnDraft? = null
+
     private val _attachmentError = MutableStateFlow<ComposerNotice?>(null)
     val attachmentError: StateFlow<ComposerNotice?> = _attachmentError.asStateFlow()
 
@@ -606,8 +630,7 @@ class ChatViewModel(
             state
                 .map { chat ->
                     chat.storedSessionId?.takeIf { chat.hasConversation }?.let { id ->
-                        val bot = target?.bot
-                        LastChat(id, chat.title, bot = bot?.name, botLabel = bot?.label)
+                        target?.lastChat(id, chat.title)
                     }
                 }
                 // Distinct before dropping nulls, so returning to the same chat after a new one saves it again.
@@ -655,39 +678,134 @@ class ChatViewModel(
         viewModelScope.launch {
             snapshotFlow { composer.text.toString() }
                 .debounce(DRAFT_SAVE_DEBOUNCE_MS)
-                // An edit isn't the chat's draft: the text it put aside is, and that's what a restart brings back.
-                .collect { text -> draftOf?.let { saveDraft(it, draftChat(it), if (_editing.value != null) typedBeforeEdit else text) } }
+                // The text as it is now: another chat may have taken the composer since. An edit isn't the chat's draft: the
+                // text it put aside is, and that's what a restart brings back.
+                .collect { draftOf?.let { saveDraft(it, if (_editing.value != null) typedBeforeEdit else composer.text.toString()) } }
         }
     }
 
     /** The chat a draft belongs to: its stored session, which a new chat gets with its first reply. */
     private fun draftChat(target: ChatTarget): String? = state.value.storedSessionId ?: target.storedSessionId
 
-    private fun trayKey(target: ChatTarget, chat: String?) = trayKey(target.gateway.gatewayUrl, target.profile, chat)
+    private fun trayKey(target: ChatTarget, chat: String?) = trayKey(target.gateway.gatewayUrl, target.keptIn, chat)
 
     private fun trayKey(gateway: GatewayUrl, profile: String?, chat: String?) =
         "$gateway#${profile.orEmpty()}#${chat ?: DraftStore.NEW_CHAT}"
 
+    private fun placeOf(target: ChatTarget, chat: String?) = DraftStore.Place(target.gateway.gatewayUrl, target.keptIn, chat)
+
     /**
      * Saves [text] as the draft of [target]'s chat. Once a new chat has its stored session, the draft
-     * typed before it moves there, so it doesn't come back in the next new chat.
+     * typed before it moves there, so it doesn't come back in the next new chat. Text that was only read
+     * isn't saved again: another window may have sent or changed it since.
      */
-    private suspend fun saveDraft(target: ChatTarget, chat: String?, text: String) {
-        if (chat != null && target.storedSessionId == null) drafts.set(target.gateway.gatewayUrl, null, "", target.profile)
-        drafts.set(target.gateway.gatewayUrl, chat, text, target.profile)
+    private fun saveDraft(target: ChatTarget, text: String) {
+        val own = ownDraft ?: return
+        val at = placeOf(target, draftChat(target))
+        val unchanged = text == DraftStore.joined(own.parts)
+        if (unchanged && own.at == at && !own.typedHere) return
+        // Typed here and unchanged, it is the same part still: saved again only if another window took it away.
+        val part = own.parts.singleOrNull()?.takeIf { unchanged && own.typedHere } ?: DraftStore.Part(text)
+        ownDraft = OwnDraft(at, listOf(part), typedHere = true)
+        writeDraft { drafts.edit(own.at, own.parts, at, part) }
     }
 
     /** Puts the open chat's text and files aside before another chat takes the composer. */
     private fun stashDraft() {
-        val open = draftOf ?: return
-        draftOf = null
-        val text = composer.text.toString()
+        val open = target ?: return
         val chat = draftChat(open)
         val tray = _attachments.value
         if (tray.isEmpty()) trays.remove(trayKey(open, chat)) else trays[trayKey(open, chat)] = tray
         val comments = _comments.value
         if (comments.isEmpty()) commentTrays.remove(trayKey(open, chat)) else commentTrays[trayKey(open, chat)] = comments
-        viewModelScope.launch { saveDraft(open, chat, text) }
+        leaveDraft(composer.text.toString())
+    }
+
+    /** Saves [text] as the draft of the open chat, which is left. */
+    private fun leaveDraft(text: String) {
+        val open = target ?: return
+        if (draftOf != null) return saveDraft(open, text).also { draftOf = null }
+        // The saved text is still being read: what was typed meanwhile goes after that.
+        val at = placeOf(open, draftChat(open))
+        writeDraft { drafts.edit(at, null, at, DraftStore.Part(text)) }
+    }
+
+    /**
+     * Saves text the composer no longer holds. It runs in the app's scope, as the chat's screen may close before it is done, and
+     * starts at once, so that any later read or write of a draft waits for it.
+     */
+    private fun writeDraft(write: suspend () -> Unit) {
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) { write() }
+    }
+
+    /** The files being read for the open chat's composer: picked, taken or pasted. */
+    private var reads = emptyList<Job>()
+
+    /** Counts in [read], which ends once its files are in the composer. */
+    fun reading(read: Job) {
+        reads = reads.filter { it.isActive } + read
+    }
+
+    /** Waits until nothing is on its way into the composer: files being read, and dictated words being written down. */
+    suspend fun composerSettled() {
+        while (true) {
+            voice.dictation.first { !it.recording && !it.transcribing }
+            reads.filter { it.isActive }.ifEmpty { return }.joinAll()
+        }
+    }
+
+    /** A new chat given to another profile on its greeting: its text and files move [from] the one [to] the other. */
+    private class Handover(val from: ChatTarget, val to: ChatTarget)
+
+    private var handover: Handover? = null
+
+    /** The open new chat is about to be given away, once its composer is settled. */
+    private var giving: Job? = null
+
+    /** The moved files are here, but the moved text is still being saved and read: a message sent now would go without it. */
+    private var arriving = false
+
+    /**
+     * Gives the open new chat to another profile, as picked on its greeting: [open] is told which chat that is, opens the one
+     * there in its place, and says which that is. The text and files here are meant for that one, so they move along rather than
+     * stay here as a draft. So are a photo just taken and words just dictated, which are waited for: only then is it known
+     * whether it all fits. Nothing is sent meanwhile.
+     */
+    fun give(open: (from: ChatTarget) -> ChatTarget?) {
+        giving?.cancel()
+        voice.finishDictation()
+        giving = viewModelScope.launch {
+            withTimeoutOrNull(IMAGE_PASTE_TIMEOUT_MS) { composerSettled() } ?: return@launch
+            val from = target ?: return@launch
+            handover = open(from)?.let { Handover(from, it) }
+        }
+    }
+
+    /**
+     * The new chat whose text and files move along as [target] opens; null when none do. Two chats that share a saved draft are
+     * one chat on this device, so there is nothing to move between them.
+     */
+    private fun broughtFrom(target: ChatTarget): ChatTarget? {
+        val move = handover ?: return null
+        val from = move.from
+        if (this.target?.sameChatAs(from) != true || !target.sameChatAs(move.to)) return null
+        return from.takeIf { it.bot == null && draftChat(it) == null && trayKey(it, null) != trayKey(target, null) }
+    }
+
+    /**
+     * Moves the text and files of the open new chat, [from], to [target], after any that were left unsent there. [restoreDraft]
+     * then brings them back like any draft. False when that would be too many files: then all of it stays here, so that no text
+     * goes without the file it is about.
+     */
+    private fun giveDraft(from: ChatTarget, target: ChatTarget): Boolean {
+        val files = trays[trayKey(target, null)].orEmpty() + _attachments.value
+        if (files.size > OutgoingAttachment.MAX_COUNT) return false
+        trays[trayKey(target, null)] = files
+        val typed = DraftStore.Part(composer.text.toString())
+        val own = ownDraft?.parts.takeIf { draftOf != null }
+        draftOf = null
+        writeDraft { drafts.edit(placeOf(from, null), own, placeOf(target, null), typed) }
+        return true
     }
 
     /**
@@ -701,19 +819,26 @@ class ChatViewModel(
         val clean = outside && target.storedSessionId == null
         _attachments.value = trays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
         _comments.value = commentTrays.remove(trayKey(target, target.storedSessionId)).takeUnless { clean }.orEmpty()
+        if (clean) writeDraft { drafts.set(target.gateway.gatewayUrl, null, "", target.keptIn) }
         viewModelScope.launch {
-            val saved = when {
-                clean -> null
-                typed != null -> typed
-                else -> drafts.get(target.gateway.gatewayUrl, target.storedSessionId, target.profile)
+            val at = placeOf(target, target.storedSessionId)
+            val parts = when {
+                clean -> emptyList()
+                // The text the same chat had just now was saved as it was left, so its parts are known already.
+                typed != null -> null
+                else -> drafts.read(at)
             }
+            val saved = if (parts != null) DraftStore.joined(parts) else typed
             val now = this@ChatViewModel.target
             if (now == null || !now.sameChatAs(target)) return@launch
             val shared = target.draft?.text?.takeIf { it.isNotBlank() && !clean }
             when {
-                shared != null -> composer.setTextAndPlaceCursorAtEnd(listOfNotNull(saved?.takeIf { it.isNotBlank() }, shared).joinToString("\n"))
-                saved != null && composer.text.isEmpty() -> composer.setTextAndPlaceCursorAtEnd(saved)
+                shared != null -> composer.setTextAndPlaceCursorAtEnd(DraftStore.joined(saved, shared))
+                // What was typed before it was read goes after it.
+                !saved.isNullOrBlank() -> composer.setTextAndPlaceCursorAtEnd(DraftStore.joined(saved, composer.text.toString()))
             }
+            arriving = false
+            if (parts != null) ownDraft = OwnDraft(at, parts, typedHere = false)
             // The new chat may have moved to another project meanwhile; the draft is the one now open.
             draftOf = now
         }
@@ -726,7 +851,7 @@ class ChatViewModel(
         val state = session.value?.state?.value ?: return
         val id = state.storedSessionId ?: return
         viewModelScope.launch {
-            seen?.markLeftRunning(target.gateway.gatewayUrl, id, running = state.running, profile = target.profile)
+            seen?.markLeftRunning(target.gateway.gatewayUrl, id, running = state.running, profile = target.keptIn)
         }
     }
 
@@ -791,7 +916,7 @@ class ChatViewModel(
     /** Opens [target]'s chat in the host, with the transcript's file callbacks bound to that target. */
     private fun bind(target: ChatTarget) {
         discardImagePastes()
-        val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd)
+        val chat = host.open(target.gateway.gatewayUrl, target.storedSessionId, target.title, target.profile, target.cwd, target.keptIn)
         // Drop gateway/remote media bytes when binding a fresh session so files rewritten while away load fresh;
         // inline data: URLs are immutable and stay keyed by gateway and profile.
         if (session.value !== chat) mediaCache.keys.removeAll { !it.source.startsWith("data:") }
@@ -818,14 +943,18 @@ class ChatViewModel(
         }
         if (moveNewChat(target)) return
         if (joinDraft(target)) return
+        if (this.target?.nonce != target.nonce) giving?.cancel()
         markLooked()
         // An edit belongs to its chat; what was typed before it is that chat's draft.
         cancelEdit()
-        val sameChat = target.storedSessionId != null && draftOf?.let {
-            it.gateway.gatewayUrl == target.gateway.gatewayUrl && it.profile == target.profile && draftChat(it) == target.storedSessionId
+        val sameChat = draftOf?.let {
+            it.gateway.gatewayUrl == target.gateway.gatewayUrl && it.keptIn == target.keptIn && draftChat(it) == target.storedSessionId
         } == true
         val typed = composer.text.toString().takeIf { sameChat }
-        stashDraft()
+        val from = broughtFrom(target)
+        handover = null
+        arriving = from != null && giveDraft(from, target)
+        if (!arriving) stashDraft()
         this.target = target
         viewport = null
         resolveReadPosition(target)
@@ -833,9 +962,10 @@ class ChatViewModel(
         voice.stopAll()
         composer.clearText()
         _attachmentError.value = null
+        if (from != null && !arriving) showNotice(ComposerNotice.TooManyAttachments(OutgoingAttachment.MAX_COUNT))
         restoreDraft(target, typed)
         target.draft?.let(::takeDraft)
-        if (target.storedSessionId == null) viewModelScope.launch { lastChats.set(target.gateway.gatewayUrl, null, target.profile) }
+        if (target.storedSessionId == null) viewModelScope.launch { lastChats.set(target.gateway.gatewayUrl, null, target.keptIn) }
         bind(target)
         // The catalog marks the previous chat's model; a new chat must show the profile default instead.
         _picker.update { it.copy(catalog = null, confirm = null) }
@@ -1061,7 +1191,7 @@ class ChatViewModel(
     /** Files has its own history cursor so it never pages the open transcript. */
     internal fun chatFilesHistory(owner: ChatTarget, storedId: String): ChatFilesHistory {
         val gateway = owner.gateway.gatewayUrl
-        return ChatFilesHistory(host.chatFiles(gateway, owner.profile, storedId)) { offset, limit ->
+        return ChatFilesHistory(host.chatFiles(gateway, owner.keptIn, storedId)) { offset, limit ->
             (sessions.messages(gateway, storedId, limit, owner.profile, offset, inlineImages = false)
                 as? ApiResult.Success)?.value?.messages
         }
@@ -1215,7 +1345,7 @@ class ChatViewModel(
             } finally {
                 reading.cancel()
             }
-        }
+        }.let(::reading)
     }
 
     private fun discardImagePastes() {
@@ -1324,7 +1454,7 @@ class ChatViewModel(
         val repo = threads ?: return null
         val open = target ?: return null
         val scope = repo.scope.value ?: return null
-        if (open.bot != null || scope.url != open.gateway.gatewayUrl || scope.profile != open.profile) return null
+        if (open.bot != null || scope.url != open.gateway.gatewayUrl || scope.profile != open.keptIn) return null
         return repo.threadFor(session.value?.state?.value?.storedSessionId ?: open.storedSessionId)
     }
 
@@ -1518,6 +1648,7 @@ class ChatViewModel(
      * turn is stopped. A steer can't carry files, so with attachments it queues instead.
      */
     override fun send(mode: RunningSend?, hideKeyboard: () -> Unit) {
+        if (arriving || giving?.isActive == true) return
         val chat = session.value ?: return
         val text = withoutEmptyListItem(composer.text)
         val attachments = _attachments.value
@@ -1609,17 +1740,17 @@ class ChatViewModel(
         val current = session.value
         // Two unstored chats share one new-chat draft on the same gateway and profile.
         if (chat === current || (current?.gateway == chat.gateway &&
-                current.profile == chat.profile && current.state.value.storedSessionId == id)) {
+                current.keptIn == chat.keptIn && current.state.value.storedSessionId == id)) {
             giveBack(text)
             _attachments.update { files + it }
             _comments.update { comments + it }
             return
         }
-        val key = trayKey(chat.gateway, chat.profile, id)
+        val key = trayKey(chat.gateway, chat.keptIn, id)
         if (files.isNotEmpty()) trays[key] = files + trays[key].orEmpty()
         val (back, typed) = unsend(listOf(text)) { ++lastCommentId }
         if (comments.isNotEmpty() || back.isNotEmpty()) commentTrays[key] = comments + back + commentTrays[key].orEmpty()
-        if (typed.isNotBlank()) drafts.prepend(chat.gateway, id, typed, chat.profile)
+        if (typed.isNotBlank()) drafts.prepend(chat.gateway, id, typed, chat.keptIn)
     }
 
     override fun sendPrompt(text: String) {

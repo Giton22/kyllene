@@ -47,6 +47,9 @@ internal fun ProvideReplySpeaker(speaker: ReplySpeaker?, content: @Composable ()
 class ReplySpeakerSource {
     internal val faces = MutableStateFlow(BotFaces())
     internal val launchProfile = MutableStateFlow<String?>(null)
+
+    /** The profile the gateway was launched as, which a chat that names none is of; null while that isn't known. */
+    val launch: String? get() = launchProfile.value
 }
 
 /** Provides [target]'s bot to the chat under [content], named from the main window's roster. */

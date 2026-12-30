@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.hermeskotlin.core.chat.ChatMessage
+import dev.hermeskotlin.core.chat.StoredChat
 import dev.hermeskotlin.core.sessions.SessionSummary
 import dev.hermeskotlin.core.threads.ChatThread
 import dev.hermeskotlin.core.threads.ThreadsRepository
@@ -48,7 +50,8 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 internal fun ChatMenu(
     visible: Boolean,
-    sessionId: String?,
+    /** The open chat; null for one that isn't on the gateway yet. */
+    chat: StoredChat?,
     title: String,
     messages: List<ChatMessage>,
     onDismiss: () -> Unit,
@@ -76,13 +79,6 @@ internal fun ChatMenu(
     shownChats: ShownChats? = null,
     viewModel: SessionsViewModel = koinViewModel(),
 ) {
-    val state = viewModel.state.collectAsStateWithLifecycle().value
-    val threads by viewModel.threads.collectAsStateWithLifecycle()
-    // A thread's chat starts fresh in place: the thread stays, its chat is filed away.
-    val thread = sessionId?.takeUnless { botChat }?.let { id -> ThreadsRepository.threadFor(id, threads, state.sessions) }
-    var freshThread by remember { mutableStateOf<ChatThread?>(null) }
-    var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
-    var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     val media = rememberMediaActions()
     val scope = rememberCoroutineScope()
@@ -90,55 +86,67 @@ internal fun ChatMenu(
     // A phone shares the export instead, so it has nothing to say here.
     if (isDesktop) ExportedToast(exported, onDismiss = { exported = null })
 
-    // The listed row knows pinned/archived; a chat not loaded in the list yet falls back to its id and title.
-    val session = sessionId?.let { id ->
-        state.sessions.find { it.id == id } ?: state.searchResults?.find { it.id == id } ?: SessionSummary(id, title = title)
+    // What is asked here is about this chat, and goes when another one opens meanwhile, as from a notification: that can
+    // be another profile's, which may have a chat with the same id.
+    key(chat) {
+        val state = viewModel.state.collectAsStateWithLifecycle().value
+        val threads by viewModel.threads.collectAsStateWithLifecycle()
+        // A thread's chat starts fresh in place: the thread stays, its chat is filed away.
+        val thread = chat?.takeUnless { botChat }?.let { ThreadsRepository.threadFor(it.id, threads, state.sessions) }
+        var freshThread by remember { mutableStateOf<ChatThread?>(null) }
+        var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
+        var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
+
+        // The listed row knows pinned/archived; a chat not loaded in the list yet falls back to its id and title.
+        val session = chat?.id?.let { id ->
+            state.sessions.find { it.id == id } ?: state.searchResults?.find { it.id == id } ?: SessionSummary(id, title = title)
+        }
+        SessionActionsSheet(
+            session = session.takeIf { visible },
+            anchor = anchor,
+            onDismiss = onDismiss,
+            onTogglePinned = viewModel::togglePinned.takeUnless { botChat },
+            onRename = { s: SessionSummary -> renameTarget = s }.takeUnless { botChat },
+            onToggleArchived = viewModel::toggleArchived.takeUnless { botChat },
+            onDelete = { s: SessionSummary -> deleteTarget = s }.takeUnless { botChat },
+            onExport = {
+                val bytes = transcriptMarkdown(title, messages).encodeToByteArray()
+                val name = transcriptFileName(title, it.id)
+                // A desktop exports to a file it picks, as any desktop app's Export does; a phone hands it to the share sheet.
+                // A cancelled Save dialog (null) has nothing to tell.
+                if (isDesktop) scope.launch { exported = media.saveOutcome(bytes, name) } else media.share(bytes, name)
+            },
+            onCopyId = { clipboard.setText(AnnotatedString(it.id)) },
+            onFiles = { onFiles() },
+            onUsage = { onUsage() },
+            onProcesses = { onProcesses() },
+            onCheckpoints = { onCheckpoints() },
+            onControl = onControl?.let { open -> { _: SessionSummary -> open() } },
+            onStartFresh = onStartFresh?.let { start -> { _: SessionSummary -> start() } }
+                ?: thread?.let { t -> { _: SessionSummary -> freshThread = t } },
+        )
+        StartThreadFreshDialog(freshThread, onDismiss = { freshThread = null }) { t ->
+            viewModel.startFresh(t) { fresh -> onOpenChat(fresh.sessionId, fresh.title) }
+        }
+        RenameDialog(
+            renameTarget,
+            onDismiss = { renameTarget = null },
+            onRename = { s, newTitle ->
+                viewModel.rename(s, newTitle)
+                onRenamed(newTitle.trim().ifBlank { null })
+            },
+        )
+        DeleteDialog(
+            deleteTarget,
+            onDismiss = { deleteTarget = null },
+            onDelete = {
+                // Before the delete, which takes the row out of the list at once.
+                val next = shownChats?.after(it)
+                viewModel.delete(it)
+                onDeleted(next)
+            },
+        )
     }
-    SessionActionsSheet(
-        session = session.takeIf { visible },
-        anchor = anchor,
-        onDismiss = onDismiss,
-        onTogglePinned = viewModel::togglePinned.takeUnless { botChat },
-        onRename = { s: SessionSummary -> renameTarget = s }.takeUnless { botChat },
-        onToggleArchived = viewModel::toggleArchived.takeUnless { botChat },
-        onDelete = { s: SessionSummary -> deleteTarget = s }.takeUnless { botChat },
-        onExport = {
-            val bytes = transcriptMarkdown(title, messages).encodeToByteArray()
-            val name = transcriptFileName(title, it.id)
-            // A desktop exports to a file it picks, as any desktop app's Export does; a phone hands it to the share sheet.
-            // A cancelled Save dialog (null) has nothing to tell.
-            if (isDesktop) scope.launch { exported = media.saveOutcome(bytes, name) } else media.share(bytes, name)
-        },
-        onCopyId = { clipboard.setText(AnnotatedString(it.id)) },
-        onFiles = { onFiles() },
-        onUsage = { onUsage() },
-        onProcesses = { onProcesses() },
-        onCheckpoints = { onCheckpoints() },
-        onControl = onControl?.let { open -> { _: SessionSummary -> open() } },
-        onStartFresh = onStartFresh?.let { start -> { _: SessionSummary -> start() } }
-            ?: thread?.let { t -> { _: SessionSummary -> freshThread = t } },
-    )
-    StartThreadFreshDialog(freshThread, onDismiss = { freshThread = null }) { t ->
-        viewModel.startFresh(t) { fresh -> onOpenChat(fresh.sessionId, fresh.title) }
-    }
-    RenameDialog(
-        renameTarget,
-        onDismiss = { renameTarget = null },
-        onRename = { s, newTitle ->
-            viewModel.rename(s, newTitle)
-            onRenamed(newTitle.trim().ifBlank { null })
-        },
-    )
-    DeleteDialog(
-        deleteTarget,
-        onDismiss = { deleteTarget = null },
-        onDelete = {
-            // Before the delete, which takes the row out of the list at once.
-            val next = shownChats?.after(it)
-            viewModel.delete(it)
-            onDeleted(next)
-        },
-    )
 }
 
 /** Where the export went ("Saved to …"), or why it didn't, along the bottom like the archive toast; it goes by itself. */

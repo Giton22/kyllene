@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.network.DeviceNetwork
 import dev.hermeskotlin.core.network.GatewayFailure
 import dev.hermeskotlin.core.network.gatewayFailure
 import dev.hermeskotlin.core.network.httpFailure
+import dev.hermeskotlin.core.rpc.ChatNames
 import dev.hermeskotlin.core.rpc.GatewayCloseCodes
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.rpc.HandshakeRejectedException
@@ -96,9 +97,20 @@ class GatewayConnection(
     /** Whether nobody is looking (Android: out of sight with no voice call, assistant panel or watch turn; Desktop: always false). */
     val idle: StateFlow<Boolean> = _idle.asStateFlow()
 
+    private val _session = MutableStateFlow(0)
+
+    /**
+     * Counts the signed-in sessions. It goes up when one ends, signed out of or left for another gateway, and stays
+     * while a lost link is taken up again: what was read or typed in one isn't for whoever comes next.
+     */
+    val session: StateFlow<Int> = _session.asStateFlow()
+
+    /** The names of the session's chats, the same on every socket. */
+    private var chatNames = ChatNames()
+
     fun start(gateway: GatewayUrl) {
         if (url == gateway && job?.isActive == true) return
-        stop()
+        if (url == gateway) hangUp() else stop()
         url = gateway
         job = scope.launch { loop(gateway) }
     }
@@ -107,6 +119,15 @@ class GatewayConnection(
         (state.value as? ConnectionState.Connected)?.gateway?.value == gatewayUrl
 
     fun stop() {
+        val ended = job != null
+        hangUp()
+        if (ended) {
+            _session.value++
+            chatNames = ChatNames()
+        }
+    }
+
+    private fun hangUp() {
         job?.cancel()
         job = null
         (_state.value as? ConnectionState.Connected)?.client?.let { client -> scope.launch { runCatching { client.close() } } }
@@ -220,7 +241,7 @@ class GatewayConnection(
      * dies. Never returns normally.
      */
     private suspend fun runSession(gateway: GatewayUrl, transport: RpcTransport, clockOffsetMillis: Long, onConnected: () -> Unit): Nothing = coroutineScope {
-        val client = JsonRpcClient(transport, answers = InputRequest.METHODS::contains)
+        val client = JsonRpcClient(transport, answers = InputRequest.METHODS::contains, chatNames = chatNames)
         // Followed for the socket's whole life, the wait for gateway.ready included: a change made then isn't lost.
         launch { _idle.collect { client.setIdle(it) } }
         val pump = async { client.run() }

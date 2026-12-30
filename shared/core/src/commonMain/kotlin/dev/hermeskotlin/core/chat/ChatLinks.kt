@@ -20,6 +20,8 @@ data class ChatLink(
      * with the open chats on offer beside a new one.
      */
     val chooseTarget: Boolean = false,
+    /** Whose chat [storedSessionId] is, when that's known; else it opens in the profile in use. */
+    val origin: ChatOrigin? = null,
     /** Optional notification ownership, checked again after deferred UI/storage work. */
     val current: () -> Boolean = { true },
 )
@@ -63,8 +65,9 @@ class ChatLinks {
     private val _pending = MutableStateFlow<ChatLink?>(null)
     val pending: StateFlow<ChatLink?> = _pending.asStateFlow()
 
-    fun open(storedSessionId: String, title: String?) {
-        _pending.value = ChatLink(storedSessionId, title)
+    /** Opens the chat [storedSessionId], in its own profile when [origin] says which that is. */
+    fun open(storedSessionId: String, title: String?, origin: ChatOrigin? = null) {
+        _pending.value = ChatLink(storedSessionId, title, origin = origin)
     }
 
     /** Opens [bot]'s permanent chat, known to be [storedSessionId] when given. */
@@ -95,12 +98,12 @@ class ChatLinks {
         _pending.value = ChatLink(storedSessionId = null, title = null, draft = draft, chooseTarget = true)
     }
 
-    /** Opens what a `hermes://` [link] names. */
-    fun follow(link: AppLink) = when (link) {
+    /** Opens what a `hermes://` [link] names; [origin] is whose chat that is, when it's known. */
+    fun follow(link: AppLink, origin: ChatOrigin? = null) = when (link) {
         AppLink.NewChat -> newChat()
         AppLink.NewChatVoice -> newChat(ComposeDraft(start = DraftStart.Dictation))
         AppLink.VoiceChat -> newChat(ComposeDraft(start = DraftStart.VoiceChat))
-        is AppLink.Session -> open(link.id, title = null)
+        is AppLink.Session -> open(link.id, title = null, origin)
         is AppLink.Bot -> openBot(link.profile, label = null)
     }
 

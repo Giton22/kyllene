@@ -84,6 +84,7 @@ import dev.hermeskotlin.ui.chat.replySpeaker
 import dev.hermeskotlin.ui.sessions.CapabilitiesPage
 import dev.hermeskotlin.ui.sessions.ConfigPage
 import dev.hermeskotlin.core.chat.ChatState
+import dev.hermeskotlin.core.chat.StoredChat
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -93,6 +94,7 @@ import dev.hermeskotlin.ui.backup.LocalBackupOffer
 import dev.hermeskotlin.ui.connect.ConnectScreen
 import dev.hermeskotlin.ui.gateways.FailoverToast
 import dev.hermeskotlin.ui.gateways.GatewaysSheet
+import dev.hermeskotlin.ui.sessions.AllChatsViewModel
 import dev.hermeskotlin.ui.sessions.ArchiveUndoToast
 import dev.hermeskotlin.ui.sessions.drawerOver
 import dev.hermeskotlin.ui.sessions.ChatMenu
@@ -131,12 +133,17 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
+import dev.hermeskotlin.ui.sessions.ListedProfiles
 import dev.hermeskotlin.ui.sessions.OtherChat
 import dev.hermeskotlin.ui.sessions.OtherChatEvent
 import dev.hermeskotlin.ui.sessions.OtherChatRow
 import dev.hermeskotlin.ui.sessions.OtherChatsViewModel
 import dev.hermeskotlin.ui.sessions.SessionsBadge
 import dev.hermeskotlin.ui.sessions.SessionsViewModel
+import dev.hermeskotlin.ui.sessions.rememberMenuList
+import dev.hermeskotlin.ui.sessions.rememberProfileFaces
+import dev.hermeskotlin.ui.sessions.rememberUndoList
+import dev.hermeskotlin.ui.sessions.openIdIn
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -770,11 +777,12 @@ private fun Home(
     // the foreground; that keeps the gateway's live list polled then (every 10 s, as while the sidebar shows), and
     // never in the background.
     val sessions: SessionsViewModel = koinViewModel()
+    val all: AllChatsViewModel = koinViewModel()
     // The chats as the sidebar lists them: deleting the open chat, from there or its options, opens the one listed
     // in its place, and a new chat only when none is left.
     val shownChats = remember { ShownChats() }
     val leaveDeleted: (next: SessionSummary?) -> Unit = { next ->
-        if (next != null) app.openSession(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newChat()
+        if (next != null) app.openInPlace(next.id, next.displayTitle, sessions.readUpTo(next)) else app.newInPlace()
     }
     val profileRoster by sessions.roster.collectAsStateWithLifecycle()
     // The bot answering in the open chat, named above its replies. Only a launch profile the gateway named counts:
@@ -782,6 +790,7 @@ private fun Home(
     // redraw the chat.
     val launchProfile = profileRoster?.takeIf { it.launchKnown }?.launch
     val speaker = replySpeaker(faces, route.target.bot?.name, route.target.profile, launchProfile)
+    val listedOpenId = openIdIn(chatsProfile, openSessionId, route.target.profile, launchProfile)
     // Chats in windows of their own name their bots from this roster too.
     val speakerSource = koinInject<ReplySpeakerSource>()
     SideEffect {
@@ -789,6 +798,17 @@ private fun Home(
         speakerSource.launchProfile.value = launchProfile
     }
     val others: OtherChatsViewModel = koinViewModel { parametersOf(sessions) }
+    // Only its profiles: the list itself changes with every status poll.
+    val listed by remember(all) { all.state.map(::ListedProfiles).distinctUntilChanged() }.collectAsStateWithLifecycle(ListedProfiles())
+    val launchName = listed.launchName(route.gateway.gatewayUrl)
+    LaunchedEffect(launchName, route.target) {
+        if (launchName == null) return@LaunchedEffect
+        // It opens anew under its name, which would drop a picture still being pasted and words being dictated.
+        chat.composerSettled()
+        app.nameNewChat(launchName)
+    }
+    val chatOwner = remember(listed, route.target, launchProfile) { listed.ownerOf(route.target, launchProfile) }
+    val ownerUnknown = listed.isOwnerUnknown(route.target)
     // What an empty new chat's greeting offers to start it in instead: the list's projects, when they're this chat's
     // gateway and profile, the profiles, and the saved gateways. Not for a chat outside the list's profile (a bot's
     // throwaway chat): a profile picked there could be the one the list is already on.
@@ -796,19 +816,29 @@ private fun Home(
     // Only the projects: the list itself changes every few seconds while it's polled.
     val listedProjects by remember(sessions) { sessions.state.map { it.projects }.distinctUntilChanged() }.collectAsStateWithLifecycle(emptyList())
     val gatewayChoices by app.gatewayChoices.collectAsStateWithLifecycle()
-    val greetingPlaces = remember(listedFor, listedProjects, profileRoster, gatewayChoices, route.target.gateway, route.target.profile, chatsProfile) {
+    val greetingPlaces = remember(listedFor, listedProjects, profileRoster, gatewayChoices, route.target.gateway, route.target.profile, chatsProfile, listed, chatOwner, ownerUnknown, roster.all, pictures) {
         val target = route.target
-        if (target.profile != chatsProfile) return@remember null
+        if (target.keptIn != chatsProfile) return@remember if (ownerUnknown) GreetingPlaces(ownerUnknown = true) else null
+        val gateways = gatewayChoices.list
+        val here = (gateways.sameMachine(target.gateway.url) + target.gateway).mapTo(HashSet()) { it.url }
+        val owners = listed.offeredTo(target)
         GreetingPlaces(
-            projects = listedProjects.takeIf { listedFor == target.gateway.gatewayUrl to target.profile }.orEmpty(),
-            profiles = profileRoster?.profiles.orEmpty(),
+            projects = listedProjects.takeIf { listedFor == target.gateway.gatewayUrl to target.keptIn }.orEmpty(),
+            // Not while the sidebar lists all of them: [owners] says which one by name, where this may guess the launch profile.
+            profiles = if (listed.on) emptyList() else profileRoster?.profiles.orEmpty(),
             profile = target.profile ?: profileRoster?.launch,
-            gateways = gatewayChoices.list.gateways,
+            // The listed profiles are this gateway's, so it needs no row of its own.
+            gateways = if (owners.isEmpty()) gateways.gateways else gateways.gateways.filterNot { it.url in here },
             gateway = target.gateway.url,
             onProject = app::pickProject,
             // The launch profile is stored as "none picked", as the sidebar's profile picker does.
             onProfile = { picked -> app.switchProfile(picked.name.takeIf { it != profileRoster?.launch }, fresh = true) },
             onGateway = { picked -> app.switchGateway(picked, fresh = true) },
+            owner = chatOwner,
+            owners = owners,
+            ownerUnknown = ownerUnknown,
+            face = { profile, size -> rememberProfileFaces(listOf(profile), roster.all, pictures).Face(profile, size) },
+            onOwner = { picked -> chat.give { from -> app.openOf(all.target(from.gateway, picked, null, null), inPlaceOf = from) } },
         )
     }
     val alerts = settings.otherChatsAlerts
@@ -970,10 +1000,17 @@ private fun Home(
                 // Over the chat, the drawer shows the archive's Undo itself (ArchiveUndoToast waits): the window's
                 // would reach past its edge.
                 undoToast = drawerOver,
+                docked = sidebar.docked,
                 onOpenSession = { session, readUpTo ->
-                    if (session.id != openSessionId) app.openSession(session.id, session.displayTitle, readUpTo)
+                    if (session.id != listedOpenId) app.openSession(session.id, session.displayTitle, readUpTo)
                     closeDrawerToChat()
                 },
+                onOpenOf = { target ->
+                    val open = target.storedSessionId?.let { it == openSessionId && target.profile == route.target.profile } ?: false
+                    if (!open) app.openOf(target)
+                    closeDrawerToChat()
+                },
+                openProfile = route.target.profile,
                 onNewChat = { project ->
                     // Home, or a project made without a folder, is a pick too: a chat with no project.
                     app.newChat(cwd = project?.path?.takeIf { !project.isNoProject }, picked = project != null)
@@ -1088,7 +1125,7 @@ private fun Home(
                                 menuOpen = true
                             }
                         },
-                        onOpenChat = app::openSession,
+                        onOpenChat = app::openInPlace,
                         onSwitchProfile = app::switchProfile,
                         viewModel = chat,
                         filesOpen = filesOpen.value,
@@ -1111,6 +1148,7 @@ private fun Home(
                             return next != null
                         },
                         greetingPlaces = greetingPlaces,
+                        profileLabel = chatOwner?.label,
                     )
                 }
             }
@@ -1126,7 +1164,7 @@ private fun Home(
         }
     }
 
-    ArchiveUndoToast(sidebar)
+    ArchiveUndoToast(sidebar, rememberUndoList(sessions, all))
     val failedOver by app.failedOver.collectAsStateWithLifecycle()
     // Over the chat, as the archive's Undo is: not out across the drawer's scrim.
     if (!drawerOver) FailoverToast(failedOver, onDismiss = app::dismissFailover)
@@ -1150,7 +1188,7 @@ private fun Home(
                 openChat = { session ->
                     // The sidebar opens it as a click does (marked read, or brought forward in its own window);
                     // with no sidebar to take it, it opens here.
-                    if (session.id != openSessionId && !shortcutBus.fire(Shortcut.OpenListed(session.id))) {
+                    if (session.id != listedOpenId && !shortcutBus.fire(Shortcut.OpenListed(session.id))) {
                         app.openSession(session.id, session.displayTitle)
                     }
                     closeDrawerToChat()
@@ -1209,26 +1247,31 @@ private fun Home(
         unreadIds = shareUnread,
     )
 
-    ChatMenu(
-        visible = menuOpen && openSessionId != null,
-        anchor = menuAnchor.takeIf { isDesktop },
-        sessionId = openSessionId,
-        title = route.target.bot?.label ?: chatState.title?.takeIf { it.isNotBlank() } ?: route.target.title ?: untitled,
-        messages = chatState.messages,
-        onDismiss = { menuOpen = false },
-        onRenamed = chat::showTitle,
-        onDeleted = leaveDeleted,
-        onFiles = { filesOpen.value = true },
-        onUsage = chat::openUsage,
-        onProcesses = chat::openProcesses,
-        onCheckpoints = chat::openCheckpoints,
-        // Only a chat carrying a goal, loop or heartbeat gets the row.
-        onControl = chat::openControl.takeIf { chatState.control != null },
-        botChat = route.target.bot != null,
-        onStartFresh = openBot?.let { bot -> { startOver = bot } },
-        onOpenChat = app::openSession,
-        shownChats = shownChats,
-    )
+    val menuList = rememberMenuList(sessions, all, route.target, chatsProfile)
+    LaunchedEffect(menuOpen) { if (menuOpen) all.readAgain(route.target.profile) }
+    if (menuList != null) {
+        ChatMenu(
+            visible = menuOpen && openSessionId != null,
+            anchor = menuAnchor.takeIf { isDesktop },
+            chat = openSessionId?.let { StoredChat(route.target.gateway.gatewayUrl, route.target.profile, it) },
+            title = route.target.bot?.label ?: chatState.title?.takeIf { it.isNotBlank() } ?: route.target.title ?: untitled,
+            messages = chatState.messages,
+            onDismiss = { menuOpen = false },
+            onRenamed = chat::showTitle,
+            onDeleted = leaveDeleted,
+            onFiles = { filesOpen.value = true },
+            onUsage = chat::openUsage,
+            onProcesses = chat::openProcesses,
+            onCheckpoints = chat::openCheckpoints,
+            // Only a chat carrying a goal, loop or heartbeat gets the row.
+            onControl = chat::openControl.takeIf { chatState.control != null },
+            botChat = route.target.bot != null,
+            onStartFresh = openBot?.let { bot -> { startOver = bot } },
+            onOpenChat = app::openInPlace,
+            shownChats = shownChats,
+            viewModel = menuList,
+        )
+    }
     StartOverDialog(startOver, onDismiss = { startOver = null }) { bot ->
         bots.startFresh(bot) { id -> app.openBotChat(bot, id) }
     }

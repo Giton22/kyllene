@@ -7,8 +7,13 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import dev.hermeskotlin.android.R
 import dev.hermeskotlin.core.bots.Bot
+import dev.hermeskotlin.core.chat.ApprovalChoice
+import dev.hermeskotlin.core.chat.ChatOrigin
+import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.StoredChat
 import dev.hermeskotlin.core.chat.TurnOutcome
 import dev.hermeskotlin.core.chat.WatchedTurnEnd
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.phone.CallOutcome
 import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.core.settings.AppSettings
@@ -331,6 +336,53 @@ class ChatNotificationsTest {
         notifications.postReply("chat", "Bot chat", "", failed = true)
 
         assertEquals(context.getString(R.string.notification_turn_failed_text), preview())
+    }
+
+    private val approval = InputRequest.Approval("r1", "ls", "List the files", "terminal", listOf(ApprovalChoice.Once, ApprovalChoice.Deny))
+
+    /** Whose chat a tap on [notification] opens. */
+    private fun opens(notification: Notification) = ChatNotifications.originIn(shadowOf(notification.contentIntent).savedIntent)
+
+    @Test
+    fun whatTellsAboutAChatOpensItInItsProfileWhereThatIsKnown() {
+        fun opens() = opens(posted.activeNotifications.single().notification)
+        notifications.postReply("chat", "Test", "Done.", failed = false)
+        assertNull(opens())
+
+        val url = GatewayUrl.parse("https://fixture.test")
+        // The launch profile's goes by its name where that is known.
+        val origins = listOf(
+            ChatOrigin(StoredChat(url, "work", "chat")),
+            ChatOrigin(StoredChat(url, "default", "chat"), launch = true),
+            ChatOrigin(StoredChat(url, null, "chat"), launch = true),
+        )
+        for (origin in origins) {
+            notifications.originOf = { id -> origin.takeIf { it.chat.id == id } }
+            notifications.postReply("chat", "Test", "Done.", failed = false)
+            assertEquals(origin, opens())
+            notifications.cancelReply("chat")
+            notifications.postRequest("chat", "Test", approval)
+            assertEquals(origin, opens())
+            notifications.cancelRequest("r1")
+        }
+
+        // A question that rings: what its Answer opens.
+        notifications.postRequest("chat", "Test", approval, ring = true)
+        assertEquals(origins.last(), notifications.answer("r1")?.let(ChatNotifications::originIn))
+    }
+
+    @Test
+    fun whatTellsAboutTwoProfilesChatsOfOneIdOpensEachInItsOwn() {
+        val url = GatewayUrl.parse("https://fixture.test")
+        val (first, second) = listOf("work", "home").map { ChatOrigin(StoredChat(url, it, "chat")) }
+        notifications.originOf = { first }
+        notifications.postReply("chat", "Theirs", "Done.", failed = false)
+        val reply = posted.activeNotifications.single().notification
+        notifications.originOf = { second }
+        notifications.postRequest("chat", "Ours", approval)
+
+        assertEquals(first, opens(reply))
+        assertEquals(second, opens(posted.activeNotifications.single { it.id == ChatNotifications.REQUEST_ID }.notification))
     }
 
     private fun deliver(end: WatchedTurnEnd, visible: Boolean = false, prefs: AppSettings = AppSettings()) =

@@ -16,6 +16,7 @@ import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.streamedSource
 import dev.hermeskotlin.ui.resources.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
@@ -38,9 +39,11 @@ import kotlin.random.Random
 actual fun rememberAttachmentPicker(
     onPicked: (List<OutgoingAttachment>) -> Unit,
     onError: (String) -> Unit,
+    onReading: (Job) -> Unit,
 ): AttachmentPicker {
     val picked = rememberUpdatedState(onPicked)
     val failed = rememberUpdatedState(onError)
+    val reading = rememberUpdatedState(onReading)
     val noCamera = rememberUpdatedState(stringResource(Res.string.desktop_attach_no_camera))
     val scope = rememberCoroutineScope()
     return remember {
@@ -49,7 +52,7 @@ actual fun rememberAttachmentPicker(
                 val results = withContext(Dispatchers.IO) { read() }
                 results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { failed.value(it.pickMessage()) }
                 results.mapNotNull { it.getOrNull() }.takeIf { it.isNotEmpty() }?.let { picked.value(it) }
-            }
+            }.let { reading.value(it) }
         }
 
         fun read(files: List<File>) {

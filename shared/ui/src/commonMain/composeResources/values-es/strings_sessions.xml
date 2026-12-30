@@ -552,4 +552,27 @@
     <string name="sessions_filter_pins_first">Fijados primero</string>
     <string name="sessions_filter_hide_scheduled">Ocultar programados</string>
     <string name="sessions_filter_reset">Restablecer</string>
+
+    <!-- All profiles: the chats of every profile in one list -->
+    <string name="sessions_all_profiles">Todos los perfiles</string>
+    <string name="sessions_choose_profiles">Elegir perfiles</string>
+    <string name="sessions_group_by">Agrupar por</string>
+    <string name="sessions_group_by_status">Estado</string>
+    <string name="sessions_group_by_profile">Perfil</string>
+    <string name="sessions_group_by_project">Proyecto</string>
+    <string name="sessions_group_by_date">Fecha</string>
+    <string name="sessions_group_nothing_new">Sin novedades</string>
+    <string name="sessions_no_project">Sin proyecto</string>
+    <string name="sessions_show_more_count">Mostrar %1$d más</string>
+    <string name="sessions_show_group">Mostrar estos chats</string>
+    <string name="sessions_hide_group">Ocultar estos chats</string>
+    <string name="sessions_older_by_date">Los chats más antiguos están en Fecha</string>
+    <string name="sessions_profiles_unreadable">No se pudo leer %1$s</string>
+    <string name="sessions_also_show">Mostrar también</string>
+    <string name="sessions_runs_scheduled">Ejecuciones programadas</string>
+    <string name="sessions_runs_webhook">Ejecuciones de webhook</string>
+    <string name="sessions_runs_kanban">Workers de Kanban</string>
+    <string name="sessions_runs_agent">Otras ejecuciones de agentes</string>
+    <string name="sessions_profiles_in_list">Perfiles en esta lista</string>
+    <string name="sessions_profiles_in_list_detail">Un perfil desactivado también se oculta en la pestaña Bots y en Hermes Desktop. Sus chats se conservan.</string>
 </resources>

@@ -1,6 +1,7 @@
 package dev.hermeskotlin.desktop
 
 import dev.hermeskotlin.core.chat.ChatHost
+import dev.hermeskotlin.core.chat.ChatOrigin
 import dev.hermeskotlin.core.chat.newFinishedReply
 import dev.hermeskotlin.core.chat.ChatSession
 import dev.hermeskotlin.core.chat.ChatState
@@ -29,7 +30,10 @@ data class DesktopNotice(
     val request: InputRequest? = null,
     val origin: DesktopNoticeOrigin? = null,
     val replyPreview: String? = null,
-)
+) {
+    /** Whose chat [sessionId] is, when that's known. */
+    val chat: ChatOrigin? get() = sessionId?.let { origin?.session?.originOf(it) }
+}
 
 /** The actual source lifetime, including for a chat window's separate host. */
 class DesktopNoticeOrigin(val session: ChatSession, val current: () -> Boolean)

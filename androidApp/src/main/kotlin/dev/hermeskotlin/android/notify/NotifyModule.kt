@@ -4,6 +4,7 @@ import android.os.Build
 import dev.hermeskotlin.android.phone.AndroidPhoneTools
 import dev.hermeskotlin.android.phone.ChatTargets
 import dev.hermeskotlin.android.phone.Geofences
+import dev.hermeskotlin.core.chat.SessionWatcher
 import dev.hermeskotlin.core.phone.CallOpeners
 import dev.hermeskotlin.core.phone.WatchedPlaces
 import dev.hermeskotlin.android.phone.PhoneConfirmations
@@ -34,6 +35,11 @@ val notifyModule = module {
         // A voice chat or a call already on, here or from the watch, has you: a question there is asked on it, and
         // one elsewhere waits as a notification, not rung over it.
         ChatNotifications(androidContext(), get()).apply {
+            originOf = { id ->
+                // The watch's chat isn't one of the phone's, but its replies are told here too.
+                koin.get<SessionWatcher>().origin(id)
+                    ?: koin.get<WatchRelay>().session.value?.takeIf { it.state.value.storedSessionId == id }?.originOf(id)
+            }
             voiceOn = { koin.get<VoiceCallKeeper>().holding || koin.get<WatchRelay>().onCall }
             quietUntil = {
                 val now = LocalTime.now()
@@ -48,7 +54,7 @@ val notifyModule = module {
     single { ReadAloudKeeper(androidContext()) } bind ReadAloudKeepAlive::class
     single { ChatServiceKeeper(androidContext()) }
     single { SignInKeeper(androidContext(), get()) } bind SignInKeepAlive::class
-    single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get()) }
+    single { LiveUpdateNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { ChatNotifier(get(), get(), get(), get(), get(), get(), get(), get(), get<WatchRelay>().busy) }
     single { WatchNotifier(get(), get(), get(), get(), get(), get(), get(), get()) }
     single { BotNotifier(androidContext(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }

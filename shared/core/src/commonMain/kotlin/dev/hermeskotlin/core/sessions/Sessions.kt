@@ -5,6 +5,7 @@ import dev.hermeskotlin.core.chat.reactionEmoji
 import dev.hermeskotlin.core.chat.string
 import dev.hermeskotlin.core.chat.userReactionEmoji
 import dev.hermeskotlin.core.network.HermesJson
+import dev.hermeskotlin.core.rpc.GatewayEvent
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -116,11 +117,27 @@ enum class ArchiveFilter(val wire: String) { Exclude("exclude"), Only("only"), I
 /** `source` of sessions started by scheduled (cron) jobs. */
 const val CRON_SOURCE = "cron"
 
+/** `source` of sessions a webhook started. */
+const val WEBHOOK_SOURCE = "webhook"
+
+/** `source` of a Kanban board's workers. */
+const val KANBAN_SOURCE = "kanban"
+
+/**
+ * `source` of most runs an agent handed work to. Hermes keeps those out of every list, unless `sessions.show_subagents`
+ * is on: then they come in a list that leaves this source out by name, and in no other (`subagent_listing_scope` in
+ * hermes_cli/session_listing.py).
+ */
+const val SUBAGENT_SOURCE = "subagent"
+
 /** Machine-originated session sources that Recent hides (matches Desktop's SIDEBAR_EXCLUDED_SOURCES). */
-val MACHINE_SOURCES = listOf("acp", CRON_SOURCE, "kanban", "oneshot", "subagent", "tool")
+val MACHINE_SOURCES = listOf("acp", CRON_SOURCE, KANBAN_SOURCE, "oneshot", SUBAGENT_SOURCE, "tool")
 
 /** Sources of chats held in the gateway's own clients, Herald's (`desktop`) among them (Desktop's LOCAL_SESSION_SOURCE_IDS). */
 val LOCAL_SOURCES = setOf("acp", "cli", "codex", "desktop", "gateway", "kanban", "local", "oneshot", "tui")
+
+/** Sources of the agents' own runs, less the scheduled ones and a board's workers. */
+private val AGENT_SOURCES = MACHINE_SOURCES - CRON_SOURCE - KANBAN_SOURCE
 
 /**
  * Whether [source] is outside the gateway's own clients: a messaging platform (Telegram, Discord, …), the API server,
@@ -136,17 +153,49 @@ fun isExternalSource(source: String?): Boolean {
  * subagent, etc.) and empty sessions (0 messages) which would otherwise push real conversations
  * off the first page. They stay reachable through search, the archive, and cron runs also through
  * their job (`CronApi.runs`).
+ *
+ * The list of all profiles reads [Chats], and each kind of run the user wants in it as a list of its own, so that a
+ * busy job's runs don't push the chats off the first page there either. Of those, [AgentRuns] can't be asked for by
+ * source, as the runs agents handed work to would stay out (see [SUBAGENT_SOURCE]): it is what is left of the others,
+ * less the chats among it ([takes]).
  */
 enum class SessionListFilter(
     val archived: ArchiveFilter,
-    val source: String? = null,
+    /** Only sessions from these sources; empty for any. */
+    val sources: List<String> = emptyList(),
     val excludeSources: List<String> = emptyList(),
     val minMessages: Int = 0,
 ) {
     Recent(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES, minMessages = 1),
     Archived(ArchiveFilter.Only),
     BotSessions(ArchiveFilter.Include),
+    Chats(ArchiveFilter.Exclude, excludeSources = MACHINE_SOURCES - SUBAGENT_SOURCE + WEBHOOK_SOURCE, minMessages = 1),
+    ScheduledRuns(ArchiveFilter.Exclude, sources = listOf(CRON_SOURCE), minMessages = 1),
+    WebhookRuns(ArchiveFilter.Exclude, sources = listOf(WEBHOOK_SOURCE), minMessages = 1),
+    KanbanRuns(ArchiveFilter.Exclude, sources = listOf(KANBAN_SOURCE), minMessages = 1),
+    AgentRuns(
+        ArchiveFilter.Exclude,
+        excludeSources = (LOCAL_SOURCES - AGENT_SOURCES).toList() + CRON_SOURCE + WEBHOOK_SOURCE + SUBAGENT_SOURCE,
+        minMessages = 1,
+    ),
+    ;
+
+    /** Whether [row], which the gateway sent for this list, belongs in it. */
+    fun takes(row: SessionSummary): Boolean = when (this) {
+        Chats -> row.source != SUBAGENT_SOURCE
+        AgentRuns -> row.source in AGENT_SOURCES
+        else -> true
+    }
 }
+
+/**
+ * The profiles a `sessions.changed` event says changed. Null when it names none: up to v0.23.6 the gateway only says
+ * that some profile's chats did (from v1.0.0 on `_sessions_changed_payload` in tui_gateway/change_watcher.py names them).
+ */
+fun GatewayEvent.changedProfiles(): Set<String>? =
+    ((payload as? JsonObject)?.get("profiles") as? JsonArray)
+        ?.mapNotNullTo(LinkedHashSet()) { it.stringOrNull()?.takeIf(String::isNotBlank) }
+        ?.takeIf { it.isNotEmpty() }
 
 /**
  * One stored transcript row from `GET /api/sessions/{id}/messages` — the raw `messages` table row

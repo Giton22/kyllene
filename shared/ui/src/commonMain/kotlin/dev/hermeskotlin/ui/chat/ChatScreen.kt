@@ -255,6 +255,7 @@ import com.composables.icons.lucide.Brain
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.CircleAlert
 import com.composables.icons.lucide.CircleCheck
 import com.composables.icons.lucide.Clock
@@ -491,6 +492,8 @@ fun ChatScreen(
     onNextChat: (() -> Boolean)? = null,
     /** The projects, profiles and gateways an empty new chat can start in instead, from its greeting. */
     greetingPlaces: GreetingPlaces? = null,
+    /** The name of the chat's profile, while the sidebar lists the chats of several. */
+    profileLabel: String? = null,
     filesOpen: Boolean = false,
     onCloseFiles: () -> Unit = {},
 ) {
@@ -649,9 +652,10 @@ fun ChatScreen(
             notice = null
         }
     }
-    // Cancel unfinished file reads before their results can land in another chat's composer.
-    val attachmentPicker = key(conversationKey, target.nonce) {
-        rememberAttachmentPicker(onPicked = viewModel::addAttachments, onError = viewModel::showAttachmentError)
+    // Cancel unfinished file reads before their results can land in another chat's composer. A new chat that goes by its
+    // profile's name from now on is the same one, and a photo just taken for it stays its own.
+    val attachmentPicker = key(target.gateway.gatewayUrl, target.keptIn, target.storedSessionId, target.nonce) {
+        rememberAttachmentPicker(viewModel::addAttachments, viewModel::showAttachmentError, viewModel::reading)
     }
     val microphone = rememberMicrophonePermission()
     val startVoiceChat = { ringback: Boolean ->
@@ -869,6 +873,7 @@ fun ChatScreen(
         wallpaper = rememberChatWallpaper(),
         place = target.gateway.savedLabel(),
         profile = target.profile,
+        profileLabel = profileLabel,
         // Only while nothing has been sent: a stored chat stays where it began.
         places = greetingPlaces?.takeIf { target.storedSessionId == null && state.storedSessionId == null && target.bot == null },
         cwd = target.cwd,
@@ -1104,6 +1109,8 @@ internal fun ChatView(
     place: String? = null,
     /** The profile the chat runs in; null is the launch profile, shown as "default". */
     profile: String? = null,
+    /** Its name, shown under the title while the sidebar lists the chats of several. */
+    profileLabel: String? = null,
     /** On an empty new chat, where else it can start: picked on its greeting. */
     places: GreetingPlaces? = null,
     /** The folder a new chat starts in, named on its greeting; null: no project. */
@@ -1355,7 +1362,7 @@ internal fun ChatView(
             TopBar(
                 title = title,
                 titleFace = titleFace,
-                status = if (!isDesktop && linkStatus != null) null else chatStatus(state, connected, connectionLabel, place),
+                status = if (!isDesktop && linkStatus != null) null else chatStatus(state, connected, connectionLabel, place, profileLabel),
                 onOpenSidebar = onOpenSidebar,
                 onNewChat = onNewChat,
                 onOpenThreadList = onOpenThreadList,
@@ -1367,6 +1374,7 @@ internal fun ChatView(
                 onOpenMenu = onOpenMenu,
                 sessionsBadge = sessionsBadge,
                 onNextChat = onNextChat,
+                places = places?.takeIf { it.owners.isNotEmpty() },
             )
             // The composer floats over the conversation, which scrolls on beneath it; its height pads the list.
             val dockHeightState = remember { mutableIntStateOf(0) }
@@ -2162,10 +2170,13 @@ internal data class BarStatus(val text: String, val tone: StatusTone)
 /** [BarStatus] before it's put into words: chosen in plain code, so a test can check the choice. */
 internal data class ChatStatusPick(val text: Words, val tone: StatusTone)
 
-/** The status line for a chat: the link first, then a question waiting, the agent at work, else where it runs. */
+/**
+ * The status line for a chat: the link first, then a question waiting, the agent at work, else where it runs. That is
+ * Hermes at [place], or [profile] there when that is given.
+ */
 @Composable
-internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): BarStatus =
-    chatStatusPick(state, connected, connectionLabel, place).let { BarStatus(it.text.text(), it.tone) }
+internal fun chatStatus(state: ChatState, connected: Boolean, connectionLabel: String, place: String?, profile: String? = null): BarStatus =
+    chatStatusPick(state, connected, connectionLabel, place, profile).let { BarStatus(it.text.text(), it.tone) }
 
 private val ChatState.needsAnswer: Boolean
     get() = inputRequests.isNotEmpty() || connectionRequest?.let { request ->
@@ -2173,7 +2184,9 @@ private val ChatState.needsAnswer: Boolean
     } == true
 
 /** [chatStatus]'s choice. */
-internal fun chatStatusPick(state: ChatState, connected: Boolean, connectionLabel: String, place: String?): ChatStatusPick = when {
+internal fun chatStatusPick(
+    state: ChatState, connected: Boolean, connectionLabel: String, place: String?, profile: String? = null,
+): ChatStatusPick = when {
     !connected -> ChatStatusPick(Words.Said(connectionLabel), StatusTone.Trouble)
     state.attachment is Attachment.Attaching -> ChatStatusPick(Words.Of(Res.string.chat_screen_opening), StatusTone.Busy)
     state.needsAnswer -> ChatStatusPick(Words.Of(Res.string.chat_status_needs_answer), StatusTone.Waiting)
@@ -2193,11 +2206,16 @@ internal fun chatStatusPick(state: ChatState, connected: Boolean, connectionLabe
         )
     }
     // Product and place names: nothing to translate.
-    else -> ChatStatusPick(Words.Said(listOfNotNull("Hermes", place).joinToString(" · ")), StatusTone.Ok)
+    else -> ChatStatusPick(Words.Said(listOfNotNull(profile ?: "Hermes", place).joinToString(" · ")), StatusTone.Ok)
 }
 
-/** Where the empty chat says Hermes runs: "Hermes on homelab · default profile". */
-internal fun greetingPlace(place: String?, profile: String?): Words = when {
+/**
+ * Where the empty chat says Hermes runs: "Hermes on homelab · default profile". With [ownerUnknown] it names no
+ * profile: which one the gateway runs as isn't known.
+ */
+internal fun greetingPlace(place: String?, profile: String?, ownerUnknown: Boolean = false): Words = when {
+    // Product and place names: nothing to translate.
+    ownerUnknown -> Words.Said(listOfNotNull("Hermes", place).joinToString(" · "))
     place != null && profile != null -> Words.Of(Res.string.chat_greeting_place_profile, listOf(place, profile))
     place != null -> Words.Of(Res.string.chat_greeting_place_default, listOf(place))
     profile != null -> Words.Of(Res.string.chat_greeting_profile, listOf(profile))
@@ -2224,6 +2242,8 @@ internal fun TopBar(
     onNextChat: (() -> Unit)? = null,
     onOpenThreadList: (() -> Unit)? = null,
     unreadThreads: Boolean = false,
+    /** The profiles a new chat can be given to, on its status line, which says whose it is. */
+    places: GreetingPlaces? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().clearOfWindowControls().padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 8.dp),
@@ -2231,20 +2251,26 @@ internal fun TopBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SessionsButton(sessionsBadge, onClick = onOpenSidebar, onNext = onNextChat)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                titleFace?.invoke()
-                Text(
+        if (places != null && status?.tone == StatusTone.Ok) {
+            // The greeting has the same button, but what is typed can leave it no room, on a desktop above all.
+            OwnerMenu(places, Modifier.weight(1f)) { open, onClick ->
+                val menuState = stringResource(if (open) Res.string.sessions_expanded else Res.string.sessions_collapsed)
+                BarTitle(
                     title,
-                    style = Theme[typography][body].copy(fontWeight = FontWeight.SemiBold, lineHeight = 19.sp),
-                    color = Theme[colors][textColor],
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                    titleFace,
+                    Modifier
+                        .heightIn(min = if (isDesktop) 32.dp else MinTouchTarget)
+                        .handCursor()
+                        .clickable(role = Role.DropdownList, onClickLabel = stringResource(Res.string.chat_greeting_choose_place), onClick = onClick)
+                        .semantics { stateDescription = menuState },
+                ) { StatusLine(status, menuOpen = open) }
             }
-            // A desktop's sidebar already names the gateway, so "Hermes · host" would only say it twice: the line
-            // shows when there's news (working, a question, a lost link).
-            if (status != null && status.text.isNotBlank() && !(isDesktop && status.tone == StatusTone.Ok)) StatusLine(status)
+        } else {
+            BarTitle(title, titleFace, Modifier.weight(1f)) {
+                // A desktop's sidebar already names the gateway, so "Hermes · host" would only say it twice: the line
+                // shows when there's news (working, a question, a lost link).
+                if (status != null && status.text.isNotBlank() && !(isDesktop && status.tone == StatusTone.Ok)) StatusLine(status)
+            }
         }
         // The buttons fill the pill edge to edge, so each keeps its whole 44dp to tap. A desktop's are bare toolbar
         // buttons, set apart from the window's own buttons by a gap, so they don't read as one group with them.
@@ -2282,9 +2308,27 @@ internal fun TopBar(
     }
 }
 
-/** A dot in [BarStatus.tone] with a soft ring, then the status in small grey type. */
+/** The [title] in the bar, after its [face] if it has one, over the status [line]. */
 @Composable
-internal fun StatusLine(status: BarStatus) {
+private fun BarTitle(title: String, face: (@Composable () -> Unit)?, modifier: Modifier, line: @Composable () -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            face?.invoke()
+            Text(
+                title,
+                style = Theme[typography][body].copy(fontWeight = FontWeight.SemiBold, lineHeight = 19.sp),
+                color = Theme[colors][textColor],
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        line()
+    }
+}
+
+/** A dot in [BarStatus.tone] with a soft ring, then the status in small grey type. [menuOpen] adds a menu's chevron. */
+@Composable
+internal fun StatusLine(status: BarStatus, menuOpen: Boolean? = null) {
     val (dot, ring) = when (status.tone) {
         StatusTone.Ok -> Theme[colors][success] to Theme[colors][successSoft]
         StatusTone.Busy -> Theme[colors][accentText] to Theme[colors][accentSoft]
@@ -2301,7 +2345,17 @@ internal fun StatusLine(status: BarStatus) {
             color = if (status.tone == StatusTone.Trouble) Theme[colors][danger] else Theme[colors][textTertiary],
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            // Cut short before the chevron is pushed out.
+            modifier = if (menuOpen != null) Modifier.weight(1f, fill = false) else Modifier,
         )
+        if (menuOpen != null) {
+            UnstyledIcon(
+                if (menuOpen) Lucide.ChevronUp else Lucide.ChevronDown,
+                contentDescription = null,
+                tint = Theme[colors][textTertiary],
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 
@@ -2382,7 +2436,8 @@ private fun Greeting(
                         color = Theme[colors][textColor],
                     )
                 }
-                PlaceLine(places, greetingPlace(place, profile).text())
+                val runs = greetingPlace(place, profile, ownerUnknown = places?.ownerUnknown == true).text()
+                if (places?.owners.isNullOrEmpty()) PlaceLine(places, runs) else OwnerPill(places, place, unnamed = runs)
             }
             // Other ways to begin than typing, named rather than left to the composer's icons.
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

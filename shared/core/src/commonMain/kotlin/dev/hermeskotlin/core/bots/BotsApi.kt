@@ -120,17 +120,11 @@ class BotsApi(private val connection: GatewayConnection) : BotChatBackend {
 
     /**
      * Makes the gateway watch [profile]'s chats, so `sessions.changed` fires when the bot's chat moves:
-     * it only watches profiles a call has named, and the roster call doesn't count (change_watcher.py).
+     * it only watches profiles a call has named, and the roster call doesn't count (change_watcher.py). Neither do calls that
+     * the session authority answers itself, such as `session.list`. Of those that count, this one reads the least.
      */
     suspend fun watch(profile: String) {
-        client().request(
-            "session.list",
-            buildJsonObject {
-                put("profile", profile)
-                put("title", BOT_CHAT_TITLE)
-                put("limit", 1)
-            },
-        )
+        client().request("projects.list", buildJsonObject { put("profile", profile) })
     }
 
     override suspend fun botChat(profile: String): BotSession? =

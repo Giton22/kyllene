@@ -6,10 +6,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.hermeskotlin.core.auth.AuthApi
 import dev.hermeskotlin.core.auth.BrowserSignIn
+import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.gateway.GatewayProbe
 import dev.hermeskotlin.core.gateway.ProbeResult
 import dev.hermeskotlin.core.gateway.SavedGateway
 import dev.hermeskotlin.core.network.ApiResult
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
+import dev.hermeskotlin.ui.sessions.PART_FILTERS
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +53,8 @@ class SignInViewModel(
     private val auth: AuthApi,
     private val probe: GatewayProbe,
     private val browserSignIn: BrowserSignIn,
+    private val listPrefs: ChatListPrefsStore? = null,
+    private val cache: OfflineCache? = null,
 ) : ViewModel() {
 
     val username = TextFieldState()
@@ -102,6 +107,7 @@ class SignInViewModel(
 
         _state.update { it.copy(signingIn = true, error = null) }
         viewModelScope.launch {
+            forgetLastSignIn(gateway)
             val result = auth.signIn(gateway.gatewayUrl, gateway.provider, user, pass)
             if (result is ApiResult.Success) password.clearText()
             finish(gateway, result, wrongCredentials = SignInError.WrongCredentials)
@@ -113,9 +119,20 @@ class SignInViewModel(
         if (_state.value.signingIn) return
         _state.update { it.copy(signingIn = true, waitingForBrowser = true, error = null) }
         browserJob = viewModelScope.launch {
+            forgetLastSignIn(gateway)
             // The gateway picks the provider, or asks in the page when it has several.
             finish(gateway, browserSignIn.signIn(gateway.gatewayUrl, provider = null, openBrowser), wrongCredentials = SignInError.Rejected)
         }
+    }
+
+    /**
+     * Drops what the list of all profiles saved from [gateway]: somebody else may be signing in now. A sign-in that ran out,
+     * unlike one signed out of, left it there. It goes before the new one is sent, as the app opens the chats of a sign-in once
+     * it is stored, also when it was closed in between.
+     */
+    private suspend fun forgetLastSignIn(gateway: SavedGateway) {
+        listPrefs?.forgetProfiles(gateway.gatewayUrl)
+        cache?.forgetLists(gateway.gatewayUrl, PART_FILTERS)
     }
 
     /** The user closed the browser without finishing: stop waiting for it. */

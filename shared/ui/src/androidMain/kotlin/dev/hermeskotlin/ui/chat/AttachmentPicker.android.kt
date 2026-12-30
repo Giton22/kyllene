@@ -36,6 +36,7 @@ import dev.hermeskotlin.core.chat.OutgoingAttachment
 import dev.hermeskotlin.core.chat.streamedSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -51,11 +52,13 @@ import org.jetbrains.compose.resources.getString
 actual fun rememberAttachmentPicker(
     onPicked: (List<OutgoingAttachment>) -> Unit,
     onError: (String) -> Unit,
+    onReading: (Job) -> Unit,
 ): AttachmentPicker {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val picked by rememberUpdatedState(onPicked)
     val failed by rememberUpdatedState(onError)
+    val reading by rememberUpdatedState(onReading)
     // Survives the activity being recreated while the camera app is in front.
     var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -65,7 +68,7 @@ actual fun rememberAttachmentPicker(
             val (read, error) = readAttachments(context, uris)
             error?.let(failed)
             read.takeIf { it.isNotEmpty() }?.let(picked)
-        }
+        }.let(reading)
     }
 
     val photos = rememberLauncherForActivityResult(
@@ -85,7 +88,7 @@ actual fun rememberAttachmentPicker(
             }
             result.onSuccess { picked(listOf(it)) }
             result.exceptionOrNull()?.let { failed(said(it, Res.string.android_attach_photo_failed)) }
-        }
+        }.let(reading)
     }
 
     return remember {

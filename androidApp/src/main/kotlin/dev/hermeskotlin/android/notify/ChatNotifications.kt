@@ -32,9 +32,12 @@ import dev.hermeskotlin.core.chat.findReplyLead
 import dev.hermeskotlin.core.chat.replyTextOrNull
 import dev.hermeskotlin.core.chat.stripGeneratedImageCacheEchoes
 import dev.hermeskotlin.core.chat.ApprovalChoice
+import dev.hermeskotlin.core.chat.ChatOrigin
 import dev.hermeskotlin.core.chat.InputRequest
+import dev.hermeskotlin.core.chat.StoredChat
 import dev.hermeskotlin.core.chat.choicesAway
 import dev.hermeskotlin.core.connection.ConnectionState
+import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.inbox.InboxNotice
 import dev.hermeskotlin.core.inbox.InboxNotices
 import dev.hermeskotlin.core.phone.AgentCall
@@ -162,6 +165,9 @@ class ChatNotifications(
     /** Calls reserved by a watch while it gets permission and prepares its offer, owned by main. */
     private val watchClaims = mutableMapOf<String, WatchClaim>()
 
+    /** Whose chat a stored session is, when that's known: what tells about it opens it there. */
+    var originOf: (storedSessionId: String) -> ChatOrigin? = { null }
+
     /** A voice chat or a call is on: nothing rings over it. */
     var voiceOn: () -> Boolean = { false }
 
@@ -254,7 +260,11 @@ class ChatNotifications(
     private var liveUpdatePosted = false
     private var liveUpdateDismissed = false
 
-    internal fun postLiveUpdate(state: LiveUpdateState?, chat: String?, title: String?, approval: Boolean, bots: BotNotifier) {
+    /**
+     * [origin] is whose chat [chat] is. An older gateway says that only a moment after this is first posted, and till then
+     * it leads to Kyllene as it was left: the id alone may be another profile's chat too.
+     */
+    internal fun postLiveUpdate(state: LiveUpdateState?, chat: String?, title: String?, approval: Boolean, bots: BotNotifier, origin: ChatOrigin?) {
         if (liveUpdateDismissed) return
         val status = str(when {
             state == null -> R.string.notification_live_idle
@@ -262,7 +272,7 @@ class ChatNotifications(
             state.needsYou -> R.string.notification_live_waiting
             else -> R.string.notification_live_working
         })
-        val builder = base(CHANNEL_LIVE_UPDATE, chat, title)
+        val builder = base(CHANNEL_LIVE_UPDATE)
             .setContentTitle(str(R.string.app_name))
             .setContentText(title?.let { "$it · $status" } ?: status)
             .setOnlyAlertOnce(true)
@@ -274,7 +284,8 @@ class ChatNotifications(
                 putExtra(NotificationActionReceiver.EXTRA_LIVE_UPDATE, liveUpdateToken)
             })
         if (chat != null) {
-            val destination = bots.botWithChat(chat)?.let { openBot(it, chat) } ?: openApp(chat, title)
+            val destination = bots.botWithChat(chat)?.let { openBot(it, chat) }
+                ?: if (origin != null) openApp(chat, title, origin) else openApp(null, null)
             val actionLabel = str(if (state?.needsYou == true) R.string.notification_live_review else R.string.notification_live_open)
             builder.setContentIntent(destination)
                 .addAction(0, actionLabel, destination)
@@ -736,7 +747,7 @@ class ChatNotifications(
             .putExtra(EXTRA_ANSWERED_CALL, call.id)
             .apply {
                 if (call.storedSessionId != null) {
-                    putExtra(EXTRA_OPEN_SESSION, call.storedSessionId).putExtra(EXTRA_OPEN_TITLE, call.title)
+                    putChat(call.storedSessionId, call.title, originOf(call.storedSessionId))
                     addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
             }
@@ -1061,17 +1072,25 @@ class ChatNotifications(
         return canPost
     }
 
-    private fun openApp(storedSessionId: String?, title: String?): PendingIntent {
+    private fun openApp(storedSessionId: String?, title: String?, origin: ChatOrigin? = storedSessionId?.let(originOf)): PendingIntent {
         val intent = appIntent()
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         if (storedSessionId != null) {
-            intent.putExtra(EXTRA_OPEN_SESSION, storedSessionId).putExtra(EXTRA_OPEN_TITLE, title)
+            intent.putChat(storedSessionId, title, origin)
             // Delivered to the running activity (onNewIntent) rather than just bringing its task forward.
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        // One per chat: a shared request code would let the latest chat's extras overwrite the others'.
-        val requestCode = storedSessionId?.hashCode() ?: 0
+        // One per chat, and an id can be two profiles': a shared request code would let the latest chat's extras overwrite
+        // the others'.
+        val requestCode = (origin ?: storedSessionId)?.hashCode() ?: 0
         return PendingIntent.getActivity(context, requestCode, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** Names the chat to open; [originIn] reads whose it is. */
+    private fun Intent.putChat(storedSessionId: String, title: String?, origin: ChatOrigin?) {
+        putExtra(EXTRA_OPEN_SESSION, storedSessionId).putExtra(EXTRA_OPEN_TITLE, title)
+        if (origin == null) return
+        putExtra(EXTRA_OPEN_GATEWAY, origin.chat.gateway.value).putExtra(EXTRA_OPEN_PROFILE, origin.chat.profile).putExtra(EXTRA_OPEN_LAUNCH, origin.launch)
     }
 
     private fun action(name: String, key: String, mutable: Boolean = false, data: Uri? = null, extras: Intent.() -> Unit = {}): PendingIntent {
@@ -1111,6 +1130,19 @@ class ChatNotifications(
         /** On the launch intent of a notification about a chat: that chat's stored session id, and its title. */
         const val EXTRA_OPEN_SESSION = "open_session_id"
         const val EXTRA_OPEN_TITLE = "open_session_title"
+
+        /** With [EXTRA_OPEN_SESSION], when it's known whose chat that is ([ChatOrigin]): its gateway, its profile, whether that's the launch profile. */
+        private const val EXTRA_OPEN_GATEWAY = "open_session_gateway"
+        private const val EXTRA_OPEN_PROFILE = "open_session_profile"
+        private const val EXTRA_OPEN_LAUNCH = "open_session_launch"
+
+        /** Whose chat a notification's [intent] opens. Null when that wasn't known. */
+        fun originIn(intent: Intent): ChatOrigin? {
+            val id = intent.getStringExtra(EXTRA_OPEN_SESSION) ?: return null
+            val gateway = intent.getStringExtra(EXTRA_OPEN_GATEWAY)?.let(GatewayUrl::parseOrNull) ?: return null
+            val profile = intent.getStringExtra(EXTRA_OPEN_PROFILE)
+            return ChatOrigin(StoredChat(gateway, profile, id), launch = intent.getBooleanExtra(EXTRA_OPEN_LAUNCH, false))
+        }
 
         /** On the launch intent of a bot's notification or shortcut: the bot's profile. */
         const val EXTRA_OPEN_BOT = "open_bot"

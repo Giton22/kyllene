@@ -23,9 +23,15 @@ import dev.hermeskotlin.core.chat.AppLink
 import dev.hermeskotlin.core.chat.DraftStart
 import dev.hermeskotlin.core.chat.ChatHost
 import dev.hermeskotlin.core.chat.ChatLinks
+import dev.hermeskotlin.core.chat.ChatOrigin
+import dev.hermeskotlin.core.sessions.AllProfilesGateway
+import dev.hermeskotlin.core.sessions.AllProfilesPrefs
+import dev.hermeskotlin.core.sessions.ChatListPrefsStore
+import dev.hermeskotlin.core.sessions.KnownProfile
 import dev.hermeskotlin.core.sessions.SeenStore
 import dev.hermeskotlin.core.chat.LastChat
 import dev.hermeskotlin.core.chat.LastChatStore
+import dev.hermeskotlin.core.chat.StoredChat
 import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.AccessToken
 import dev.hermeskotlin.core.gateway.AccessTokens
@@ -62,6 +68,7 @@ import io.ktor.http.headersOf
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -79,6 +86,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -99,6 +107,7 @@ class AppViewModelTest {
     private var profileGate: CompletableDeferred<Unit>? = null
     private var lastChatGate: CompletableDeferred<Unit>? = null
     private var pushSeenGate: CompletableDeferred<Unit>? = null
+    private var listPrefsGate: CompletableDeferred<Unit>? = null
     private var gatewaysGate: CompletableDeferred<Unit>? = null
     private var forgetGatewayGate: CompletableDeferred<Unit>? = null
     private val disk = InMemoryKeyValueStore()
@@ -106,6 +115,7 @@ class AppViewModelTest {
         override suspend fun get(key: String): String? {
             if (key.startsWith("chat.last.v1.")) lastChatGate?.await()
             if (key.startsWith("chat.seen.v1.")) pushSeenGate?.await()
+            if (key == "chats.list.prefs.v1") listPrefsGate?.await()
             return disk.get(key)
         }
         override suspend fun put(key: String, value: String) {
@@ -194,10 +204,11 @@ class AppViewModelTest {
         chatHost = host
         callSettings = callStore ?: SettingsStore(store, backgroundScope)
         val push = PushSetup(PushApi(connection), NoPushKeys, connection, gateways, SettingsStore(store, backgroundScope), backgroundScope) { "Test" }
-        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs)
+        return AppViewModel(gateways, auth, connection, lastChats, host, ProfileStore(store), links, BotChats(if (botTransport == null) NoBotChats else dev.hermeskotlin.core.bots.BotsApi(connection)), push, access, callSettings, SessionsApi(client), BotsApi(connection), cache, seen, backups = backups, failover = failover, certs = certs, listPrefs = listPrefs)
     }
 
     private val seen = SeenStore(store) { 1_000.0 }
+    private val listPrefs = ChatListPrefsStore(store)
 
     @Test
     fun cancelledProfilePersistenceKeepsTheAuthoritativeNotificationOwner() = runTest {
@@ -231,6 +242,190 @@ class AppViewModelTest {
         assertTrue(chatHost.ownerVersion.value > version)
         assertSame(original, chatHost.session.value)
         assertEquals(version, original.ownerVersion)
+    }
+
+    @Test
+    fun aChatOfAnotherProfileOpensAtOnceAndItsProfileIsTheOneInUse() = runTest {
+        cookies.addCookie(Url(home.url), Cookie("session", "test"))
+        gateways.save(home)
+        val vm = viewModel()
+        vm.route.first { it is Route.Chat }
+        fun target() = assertIs<Route.Chat>(vm.route.value).target
+        val before = chatHost.ownerVersion.value
+
+        // Saving which profile is in use takes its time; the chat doesn't wait for it.
+        val gate = CompletableDeferred<Unit>()
+        profileGate = gate
+        vm.openOf(ChatTarget(home, "s9", "Theirs", profile = "work", readUpTo = 5.0))
+        assertEquals(Triple("s9", "work", 5.0), Triple(target().storedSessionId, target().profile, target().readUpTo))
+        assertEquals("work", vm.chatsProfile.value)
+        assertTrue(chatHost.ownerVersion.value > before)
+        gate.complete(Unit)
+        assertEquals("work", ProfileStore(store).get(home.gatewayUrl))
+
+        vm.newChat()
+        assertEquals("work", target().profile)
+
+        // The launch profile is the one in use by no name, also for a chat that goes by it.
+        vm.openOf(ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true))
+        assertEquals("default", target().profile)
+        assertNull(vm.chatsProfile.value)
+        // Another chat of the same profile leaves its context as it is.
+        val same = chatHost.ownerVersion.value
+        vm.openOf(ChatTarget(home, "s2", "Ours too", profile = "default", launchByName = true))
+        assertEquals("s2", target().storedSessionId)
+        assertEquals(same, chatHost.ownerVersion.value)
+    }
+
+    @Test
+    fun aChatThatGoesByTheLaunchProfilesNamePassesItOn() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        fun open() = vm.target().let { Triple(it.storedSessionId, it.profile, it.keptIn) }
+        val ours = ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true)
+
+        vm.openOf(ours)
+        assertEquals(Triple("s1", "default", null), open())
+        // To the chat that takes its place when it is deleted, and to a new one, also one that waits for the settings.
+        vm.openInPlace("s2", "Next")
+        assertEquals(Triple("s2", "default", null), open())
+        vm.newChat()
+        callSettings.settings.filterNotNull().first()
+        assertEquals(Triple(null, "default", null), open())
+        vm.openOf(ours)
+        vm.newChat()
+        assertEquals(Triple(null, "default", null), open())
+
+        // One from the list of one profile is whoever's the gateway runs as, as that list is.
+        vm.openSession("s3", "Listed")
+        assertEquals(Triple("s3", null, null), open())
+        vm.newChat()
+        assertEquals(Triple(null, null, null), open())
+
+        // A chat of another profile has its name already.
+        vm.openOf(ours)
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        assertEquals(Triple(null, "work", "work"), open())
+        vm.openInPlace("s9", "Theirs")
+        assertEquals(Triple("s9", "work", "work"), open())
+
+        // A bot's other chat leaves the profile in use alone, and what comes in its place is the bot's too.
+        vm.openBotSession(Bot(name = "sample_bot"), "b1", "Notes")
+        vm.openInPlace("b2", "Notes, continued", readUpTo = 5.0)
+        assertEquals(Triple("b2", "sample_bot", "sample_bot"), open())
+        assertEquals(5.0, vm.target().readUpTo)
+        // A new one as well, when it is deleted and none is listed to take its place.
+        vm.newInPlace()
+        assertEquals(Triple(null, "sample_bot", "sample_bot"), open())
+        assertEquals("work", vm.chatsProfile.value)
+        vm.openOf(ours)
+        vm.newInPlace()
+        assertEquals(Triple(null, "default", null), open())
+    }
+
+    @Test
+    fun eachNewChatOpenedInAProfileIsToldByWhatItOpensAs() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val theirs = ChatTarget(home, null, null, profile = "work")
+        val first = assertNotNull(vm.openOf(theirs))
+        assertEquals(first, vm.target())
+        assertEquals(vm.openOf(theirs), vm.target())
+        assertNotEquals(first, vm.target())
+        // One on a gateway that isn't the open one opens nothing.
+        val open = vm.target()
+        assertNull(vm.openOf(ChatTarget(work, null, null, profile = "work")))
+        assertEquals(open, vm.target())
+        // Nor does one that the open new chat was to go on as, when another is open by then.
+        val next = assertNotNull(vm.openOf(theirs, inPlaceOf = open))
+        assertNull(vm.openOf(theirs, inPlaceOf = open))
+        assertEquals(next, vm.target())
+    }
+
+    /** The sidebar was left on all profiles of [home], the launch one of which is "default"; or with [on] false, on one. */
+    private suspend fun listsAllProfiles(on: Boolean = true) = listPrefs.edit { saved ->
+        val left = AllProfilesGateway(on, listOf(KnownProfile("default"), KnownProfile("work")), launch = "default")
+        saved.copy(allProfiles = saved.allProfiles.copy(byGateway = mapOf(home.gatewayUrl.value to left)))
+    }
+
+    @Test
+    fun whereTheSidebarListsAllProfilesANewChatGoesByItsProfilesName() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        listsAllProfiles()
+        val vm = viewModel()
+        vm.awaitChat(home)
+        fun open() = vm.target().let { Triple(it.storedSessionId, it.profile, it.keptIn) }
+        val ours = Triple(null, "default", null)
+        // The one the app starts with, and whichever way another is made: from the chat's own button, a share, an Inbox report.
+        assertEquals(ours, open())
+        callSettings.settings.filterNotNull().first()
+        vm.openSession("s1", "Listed")
+        vm.newChat()
+        assertEquals(ours, open())
+        vm.newChat(ComposeDraft(text = "shared"))
+        assertEquals(ours to "shared", open() to vm.target().draft?.text)
+        vm.openSession("s1", "Listed")
+        vm.newInPlace()
+        assertEquals(ours, open())
+        assertTrue(vm.openReportChat(ReportChat(home.gatewayUrl.value, "default", "Report", draft = ComposeDraft(text = "report")), launch = "default"))
+        assertEquals(ours to "report", open() to vm.target().draft?.text)
+        assertTrue(vm.openReportChat(ReportChat(home.gatewayUrl.value, "work", "Report", draft = ComposeDraft(text = "report")), launch = "default"))
+        assertEquals(Triple(null, "work", "work"), open())
+
+        // One of another profile has its name already, and with one profile in the sidebar the launch one goes by none.
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        vm.newChat()
+        assertEquals(Triple(null, "work", "work"), open())
+        listsAllProfiles(on = false)
+        vm.switchProfile(null, fresh = true)
+        vm.newChat()
+        assertEquals(Triple(null, null, null), open())
+    }
+
+    @Test
+    fun anEmptyNewChatTakesTheNameOnceTheSidebarListsAllProfiles() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        callSettings.settings.filterNotNull().first()
+        vm.newChat()
+        val before = vm.target()
+        assertNull(before.profile)
+
+        // Not one that something was picked for, which would be lost.
+        val picked = chatHost.open(home.gatewayUrl, null, null)
+        picked.setModel("sample-model", "sample-provider")
+        vm.nameNewChat("default")
+        assertEquals(before, vm.target())
+
+        chatHost.open(home.gatewayUrl, null, null)
+        vm.nameNewChat("default")
+        assertEquals(before.copy(profile = "default", launchByName = true), vm.target())
+
+        // A stored chat stays the one it is, and so does a new one of another profile.
+        vm.openSession("s1", "Listed")
+        vm.nameNewChat("default")
+        assertNull(vm.target().profile)
+        vm.openOf(ChatTarget(home, null, null, profile = "work"))
+        vm.nameNewChat("default")
+        assertEquals("work", vm.target().profile)
+    }
+
+    @Test
+    fun aChatThatWentByTheLaunchProfilesNameIsReopenedByItOnTheNextLaunch() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s1", "Ours", launch = "default"))
+        val vm = viewModel()
+        vm.awaitChat(home)
+        assertEquals(ChatTarget(home, "s1", "Ours", profile = "default", launchByName = true), vm.target())
+        assertNull(vm.chatsProfile.value)
     }
 
     @Test
@@ -413,13 +608,19 @@ class AppViewModelTest {
         assertEquals(DraftStart.Dictation, dictation.start)
     }
 
-    private class BotTransport(val gate: CompletableDeferred<Unit>? = null) : dev.hermeskotlin.core.rpc.RpcTransport {
+    /** Answers for the bots, or as a gateway that runs as the profile [runsAs] for a chat that is opened on it. */
+    private class BotTransport(val gate: CompletableDeferred<Unit>? = null, val runsAs: String? = null) : dev.hermeskotlin.core.rpc.RpcTransport {
         private val frames = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         override val incoming = kotlinx.coroutines.flow.flow { for (frame in frames) emit(frame) }
         var lookups = 0
         suspend fun ready() = frames.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"heartbeat":true}}}""")
         override suspend fun send(text: String) {
             val request = dev.hermeskotlin.core.network.HermesJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+            if (runsAs != null) {
+                val opened = if (request["method"].toString() == "\"session.resume\"") """"session_id":"rt","running":false,"info":{"profile_name":"$runsAs"}""" else ""
+                frames.send("""{"jsonrpc":"2.0","id":${request["id"]},"result":{$opened}}""")
+                return
+            }
             check(request["method"].toString() == "\"profiles.list\"")
             lookups++
             gate?.await()
@@ -967,6 +1168,52 @@ class AppViewModelTest {
     }
 
     @Test
+    fun signingOutForgetsWhichProfilesThatGatewayHad() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val other = SavedGateway("https://other.example.ts.net")
+        val here = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("secret")), launch = "default")
+        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.gatewayUrl.value to here, other.gatewayUrl.value to here))) }
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val session = lastConnection.session.value
+
+        vm.signOut()
+        vm.awaitSignIn(home)
+
+        assertEquals(mapOf(home.gatewayUrl.value to AllProfilesGateway(on = true), other.gatewayUrl.value to here), listPrefs.read().allProfiles.byGateway)
+        assertEquals(session + 1, lastConnection.session.value)
+    }
+
+    @Test
+    fun howTheChatsAreListedIsKnownBeforeTheFirstScreenShows() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val gate = CompletableDeferred<Unit>()
+        listPrefsGate = gate
+        val vm = viewModel()
+        assertEquals(Route.Loading, vm.route.value)
+
+        gate.complete(Unit)
+        vm.awaitChat(home)
+    }
+
+    @Test
+    fun signingInOverAnOpenGatewayStartsANewSession() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        val vm = viewModel()
+        vm.awaitChat(home)
+        val session = lastConnection.session.value
+        // Added again by its address, by somebody else perhaps.
+        vm.addGateway()
+        vm.route.first { it is Route.Connect }
+        vm.onSignedIn(home)
+        vm.awaitChat(home)
+        assertEquals(session + 1, lastConnection.session.value)
+    }
+
+    @Test
     fun aCurrentPushLinkOpensOnlyItsNamedBotSession() = runTest {
         gateways.save(home)
         signedIn(home)
@@ -1041,6 +1288,134 @@ class AppViewModelTest {
         val chat = app.route.first { it is Route.Chat && it.target.storedSessionId == "s7" } as Route.Chat
 
         assertEquals(1_000.0, chat.target.readUpTo)
+    }
+
+    /** Opens the chat [id] as its notification does, [origin] being whose it says that is. */
+    private suspend fun AppViewModel.tapped(id: String, origin: ChatOrigin?): ChatTarget {
+        links.open(id, "Report", origin)
+        links.pending.first { it == null }
+        return route.first { it is Route.Chat && it.target.storedSessionId == id && it.target.readUpTo != null }.let { (it as Route.Chat).target }
+    }
+
+    private fun SavedGateway.chatOf(profile: String?, id: String, launch: Boolean = false) = ChatOrigin(StoredChat(gatewayUrl, profile, id), launch)
+
+    @Test
+    fun aNotificationsChatOpensInItsProfileAndTheListOfOneProfileStays() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s9", "Report"))
+        ProfileStore(store).set(home.gatewayUrl, "research")
+        lastChats.set(home.gatewayUrl, LastChat("s9", "Report"), "research")
+        val app = viewModel()
+        app.awaitChat(home)
+        seen.markSeen(home.gatewayUrl, SessionSummary("s9", lastActive = 1_200.0), "work")
+
+        // A chat of the same id is open: a profile imported from another's export has its ids.
+        assertEquals(ChatTarget(home, "s9", "Report", profile = "work", readUpTo = 1_200.0), app.tapped("s9", home.chatOf("work", "s9")))
+        // Nor is that one the launch profile's of this id, told of before its name was known.
+        assertNull(app.tapped("s9", home.chatOf(null, "s9", launch = true)).profile)
+        // The launch profile's goes by its name, whoever the gateway runs as by now, and what is kept of it by none.
+        assertEquals("default" to null, app.tapped("s8", home.chatOf("default", "s8", launch = true)).let { it.profile to it.keptIn })
+        // Where its name isn't known, it's whoever the gateway runs as.
+        assertNull(app.tapped("s7", home.chatOf(null, "s7", launch = true)).profile)
+
+        // The sidebar still lists the profile it did, which is where a new chat goes and one that nothing is known of.
+        assertEquals("research", app.chatsProfile.value)
+        assertEquals("research", ProfileStore(store).get(home.gatewayUrl))
+        assertEquals("research", app.tapped("s6", null).profile)
+        app.newChat()
+        assertEquals("research", app.target().profile)
+    }
+
+    /** The launch profile's chat s9 on screen, opened by no name on a gateway that runs as the profile [name]. */
+    private suspend fun TestScope.leftOpenOnAGatewayRunningAs(name: String): AppViewModel {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s9", "Report"))
+        botTransport = BotTransport(runsAs = name).also { it.ready() }
+        val app = viewModel()
+        assertNull(app.awaitChat(home).target.profile)
+        chatHost.open(home.gatewayUrl, "s9", "Report").state.first { it.runtimeSessionId != null }
+        return app
+    }
+
+    @Test
+    fun theChatLeftOpenByNoNameIsTheOneItsNotificationNames() = runTest {
+        val app = leftOpenOnAGatewayRunningAs("default")
+        assertNull(app.tapped("s9", home.chatOf("default", "s9", launch = true)).profile)
+    }
+
+    @Test
+    fun theChatLeftOpenByNoNameIsNobodysWhileTheGatewayIsOutOfReach() = runTest {
+        val app = leftOpenOnAGatewayRunningAs("default")
+        // It may be on its way back as another profile, and the open chat would go on as that one's.
+        lastConnection.stop()
+        assertEquals("default" to null, app.tapped("s9", home.chatOf("default", "s9", launch = true)).let { it.profile to it.keptIn })
+    }
+
+    @Test
+    fun theChatLeftOpenIsNotTheNotificationsOnceTheGatewayRunsAsAnotherProfile() = runTest {
+        val app = leftOpenOnAGatewayRunningAs("research")
+        assertEquals("default" to null, app.tapped("s9", home.chatOf("default", "s9", launch = true)).let { it.profile to it.keptIn })
+    }
+
+    @Test
+    fun aNotificationsChatOpensAsInTheListOfAllProfiles() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        // The gateway runs as another profile than it did when this device first kept anything of it.
+        listPrefs.edit {
+            it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(home.url to AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("work")), launch = "default"))))
+        }
+        val app = viewModel()
+        app.awaitChat(home)
+        assertEquals("work" to "work", app.tapped("s1", home.chatOf("work", "s1", launch = true)).let { it.profile to it.keptIn })
+        // The next new chat is there too, as after opening it in the list.
+        assertEquals("work", app.chatsProfile.value)
+        assertEquals("default" to null, app.tapped("s1", home.chatOf("default", "s1")).let { it.profile to it.keptIn })
+        assertNull(app.chatsProfile.value)
+
+        // The one left open stays as it was opened.
+        val open = app.target()
+        assertEquals(open, app.tapped("s1", home.chatOf("default", "s1", launch = true)))
+    }
+
+    @Test
+    fun aNotificationOfAnotherGatewayOpensNothingHere() = runTest {
+        gateways.save(home)
+        gateways.save(work)
+        gateways.select(home.url)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s9", "Report"))
+        val app = viewModel()
+        app.awaitChat(home)
+        // Its chat's id may be another chat's here.
+        links.open("s6", "Report", work.chatOf("ops", "s6"))
+        links.pending.first { it == null }
+        assertEquals("s9", app.target().storedSessionId)
+        // Another address of the same machine has the same chats.
+        gateways.setGroup(home.url, work.url)
+        assertEquals("ops" to home.url, app.tapped("s6", work.chatOf("ops", "s6")).let { it.profile to it.gateway.url })
+    }
+
+    @Test
+    fun aNotificationsChatDoesntOpenOverTheSignInThatRanOutMeanwhile() = runTest {
+        gateways.save(home)
+        signedIn(home)
+        lastChats.set(home.gatewayUrl, LastChat("s9", "Report"))
+        // The open one again, and another, of a profile whose read marks aren't at hand yet either.
+        for (chat in listOf(home.chatOf(null, "s9", launch = true), home.chatOf("work", "s8"))) {
+            val app = viewModel()
+            app.awaitChat(home)
+            val gate = CompletableDeferred<Unit>()
+            pushSeenGate = gate
+            links.open(chat.chat.id, "Report", chat)
+            links.pending.first { it == null }
+            app.onSessionExpired()
+            gate.complete(Unit)
+            assertIs<Route.SignIn>(app.route.value)
+            signedIn(home)
+        }
     }
 
     @Test
@@ -1635,11 +2010,15 @@ class AppViewModelTest {
         vm.awaitChat(tailnet)
         // A bot's other chat, opened from the list while it shows Work.
         vm.openBotSession(Bot(name = "sample_bot"), "b1", "Notes")
+        val all = AllProfilesGateway(on = true, profiles = listOf(KnownProfile("default"), KnownProfile("work")))
+        listPrefs.edit { it.copy(allProfiles = AllProfilesPrefs(byGateway = mapOf(tailnet.gatewayUrl.value to all))) }
 
         val moved = vm.awaitChat(wifi).target
 
         assertEquals("b1" to "sample_bot", moved.storedSessionId to moved.profile)
         assertEquals("work", vm.chatsProfile.value)
+        // On all profiles there if it was here.
+        assertEquals(all, listPrefs.read().allProfiles.byGateway[wifi.gatewayUrl.value])
     }
 
     @Test

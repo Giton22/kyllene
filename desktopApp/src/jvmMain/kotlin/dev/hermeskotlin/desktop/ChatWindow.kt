@@ -165,14 +165,14 @@ fun ChatWindow(
                 // another. A chat begun here is held too, once the gateway has stored it.
                 val chatState = chat.state.collectAsState().value
                 LaunchedEffect(chatState.title) { liveTitle = chatState.title?.takeIf { it.isNotBlank() } }
-                val storedId = chatState.storedSessionId ?: shown.storedSessionId
+                val stored = shown.copy(storedSessionId = chatState.storedSessionId ?: shown.storedSessionId).storedChat
                 // Renamed in the main window's list: the chat and this window's title follow.
-                LaunchedEffect(storedId) {
-                    mainHost.retitled.collect { (id, newTitle) -> if (id == storedId) chat.showTitle(newTitle) }
+                LaunchedEffect(stored) {
+                    mainHost.retitled.collect { if (stored?.isSame(it.chat, it.launch) == true) chat.showTitle(it.title) }
                 }
-                DisposableEffect(storedId) {
-                    storedId?.let(mainHost::holdSideChat)
-                    onDispose { storedId?.let(mainHost::releaseSideChat) }
+                DisposableEffect(stored) {
+                    stored?.let(mainHost::windowOpened)
+                    onDispose { stored?.let(mainHost::windowClosed) }
                 }
                 val dark = Theme[colors][background].luminance() < 0.5f
                 LaunchedEffect(dark) { titleBar?.dark(dark) }
@@ -189,9 +189,9 @@ fun ChatWindow(
                                 ChatScreen(
                                     target = shown,
                                     onOpenSidebar = onShowMain,
-                                    onNewChat = { onShown(ChatTarget(shown.gateway, null, null, nonce = System.nanoTime(), profile = shown.profile)) },
+                                    onNewChat = { onShown(shown.beside(null, null, nonce = System.nanoTime())) },
                                     onOpenMenu = null,
-                                    onOpenChat = { id, title -> onShown(ChatTarget(shown.gateway, id, title, profile = shown.profile)) },
+                                    onOpenChat = { id, title -> onShown(shown.beside(id, title)) },
                                     onSwitchProfile = {},
                                     viewModel = chat,
                                 )

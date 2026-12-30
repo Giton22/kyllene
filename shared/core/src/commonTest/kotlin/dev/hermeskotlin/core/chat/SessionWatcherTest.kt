@@ -9,8 +9,11 @@ import dev.hermeskotlin.core.rpc.event
 import dev.hermeskotlin.core.rpc.isCall
 import dev.hermeskotlin.core.rpc.json
 import dev.hermeskotlin.core.sessions.ActiveSessions
+import dev.hermeskotlin.core.sessions.LiveSession
+import dev.hermeskotlin.core.sessions.LiveStatus
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +56,9 @@ class SessionWatcherTest {
     private var activateRunning = true
     private var activateDelayMs = 0L
 
+    /** The profile that an attach's reply says the chat is of; null when it doesn't. */
+    private var activateProfile: String? = null
+
     private lateinit var gateway: FakeGateway
 
     private val sockets get() = gateway.sockets
@@ -64,7 +70,11 @@ class SessionWatcherTest {
      * A gateway on its session [authority] has no `session.activate` (-32601, as gateway/session_controls.py answers
      * it); its attach is a `session.resume` without the messages, whose reply also carries the replay fields.
      */
-    private suspend fun TestScope.setup(maxWatched: Int = 10, authority: Boolean = false): Setup {
+    private suspend fun TestScope.setup(
+        maxWatched: Int = 10,
+        authority: Boolean = false,
+        launchProfile: suspend (GatewayUrl) -> String? = { "default" },
+    ): Setup {
         val scope = backgroundScope
         gateway = FakeGateway(scope).apply {
             ready = { if (authority) AUTHORITY_READY else FakeGateway.QUIET_READY }
@@ -83,6 +93,7 @@ class SessionWatcherTest {
                     // The watcher attaches a listed runtime id; an open chat resumes its stored id.
                     call.method == attach && (!authority || sid.startsWith("rt-")) -> {
                         val result = """{"session_id":"$sid","running":$activateRunning,"open_requests":$openRequests""" +
+                            activateProfile?.let { ""","info":{"profile_name":"$it"}""" }.orEmpty() +
                             if (authority) ""","subscription_id":"sub-$sid","replay_epoch":"watcher-epoch","last_sequence":99,"inflight":{"assistant":"Half a reply from elsewhere"}}""" else "}"
                         if (activateDelayMs == 0L) result
                         else null.also { scope.launch { delay(activateDelayMs); call.socket.push(call.reply(result)) } }
@@ -100,7 +111,7 @@ class SessionWatcherTest {
         val active = ActiveSessions(connection, scope, clock = clock)
         val tracker = AttentionTracker(connection, host, active, scope, clock)
         // Following, as out of sight with notifications on.
-        val watcher = SessionWatcher(connection, host, active, tracker, scope, maxWatched, clock).also { it.follow(true) }
+        val watcher = SessionWatcher(connection, host, active, tracker, scope, maxWatched, clock, launchProfile).also { it.follow(true) }
         return Setup(connection, host, tracker, watcher)
     }
 
@@ -355,6 +366,20 @@ class SessionWatcherTest {
     }
 
     @Test
+    fun whoseAChatIsStaysKnownWhileANewSocketAttachesToIt() = runTest {
+        live.value = listOf(Row("a", "working"))
+        activateProfile = "work"
+        val setup = setup()
+        setup.watcher.chats.first { "a" in it }
+        runCurrent()
+        activateDelayMs = 60_000
+        reconnect(setup)
+        // What it asks meanwhile is told at once.
+        assertEquals(1, sockets.last().sent.value.count { it.isCall("session.activate") })
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "a")), setup.watcher.origin("a"))
+    }
+
+    @Test
     fun aRequestAnsweredWhileTheSocketWasDownLeavesWithTheNewAttach() = runTest {
         openRequests = """[{"id":"srq-1","method":"approval","params":{"session_id":"rt-a","command":"ls","choices":["once","deny"]}}]"""
         live.value = listOf(Row("a", "waiting"))
@@ -394,6 +419,7 @@ class SessionWatcherTest {
     @Test
     fun aChatWhoseStoredIdChangesKeepsItsOneAttach() = runTest {
         live.value = listOf(Row("a", "working"))
+        activateProfile = "work"
         val watcher = setup().watcher
         watcher.chats.first { "a" in it }
         // Compressing a chat goes on in a new stored session, on the same runtime.
@@ -401,6 +427,7 @@ class SessionWatcherTest {
         advanceTimeBy(10_001)
         runCurrent()
         assertEquals(setOf("a2"), watcher.chats.value.keys)
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "a2")), watcher.origin("a2"))
         assertEquals(1, sentMethods("session.activate").size)
 
         sockets.last().push(approval("srq-1", "rt-a"))
@@ -510,6 +537,52 @@ class SessionWatcherTest {
         assertTrue(more.isEmpty())
     }
 
+    @Test
+    fun whoseAWatchedChatIsIsKnownAsSoonAsItsRequestsAre() = runTest {
+        openRequests = """[{"id":"srq-old","method":"approval","params":{"session_id":"rt-a","command":"ls","choices":["once","deny"]}}]"""
+        activateProfile = "work"
+        live.value = listOf(Row("a", "waiting"))
+        val said = CompletableDeferred<String>()
+        val setup = setup(launchProfile = { said.await() })
+        val watcher = setup.watcher
+        suspend fun origin(id: String): ChatOrigin? {
+            watcher.chats.first { it[id]?.requests?.isNotEmpty() == true }
+            return watcher.origin(id)
+        }
+        // Its requests don't wait for the gateway to say what it runs as.
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "a")), origin("a"))
+
+        // The launch profile's chat keeps its name: the gateway may run as another one by the time it's opened.
+        said.complete("default")
+        activateProfile = "default"
+        live.value = listOf(Row("a", "waiting"), Row("b", "waiting"))
+        advanceTimeBy(10_001)
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "default", "b"), launch = true), origin("b"))
+
+        // The open chat is whose it was opened as, also when it shares its id with a watched one.
+        setup.host.open(FakeGateway.URL, "a", null, profile = "home")
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "home", "a")), watcher.origin("a"))
+        setup.host.open(FakeGateway.URL, "a", null, profile = "default", keptIn = null)
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "default", "a"), launch = true), watcher.origin("a"))
+        assertNull(watcher.origin("c"))
+    }
+
+    @Test
+    fun aLiveChatThatIsntAttachedYetIsWhoseTheListSays() = runTest {
+        live.value = listOf(Row("a", "working"))
+        activateProfile = "work"
+        val watcher = setup().watcher
+        watcher.chats.first { "a" in it }
+        runCurrent()
+        fun row(profile: String? = null, owner: String? = null, runtime: String = "rt-a") = LiveSession(runtime, LiveStatus.Working, profile = profile, owner = owner)
+        // An older gateway's list says it only when it was asked.
+        assertNull(watcher.origin("b", row(runtime = "rt-b")))
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "home", "b")), watcher.origin("b", row(owner = "home", runtime = "rt-b")))
+        // Another profile's chat of the same id isn't the one that is attached.
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "home", "a")), watcher.origin("a", row(owner = "home", runtime = "rt-twin")))
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "a")), watcher.origin("a", row()))
+    }
+
     // --- A gateway whose /api/ws runs on its session authority ---
 
     @Test
@@ -518,10 +591,47 @@ class SessionWatcherTest {
         val watcher = setup(authority = true).watcher
         assertEquals(setOf("a"), watcher.chats.first { it.isNotEmpty() }.keys)
         assertTrue(watcher.findForCall(FakeGateway.URL, "rt-a")?.launchScope == true)
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, null, "a"), launch = true), watcher.origin("a"))
         val resume = sentMethods("session.resume").single()["params"]!!.jsonObject
         assertEquals("rt-a", resume["session_id"]?.jsonPrimitive?.contentOrNull)
         assertEquals("true", resume["omit_messages"]?.jsonPrimitive?.contentOrNull)
         assertTrue(sentMethods("session.activate").isEmpty())
+    }
+
+    @Test
+    fun onTheSessionAuthorityWhoseALiveChatIsIsKnownBeforeItIsAttached() = runTest {
+        live.value = listOf(Row("a", "working"))
+        activateProfile = "default"
+        val watcher = setup(authority = true, launchProfile = { error("its list says which are the launch profile's") }).watcher
+        fun row(profile: String?) = LiveSession("rt-a", LiveStatus.Working, profile = profile)
+        val before = ChatOrigin(StoredChat(FakeGateway.URL, null, "z"), launch = true)
+        watcher.chats.first { "a" in it }
+        assertEquals(before, watcher.origin("z", row(null)))
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "z")), watcher.origin("z", row("work")))
+        // Attached, it has said its name. Another profile's chat of the same id, runtime id and all, isn't that one.
+        runCurrent()
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "default", "a"), launch = true), watcher.origin("a", row(null)))
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "a")), watcher.origin("a", row("work")))
+    }
+
+    @Test
+    fun onTheSessionAuthorityANewConnectionSaysAgainWhichProfilesChatItIs() = runTest {
+        live.value = listOf(Row("a", "working"))
+        activateProfile = "default"
+        val setup = setup(authority = true)
+        setup.watcher.chats.first { "a" in it }
+        runCurrent()
+        fun told(profile: String?) = ChatOrigin(StoredChat(FakeGateway.URL, profile, "a"), launch = true)
+        val row = LiveSession("rt-a", LiveStatus.Working)
+        assertEquals(told("default"), setup.watcher.origin("a", row))
+        // Started again as another profile, which has a chat of this id, runtime id and all.
+        activateProfile = "research"
+        activateDelayMs = 5_000
+        reconnect(setup)
+        assertEquals(told(null), setup.watcher.origin("a", row))
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(told("research"), setup.watcher.origin("a", row))
     }
 
     @Test
@@ -611,6 +721,7 @@ class SessionWatcherTest {
         val callChat = watcher.findForCall(FakeGateway.URL, "rt-w")
         assertEquals("w", callChat?.storedId)
         assertEquals("work", callChat?.profile)
+        assertEquals(ChatOrigin(StoredChat(FakeGateway.URL, "work", "w")), watcher.origin("w"))
         assertNull(watcher.findForCall(GatewayUrl.parse("https://other.test"), "rt-w"))
     }
 

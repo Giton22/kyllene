@@ -185,7 +185,7 @@ class HeraldActivity : FragmentActivity() {
             inbox != null -> inboxLinks.open(inbox)
             room != null -> roomLinks.open(room, title)
             bot != null -> links.openBot(bot, title, sessionId)
-            sessionId != null -> links.open(sessionId, title)
+            sessionId != null -> links.open(sessionId, title, ChatNotifications.originIn(intent))
             link != null -> links.follow(link)
             else -> return
         }

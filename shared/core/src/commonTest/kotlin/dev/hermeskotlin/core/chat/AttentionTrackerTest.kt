@@ -9,12 +9,15 @@ import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.sessions.SessionsApi
 import dev.hermeskotlin.core.storage.InMemoryKeyValueStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -96,6 +99,31 @@ class AttentionTrackerTest {
 
         transport.push(event("message.start", "rt1"))
         tracker.running.first { it["stored-1"] == true }
+    }
+
+    @Test
+    fun aCopiedProfilesChatRunsAndWaitsInItsOwnProfileOnly() = runTest {
+        val (_, tracker, _) = setup(backgroundScope)
+        val asks = InputRequest.parse("srq-1", "approval", Json.parseToJsonElement("""{"command":"make","choices":["once","deny"]}""").jsonObject)!!
+        tracker.watched("theirs", "same", running = true, openRequests = listOf(asks), profile = "research")
+        tracker.watched("ours", "same", running = false, openRequests = emptyList(), profile = null)
+        val launch = MutableStateFlow("default")
+
+        assertEquals(ProfileAttention(mapOf("same" to true), mapOf("same" to Waiting.Approval)), tracker.of("research", launch).first())
+        assertEquals(ProfileAttention(mapOf("same" to false)), tracker.of("default", launch).first())
+        // The launch profile's sessions come with no name, whichever that is.
+        launch.value = "lab"
+        assertEquals(ProfileAttention(mapOf("same" to false)), tracker.of("lab", launch).first())
+        assertEquals(ProfileAttention(), tracker.of("default", launch).first())
+    }
+
+    @Test
+    fun aSessionNobodySaysTheProfileOfCountsForEach() = runTest {
+        val (_, tracker, _) = setup(backgroundScope)
+        tracker.watched("somebodys", "same", running = true, openRequests = emptyList(), profileKnown = false)
+        val launch = MutableStateFlow("default")
+        assertEquals(mapOf("same" to true), tracker.of("default", launch).first().running)
+        assertEquals(mapOf("same" to true), tracker.of("research", launch).first().running)
     }
 
     @Test

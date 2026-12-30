@@ -144,7 +144,7 @@ val coreModule = module {
     single { BotReplyThreadJournal(get()) }
     single { ChatHost(get(), get(), get(), get(), get(), get(), active = get(), replyThreadJournal = get()) }
     single(createdAtStart = true) { AttentionTracker(get(), get(), get(), get()) }
-    single(createdAtStart = true) { SessionWatcher(get(), get(), get(), get(), get()) }
+    single(createdAtStart = true) { SessionWatcher(get(), get(), get(), get(), get(), launchProfile = get<ProfilesApi>()::launchProfile) }
     single { SeenStore(get()) { getTimeMillis() / 1000.0 } }
     single { ChatListPrefsStore(get()) }
     single { ChatLinks() }

@@ -10,6 +10,7 @@ import dev.hermeskotlin.core.cache.OfflineCache
 import dev.hermeskotlin.core.chat.AttentionTracker
 import dev.hermeskotlin.core.chat.DraftStore
 import dev.hermeskotlin.core.chat.LastChatStore
+import dev.hermeskotlin.core.chat.ProfileAttention
 import dev.hermeskotlin.core.chat.Waiting
 import dev.hermeskotlin.core.sessions.SeenChats
 import dev.hermeskotlin.core.sessions.SeenStore
@@ -28,6 +29,7 @@ import dev.hermeskotlin.core.projects.Project
 import dev.hermeskotlin.core.projects.ProjectsApi
 import dev.hermeskotlin.core.rpc.RpcException
 import dev.hermeskotlin.core.sessions.SessionListFilter
+import dev.hermeskotlin.core.sessions.SessionPage
 import dev.hermeskotlin.core.sessions.CRON_SOURCE
 import dev.hermeskotlin.core.sessions.ChatListGatewayFilter
 import dev.hermeskotlin.core.sessions.ChatListPrefsStore
@@ -44,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +68,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import dev.hermeskotlin.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -114,6 +120,17 @@ data class SessionsUiState(
     val hideScheduled: Boolean = false,
     /** The pinned chats sit first; off, they stay where the order puts them. */
     val pinsFirst: Boolean = true,
+    /**
+     * How far back the pages read so far go, by activity (epoch seconds): an older page may hold more below it. Null
+     * when there is no older page, or none was read yet.
+     */
+    val reachesBackTo: Double? = null,
+    /** How many rows the gateway has below the pages read so far. */
+    val rowsBelow: Int = 0,
+    /** The rows saved on this device were looked for. If any were found they are [sessions], until the gateway has [answered]. */
+    val restored: Boolean = false,
+    /** The gateway has answered with the rows; until then they are a saved copy, if there is one. */
+    val answered: Boolean = false,
 ) {
     /** The recent list as it shows: [project]'s chats, or every loaded chat. */
     val listed: List<SessionSummary> get() = if (project != null) projectSessions.orEmpty() else sessions
@@ -194,6 +211,31 @@ internal fun chatsBeingRead(openSessionId: String?, windowed: Set<String>): Set<
 /** The gateway and profile a list is of; null [profile] is the gateway's launch profile. */
 data class ListBinding(val gateway: SavedGateway, val profile: String?)
 
+/**
+ * Makes a [SessionsViewModel] one part of the list of all profiles ([AllChatsViewModel]): one profile's chats, or one
+ * kind of its runs. It reads, pages and changes its rows as the sidebar's own list does. The account, the profiles and
+ * the threads are the sidebar's, so a part leaves them alone, and it is told when to read its rows again.
+ */
+class ListPart(
+    /** What the part lists; it never changes. */
+    val filter: SessionListFilter,
+    /**
+     * The gateway's launch profile by name, once known. A part is of a profile by its name and asks the gateway by it,
+     * whoever the gateway runs as. Only what this device keeps of the launch profile's chats (drafts, how far they were
+     * read, transcripts) goes by no name, as it does where those are opened as nobody's in particular.
+     */
+    val launch: StateFlow<String?>,
+    /** The search box, shared by the parts that answer it. */
+    val query: TextFieldState,
+    /** The gateway's rows may have changed. */
+    val changes: Flow<Unit>,
+    /** The parts' reads take turns, so a chat being opened doesn't wait for a connection behind all of them. */
+    val turns: Semaphore,
+)
+
+/** Runs [block] when it's its turn; at once without turns to wait for. */
+internal suspend fun <T> Semaphore?.inTurn(block: suspend () -> T): T = if (this == null) block() else withPermit { block() }
+
 /** A read of the list from the gateway, or the list no longer standing for the gateway's chats. */
 sealed interface ListRead {
     /** Asked of [gateway] for [profile]'s chats in [filter]. */
@@ -201,6 +243,9 @@ sealed interface ListRead {
 
     /** The read of [filter] came back with the rows. */
     data class Done(val filter: SessionListFilter) : ListRead
+
+    /** The read of [filter] came to nothing, so the rows are the ones there were. */
+    data class Failed(val filter: SessionListFilter) : ListRead
 
     /** The link went: events may be missed meanwhile, so the list must be read again before it counts. */
     data object Stale : ListRead
@@ -230,6 +275,8 @@ class SessionsViewModel(
     private val files: MediaApi? = null,
     /** Saves the filters and order for the next launch, and reads them back. */
     private val listPrefs: ChatListPrefsStore? = null,
+    /** Set on a part of the list of all profiles; null on the sidebar's own list. */
+    private val part: ListPart? = null,
 ) : ViewModel() {
 
     /** Stamps an archive's undo offer, so it runs out on time even if the screen goes and comes back. */
@@ -248,16 +295,25 @@ class SessionsViewModel(
     private val _attentionFilter = MutableStateFlow(AttentionFilter.All)
     val attentionFilter: StateFlow<AttentionFilter> = _attentionFilter.asStateFlow()
 
+    /** [bound], with the profile as this device's own stores name it ([onDevice]). */
+    private val boundOnDevice: Flow<Pair<GatewayUrl, String?>?> =
+        if (part == null) bound else combine(bound, part.launch) { scope, launch -> scope?.copy(second = scope.second.takeIf { it != launch }) }
+
+    /** How this device's own stores name [profile]: the launch profile, which a part calls by its name, is null there. */
+    private fun onDevice(profile: String?): String? = profile.takeIf { part == null || it != part.launch.value }
+
     /** What the user has read of the listed chats; null until bound. */
-    internal val seen: StateFlow<SeenChats?> = bound
+    internal val seen: StateFlow<SeenChats?> = boundOnDevice
         .flatMapLatest { scope -> scope?.let { (url, profile) -> seenStore.seen(url, profile) } ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** How far [session] had been read before it is opened, when it has new messages since. */
-    fun readUpTo(session: SessionSummary): Double? = seen.value?.readUpTo(session)
+    fun readUpTo(session: SessionSummary): Double? = if (listsRuns) null else seen.value?.readUpTo(session)
 
-    private val waiting = attention.waiting
-    private val running = attention.running
+    /** The chats with a turn running and those waiting on the user. A part's are its own profile's, whatever else has their ids. */
+    private val attended: Flow<ProfileAttention> =
+        if (part == null) combine(attention.running, attention.waiting, ::ProfileAttention)
+        else bound.flatMapLatest { scope -> scope?.second?.let { attention.of(it, part.launch) } ?: flowOf(ProfileAttention()) }
     private val requestsByChat = attention.requestsByChat
 
     fun setAttentionFilter(filter: AttentionFilter) {
@@ -337,26 +393,41 @@ class SessionsViewModel(
     private var profilesJob: Job? = null
     private var profilesFor: GatewayUrl? = null
 
-    private val _state = MutableStateFlow(SessionsUiState())
+    /** The list to start on: a part's own, else the recent chats. */
+    private val firstFilter = part?.filter ?: SessionListFilter.Recent
+
+    private val _state = MutableStateFlow(SessionsUiState(filter = firstFilter))
     val state: StateFlow<SessionsUiState> = _state.asStateFlow()
 
-    private val unreadChats = UnreadChats(api)
-    internal fun checkedChats(rows: Flow<List<SessionSummary>>) = unreadChats.watch(rows, seen, bound, listReads)
+    private val unreadChats = UnreadChats(api, part?.turns)
+
+    /** A part that lists runs. They aren't replies to the user, so none of them counts as unread. */
+    private val listsRuns = part != null && part.filter != SessionListFilter.Chats
+
+    internal fun checkedChats(rows: Flow<List<SessionSummary>>, ask: Boolean = true): Flow<CheckedChats> =
+        if (listsRuns) rows.map { CheckedChats(it, emptyMap(), emptySet()) } else unreadChats.watch(rows, seen, bound, listReads, ask)
 
     /** Whether the list is on screen ([setVisible]): the sidebar stays composed while closed. */
     private val visible = MutableStateFlow(false)
+    private var wasVisible = false
 
     /**
      * Each listed chat's status by id; chats with nothing to say are left out. Only listed chats get one:
      * the gateway's live list spans every profile. Worked out only while the list shows, so the gateway is
      * asked for live statuses only then; hidden, the last statuses stand.
+     *
+     * Among all profiles' chats a new reply moves its row up. So that the rows don't move as the list opens, a part
+     * marks the ones it knows of before it is first shown, and one counts while it is still being checked: nearly all
+     * are replies, and they would move up one after another.
      */
     val statuses: StateFlow<Map<String, RowStatus>> = visible.flatMapLatest { shown ->
-        if (!shown) return@flatMapLatest emptyFlow()
-        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() })
-        combine(chats, waiting, running) { checked, waiting, running ->
+        if (!shown && (part == null || wasVisible)) return@flatMapLatest emptyFlow()
+        wasVisible = shown
+        val chats = checkedChats(_state.map { it.sessions + it.searchResults.orEmpty() + it.projectSessions.orEmpty() }, ask = shown)
+        combine(chats, if (shown) attended else flowOf(ProfileAttention())) { checked, (running, waiting) ->
+            val unread = if (part == null) checked.unread.keys else checked.unread.keys + checked.pending
             checked.rows.mapNotNull { session ->
-                RowStatus(waiting[session.id], session.id in checked.unread, running[session.id] == true)
+                RowStatus(waiting[session.id], session.id in unread, running[session.id] == true)
                     .takeIf { it.needsAttention || it.running }?.let { session.id to it }
             }.toMap()
         }
@@ -375,16 +446,26 @@ class SessionsViewModel(
     /** The list is on screen (the sidebar open or docked), or no longer is. */
     fun setVisible(shown: Boolean) {
         visible.value = shown
-        if (shown && _state.value.filter == SessionListFilter.Recent) loadProjects(force = projectsStale)
+        // A part asks for its projects once it has read its rows.
+        if (shown && part == null && _state.value.filter.hasProjects) loadProjects(force = projectsStale)
     }
 
-    val query = TextFieldState()
+    val query = part?.query ?: TextFieldState()
 
     private var gateway: SavedGateway? = null
 
     /** The profile whose sessions are listed; null is the gateway's launch profile. */
     private var profile: String? = null
     private var loadJob: Job? = null
+
+    /** The list, or a page of it, is being read. */
+    internal val reading: Boolean get() = loadJob?.isActive == true
+
+    /** Waits until nothing is [reading]. */
+    internal suspend fun awaitRead() {
+        while (reading) loadJob?.join()
+    }
+
     /** Active bulk mutations: suppresses mid-batch `sessions.changed` reloads so optimistic state isn't reverted. */
     private var bulkInFlight = 0
     private var deferredReload = false
@@ -399,7 +480,7 @@ class SessionsViewModel(
     private var savedShownAt: Long? = null
 
     /** Sessions with unsent text in their composer, marked "Draft" in the list. */
-    val draftChats: StateFlow<Set<String>> = bound
+    val draftChats: StateFlow<Set<String>> = boundOnDevice
         .flatMapLatest { scope -> scope?.let { (url, profile) -> drafts.chatsWithDrafts(url, profile) } ?: flowOf(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
@@ -514,11 +595,12 @@ class SessionsViewModel(
             val listed = _state.map { it.sessions + it.projectSessions.orEmpty() }.distinctUntilChanged()
             combine(bound, seenStore.caughtUp, listed) { scope, caught, rows ->
                 val (url, profile) = scope ?: return@combine null
-                if (caught == null || caught.gateway != url || caught.profile != profile) return@combine null
+                // The open chat's profile may be the launch profile by name too.
+                if (caught == null || caught.gateway != url || onDevice(caught.profile) != onDevice(profile)) return@combine null
                 rows.firstOrNull { it.id == caught.sessionId }?.let { Triple(url, profile, it) }
             }.distinctUntilChanged().collect { found ->
                 val (url, profile, row) = found ?: return@collect
-                seenStore.markSeen(url, row, profile)
+                seenStore.markSeen(url, row, onDevice(profile))
             }
         }
     }
@@ -530,10 +612,11 @@ class SessionsViewModel(
         this.gateway = gateway
         this.profile = profile
         bound.value = gateway.gatewayUrl to profile
-        threadsRepo.bind(gateway.gatewayUrl, profile)
+        if (part == null) threadsRepo.bind(gateway.gatewayUrl, profile)
         // The order and switches picked stay across a gateway or profile; the source and model filters were of the
         // old list and come back from the ones saved for this gateway.
         _state.value = SessionsUiState(
+            filter = firstFilter,
             sort = _state.value.sort,
             hideScheduled = _state.value.hideScheduled,
             pinsFirst = _state.value.pinsFirst,
@@ -547,7 +630,7 @@ class SessionsViewModel(
         selectAfterLoad = null
         _binding.value = ListBinding(gateway, profile)
         load(refresh = false)
-        if (newGateway) {
+        if (newGateway && part == null) {
             _user.value = null
             _roster.value = null
             viewModelScope.launch {
@@ -580,9 +663,10 @@ class SessionsViewModel(
     /**
      * A reload nobody asked for (a list event, a reconnect, the list showing again): held until a bulk action's
      * calls are all in, since the gateway's list read before then still has the rows that action took out.
+     * [keepOlder]: the older pages read so far stay as they are.
      */
-    private fun reloadUnlessBulk() {
-        if (bulkInFlight > 0) deferredReload = true else load(refresh = false)
+    private fun reloadUnlessBulk(keepOlder: Boolean = false) {
+        if (bulkInFlight > 0) deferredReload = true else load(refresh = false, keepOlder = keepOlder)
     }
 
     fun setFilter(filter: SessionListFilter) {
@@ -684,7 +768,7 @@ class SessionsViewModel(
                 }
                 // No event says a chat changed projects: ask for the tree once, and reload the list quietly.
                 load(refresh = false, forceProjects = true)
-                if (_state.value.filter != SessionListFilter.Recent) loadProjects(force = true)
+                if (!_state.value.filter.hasProjects) loadProjects(force = true)
             } finally {
                 movingIds -= session.id
             }
@@ -856,7 +940,7 @@ class SessionsViewModel(
         if (!current.canLoadMore || current.loadingMore || loadJob?.isActive == true) return
         _state.update { it.copy(loadingMore = true) }
         loadJob = viewModelScope.launch {
-            val result = api.list(url, offset = current.nextOffset, filter = current.filter, profile = profile)
+            val result = part?.turns.inTurn { api.list(url, offset = current.nextOffset, filter = current.filter, profile = profile) }
             _state.update { state ->
                 when (result) {
                     is ApiResult.Success -> {
@@ -865,12 +949,16 @@ class SessionsViewModel(
                         val fresh = result.value.sessions.filter { it.id !in known && state.filter.shows(it) }
                         // From where the list stands now: a row archived or deleted meanwhile moved it.
                         val next = state.nextOffset + SessionsApi.PAGE_SIZE
+                        // A page with nothing new means the server's total counts rows the list never returns. One with
+                        // rows that aren't for this list is only passed over.
+                        val more = (fresh.isNotEmpty() || result.value.sessions.any { !state.filter.takes(it) }) && next < result.value.total
                         state.copy(
                             sessions = state.sessions + fresh,
                             nextOffset = next,
                             loadingMore = false,
-                            // A page with nothing new means the server's total counts rows the list never returns.
-                            canLoadMore = fresh.isNotEmpty() && next < result.value.total,
+                            canLoadMore = more,
+                            reachesBackTo = result.value.oldest(SessionsApi.PAGE_SIZE).takeIf { more },
+                            rowsBelow = if (more) result.value.total - next else 0,
                         )
                     }
                     else -> state.copy(loadingMore = false, message = result.errorMessage.verbatim(), sessionExpired = result.isExpired)
@@ -915,11 +1003,12 @@ class SessionsViewModel(
         }
         viewModelScope.launch {
             try {
-                val before = seenStore.seen(url, profile).first()
-                if (unread) seenStore.markUnread(url, session.id, session.lastReadAt, profile) else seenStore.markSeen(url, session, profile)
+                val kept = onDevice(profile)
+                val before = seenStore.seen(url, kept).first()
+                if (unread) seenStore.markUnread(url, session.id, session.lastReadAt, kept) else seenStore.markSeen(url, session, kept)
                 val result = api.setUnread(url, session.id, unread, profile)
                 if (result is ApiResult.Success) return@launch
-                seenStore.restore(url, session.id, before, profile)
+                seenStore.restore(url, session.id, before, kept)
                 // Another gateway or profile listed meanwhile has rows of its own, and nothing to say about this one.
                 if (bound.value != scope) return@launch
                 updateRow(session.id) { it.copy(unread = session.unread, lastReadAt = session.lastReadAt) }
@@ -1235,8 +1324,7 @@ class SessionsViewModel(
                 for (row in captured) {
                     val result = api.delete(url, row.session.id, activeProfile)
                     if (result is ApiResult.Success) {
-                        lastChats.forget(url, row.session.id, activeProfile)
-                        cache?.forgetChat(url, activeProfile, row.session.id)
+                        forgetChat(url, activeProfile, row.session.id)
                     } else {
                         failed += row
                         lastError = result.errorMessage
@@ -1319,14 +1407,18 @@ class SessionsViewModel(
     fun delete(session: SessionSummary) = mutate(
         apply = { list -> list.filterNot { it.id == session.id } },
         call = { url, profile ->
-            api.delete(url, session.id, profile).also {
-                if (it is ApiResult.Success) {
-                    lastChats.forget(url, session.id, profile)
-                    cache?.forgetChat(url, profile, session.id)
-                }
-            }
+            api.delete(url, session.id, profile).also { if (it is ApiResult.Success) forgetChat(url, profile, session.id) }
         },
     )
+
+    /** Drops what this device has of a chat that was deleted. */
+    private suspend fun forgetChat(url: GatewayUrl, profile: String?, id: String) {
+        val kept = onDevice(profile)
+        lastChats.forget(url, id, kept)
+        cache?.forgetChat(url, kept, id)
+        // A part's saved lists go by the profile's name.
+        if (kept != profile) cache?.forgetChat(url, profile, id)
+    }
 
     /** Makes [session] a thread at the end of the Threads section; its chat is pinned so the gateway keeps it. */
     fun makeThread(session: SessionSummary) = threadAction(Res.string.sessions_thread_make_failed) {
@@ -1408,7 +1500,8 @@ class SessionsViewModel(
             )
         }
         viewModelScope.launch {
-            val result = call(url, profile)
+            // It goes through also when this list ends meanwhile: a chat that is deleted is left at once.
+            val result = withContext(NonCancellable) { call(url, profile) }
             if (bound.value != scope) return@launch
             if (result is ApiResult.Success) {
                 onSuccess()
@@ -1428,15 +1521,15 @@ class SessionsViewModel(
         }
     }
 
-    private fun load(refresh: Boolean, forceProjects: Boolean = refresh) {
+    private fun load(refresh: Boolean, forceProjects: Boolean = refresh, keepOlder: Boolean = false) {
         val url = gateway?.gatewayUrl ?: return
         val profile = profile
         val filter = _state.value.filter
         // This may cancel a page fetch mid-flight, which would otherwise leave its spinner up for good.
         loadJob?.cancel()
         _state.update { (if (refresh) it.copy(refreshing = true) else it.copy(loading = it.sessions.isEmpty())).copy(loadingMore = false) }
-        // Pull to refresh asks at once; a change from the gateway waits its turn.
-        if (filter == SessionListFilter.Recent) loadProjects(force = forceProjects)
+        // Pull to refresh asks at once; a change from the gateway waits its turn. A part's rows go before its projects.
+        if (filter.hasProjects && part == null) loadProjects(force = forceProjects)
         loadJob = viewModelScope.launch {
             // Nothing showing yet: the list as last read, while the gateway is asked.
             val saved = if (_state.value.sessions.isEmpty()) cache?.savedList(url, profile, filter) else null
@@ -1449,14 +1542,17 @@ class SessionsViewModel(
                             state
                         } else {
                             savedShownAt = saved.savedAt
-                            state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false)
+                            state.copy(sessions = rows, nextOffset = rows.count(filter::pages), loading = false, canLoadMore = false, restored = true)
                         }
                     }
                 }
             }
+            _state.update { it.copy(restored = true) }
+            // Not under a saved copy, whose rows the gateway may have dropped since.
+            val keepsOlder = keepOlder && savedShownAt == null
             // Ask for as many rows as have been paged through, so a background refetch doesn't truncate the list.
-            val limit = _state.value.nextOffset.coerceIn(SessionsApi.PAGE_SIZE, 100)
-            val result = api.list(url, limit = limit, filter = filter, profile = profile)
+            val limit = if (keepsOlder) SessionsApi.PAGE_SIZE else _state.value.nextOffset.coerceIn(SessionsApi.PAGE_SIZE, 100)
+            val result = part?.turns.inTurn { api.list(url, limit = limit, filter = filter, profile = profile) }
             val rows = (result as? ApiResult.Success)?.value?.sessions?.filter(filter::shows)
             if (rows != null) cache?.saveList(url, profile, filter, rows)
             if (result is ApiResult.Success && filter == SessionListFilter.Recent) {
@@ -1468,15 +1564,25 @@ class SessionsViewModel(
                 if (state.filter != filter) return@update state
                 if (result is ApiResult.Success) savedShownAt = null
                 when (result) {
-                    is ApiResult.Success -> state.copy(
-                        sessions = rows.orEmpty(),
-                        nextOffset = limit,
-                        loading = false,
-                        refreshing = false,
-                        error = null,
-                        canLoadMore = limit < result.value.total,
-                        savedCopyAt = null,
-                    )
+                    is ApiResult.Success -> {
+                        val total = result.value.total
+                        val oldest = result.value.oldest(limit)
+                        val older = if (keepsOlder && limit < total) state.olderThan(oldest, rows.orEmpty()) else emptyList()
+                        // With older pages kept, what's below them is as it was: the rows that came or went did so above.
+                        val below = if (older.isEmpty()) (total - limit).coerceAtLeast(0) else state.rowsBelow
+                        state.copy(
+                            sessions = rows.orEmpty() + older,
+                            nextOffset = (total - below).coerceAtLeast(limit),
+                            loading = false,
+                            refreshing = false,
+                            error = null,
+                            canLoadMore = below > 0,
+                            savedCopyAt = null,
+                            reachesBackTo = (if (older.isEmpty()) oldest else state.reachesBackTo).takeIf { below > 0 },
+                            rowsBelow = below,
+                            answered = true,
+                        )
+                    }
                     else -> state.copy(
                         loading = false,
                         refreshing = false,
@@ -1488,7 +1594,11 @@ class SessionsViewModel(
                     )
                 }
             }
-            if (result is ApiResult.Success) _listReads.tryEmit(ListRead.Done(filter))
+            when {
+                result is ApiResult.Success -> _listReads.tryEmit(ListRead.Done(filter))
+                !result.isExpired -> _listReads.tryEmit(ListRead.Failed(filter))
+            }
+            if (part != null && filter.hasProjects) loadProjects(force = forceProjects)
         }
         _listReads.tryEmit(ListRead.Asked(url, profile, filter))
     }
@@ -1496,20 +1606,23 @@ class SessionsViewModel(
     @OptIn(FlowPreview::class)
     private fun observeServerChanges() {
         viewModelScope.launch {
-            connection.events
-                .filter { it.type in REFRESH_EVENTS }
-                .debounce(400)
-                .collect {
-                    reloadUnlessBulk()
-                }
+            val changes = part?.changes ?: connection.events.filter { it.type in REFRESH_EVENTS }.debounce(400)
+            changes.collect {
+                // A part's read may be waiting its turn: started over at each change of a busy profile, it might never end.
+                if (part != null) awaitRead()
+                // With the list of all profiles scrolled back, a reply in one of them mustn't take its old chats away.
+                reloadUnlessBulk(keepOlder = part != null)
+            }
         }
         // Projects come over the socket, which may connect after the list (REST) has loaded.
         viewModelScope.launch {
             connection.state.map { it is ConnectionState.Connected }.distinctUntilChanged().filter { it }.collect {
-                if (gateway != null && _state.value.filter == SessionListFilter.Recent) loadProjects(force = true)
+                if (gateway != null && _state.value.filter.hasProjects) loadProjects(force = part == null)
+                if (part != null) return@collect
                 if (gateway != null) launch { threadsRepo.refresh(force = true) }
                 // Profiles asked for while the gateway was out of reach never came: the chat's bot is named from them.
-                if (gateway != null && _roster.value == null) refreshProfiles()
+                // It may have been started again since, and run as another one than before.
+                if (gateway != null) refreshProfiles()
             }
         }
         viewModelScope.launch {
@@ -1517,7 +1630,8 @@ class SessionsViewModel(
             connection.state.collect { state ->
                 val connected = state is ConnectionState.Connected
                 if (!connected) _listReads.tryEmit(ListRead.Stale)
-                if (connected && !wasConnected) reloadUnlessBulk()
+                // Whoever tells a part of changes tells it of this one too.
+                if (connected && !wasConnected && part == null) reloadUnlessBulk()
                 wasConnected = connected
             }
         }
@@ -1537,7 +1651,7 @@ class SessionsViewModel(
                         return@collectLatest
                     }
                     _state.update { it.copy(searching = true) }
-                    val result = api.search(url, q, profile = profile)
+                    val result = part?.turns.inTurn { api.search(url, q, profile = profile) }
                     _state.update {
                         when (result) {
                             is ApiResult.Success -> it.copy(searchResults = result.value, searchedFor = q, searching = false)
@@ -1580,10 +1694,28 @@ private val ApiResult<*>.isExpired: Boolean get() = this == ApiResult.SessionExp
  * out too.
  */
 private fun SessionListFilter.shows(row: SessionSummary): Boolean = when (this) {
-    SessionListFilter.Recent -> !row.isEmptyUntitled
     SessionListFilter.Archived -> row.archived
     SessionListFilter.BotSessions -> true
+    else -> takes(row) && !row.isEmptyUntitled
 }
 
 /** Whether [row] is one the gateway pages through for this list, and not only one of the pins it appends. */
 private fun SessionListFilter.pages(row: SessionSummary): Boolean = row.archived == (this == SessionListFilter.Archived)
+
+/** The gateway groups the chats of these lists by project. */
+private val SessionListFilter.hasProjects: Boolean get() = this == SessionListFilter.Recent || this == SessionListFilter.Chats
+
+/** When the oldest of the [limit] rows this page went through was active; the pins the gateway appends come after them. */
+private fun SessionPage.oldest(limit: Int): Double? = sessions.take(limit).lastOrNull()?.activityAt
+
+/**
+ * The rows held from before [oldest], which a new read of the newest rows ([read]) says nothing about, but that none of
+ * them is pinned: every pinned chat comes with it. None when so much changed that the new rows don't reach down to the
+ * held ones: there may be others in between.
+ */
+private fun SessionsUiState.olderThan(oldest: Double?, read: List<SessionSummary>): List<SessionSummary> {
+    if (oldest == null || sessions.none { (it.activityAt ?: 0.0) >= oldest }) return emptyList()
+    val ids = read.mapTo(HashSet()) { it.id }
+    return sessions.filter { it.id !in ids && filter.pages(it) && (it.activityAt ?: 0.0) <= oldest }
+        .map { if (it.pinned) it.copy(pinned = false) else it }
+}

@@ -7,6 +7,7 @@ import dev.hermeskotlin.core.connection.GatewayConnection
 import dev.hermeskotlin.core.gateway.GatewayUrl
 import dev.hermeskotlin.core.network.ApiResult
 import dev.hermeskotlin.core.network.errorMessage
+import dev.hermeskotlin.core.rpc.ChatNames
 import dev.hermeskotlin.core.rpc.GatewayEvent
 import dev.hermeskotlin.core.rpc.JsonRpcClient
 import dev.hermeskotlin.core.rpc.ResumeBoundary
@@ -114,7 +115,24 @@ class ChatSession(
     /** When a running turn left behind on this device began (epoch ms), kept by [ChatHost] across chat switches. */
     initialTurnStartedAtMillis: Long? = null,
     private val replyThreadJournal: BotReplyThreadJournal? = null,
+    /**
+     * [profile] as this device's stores name it. What it keeps of the launch profile's chats goes by no name (null), also
+     * for one that asks the gateway by it.
+     */
+    val keptIn: String? = profile,
 ) {
+    /** The profile the gateway said the chat is of, the launch profile by its name too, as it was last opened there. */
+    @kotlin.concurrent.Volatile private var saidProfile: String? = null
+
+    /**
+     * Whose chat it is, stored as [id], for what tells about it outside the chat. One opened without naming a [profile] has
+     * the name that the gateway said. On a new connection that waits for the gateway to say it again: it may run as another.
+     */
+    fun originOf(id: String): ChatOrigin {
+        val said = saidProfile.takeIf { connectedClient().let { it == null || it === attachedClient } }
+        return ChatOrigin(StoredChat(gateway, profile ?: said, id), launch = keptIn == null)
+    }
+
     /** Consumed once an idle resume or any turn lifecycle event supersedes the stashed start time. */
     @kotlin.concurrent.Volatile private var stashedTurnStartedAtMillis: Long? = initialTurnStartedAtMillis
 
@@ -4105,7 +4123,7 @@ class ChatSession(
         ) return
         // Nothing shown yet: the copy saved on this device, while the gateway is asked (which may take long offline).
         if (rows.isEmpty() && !_state.value.historyLoaded) {
-            cache?.savedTranscript(gateway, profile, id)?.let { saved ->
+            cache?.savedTranscript(gateway, keptIn, id)?.let { saved ->
                 if (saved.steers.isNotEmpty()) _state.update { state ->
                     val restored = saved.steers.mapIndexed { index, steer ->
                         ChatMessage.User("saved-steer-$index", steer.text, steerAfter = steer.afterRow, replyThreadRoot = steer.replyThreadRoot)
@@ -4157,7 +4175,7 @@ class ChatSession(
                     savedCopyKey = null
                     latestSavedRows = null
                     forgetLocalSteers(deleted = true)
-                    cache?.forgetChat(gateway, profile, id)
+                    cache?.forgetChat(gateway, keptIn, id)
                     // The saved copy is of a chat that no longer exists.
                     if (_state.value.savedCopyAt != null) {
                         rows = emptyList()
@@ -4218,7 +4236,7 @@ class ChatSession(
         savedCopyKey = key
         latestSavedRows = retained to savedSessionId
         saveJob?.cancel()
-        saveJob = scope.launch { cache.saveTranscript(gateway, profile, id, retained, savedSessionId, timing, steers, steersOnly) }
+        saveJob = scope.launch { cache.saveTranscript(gateway, keptIn, id, retained, savedSessionId, timing, steers, steersOnly) }
     }
 
     private suspend fun saveAgentReaction(rowId: Long) = savedCopyRefreshMutex.withLock {
@@ -4717,6 +4735,7 @@ class ChatSession(
             else client.request("session.resume", params)
         val result = response as? JsonObject ?: error("Empty session.resume reply")
         val runtimeId = result.string("session_id") ?: error("session.resume returned no session_id")
+        saidProfile = result.profileName()
         val running = result.boolean("running") == true
         val inflight = result["inflight"] as? JsonObject
         // Questions asked while no socket of ours was attached; the gateway keeps them open for us.
@@ -4816,7 +4835,7 @@ class ChatSession(
             state.copy(
                 // Only the authority's reply to this exact row can establish a rotation mapping.
                 attachment = Attachment.Attached(runtimeId, stored.takeIf {
-                    client.sessionAuthority && it != runtimeId && result.string("stored_session_id") == runtimeId
+                    client.sessionAuthority && it != runtimeId && result.string("stored_session_id") == ChatNames.gatewayId(runtimeId)
                 }),
                 running = running,
                 turnStartedAtMillis = nextTurnStart,
@@ -5051,6 +5070,7 @@ class ChatSession(
             },
         ) as? JsonObject ?: error("Empty session.create reply")
         val runtimeId = result.string("session_id") ?: error("session.create returned no session_id")
+        saidProfile = result.profileName()
         executionGeneration = result.long("execution_generation")
         revision = result.long("revision")
         // The session authority stores every new chat's row on create, so a send after a lost link resumes it.
