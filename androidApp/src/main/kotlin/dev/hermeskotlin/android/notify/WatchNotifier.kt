@@ -8,6 +8,7 @@ import dev.hermeskotlin.core.phone.ringsForAnswers
 import dev.hermeskotlin.core.sessions.ActiveSessions
 import dev.hermeskotlin.core.settings.AppSettings
 import dev.hermeskotlin.core.settings.SettingsStore
+import dev.hermeskotlin.ui.VisibleConversation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,8 +34,8 @@ class WatchNotifier(
     private val notifications: ChatNotifications,
     private val bots: BotNotifier,
     private val rooms: RoomNotifier,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     fun start() {
         scope.launch {
@@ -62,48 +63,49 @@ class WatchNotifier(
         scope.launch {
             // Only what was actually posted counts, as in ChatNotifier.
             val notified = mutableSetOf<String>()
-            // Posted, then taken down as Kyllene came into sight: the user is here and has seen them, so they aren't
-            // posted again while Kyllene stays in sight, even with notifications for other chats on.
+            // Dismissed because its chat came on screen while Kyllene is in sight: leaving that chat while staying
+            // in sight doesn't immediately re-alert it, even with notifications for other chats on.
             val takenDown = mutableSetOf<String>()
-            var wasVisible = visibility.visible.value
-            combine(watcher.chats, visibility.visible, settings.settings) { chats, visible, prefs -> Triple(chats, visible, prefs ?: AppSettings()) }
-                .collect { (chats, visible, prefs) ->
-                    // Coming into sight, ChatNotifier takes every notification down. What this kept as posted is gone
-                    // from the shade, so it's forgotten too: requests still waiting are posted again on leaving Kyllene.
-                    // Not now: ChatNotifier's clearing may run after, and take them down.
-                    val cameIntoSight = visible && !wasVisible
-                    wasVisible = visible
-                    if (cameIntoSight) {
-                        takenDown += notified
-                        notified.clear()
-                        return@collect
+            combine(watcher.chats, visibility.visible, visibility.conversation, settings.settings, host.sideChats) { chats, visible, conversation, prefs, side ->
+                RequestSnapshot(chats, visible, conversation, prefs ?: AppSettings(), side)
+            }.collect { (chats, visible, conversation, prefs, side) ->
+                if (!visible) takenDown.clear()
+                val visibleChatIds = if (visible) (conversation as? VisibleConversation.Chat)?.sessionIds.orEmpty() else emptySet()
+                val onScreen = chats.values
+                    .filter { it.storedId in visibleChatIds }
+                    .flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } }
+                for (id in onScreen) {
+                    if (notified.remove(id)) {
+                        takenDown += id
+                        notifications.dismissRequest(id)
+                    } else if (visible) {
+                        takenDown += id
                     }
-                    if (!visible) takenDown.clear()
-                    val open = openChat()
-                    val side = host.sideChats.value
-                    val waiting = chats.values.filter { it.storedId != open && it.storedId !in side && bots.botWithChat(it.storedId) == null }
-                    if (visible && !prefs.notifyOtherChatsInApp) {
-                        // Coming into sight, ChatNotifier took them down already; the setting turned off in sight,
-                        // they'd stay in the shade for good, forgotten here, so they go now either way.
-                        notified.forEach(notifications::cancelRequest)
-                        notified.clear()
-                    } else if (prefs.notifyRequests) {
-                        for (chat in waiting) {
-                            for (request in chat.requests) {
-                                if (request.id in takenDown) continue
-                                if (request.id !in notified && notifications.postRequest(chat.storedId, chat.title.ifBlank { null }, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) notified.add(request.id)
+                }
+                val open = openChat()
+                val waiting = chats.values.filter {
+                    it.storedId != open && it.storedId !in visibleChatIds && it.storedId !in side && bots.botWithChat(it.storedId) == null
+                }
+                if ((!visible || prefs.notifyOtherChatsInApp) && prefs.notifyRequests) {
+                    for (chat in waiting) {
+                        for (request in chat.requests) {
+                            if (request.id in takenDown || request.id in notified) continue
+                            if (notifications.isRequestActive(request.id)) {
+                                notified.add(request.id)
+                            } else if (notifications.postRequest(chat.storedId, chat.title.ifBlank { null }, request, prefs.ringsForAnswers, prefs.phoneRingsTalk)) {
+                                notified.add(request.id)
                             }
                         }
                     }
-                    // Answered (here or elsewhere), withdrawn, or the turn is over: its notification goes.
-                    val stillOpen = waiting.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } }
-                    // Every chat's, the open one's too: opening that chat and leaving it again doesn't make one new.
-                    takenDown.retainAll(chats.values.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } })
-                    notified.filter { it !in stillOpen }.forEach {
-                        notified.remove(it)
-                        notifications.cancelRequest(it)
-                    }
                 }
+                // Answered (here or elsewhere), withdrawn, or the turn is over: its notification goes.
+                val allOpen = chats.values.flatMapTo(HashSet()) { chat -> chat.requests.map { it.id } }
+                takenDown.retainAll(allOpen)
+                notified.filter { it !in allOpen }.forEach {
+                    notified.remove(it)
+                    notifications.cancelRequest(it)
+                }
+            }
         }
         scope.launch {
             watcher.turnEnds.collect { end ->
@@ -124,6 +126,14 @@ class WatchNotifier(
     }
 
     private fun openChat(): String? = host.session.value?.state?.value?.storedSessionId
+
+    private data class RequestSnapshot(
+        val chats: Map<String, dev.hermeskotlin.core.chat.WatchedChat>,
+        val visible: Boolean,
+        val conversation: VisibleConversation,
+        val prefs: AppSettings,
+        val side: Set<String>,
+    )
 
     private companion object {
         /** How long Kyllene stays out of sight before running chats are attached. */
