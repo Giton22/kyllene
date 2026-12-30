@@ -13,11 +13,15 @@ import dev.hermeskotlin.core.phone.CallReason
 import dev.hermeskotlin.core.phone.liveOpener
 import dev.hermeskotlin.core.phone.spokenOpener
 import dev.hermeskotlin.core.settings.DictationEngine
+import dev.hermeskotlin.core.settings.ReadAloudEngine
 import dev.hermeskotlin.core.voice.AudioApi
 import dev.hermeskotlin.core.voice.BargeIn
 import dev.hermeskotlin.core.voice.BargeInSettings
 import dev.hermeskotlin.core.voice.DeviceDictation
 import dev.hermeskotlin.core.voice.DeviceDictationUnavailable
+import dev.hermeskotlin.core.voice.DeviceSpeech
+import dev.hermeskotlin.core.voice.DeviceSpeechUnavailable
+import dev.hermeskotlin.core.voice.NoDeviceSpeech
 import dev.hermeskotlin.core.voice.LiveAudioOutput
 import dev.hermeskotlin.core.voice.LiveCalls
 import dev.hermeskotlin.core.voice.ReadAloudVoices
@@ -143,6 +147,8 @@ class VoiceController(
     private val keepAlive: VoiceKeepAlive? = null,
     /** The phone's own speech recognizer, for dictation with [DictationEngine.Device]. */
     private val deviceDictation: DeviceDictation? = null,
+    /** The phone's own text-to-speech, for Read aloud with [ReadAloudEngine.Device]. */
+    private val deviceSpeech: DeviceSpeech = NoDeviceSpeech,
     /** The voice of replies read aloud, so one read again is the same take. */
     private val readAloudVoices: ReadAloudVoices = InMemoryReadAloudVoices(),
     /** Voices a reply while it's still being written; without it, a reply is read out once it's done. */
@@ -1083,24 +1089,46 @@ class VoiceController(
      * Reads [text] aloud piece by piece, synthesizing the next piece while the current one plays. [onError] hears
      * what went wrong: a piece the gateway couldn't voice ends it, one the player couldn't play is passed over.
      * [keptAs]: the pieces already voiced under it in [readAloudVoices] play again as they are, and new ones are kept,
-     * each by its own words.
+     * each by its own words. [localSpeech] speaks the pieces on the phone; null uses the gateway's voice.
      */
     private suspend fun voice(
         text: String,
         gateway: GatewayUrl,
         profile: String?,
         keptAs: String? = null,
+        localSpeech: DeviceSpeech? = null,
         onError: (String) -> Unit,
     ) = coroutineScope {
         val clips = Channel<SpokenAudio>(capacity = 1)
         launch {
             for (chunk in speechChunks(text)) {
-                val clip = keptAs?.let { readAloudVoices.piece(it, chunk) } ?: when (val result = audio.speak(gateway, chunk, profile)) {
-                    is ApiResult.Success -> result.value.also { made -> keptAs?.let { readAloudVoices.keep(it, chunk, made) } }
-                    else -> {
-                        onError(result.errorMessage ?: getString(Res.string.voice_error_voice_reply))
-                        break
+                val cached = keptAs?.let { readAloudVoices.piece(it, chunk) }
+                val clip = if (cached != null) {
+                    cached
+                } else {
+                    val made = if (localSpeech != null) {
+                        try {
+                            localSpeech.speak(chunk)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: DeviceSpeechUnavailable) {
+                            onError(getString(Res.string.voice_error_no_device_speech))
+                            break
+                        } catch (_: Exception) {
+                            onError(getString(Res.string.voice_error_device_speech))
+                            break
+                        }
+                    } else {
+                        when (val result = audio.speak(gateway, chunk, profile)) {
+                            is ApiResult.Success -> result.value
+                            else -> {
+                                onError(result.errorMessage ?: getString(Res.string.voice_error_voice_reply))
+                                break
+                            }
+                        }
                     }
+                    keptAs?.let { readAloudVoices.keep(it, chunk, made) }
+                    made
                 }
                 clips.send(clip)
             }
@@ -1121,11 +1149,12 @@ class VoiceController(
     }
 
     /**
-     * Reads reply [key] aloud with the gateway's voice, the way the voice chat reads a finished reply: [reply]
+     * Reads reply [key] aloud with [engine]'s voice, the way the voice chat reads a finished reply: [reply]
      * without its code, links, pictures and files. A reply already being read stops first. Not while a voice chat
-     * or dictation runs: they have the speaker and the microphone.
+     * or dictation runs: they have the speaker and the microphone. Only Read aloud follows [engine]; voice chat
+     * keeps the gateway's voice.
      */
-    fun readAloud(key: String, reply: String, gateway: GatewayUrl, profile: String?) {
+    fun readAloud(key: String, reply: String, gateway: GatewayUrl, profile: String?, engine: ReadAloudEngine = ReadAloudEngine.Gateway) {
         // A chat on another screen listens too: its open microphone would take the reading for the person talking.
         if (chatJob?.isActive == true || dictationJob?.isActive == true || VoiceChats.on) return
         stopReading()
@@ -1146,13 +1175,14 @@ class VoiceController(
                 if (away) stopReading()
             },
         ) == true
-        val keptAs = "$gateway\n${profile.orEmpty()}\n$text"
+        val local = engine == ReadAloudEngine.Device && deviceSpeech !== NoDeviceSpeech
+        val keptAs = if (local) "device\n$gateway\n${profile.orEmpty()}\n$text" else "$gateway\n${profile.orEmpty()}\n$text"
         // Started once it's [readingJob], so its end can tell whether a newer one took over.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var error: String? = null
             try {
                 // The first thing that went wrong says why; what follows from it says less.
-                voice(text, gateway, profile, keptAs) { if (error == null) error = it }
+                voice(text, gateway, profile, keptAs, localSpeech = deviceSpeech.takeIf { local }) { if (error == null) error = it }
             } finally {
                 // Stopped, or another reply started: that one keeps its own state.
                 if (readingJob === coroutineContext.job) {

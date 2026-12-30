@@ -55,6 +55,12 @@ enum class VoicePause(val millis: Long) {
 enum class DictationEngine { Device, Gateway }
 
 /**
+ * Who voices Read aloud: the gateway's voice ([Gateway], as before), or the phone's own text-to-speech
+ * ([Device], so a gateway needs no voice configured). Voice chat keeps the gateway's voice either way.
+ */
+enum class ReadAloudEngine { Gateway, Device }
+
+/**
  * What a message sent while a reply is running does: [Steer] slips it into the running turn (the model
  * reads it after its current tool call), [Queue] holds it for the next turn, [StopAndSend] stops the
  * reply and sends it as a fresh turn.
@@ -130,6 +136,9 @@ data class AppSettings(
     /** The gateway's Next Prompt plugin's suggested next message, over the composer once a turn ends. */
     val suggestedReplies: Boolean = true,
     val voicePause: VoicePause = VoicePause.Normal,
+    /** Who voices Read aloud (Settings › Voice). Voice chat and GPT-Live keep the gateway's voice. */
+    @PhoneOnly
+    val readAloudEngine: ReadAloudEngine = ReadAloudEngine.Gateway,
     /** Default call destination per saved gateway; absence starts a new conversation in its selected profile. */
     val callTargets: Map<String, CallTarget> = emptyMap(),
     /** The mic for dictation in the composer and on an empty chat. Off, it goes, and the model name gets the room. */

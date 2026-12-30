@@ -132,6 +132,9 @@
     <string name="settings_dictate_with">Diktieren mit</string>
     <string name="settings_dictate_device">Die Spracherkennung des Telefons schreibt mit, während du sprichst. Ohne eine fällt es auf das Gateway zurück.</string>
     <string name="settings_dictate_gateway">Die Spracherkennung des Profils auf dem Gateway, sobald du aufhörst zu sprechen.</string>
+    <string name="settings_read_aloud_voice">Stimme fürs Vorlesen</string>
+    <string name="settings_read_aloud_gateway">Die Stimme des Profils auf dem Gateway.</string>
+    <string name="settings_read_aloud_device">Die Sprachausgabe des Telefons. Das Gateway braucht keine Stimme.</string>
     <string name="dictation_device">Gerät</string>
     <string name="dictation_gateway">Gateway</string>
     <string name="settings_voice_pause">Pause vor dem Senden</string>
