@@ -668,9 +668,10 @@ fun SessionsSidebar(
         wasShown = ownShown
     }
     // Consume before the callback: the route changes on it, and the view model outlives the screen,
-    // so a stale flag must not bounce the next mount after a fresh sign-in.
-    LaunchedEffect(state.sessionExpired, allState.sessionExpired) {
-        if (state.sessionExpired || allState.sessionExpired) {
+    // so a stale flag must not bounce the next mount after a fresh sign-in. Neither must the flag of the gateway just left:
+    // the first draw may still have that one's state, so it is read again here, where the list is bound to this one.
+    LaunchedEffect(state.sessionExpired, allState.sessionExpired, allState.gateway) {
+        if (viewModel.state.value.sessionExpired || allState.expiredOn(gateway.gatewayUrl)) {
             viewModel.consumeSessionExpired()
             all.consumeSessionExpired()
             onSessionExpired()

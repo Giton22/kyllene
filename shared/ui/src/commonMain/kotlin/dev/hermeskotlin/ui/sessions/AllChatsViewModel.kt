@@ -116,6 +116,9 @@ data class AllChatsUiState(
         val listed = if (picked.isEmpty()) shown else shown.filter { it.name in picked }
         return listed.find { it.name == inUse } ?: listed.firstOrNull().takeUnless { inUse == null && picked.isEmpty() }
     }
+
+    /** Whether the sign-in on [gateway] ran out. Just after a switch this can still be the state of the gateway that was left. */
+    fun expiredOn(gateway: GatewayUrl): Boolean = sessionExpired && this.gateway == gateway
 }
 
 /**

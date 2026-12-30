@@ -130,6 +130,14 @@ class AllChatsTest {
     }
 
     @Test
+    fun aSignInThatRanOutIsThatOfItsOwnGatewayOnly() {
+        val left = AllChatsUiState(on = true, gateway = url, sessionExpired = true)
+        assertTrue(left.expiredOn(url))
+        assertFalse(left.expiredOn(GatewayUrl.parse("https://office.example.ts.net")))
+        assertFalse(left.copy(sessionExpired = false).expiredOn(url))
+    }
+
+    @Test
     fun aChatIsInTheGroupOfItsMostPressingState() {
         assertEquals(StatusGroup.NeedsYou, statusGroup(RowStatus(waiting = Waiting.Approval, running = true)))
         assertEquals(StatusGroup.Running, statusGroup(RowStatus(running = true, unread = true)))
