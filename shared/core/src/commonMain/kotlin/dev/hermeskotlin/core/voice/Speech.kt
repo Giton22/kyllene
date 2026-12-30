@@ -224,7 +224,6 @@ private val MEDIA_PATH = Regex("""[ \t]*MEDIA:\S+?(?=[.,;:!?)\]]*(?:\s|$))""")
 private val LINE_FINAL_COLON = Regex(""":\s*$""", RegexOption.MULTILINE)
 private val HEADING = Regex("""^#{1,6}\s+""", RegexOption.MULTILINE)
 private val BULLET = Regex("""^\s*[-+*]\s+""", RegexOption.MULTILINE)
-private val TABLE_RULE = Regex("""^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$""", RegexOption.MULTILINE)
 private val TABLE_ROW = Regex("""^\s*\|.*\|\s*$""", RegexOption.MULTILINE)
 private val EMOJI = Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]+")
 private val MARKUP = Regex("[*_~>#|]")
@@ -236,7 +235,7 @@ private val WHITESPACE = Regex("""\s+""")
  */
 fun speakableText(markdown: String): String = markdown
     .replace(FENCED_CODE, "")
-    .replace(TABLE_RULE, "")
+    .lines().filterNot { isTableRule(it, minDashes = 3) }.joinToString("\n")
     .replace(TABLE_ROW, "")
     .replace(LINE_FINAL_COLON, ".")
     .replace(MARKDOWN_LINK, "$1")
@@ -252,11 +251,142 @@ fun speakableText(markdown: String): String = markdown
 
 /**
  * A finished reply as its Read aloud action says it: [speakableText] once the pictures and files it delivered
- * are taken out, since they show as themselves. Empty when there's nothing to say: a reply of only code, say,
- * or only punctuation, which the gateway would have no words for.
+ * are taken out, since they show as themselves. Its tables are said row by row, its headings and list items end in a
+ * pause, and file paths are left out like links. Empty when there's nothing to say: a reply of only code, say, or only
+ * punctuation, which the gateway would have no words for.
  */
-fun readAloudText(reply: String): String =
-    speakableText(extractReplyMedia(reply).first).takeIf(::hasWordsToSay).orEmpty()
+fun readAloudText(reply: String): String {
+    val prose = extractReplyMedia(reply).first.replace("\r\n", "\n").replace(CODE_BLOCK, "\n")
+    return speakableText(asSentences(prose))
+        // What was left out leaves its brackets, and a space before the full stop after it.
+        .replace(EMPTY_BRACKETS, "").replace(SPACE_BEFORE_STOP, "$1").replace(WHITESPACE, " ").trim()
+        .takeIf(::hasWordsToSay).orEmpty()
+}
+
+/**
+ * [markdown] as sentences: its tables row by row, and the text around them without its paths. A table is cut into cells
+ * first, since a cell that's only an address would otherwise be gone before its row is, and the next one take its place.
+ */
+private fun asSentences(markdown: String): String {
+    val lines = markdown.lines()
+    val said = mutableListOf<String>()
+    val text = mutableListOf<String>()
+    fun endText() {
+        said += withPauses(withoutPaths(text.joinToString("\n")).lines())
+        text.clear()
+    }
+    var i = 0
+    while (i < lines.size) {
+        if (!startsTable(lines, i)) {
+            text += lines[i++]
+            continue
+        }
+        endText()
+        val headers = tableCells(lines[i]).map { header ->
+            speakableText(withoutPaths(header)).trimEnd('.', ':').takeIf { it.length <= MAX_SAID_HEADER && hasWordsToSay(it) }
+        }
+        i += 2
+        while (i < lines.size && CELL_EDGE.containsMatchIn(lines[i])) said += tableRowSaid(headers, tableCells(lines[i++]))
+    }
+    endText()
+    return said.joinToString("\n")
+}
+
+/**
+ * [lines] with every block ending in a full stop. [speakableText] joins them, so without one a heading runs into the
+ * text under it and a list is one long sentence.
+ */
+private fun withPauses(lines: List<String>): List<String> = lines.mapIndexed { i, line ->
+    val next = lines.getOrNull(i + 1)
+    val ends = HEADING.containsMatchIn(line) || next == null || next.isBlank() || HEADING.containsMatchIn(next) ||
+        LIST_ITEM.containsMatchIn(next)
+    if (ends) withFullStop(line) else line
+}
+
+/** Whether a table's header is at [at]: cells, over a line of dashes that has cells too. The pipes at the edges are optional. */
+private fun startsTable(lines: List<String>, at: Int): Boolean {
+    val rule = lines.getOrNull(at + 1) ?: return false
+    return '|' in rule && CELL_EDGE.containsMatchIn(lines[at]) && isTableRule(rule, minDashes = 1)
+}
+
+/** Whether [line] is dashes, in cells or alone. Looked at cell by cell: a pattern for a whole wide one overflows the stack. */
+private fun isTableRule(line: String, minDashes: Int): Boolean =
+    line.all { it in "|:-" || it.isWhitespace() } && line.count { it == '-' } >= minDashes &&
+        tableCells(line).all { cell -> TABLE_RULE_CELL.matches(cell) && cell.count { it == '-' } >= minDashes }
+
+/** A table row as it's said: `Go: a simple network service.`, or with more columns `Go. Speed: fast. Libraries: few.` */
+private fun tableRowSaid(headers: List<String?>, cells: List<String>): String {
+    // A cell of only a path or a symbol has nothing to say, and neither has its column's name then.
+    val said = cells.map { speakableText(withoutPaths(it)).takeIf(::hasWordsToSay).orEmpty() }
+    val name = said.first()
+    val rest = said.withIndex().drop(1).filter { it.value.isNotEmpty() }
+    if (headers.size == 2 && name.isNotEmpty()) rest.singleOrNull()?.let { return withFullStop("$name: ${it.value}") }
+    val columns = rest.map { (column, cell) -> withFullStop(headers.getOrNull(column)?.let { "$it: $cell" } ?: cell) }
+    return (listOfNotNull(name.takeIf { it.isNotEmpty() }?.let(::withFullStop)) + columns).joinToString(" ")
+}
+
+private fun tableCells(row: String): List<String> =
+    row.trim().removePrefix("|").removeSuffix("|").split(CELL_EDGE).map { it.replace("\\|", "|").trim() }
+
+/** [line] ending in a full stop, unless it has no words or already ends in a stop (under any closing marks). */
+private fun withFullStop(line: String): String {
+    val end = line.trimEnd().trimEnd { it in CLOSING_MARKS || it in SENTENCE_CLOSERS }.lastOrNull() ?: return line
+    val stopped = end in SENTENCE_STOPS || end in UNSPACED_STOPS || end == ':' || end == '…'
+    return if (stopped || !hasWordsToSay(line)) line else line.trimEnd() + "."
+}
+
+/** [markdown] without its web addresses and file paths, which are noise to listen to. Links and code keep their words. */
+private fun withoutPaths(markdown: String): String = markdown
+    .replace(MARKDOWN_LINK, "$1")
+    .replace(INLINE_CODE, "$1")
+    .replace(WEB_ADDRESS, "")
+    .replace(WORD) { found ->
+        val word = found.value.trimStart('*', '_').trimEnd('*', '_', '.', ':', '!', '?', '…')
+        if (isPath(word)) found.value.replaceFirst(word, "") else found.value
+    }
+
+/**
+ * Whether [word] is a path from a root (`/etc/hosts`, `~/notes`, `../a`), a drive (`C:\a`), a folder in folders
+ * (`docs/api/`), a file in a folder (`docs/api.md:12`), or a web address without its scheme (`example.com/docs`). Words
+ * with a slash between them (`and/or`, `24/7`), a lone `/command` and a site's name (`example.com`) aren't one.
+ */
+private fun isPath(word: String): Boolean {
+    if (word.startsWith("www.", ignoreCase = true) || DRIVE.matchesAt(word, 0)) return true
+    if ('/' !in word) return false
+    val parts = word.replace(LINE_NUMBER, "").split('/')
+    val names = parts.count { it.isNotEmpty() }
+    return when {
+        parts.first() in ROOTS -> names > 1
+        parts.first().isEmpty() || parts.last().isEmpty() -> names > 1 || SITE.matches(parts.first())
+        else -> FILE_ENDING.containsMatchIn(parts.last()) || SITE.matches(parts.first())
+    }
+}
+
+/** A code block in either fence. One ends only at its own kind, since the other can be part of the code. */
+private val CODE_BLOCK =
+    Regex("""```[\s\S]*?(?:```|$)|(?<![^\n])[ \t]*(?:(?:[-+*]|[0-9]+[.)])[ \t]+)?(~{3,})[\s\S]*?(?:\n[ \t]*\1~*[ \t]*(?![^\n])|$)""")
+private val LIST_ITEM = Regex("""^\s*(?:[-+*]|[0-9]+[.)])\s+""")
+/** A cell of the line under a table's header, where one dash is enough: on its own, a line of one is a list item. */
+private val TABLE_RULE_CELL = Regex(""":?-+:?""")
+private val CELL_EDGE = Regex("""(?<!\\)\|""")
+/** A column's name is said in every row, so one of a paragraph isn't. */
+private const val MAX_SAID_HEADER = 80
+private const val CLOSING_MARKS = "*_~`"
+private val EMPTY_BRACKETS = Regex("""\(\s*\)|\[\s*]""")
+private val SPACE_BEFORE_STOP = Regex("""\s+([.,;:!?])(?=\s|$)""")
+/** [URL] without the stop, bracket or mark that ends the sentence after it, or the next cell of a table. */
+private val WEB_ADDRESS = Regex("""\b(?:https?|file)://[^\s|]*[^\s.,;:!?)\]>"'”’*_|]""", RegexOption.IGNORE_CASE)
+private val WORD = Regex("""[^\s,;()\[\]"'“”‘’<>|]+""")
+private val ROOTS = setOf("~", ".", "..")
+private val DRIVE = Regex("""[A-Za-z]:\\""")
+private val LINE_NUMBER = Regex(""":[0-9:-]+$""")
+/** An ending of one letter only after a longer name (`main.c`), since `a.m./p.m.` is a time. */
+private val FILE_ENDING = Regex("""\.[A-Za-z][A-Za-z0-9]{1,9}$|[^.]{2}\.[A-Za-z]$""")
+/** A site by its ending: a common one or a country's, of which `js` and `ts` are none (`Node.js/Express`). */
+private val SITE = Regex(
+    """[A-Za-z0-9.-]+\.(?:com|org|net|dev|app|gov|edu|info|(?!js|ts)[a-z]{2})""",
+    RegexOption.IGNORE_CASE,
+)
 
 /**
  * Whether [text] has anything for a voice to say: a letter or a digit. A character past U+FFFF (`𝐃`, `𠀀`) is a pair

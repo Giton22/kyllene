@@ -37,6 +37,128 @@ class SpeechTest {
     }
 
     @Test
+    fun aTableIsReadRowByRow() {
+        val two = """
+            Which one:
+
+            | Language | Reach for it when |
+            |---|---|
+            | **Go** | You want a simple service |
+            | `Rust` | You need speed. |
+            Pick one.
+        """.trimIndent()
+        assertEquals("Which one. Go: You want a simple service. Rust: You need speed. Pick one.", readAloudText(two))
+        val three = """
+            | Plan | Price | Seats | File |
+            |:--|--:|---|---|
+            | Basic | ${'$'}5 | 1 \| 2 | docs/basic.md |
+            | Team | | 10 | |
+            | | ${'$'}9 | | |
+        """.trimIndent()
+        assertEquals("Basic. Price: ${'$'}5. Seats: 1 2. Team. Seats: 10. Price: ${'$'}9.", readAloudText(three))
+        // A row with more cells than the header, as an unescaped pipe in a command makes.
+        val extra = """
+            | Item | Command |
+            |---|---|
+            | List | `ls | sort` |
+            | Go | Start simply | now | |
+            | Bare |
+        """.trimIndent()
+        assertEquals("List. Command: ls. sort. Go. Command: Start simply. now. Bare.", readAloudText(extra))
+        // An address ends with its cell, also when no space does.
+        val tight = "|Site|Status|\n|---|---|\n|https://example.org|Not supported|\n|Basic https://example.org/a|Down|"
+        assertEquals("Status: Not supported. Basic: Down.", readAloudText(tight))
+        assertEquals(readAloudText(tight), readAloudText(tight.replace("|", " | ")))
+        val bare = "Site|Allowed|Note\n---|---|---\nhttps://example.org|No|Yes\ndocs/a.md | No | Yes"
+        assertEquals("Allowed: No. Note: Yes. Allowed: No. Note: Yes.", readAloudText(bare))
+        // One in a code block is code.
+        assertEquals("Done.", readAloudText("```\n| a | b |\n|---|---|\n| c | d |\n```\nDone."))
+        assertEquals("One: a.", readAloudText("| x | y |\r\n|---|---|\r\n| One | a |\r\n"))
+    }
+
+    @Test
+    fun aTableWithoutPipesAtItsEdgesIsReadRowByRowToo() {
+        val table = """
+            Pick by need
+            Tool | When | Note
+            :-- | --- | --:
+            Go | Start simply |
+            Rust | Speed matters | `a \| b`
+
+            Either | or.
+        """.trimIndent()
+        assertEquals(
+            "Pick by need. Go. When: Start simply. Rust. When: Speed matters. Note: a b. Either or.",
+            readAloudText(table),
+        )
+        // A line under a sentence with a pipe is a rule, not a table's.
+        assertEquals("Yes no. More.", readAloudText("Yes | no\n\n---\nMore."))
+    }
+
+    @Test
+    fun aCodeBlockBetweenTildesIsLeftOut() {
+        assertEquals("Run it. Done.", readAloudText("Run it.\n~~~python\nprint(42)\n```\n~~~\nDone."))
+        assertEquals("Run it. Done.", readAloudText("Run it.\r\n~~~~\r\n~~~\r\nls\r\n~~~~\r\nDone.\r\n"))
+        assertEquals("Run it. Done.", readAloudText("Run it.\n```\n~~~\n```\nDone."))
+        assertEquals("Run it. Done.", readAloudText("Run it.\n- ~~~py\n  print(42)\n  ~~~\nDone."))
+        assertEquals("Still writing.", readAloudText("Still writing:\n~~~\nls"))
+        assertEquals("It was slow, now fast.", readAloudText("It was ~~slow~~, now ~~~fast~~~."))
+    }
+
+    @Test
+    fun headingsAndListItemsEndInAPauseAndWrappedLinesDoNot() {
+        val reply = """
+            ## Why they built it
+            Kit was building
+            with agents.
+
+            - **Fast** rechecks
+            - No collector
+              at all
+            1. First ✅
+            2. Second?
+
+            ---
+            **Bold end.**
+            Last line
+        """.trimIndent()
+        assertEquals(
+            "Why they built it. Kit was building with agents. Fast rechecks. No collector at all. 1. First. 2. Second? Bold end. Last line.",
+            readAloudText(reply),
+        )
+        assertEquals("好的。", readAloudText("好的。"))
+    }
+
+    @Test
+    fun pathsAndAddressesAreLeftOutAndWordsWithASlashAreNot() {
+        assertEquals("I changed and. Done.", readAloudText("I changed `src/ui/Chat.kt` and docs/notes.md:12-14. Done."))
+        assertEquals("It's in, see.", readAloudText("It's in ~/.config/app/, see /etc/app/conf.d/x."))
+        assertEquals("Look at now.", readAloudText("Look at example.com/docs/a?b=1 now."))
+        assertEquals("Open here.", readAloudText("Open C:\\Users\\me\\a.txt here."))
+        assertEquals("The folder is new.", readAloudText("The folder tools/voice/ is new."))
+        for (alone in listOf("~/notes", "`~/.bashrc`", "**./run.sh**", "www.example.org", "example.co.uk/guide", "`/etc/hosts`.", "src/main.c")) {
+            assertEquals("", readAloudText(alone), alone)
+        }
+        assertEquals("See the guide. First. Next.", readAloudText("See [the guide](https://example.org/a_b).\n- First https://example.org\n- Next"))
+        val words = "Use and/or 24/7, read/write, Go/Rust/Zig, Node.js/Express, 9 a.m./p.m., 1/2.5 and more at example.com with /compress."
+        assertEquals(words, readAloudText(words))
+    }
+
+    /** The words are worked out for every finished reply as it's shown, so no text may break it or hold it up. */
+    @Test
+    fun endlessTextIsNoTrouble() {
+        val columns = 5000
+        assertEquals("1: 2.", readAloudText("a|b\n" + "- | ".repeat(columns) + "-\n1|2"))
+        for (text in listOf("x/", "文/", "a.", "a/b.c", "~/", ":1", "www.")) readAloudText(text.repeat(columns) + "end")
+        val rule = "|---".repeat(columns) + "|"
+        for (text in listOf(rule, "`$rule`", "- $rule", "**$rule**", "> $rule")) assertEquals("", readAloudText(text))
+        // A column's name is said in every row, unless it's a paragraph.
+        val rows = 500
+        val said = readAloudText("a|" + "word ".repeat(1000) + "|c\n-|-|-\n" + "1|2|3\n".repeat(rows))
+        assertEquals(List(rows) { "1. 2. c: 3." }.joinToString(" "), said)
+    }
+
+    @Test
     fun aReplyOfOnlyCodeOrPicturesHasNothingToReadAloud() {
         assertEquals("", readAloudText("```kotlin\nfun main() = println(\"hi\")\n```"))
         assertEquals("", readAloudText("![plot](/tmp/plot.png)"))
