@@ -530,6 +530,10 @@
     <string name="sessions_hub_subscription_usage_detail">Cuotas de proveedores y periodos de restablecimiento</string>
     <string name="sessions_subscription_empty">No hay periodos de cuota disponibles</string>
     <string name="sessions_subscription_empty_detail">Solo se muestran proveedores con periodos de cuota válidos.</string>
+    <string name="sessions_mcp_signed_in">Sesión iniciada.</string>
+    <string name="sessions_mcp_sign_in_failed">No se pudo iniciar sesión. Vuelve a intentarlo.</string>
+    <string name="sessions_mcp_sign_in_timeout">Se agotó el tiempo para iniciar sesión. Vuelve a intentarlo.</string>
+    <string name="sessions_mcp_browser">Abrir %1$s en el navegador</string>
     <string name="sessions_filter_sort">Filtrar y ordenar</string>
     <string name="sessions_sort_by">Ordenar por</string>
     <string name="sessions_sort_recent">Actividad más reciente</string>

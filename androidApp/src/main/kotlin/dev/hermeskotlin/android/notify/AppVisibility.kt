@@ -3,6 +3,7 @@ package dev.hermeskotlin.android.notify
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import dev.hermeskotlin.ui.VisibleConversation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,10 +22,19 @@ class AppVisibility(application: Application) {
     /** The assistant panel is up over another app: Herald in use, though none of its chats is in sight. */
     val assistant: StateFlow<Boolean> = _assistant.asStateFlow()
 
+    private val _conversation = MutableStateFlow<VisibleConversation>(VisibleConversation.None)
+
+    /** The chat or hosted room currently in sight on screen, or [VisibleConversation.None]. */
+    val conversation: StateFlow<VisibleConversation> = _conversation.asStateFlow()
+
     private var started = 0
 
     fun assistantShown(shown: Boolean) {
         _assistant.value = shown
+    }
+
+    fun setConversation(conversation: VisibleConversation) {
+        _conversation.value = conversation
     }
 
     init {
@@ -39,6 +49,7 @@ class AppVisibility(application: Application) {
                 if (activity is OutOfSight) return
                 started = (started - 1).coerceAtLeast(0)
                 _visible.value = started > 0
+                if (started == 0) _conversation.value = VisibleConversation.None
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
